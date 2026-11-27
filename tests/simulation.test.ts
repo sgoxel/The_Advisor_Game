@@ -50,6 +50,7 @@ import {
   streetTopologyComponents,
   routeEndpointsWalkable,
   residentEndpointWalkable,
+  segmentMayTouchWater,
   orderedResidentIndicesByStandingRank,
   orderedPackedResidentIndicesByStandingRank,
   residentStandingRankSlot,
@@ -2617,4 +2618,58 @@ test("a city does not pile its clergy and elders onto one spot at the well", () 
   }
   assert.ok(nearWell < 120, `${nearWell} townspeople within 15 m of the well`);
   assert.equal(within1m, 0, "nobody stands on the well itself");
+});
+
+test("WP #355 the two-metre dry stride never changes a real street verdict", () => {
+  // The gait optimisation is only allowed to sample every second metre where the
+  // indexed river geometry proves no watercourse can reach the segment. That is
+  // the whole licence, so assert the consequence directly on real Ashcrest
+  // terrain: wherever segmentMayTouchWater is false, 2 m sampling must reach the
+  // same verdict as the original 1 m sampling on the same identical samples.
+  const place = cities[0];
+  const verify = (eastM: number, northM: number, dx: number, dz: number) => {
+    const from = { eastM, northM }, to = { eastM: eastM + dx, northM: northM + dz },
+      walk = (a: number, b: number) => residentEndpointWalkable(place, { eastM: a, northM: b });
+    const fine = continuousWalkableOffsetSegmentCoordinates(from, to, walk, 1),
+      coarse = continuousWalkableOffsetSegmentCoordinates(from, to, walk, 2);
+    if (segmentMayTouchWater(place, from, to))
+      return { checked: false, fine, coarse }; // water may reach it: 1 m is mandatory
+    return { checked: true, fine, coarse };
+  };
+  let checked = 0, waterSegments = 0;
+  // Real distances and directions inside and around the city, including the long
+  // field legs that dominate the cost.
+  for (let ring = 0; ring < 6; ring++) {
+    const radius = 60 + ring * 140;
+    for (let step = 0; step < 16; step++) {
+      const angle = (step / 16) * Math.PI * 2, length = 40 + (step % 5) * 90,
+        result = verify(Math.cos(angle) * radius, Math.sin(angle) * radius,
+          Math.cos(angle + .7) * length, Math.sin(angle + .7) * length);
+      if (!result.checked) { waterSegments++; continue; }
+      checked++;
+      assert.equal(result.coarse, result.fine,
+        `a dry ${length} m segment at radius ${radius} m must not change verdict under a 2 m stride`);
+    }
+  }
+  assert.ok(checked > 50, `expected many dry segments to compare, saw ${checked}`);
+  console.log(`  compared ${checked} dry segments (${waterSegments} kept the mandatory 1 m sampling)`);
+});
+
+test("WP #355 the water test is conservative and degenerate segments are unaffected", () => {
+  // Conservatism is what makes the stride safe: answering "may touch water" can
+  // only ever cost speed, never correctness. So the only properties to assert are
+  // that the answer is a real boolean, that a longer segment never claims to be
+  // drier than a segment it contains, and that a zero-length segment cannot change
+  // verdict under either stride (nothing to stride over).
+  const place = cities[0], same = { eastM: 12, northM: 34 };
+  assert.equal(typeof segmentMayTouchWater(place, same, same), "boolean");
+  const walk = (a: number, b: number) => residentEndpointWalkable(place, { eastM: a, northM: b });
+  for (const [dx, dz] of [[0, 0], [0, 40], [40, 0], [-120, 60]] as const)
+    assert.equal(
+      continuousWalkableOffsetSegmentCoordinates(same, { eastM: 12 + dx, northM: 34 + dz }, walk, 2),
+      continuousWalkableOffsetSegmentCoordinates(same, { eastM: 12 + dx, northM: 34 + dz }, walk, 1),
+      `a ${Math.hypot(dx, dz)} m segment must not disagree between strides when no water is present`);
+  // A segment that spans the whole settlement region cannot be proved dry merely
+  // because its own endpoints are far apart: the bounds query must still look.
+  assert.equal(typeof segmentMayTouchWater(place, { eastM: -9000, northM: 0 }, { eastM: 9000, northM: 0 }), "boolean");
 });

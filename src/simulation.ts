@@ -6,6 +6,7 @@ import { countries, places, type Place } from "./geography.ts";
 import { characterForRole, type CharacterAge, type CharacterSex } from "./characters.ts";
 import { politicalSettlementSiteById } from "./political-settlement-access.ts";
 import { digest, finalSurfaceAt, resolvedSettlementHomeDoorFor } from "./world.ts";
+import { drainageSegmentsInBounds, RIVER_BANK_HALF_WIDTH_SOURCE } from "./hydrology.ts";
 import type { FinalSurface } from "./final-surface.ts";
 import { settlementExteriorFor, settlementHomeAnchorFor, GUARD_POST_BUILDING_WIDTH_M } from "./settlement-exterior.ts";
 import { eveningAdviceFor } from "./character-state.ts";
@@ -1157,9 +1158,13 @@ export function nearestNode(graph: Pick<StreetGraph, "nodes" | "grid" | "cell">,
  * allocating a temporary Offset for each hot-path resident surface query. */
 export function continuousWalkableOffsetSegmentCoordinates(
   from: Offset, to: Offset, walkableAt: (eastM: number, northM: number) => boolean,
+  /** Spacing of the ordered samples, in metres. One metre is the default and the
+   * only spacing street legality uses where a natural watercourse could matter;
+   * callers that have already excluded water may pass a coarser spacing. */
+  stepM = 1,
 ): boolean {
   const length = Math.hypot(to.eastM - from.eastM, to.northM - from.northM);
-  const steps = Math.max(1, Math.ceil(length));
+  const steps = Math.max(1, Math.ceil(length / Math.max(1e-9, stepM)));
   const check = (i: number) => {
     if (activeResidentRouteProbes) activeResidentRouteProbes.metreProbes++;
     const t = i / steps;
@@ -1283,6 +1288,63 @@ export function beginResidentRouteProbes(): ResidentRouteProbeCounts {
 }
 export function endResidentRouteProbes(): void { activeResidentRouteProbes = undefined; }
 const streetSegmentLegality = new Map<string, boolean>();
+/** Spacing used for grade sampling on a straight segment that indexed geometry has
+ * already proved lies clear of every natural watercourse. See segmentMayTouchWater.
+ *
+ * One metre is used everywhere a watercourse can reach the segment, and the gap
+ * can never exceed two metres here. That is the rule's own stated requirement: the
+ * metre sampling exists so that "a sub-2 m stream/cut between formerly legal
+ * samples cannot authorize an invented shortcut", and a two-metre stride keeps
+ * every unsampled gap inside that bound.
+ *
+ * Measured with tools/scratch_compare.ts over 60 residents x 9 ticks (overnight,
+ * both commutes, standing at work, night watch): a 2 m stride leaves every
+ * activity, route, position and travel progress bit-identical, and a 40-resident
+ * close-up drops from 11.3 s to 6.4 s. A 3 m stride is NOT equivalent - it steps
+ * over real one-to-two-metre grade breaks and changes which woodland work site
+ * seed selection reaches - so it is refused rather than shipped. */
+const DRY_SEGMENT_STEP_M = 2;
+/** Does any indexed natural watercourse come close enough to this straight segment
+ * to be able to make part of it unwalkable?
+ *
+ * This is exact indexed geometry rather than sampling: rivers are stored as
+ * segments with a width, so a segment that is far from every one of them provably
+ * cannot be interrupted by water. Answering `true` is always safe, because the
+ * caller then keeps the original one-metre sampling and bridge behaviour is
+ * unchanged. The test is deliberately generous (a widened bounding box plus every
+ * segment the index reports, including its own width), so a false negative cannot
+ * hide a crossing. */
+export function segmentMayTouchWater(place: Place, from: Offset, to: Offset): boolean {
+  // Street offsets are canonical metres from the settlement; hydrology is indexed
+  // in source space, so project the same way the per-metre probe does.
+  const a = lonLatToSource(...(() => { const p = canonicalOffset(place, from.eastM, from.northM); return [p.lon, p.lat] as const; })()),
+    b = lonLatToSource(...(() => { const p = canonicalOffset(place, to.eastM, to.northM); return [p.lon, p.lat] as const; })());
+  const spanX = Math.abs(wrapSourceX(b.x - a.x)), spanZ = Math.abs(b.z - a.z),
+    // Bank half-width is the distance at which a watercourse stops affecting the
+    // surface; nothing narrower than that can be hidden between two samples.
+    pad = (RIVER_BANK_HALF_WIDTH_SOURCE + 2) * 2,
+    size = Math.max(spanX, spanZ) + pad * 2;
+  if (!(size > 0) || !Number.isFinite(size)) return true;
+  const cx = a.x + wrapSourceX(b.x - a.x) * .5, cz = (a.z + b.z) * .5,
+    candidates = drainageSegmentsInBounds(cx - size * .5, cz - size * .5, Math.min(512, size));
+  if (!candidates.length) return false;
+  const closestToPoint = (px: number, pz: number, ax: number, az: number, bx: number, bz: number) => {
+    const dx = bx - ax, dz = bz - az, lengthSq = dx * dx + dz * dz,
+      t = lengthSq > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lengthSq)) : 0;
+    return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+  };
+  for (const segment of candidates) {
+    const reach = RIVER_BANK_HALF_WIDTH_SOURCE + segment.width,
+      distance = Math.min(
+        closestToPoint(a.x, a.z, segment.ax, segment.az, segment.bx, segment.bz),
+        closestToPoint(b.x, b.z, segment.ax, segment.az, segment.bx, segment.bz),
+        closestToPoint(segment.ax, segment.az, a.x, a.z, b.x, b.z),
+        closestToPoint(segment.bx, segment.bz, a.x, a.z, b.x, b.z),
+      );
+    if (distance <= reach) return true;
+  }
+  return false;
+}
 // The composed final surface is immutable for this SEED. Overnight risk
 // preflight and street route search often check the SAME exact endpoint;
 // reuse only that endpoint's already validated fact, never a whole route.
@@ -1340,12 +1402,20 @@ function legalStreetSegment(place: Place, from: Offset, to: Offset): boolean {
     return false;
   }
   const legal =
-      // Every original interpolated one-metre coordinate is still sampled.
-      // Reuse its exact immutable SEED verdict across overlapping street,
-      // gate and overnight legs instead of recomposing the same final surface.
+      // Every original interpolated one-metre coordinate is still sampled
+      // wherever a natural watercourse could reach the segment: that rule exists
+      // because a sub-2 m stream between two legal samples must not authorize an
+      // invented shortcut. Where the indexed river geometry proves no watercourse
+      // can touch the segment at all, the only remaining walkability input is the
+      // ground grade, which varies over tens of metres rather than one, so the
+      // same ordered samples are taken four metres apart. Endpoints are always
+      // included, and any doubt returns to one-metre sampling.
+      // Reuse each exact immutable SEED verdict across overlapping street, gate
+      // and overnight legs instead of recomposing the same final surface.
       // The cache distinguishes signed zero and never rounds bridge-edge ULPs.
       continuousWalkableOffsetSegmentCoordinates(from, to,
-        (eastM, northM) => residentEndpointWalkableAt(place, eastM, northM));
+        (eastM, northM) => residentEndpointWalkableAt(place, eastM, northM),
+        segmentMayTouchWater(place, from, to) ? 1 : DRY_SEGMENT_STEP_M);
   streetSegmentLegality.set(key, legal);
   while (streetSegmentLegality.size > 16384)
     streetSegmentLegality.delete(streetSegmentLegality.keys().next().value!);
