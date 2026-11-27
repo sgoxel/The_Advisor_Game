@@ -410,7 +410,17 @@ const uploads: {
   precision: PatchConversionStats;
 }[] = [];
 /** Tile-generation worker pool: one worker per spare core (see generationWorkerCount). */
-const residentQueries = new ResidentQueryQueue(TIME_SCALE * 2, TIME_SCALE);
+// How far a worker's genuine actor facts may trail Fantasy Time and still describe
+// the same part of the day. This was `TIME_SCALE * 2`: one tick is one fantasy
+// second and the world runs 24 ticks per real second, so that bound was 48 fantasy
+// seconds, i.e. TWO real seconds of worker latency. Measured on this machine, one
+// cold actor query needed 39.8 s inside the worker and 59.5 s round trip, about
+// 1,400 fantasy ticks: no cold result could ever be admitted, so a close-up kept
+// only partial actors on screen and reported residents pending forever. Re-admit
+// within the interval the presentation layer already guarantees it can represent
+// honestly (residentSnapshotDisplayTick re-derives beyond it), not a bound the
+// slowest supported device can never satisfy.
+const residentQueries = new ResidentQueryQueue(RESIDENT_SNAPSHOT_MAX_LAG_TICKS, TIME_SCALE);
 const residentOrder = new Map(places.map(place => [place.id, residentOrderFor(place)]));
 const residentPlacesById = new Map(places.map(place => [place.id, place]));
 // Preserve a complete source-space search window across small camera pans.
@@ -449,6 +459,7 @@ function offerResidentQuery(query: ResidentQuery) {
 type ResidentBatch = {
   job: ResidentQueryJob; unsent: Set<number>; assignments: Map<number, number>;
   results: ResidentQueryResult[]; completed: Set<number>; count: number;
+  dispatchedAtMs: number;
 };
 const residentBatches = new Map<number, ResidentBatch>();
 /** Tiles, ready uploads and active resident shards share the same device admission. */
@@ -478,7 +489,7 @@ function dispatchResidentQuery() {
         const count = shards.length, now = performance.now();
         if (firstResidentDispatchSinceWorkersMs === null) firstResidentDispatchSinceWorkersMs = now - workerStartedAt;
         residentPhaseTimings.dispatch(job.id, job.key, now);
-        residentBatches.set(job.id, { job, count,
+        residentBatches.set(job.id, { job, count, dispatchedAtMs: now,
           unsent: new Set(shards.map(shard => shard.workerId)),
           assignments: new Map(shards.map(shard => [shard.workerId, shard.shardIndex])),
           results: [], completed: new Set() });
@@ -3914,6 +3925,41 @@ async function start() {
         },
       },
       renderer: rendererState,
+      /** Read-only resident query lifecycle. An unfinished snapshot shows up as
+       * "busy forever, nothing ready, no error", which has several possible causes
+       * that look identical from the outside. This reports the actual state of every
+       * shard: never handed to a worker, handed but unanswered, or answered and
+       * rejected as no longer describing the current view. Pure observation. */
+      residentBatchEvidence() {
+        // Same derivation as the frame diagnostics: the current close-view request
+        // and whether the queue already holds facts that answer it.
+        const mode = residentViewQuery(view.halfHeight, !$("travel-panel").hidden, ready),
+          request = mode.inspect
+            ? residentRequestForView(simulation.tick, residentQueryLimitForView(mode.actors), mode.actors)
+            : undefined,
+          viewReady = !request || residentQueries.readyFor(request.key, request.tick);
+        return {
+          viewReady,
+          factStatus: !request ? "not-requested"
+            : viewReady ? "ready" : !ready ? "pending-world"
+              : residentQueries.busy ? "pending-worker" : "pending-dispatch",
+          workers: {
+            total: workers.length, idle: idleWorkers.length, generating: inFlight,
+            uploads: uploads.length, residentOccupied: residentRunningWorkers(),
+            warmed: [...warmedResidentWorkers],
+          },
+          queue: residentQueries.lifecycleEvidence(),
+          batches: [...residentBatches.values()].map(batch => ({
+            id: batch.job.id, key: batch.job.key, tick: batch.job.tick,
+            actors: !!batch.job.actors, shards: batch.count,
+            handedToWorker: batch.count - batch.unsent.size, answered: batch.completed.size,
+            /** Worker ids still waiting for a free worker: a shard listed here was
+             * never sent, so its batch cannot complete no matter how long it waits. */
+            waitingForWorker: [...batch.unsent],
+            ageMs: Math.round(performance.now() - batch.dispatchedAtMs),
+          })),
+        };
+      },
       /** Read-only, bounded actual gate-watch visual proof, in source space.
        * The watch roster is calculated by Simulation, never from the actor pool.
        * Screenshot jobs compare that real duty with actually enabled sprites. */

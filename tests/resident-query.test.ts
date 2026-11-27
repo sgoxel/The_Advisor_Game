@@ -5,7 +5,8 @@ import { residentGpuHitAllows } from "../src/resident-gpu-pick.ts";
 import { structuralMeshBlocksSegment, residentOcclusionReachDepth } from "../src/resident-scene-occlusion.ts";
 import assert from "node:assert/strict";
 import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestKeyboardResident, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentQueryAreasOverlap, residentStationaryPartialCarryover, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentActorSearchContinues, residentFirstPreviewVisible, residentGateWatchFocus, selectedResidentVisibleInView, selectedResidentCurrentCarryover,
-  inspectedResidentSource, activeResidentWorkers } from "../src/resident-query.ts";
+  inspectedResidentSource, activeResidentWorkers, RESIDENT_SNAPSHOT_MAX_LAG_TICKS } from "../src/resident-query.ts";
+import { TIME_SCALE } from "../src/clock.ts";
 import { LazySimulation, residentOrderFor, residentFoundationAt, residentStandSeedFor, neighbourhoodSite, routineHasAnchorChange, fieldConnectorsAllowCore } from "../src/simulation.ts";
 import { villages, cities, nearbyPlaces, type Place } from "../src/geography.ts";
 import { settlementExteriorFor, settlementHomeFor, settlementHomeAnchorFor } from "../src/settlement-exterior.ts";
@@ -1055,4 +1056,65 @@ test("a resident query never takes the last idle worker while mandatory terrain 
   assert.equal(residentMayTakeIdleWorker(1, false), true);
   assert.equal(residentMayTakeIdleWorker(2, true), true);
   assert.equal(residentMayTakeIdleWorker(0, false), false);
+});
+
+test("WP #355 a real cold actor query that trailed the world is still admitted", () => {
+  // Measured on this machine: one cold actor query needed 39.8 s inside the
+  // worker and 59.5 s round trip. At 24 fantasy ticks per real second that is
+  // about 1,400 ticks. Those are genuine SEED facts for the current camera view;
+  // discarding them left the street with one partial guard and "residents
+  // pending" forever, so a slow device could never show a complete population.
+  const trailingTicks = Math.round(59.5 * TIME_SCALE);
+  const queue = new ResidentQueryQueue(RESIDENT_SNAPSHOT_MAX_LAG_TICKS, TIME_SCALE);
+  queue.offer({ ...request("street"), actors: true });
+  const job = queue.take()!;
+  assert.ok(trailingTicks > 48, "this is far past the two-real-second bound that used to decide admission");
+  assert.equal(queue.complete(job.id, { ...result, residents: [{ code: "guard", grounded: true, indoors: false }] as never[] },
+    job.tick + trailingTicks), true, "verified facts for the current view are not thrown away for being slow");
+  assert.equal(queue.readyFor(job.key, job.tick + trailingTicks), true);
+  // The discarded-by-slowness behaviour that caused the defect, kept explicit:
+  // the same query and the same measured lag under the bound this file used.
+  const strict = new ResidentQueryQueue(TIME_SCALE * 2, TIME_SCALE);
+  strict.offer({ ...request("street"), actors: true });
+  const strictJob = strict.take()!;
+  assert.equal(strict.complete(strictJob.id, result, strictJob.tick + trailingTicks), false,
+    "the old bound could never admit this query at all");
+});
+
+test("WP #355 facts from another part of the day never become current-view truth", () => {
+  const queue = new ResidentQueryQueue(RESIDENT_SNAPSHOT_MAX_LAG_TICKS, TIME_SCALE);
+  queue.offer({ ...request("street", 1_000), actors: true });
+  const job = queue.take()!;
+  assert.equal(queue.complete(job.id, result, job.tick + RESIDENT_SNAPSHOT_MAX_LAG_TICKS), true,
+    "the same part of the day is still the current view's truth");
+  queue.offer({ ...request("street", job.tick + 2 * RESIDENT_SNAPSHOT_MAX_LAG_TICKS), actors: true });
+  const late = queue.take()!;
+  assert.notEqual(late.id, job.id);
+  assert.equal(queue.complete(late.id, result, late.tick + RESIDENT_SNAPSHOT_MAX_LAG_TICKS + 1), false,
+    "an answer describing an earlier part of the day cannot claim the view is settled");
+  assert.equal(queue.readyFor(late.key, late.tick + RESIDENT_SNAPSHOT_MAX_LAG_TICKS + 1), false);
+});
+
+test("WP #355 an unfinished query reports which shard is still outstanding", () => {
+  // "busy forever, nothing ready, no error" has several causes that look alike
+  // from the outside, so the queue must say what it is actually waiting on.
+  const queue = new ResidentQueryQueue(RESIDENT_SNAPSHOT_MAX_LAG_TICKS, TIME_SCALE);
+  assert.deepEqual(queue.lifecycleEvidence(), { desired: null, flights: [], snapshot: null });
+  const view = { ...request("street"), actors: true };
+  queue.offer(view);
+  assert.deepEqual(queue.lifecycleEvidence().flights, [], "offering is not dispatching");
+  const job = queue.take()!;
+  const waiting = queue.lifecycleEvidence();
+  assert.deepEqual(waiting.desired, { key: view.key, tick: view.tick, actors: true });
+  assert.equal(waiting.flights.length, 1);
+  assert.deepEqual(waiting.flights[0], { id: job.id, key: view.key, tick: view.tick, actors: true });
+  assert.equal(waiting.snapshot, null, "an unanswered shard has no actor facts at all");
+  assert.equal(queue.appendPartial(job.id, [{ code: "guard", grounded: true, indoors: false }] as never[], job.tick), true);
+  const partial = queue.lifecycleEvidence();
+  assert.equal(partial.snapshot?.partial, true);
+  assert.equal(partial.flights.length, 1, "partial facts never release the outstanding flight");
+  assert.equal(queue.complete(job.id, { ...result, residents: [] as never[] }, job.tick), true);
+  const settled = queue.lifecycleEvidence();
+  assert.deepEqual(settled.flights, [], "an answered query stops being outstanding");
+  assert.equal(settled.snapshot?.partial, false, "the flight is now a complete snapshot, not partial facts");
 });

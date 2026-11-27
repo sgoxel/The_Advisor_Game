@@ -420,6 +420,26 @@ export class ResidentQueryQueue {
     return snapshot && snapshot.key === this.desired?.key && this.desired &&
       Math.abs(this.desired.tick - snapshot.tick) <= this.maxAgeTicks ? snapshot : undefined;
   }
+  /** Read-only lifecycle view of what the queue is still waiting on, for field
+   * diagnosis of an unfinished snapshot. Two stuck states look identical from the
+   * outside (busy forever, nothing ready, no error) but are different defects: a
+   * dispatched shard that was never handed to a worker, versus a worker that never
+   * answers. This distinguishes them without changing any world state. */
+  lifecycleEvidence() {
+    return {
+      desired: this.desired
+        ? { key: this.desired.key, tick: this.desired.tick, actors: !!this.desired.actors } : null,
+      flights: [...this.flights.values()].map(job => ({
+        id: job.id, key: job.key, tick: job.tick, actors: !!job.actors,
+      })),
+      snapshot: this.snapshot
+        ? {
+          id: this.snapshot.id, key: this.snapshot.key, tick: this.snapshot.tick,
+          residents: this.snapshot.residents.length, partial: !!this.snapshot.partial,
+        }
+        : null,
+    };
+  }
   take(allowLatestBesideObsolete = false): ResidentQueryJob | undefined {
     if (!this.desired || this.current?.tick === this.desired.tick) return;
     if (this.flights.size >= (allowLatestBesideObsolete ? 2 : 1)) return;
