@@ -1,6 +1,6 @@
 import { setText } from "./idle-write-guard.ts";
 import { compareText } from "./compare-text.ts";
-import { residentActorSearchContinues, residentActorScanContinues, residentFirstPreviewVisible } from "./resident-query.ts";
+import { residentActorSearchContinues, residentActorScanContinues, residentFirstPreviewVisible, RESIDENT_ACTOR_SCAN_BUDGET } from "./resident-query.ts";
 import { climateSampleAt } from "./climate.ts";
 import { countries, places, type Place } from "./geography.ts";
 import { characterForRole, type CharacterAge, type CharacterSex } from "./characters.ts";
@@ -2830,6 +2830,11 @@ export class LazySimulation {
     phases?: ResidentEvaluationPhases,
     onFirstValidated?: (resident: Resident) => void,
     onOutdoorBatch?: (residents: readonly Resident[]) => void,
+    /** Evaluations this actor scan may spend. Defaults to the shared budget; a
+     * caller that already has a settled answer for the view may grant the full
+     * budget, while a first look passes a smaller one so the player sees people
+     * sooner and the view fills in afterwards. */
+    actorBudget: number = RESIDENT_ACTOR_SCAN_BUDGET,
   ) {
     this.lastResidentIndexBuildMs = 0;
     if (!(radius >= 0) || !(limit >= 0)) return [] as Resident[];
@@ -2925,7 +2930,7 @@ export class LazySimulation {
             exhausted = true;
             return true;
           }
-          if (fullOutdoorView && !residentActorScanContinues(query.evaluatedResidents)) {
+          if (fullOutdoorView && !residentActorScanContinues(query.evaluatedResidents, actorBudget)) {
             bounded = true;
             exhausted = true;
             return true;
@@ -2952,7 +2957,7 @@ export class LazySimulation {
             exhausted = true;
             return true;
           }
-          if (fullOutdoorView && !residentActorScanContinues(query.evaluatedResidents)) {
+          if (fullOutdoorView && !residentActorScanContinues(query.evaluatedResidents, actorBudget)) {
             bounded = true;
             exhausted = true;
             return true;
@@ -2992,7 +2997,7 @@ export class LazySimulation {
       for (const index of candidates) {
         // The progressive actor budget applies in both modes and is the tightest
         // bound that can stop a crowded view from evaluating a whole settlement.
-        if (prioritizeActors && !residentActorScanContinues(query.evaluatedResidents)) {
+        if (prioritizeActors && !residentActorScanContinues(query.evaluatedResidents, actorBudget)) {
           bounded = fullOutdoorView;
           exhausted = true;
           break;

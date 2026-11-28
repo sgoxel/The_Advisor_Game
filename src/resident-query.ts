@@ -47,7 +47,7 @@ export function residentWalkingHeadingDelta(
   };
 }
 
-export type ResidentQuery = { key: string; placeCode: string; x: number; z: number; radius: number; limit: number; tick: number; actors?: boolean };
+export type ResidentQuery = { key: string; placeCode: string; x: number; z: number; radius: number; limit: number; tick: number; actors?: boolean; actorBudget?: number };
 export type ResidentQueryJob = ResidentQuery & { kind: "residents"; id: number; shard?: { index: number; count: number }; mainSentEpochMs?: number; routeProbes?: boolean };
 export type ResidentQueryResult = { residents: Resident[]; query: QueryStats };
 /** The initially coherent world may supply resident facts during later zoom
@@ -166,6 +166,24 @@ export function residentActorSearchContinues(evaluated: number, outdoorCount: nu
  * not part of this answer, and the existing reuse/re-derivation path keeps the
  * drawn population consistent with absolute Fantasy Time. */
 export const RESIDENT_ACTOR_SCAN_BUDGET = 160;
+
+/** Evaluations a FIRST actor look at a view may spend, before its population is
+ * fully known.
+ *
+ * The first query of a view is the only expensive one: 27.3 s cold for the full
+ * 160-evaluation budget on a software-GL machine, against 13.6 s for 32
+ * evaluations and 7.1 s for 16. Every later query of the same view costs
+ * milliseconds, because the composed-surface and canonical-path caches are then
+ * warm for that view.
+ *
+ * So the first look asks for a small, useful crowd the player can see and click,
+ * and the follow-up full-budget queries fill the street in within a frame or two.
+ * Nothing is invented: the small look returns exact residents, and the view keeps
+ * filling in through appendPartial while it stays settled.
+ *
+ * 32 is chosen over 16 because the first ~16 evaluations are dominated by the cold
+ * index build, so 32 buys twice the crowd for a little more than half the time. */
+export const RESIDENT_ACTOR_FIRST_LOOK_BUDGET = 32;
 
 /** Does a progressive actor scan continue past this point? A progressive scan is
  * filling a visible crowd rather than one inspector slot, so it may exceed the
