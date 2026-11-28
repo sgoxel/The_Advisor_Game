@@ -133,3 +133,35 @@ test("adaptive WebGPU software rendering can fall below DPR=1 without changing v
   assert.equal(nextPixelRatio(2, 50, 2), 1.75,
     "high-DPR devices retain their existing progressive quality behavior");
 });
+
+test("an explicit WebGL2 request never allocates WebGPU", async () => {
+  // ?renderer=webgl2 is the isolation switch for a backend-specific rendering
+  // fault. It must not even attempt WebGPU, so the two backends cannot be mixed
+  // up while diagnosing, and the honest reason is reported.
+  const result = await initializeRenderer(
+    { ...environment, requireBackend: "webgl2" },
+    () => { throw Error("WebGPU must not be attempted when WebGL2 is required"); },
+    () => gl(),
+  );
+  assert.equal(result.device.deviceType, "webgl2");
+  assert.match(result.fallbackReason, /WebGL2 requested explicitly/);
+});
+
+test("an explicit WebGPU request still falls back rather than leaving no renderer", async () => {
+  // A forced backend is a preference, never a way to break the page: if the
+  // requested backend is unavailable the working one is used and the reason says so.
+  const result = await initializeRenderer(
+    { ...environment, requireBackend: "webgpu" },
+    () => ({ deviceType: "webgpu", destroy() {}, async initWebGpu() { throw Error("No adapter"); } }),
+    () => gl(),
+  );
+  assert.equal(result.device.deviceType, "webgl2");
+  assert.match(result.fallbackReason, /No adapter/);
+});
+
+test("automatic selection is unchanged when no backend is requested", async () => {
+  const gpu: RendererDevice = { deviceType: "webgpu", destroy() {}, async initWebGpu() { return gpu; } };
+  const result = await initializeRenderer(environment, () => gpu, () => { throw Error("Unexpected"); });
+  assert.equal(result.device.deviceType, "webgpu");
+  assert.equal(result.fallbackReason, "");
+});

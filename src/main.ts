@@ -288,6 +288,12 @@ const inputHandlerSamples = new BoundedTimingSamples();
 const drawCallSamples = new BoundedTimingSamples();
 const gpuFrameSamples = new BoundedTimingSamples();
 let rendererLossCount = 0;
+/** Consecutive completed frames that submitted no draw calls while the world
+ * claimed to be ready. A ready world that draws nothing shows only the clear
+ * colour, i.e. the reported flat dark-green screen; tracking it makes that state
+ * observable instead of silent. Presentation-only diagnostics. */
+let blindFrameRun = 0, blindFrameReports = 0;
+let lastBlindFrame: { at: number; backend: string; phase: string; tiles: number; pending: number } | undefined;
 const measureInput = <T extends Event>(handler: (event: T) => void) => (event: T) => {
   const started = performance.now();
   try { handler(event); }
@@ -3752,6 +3758,20 @@ async function start() {
     engineCpuUpdateSamples.record(stats.cpuUpdateTime);
     cpuRenderSamples.record(stats.cpuRenderTime);
     drawCallSamples.record(stats.drawCallCount);
+    // A ready world that submits nothing draws only the clear colour, which is the
+    // reported "whole screen is flat dark green". Record it honestly instead of
+    // leaving it invisible: the run of empty frames and the backend are enough to
+    // tell a culled/enable fault from a backend that accepted nothing.
+    if (ready && initialWorldComplete && stats.drawCallCount === 0) {
+      blindFrameRun++;
+      if (blindFrameRun === 30) {
+        blindFrameReports++;
+        lastBlindFrame = { at: Date.now(), backend: rendererState.backend, phase: rendererState.phase,
+          tiles: activeKeys.length, pending: pending.size };
+        console.warn(`[render] ${blindFrameRun} consecutive frames drew nothing ` +
+          `(backend ${rendererState.backend}, ${activeKeys.length} active tiles, ${pending.size} pending)`);
+      }
+    } else if (blindFrameRun > 0) blindFrameRun = 0;
     if (cpuFrameStartedAt > 0) cpuFrameSamples.record(performance.now() - cpuFrameStartedAt);
     if (profileGpu) gpuFrameSamples.record(stats.gpuFrameTime);
   });
@@ -4412,6 +4432,10 @@ async function start() {
             engineVramBytesEstimated: app.stats.vramTotalBytes,
             longFrameCount: slowFrameCount,
             rendererLossCount,
+            // A ready world that submits no draw calls draws only the clear colour:
+            // the reported flat dark-green screen. Reported so it can be diagnosed
+            // from the running page rather than from a screenshot.
+            blankFrames: { consecutive: blindFrameRun, reports: blindFrameReports, last: lastBlindFrame ?? null },
             presentation: projectionTransition <= 0.001 ? "flat" : projectionTransition >= 0.999 ? "globe" : "transition",
             scaleLabel: scaleLabelForHalfHeight(view.halfHeight),
             continuousFootprintM: canonicalFootprintForHalfHeight(view.halfHeight),
