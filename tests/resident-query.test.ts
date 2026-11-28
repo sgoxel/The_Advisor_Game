@@ -1173,3 +1173,29 @@ test("WP #355 a completed answer is never downgraded by a refresh's partial fact
   assert.equal(fresh.appendPartial(cold.id, [actor("guard")] as never[], view.tick), true,
     "the first look at a view is still published progressively");
 });
+
+test("WP #355 a settled view fills in new people without flickering back to pending", () => {
+  // Design: the first look may return a smaller crowd than the view contains, so a
+  // later scan can add people. That must never mean "pending" again, and must never
+  // drop somebody already drawn.
+  const queue = new ResidentQueryQueue(3600);
+  const view = { ...request("street"), actors: true };
+  const actor = (code: string) => ({ code, grounded: true, indoors: false });
+  queue.offer(view);
+  const first = queue.take()!;
+  assert.equal(queue.complete(first.id, { ...result, residents: [actor("guard")] as never[] }, view.tick), true);
+  assert.equal(queue.ready, true);
+
+  queue.offer({ ...view, tick: view.tick + 24 });
+  const next = queue.take()!;
+  // The refresh reaches people the first look did not: they are appended.
+  assert.equal(queue.appendPartial(next.id, [actor("guard"), actor("merchant")] as never[], view.tick + 24), true);
+  assert.deepEqual(queue.current?.residents.map(r => r.code), ["guard", "merchant"],
+    "new people are added, known ones are not duplicated");
+  assert.equal(queue.ready, true, "the view stays settled while it fills in");
+  assert.notEqual(queue.current?.partial, true, "filling in never demotes the answer to partial");
+  // An identical batch adds nothing and does not disturb the view.
+  assert.equal(queue.appendPartial(next.id, [actor("guard")] as never[], view.tick + 24), false);
+  // Indoor facts are never appended as street actors.
+  assert.equal(queue.appendPartial(next.id, [{ ...actor("baker"), indoors: true }] as never[], view.tick + 24), false);
+});

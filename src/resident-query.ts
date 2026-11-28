@@ -496,7 +496,27 @@ export class ResidentQueryQueue {
     // are only a first look; they must never downgrade a completed answer.
     const settled = this.snapshot;
     if (settled && !settled.partial && settled.key === flight.key &&
-        Math.abs(flight.tick - settled.tick) <= this.maxAgeTicks) return false;
+        Math.abs(flight.tick - settled.tick) <= this.maxAgeTicks) {
+      // The view stays settled, but a longer scan may have found people the first
+      // look did not reach. Add only genuinely new outdoor residents and keep the
+      // completed state, so a crowd can fill in without the view flickering back to
+      // pending and without ever dropping somebody already drawn.
+      const known = new Set(settled.residents.map(resident => resident.code));
+      const added = residents.filter(resident => {
+        if (!resident.grounded || resident.indoors || known.has(resident.code)) return false;
+        known.add(resident.code);
+        return true;
+      });
+      if (!added.length) return false;
+      this.snapshot = {
+        ...settled,
+        residents: [...settled.residents, ...added],
+        query: settled.query
+          ? { ...settled.query, returnedResidents: settled.residents.length + added.length }
+          : settled.query,
+      };
+      return true;
+    }
     const previous = this.snapshot?.id === id ? this.snapshot.residents
       : retained.filter(resident => resident.grounded && !resident.indoors);
     const seen = new Set(previous.map(resident => resident.code));
