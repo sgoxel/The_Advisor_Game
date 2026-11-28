@@ -344,7 +344,7 @@ function makeRoad(
 
 function existingGatewayCandidates(country: Country): BorderGateway[] {
   const capital = capitalsByCountry.get(country.code)!;
-  return politicalBorderGateways
+  return politicalBorderGateways()
     .filter((gateway) => gateway.countryCode === country.code)
     .map((gateway) => Object.freeze({
       id: `S004/${gateway.id}`,

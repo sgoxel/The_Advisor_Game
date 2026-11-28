@@ -165,7 +165,7 @@ test("every critical site is dry, same-country and joined to a canonical road ju
 
     const supportM = site.radiusM + site.falloffM,
       roadClearanceSource = supportM / CANONICAL_METRES_PER_SOURCE_UNIT + 12;
-    for (const plan of politicalSettlementSitePlans) {
+    for (const plan of politicalSettlementSitePlans()) {
       assert.ok(
         greatCircleDistance(site.canonicalPosition, plan.centre) >=
           plan.envelopeRadiusM + supportM,
@@ -271,7 +271,7 @@ test("every site access branch remains contiguous, reservation-safe, walkable an
         surface.contributingModifierIds.includes(branch.code) || t === 1,
         `${site.code} access is absent from final surface at ${t}`,
       );
-      for (const plan of politicalSettlementSitePlans) {
+      for (const plan of politicalSettlementSitePlans()) {
         assert.ok(
           greatCircleDistance(position, plan.centre) >=
             plan.envelopeRadiusM + accessClearanceM,
