@@ -10,10 +10,14 @@ export function terrainLoadingMessage(percent: number, regularMessage: string): 
     : regularMessage;
 }
 
-/** Pending means the exact current-view authoritative query has not completed. */
-export function residentFactSuffix(requested: boolean, ready: boolean): string {
+/** Pending means the exact current-view authoritative query has not completed.
+ * `bounded` marks an answer that stopped at its actor evaluation budget: every
+ * resident in it is exact, but the set is not the whole view, so it must not be
+ * labelled as if the whole population settled. */
+export function residentFactSuffix(requested: boolean, ready: boolean, bounded = false): string {
   if (!requested) return "";
-  return ready ? " · residents ready" : " · residents pending";
+  if (!ready) return " · residents pending";
+  return bounded ? " · residents ready (bounded)" : " · residents ready";
 }
 
 /** Rendered terrain is not fully detailed just because a coarse preview exists. */

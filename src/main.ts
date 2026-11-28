@@ -1433,6 +1433,8 @@ function processStreaming(material: pc.StandardMaterial) {
   const residentStatus = residentFactSuffix(
     Boolean(residentRequest),
     Boolean(residentRequest && residentQueries.readyFor(residentRequest.key, residentRequest.tick)),
+    // Honesty: a budgeted actor answer is exact but not the whole view.
+    Boolean(residentRequest && residentQueries.current?.query.bounded),
   );
   // Coarse terrain may be coherent while mandatory current-view detail is
   // missing, transitioning or still streaming. Avoid false "tiles ready".

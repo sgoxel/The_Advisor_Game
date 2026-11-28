@@ -1,6 +1,6 @@
 import { setText } from "./idle-write-guard.ts";
 import { compareText } from "./compare-text.ts";
-import { residentActorSearchContinues, residentFirstPreviewVisible } from "./resident-query.ts";
+import { residentActorSearchContinues, residentActorScanContinues, residentFirstPreviewVisible } from "./resident-query.ts";
 import { climateSampleAt } from "./climate.ts";
 import { countries, places, type Place } from "./geography.ts";
 import { characterForRole, type CharacterAge, type CharacterSex } from "./characters.ts";
@@ -123,6 +123,10 @@ export type QueryStats = {
   candidateResidents: number;
   evaluatedResidents: number;
   returnedResidents: number;
+  /** True when the scan stopped at its evaluation budget instead of exhausting
+   * the view. The returned residents are still exact SEED facts; only the set is
+   * bounded. Never set for a completed exact query. */
+  bounded?: boolean;
 };
 
 type ResidentBucketBounds = { bx0: number; bx1: number; bz0: number; bz1: number };
@@ -2863,7 +2867,7 @@ export class LazySimulation {
       if (visible.length === 1 || pendingOutdoor.length >= limit)
         onOutdoorBatch(pendingOutdoor.splice(0));
     };
-    let exhausted = false, firstValidated = false;
+    let exhausted = false, firstValidated = false, bounded = false;
     // Before the expensive first complete spatial index, evaluate only the real
     // duty guards whose fixed SEED posts lie in this camera's query. A night
     // watch need not wait for unrelated indoor homes and work commutes. The
@@ -2914,7 +2918,15 @@ export class LazySimulation {
         const scanned = residentIndexFor(place, shard, undefined, (index, bounds) => {
           if (!residentBucketBoundsOverlap(bounds, search)) return false;
           query.candidateResidents++;
+          // A progressive scan fills a crowd, so it may exceed the single-actor
+          // quota, but never the evaluation budget: an unbounded scan meant
+          // evaluating the whole settlement for one view.
           if (!fullOutdoorView && !residentActorSearchContinues(query.evaluatedResidents, visible.length, limit)) {
+            exhausted = true;
+            return true;
+          }
+          if (fullOutdoorView && !residentActorScanContinues(query.evaluatedResidents)) {
+            bounded = true;
             exhausted = true;
             return true;
           }
@@ -2937,6 +2949,11 @@ export class LazySimulation {
           }
           if (!fullOutdoorView && (visible.length >= limit ||
               !residentActorSearchContinues(query.evaluatedResidents, visible.length, limit))) {
+            exhausted = true;
+            return true;
+          }
+          if (fullOutdoorView && !residentActorScanContinues(query.evaluatedResidents)) {
+            bounded = true;
             exhausted = true;
             return true;
           }
@@ -2973,6 +2990,13 @@ export class LazySimulation {
       if (phases) phases.candidateLookupMs += performance.now() - candidateStarted;
       query.candidateResidents += candidates.length;
       for (const index of candidates) {
+        // The progressive actor budget applies in both modes and is the tightest
+        // bound that can stop a crowded view from evaluating a whole settlement.
+        if (prioritizeActors && !residentActorScanContinues(query.evaluatedResidents)) {
+          bounded = fullOutdoorView;
+          exhausted = true;
+          break;
+        }
         if (prioritizeActors && !fullOutdoorView &&
             !residentActorSearchContinues(query.evaluatedResidents, visible.length, limit)) {
           exhausted = true;
@@ -3008,6 +3032,7 @@ export class LazySimulation {
     if (prioritizeActors && visible.length < limit)
       visible.push(...indoorOrUnresolved.slice(0, Math.max(0, limit - visible.length)));
     query.returnedResidents = visible.length;
+    if (bounded) query.bounded = true;
     this.lastQuery = query;
     this.updateInspector(visible, query);
     return visible;

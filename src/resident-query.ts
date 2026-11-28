@@ -150,6 +150,32 @@ export function residentActorSearchContinues(evaluated: number, outdoorCount: nu
     (outdoorCount === 0 || evaluated < limit);
 }
 
+/** Upper bound on how many residents one actor query may evaluate in order to
+ * fill a view with visible people.
+ *
+ * The worker publishes outdoor actors progressively, and an unbounded scan made
+ * that mean "evaluate the whole settlement": measured at Ashcrest mid-afternoon,
+ * one Hero-scale view evaluated 2,400 residents and took 241 s, against 8
+ * residents and 5.2 s for the same view without the progressive callback. The
+ * extra work bought actors far outside anything a player can see or click.
+ *
+ * A bound is honest only if it is visible: a query that stops here reports
+ * `bounded`, so presentation can say the population is bounded rather than claim
+ * the whole view is settled. Every resident that IS evaluated and returned is an
+ * exact SEED fact. Residents beyond the bound are not invented - they are simply
+ * not part of this answer, and the existing reuse/re-derivation path keeps the
+ * drawn population consistent with absolute Fantasy Time. */
+export const RESIDENT_ACTOR_SCAN_BUDGET = 160;
+
+/** Does a progressive actor scan continue past this point? A progressive scan is
+ * filling a visible crowd rather than one inspector slot, so it may exceed the
+ * single-actor quota, but never the budget above. */
+export function residentActorScanContinues(
+  evaluated: number, budget: number = RESIDENT_ACTOR_SCAN_BUDGET,
+): boolean {
+  return budget > 0 && Number.isFinite(evaluated) && evaluated < budget;
+}
+
 /** Frame the real physically present watch, not an unoccupied design-time
  * post. With two on-duty guards, frame their wrapped source-space midpoint
  * so the second person is not forced off-screen by the first guard's location.
@@ -549,6 +575,9 @@ export function mergeResidentQueries(results: ResidentQueryResult[], limit: numb
     candidateResidents: results.reduce((sum, result) => sum + result.query.candidateResidents, 0),
     evaluatedResidents: results.reduce((sum, result) => sum + result.query.evaluatedResidents, 0),
     returnedResidents: residents.length,
+    // A shard set is bounded if any shard stopped at its budget, so a merged
+    // answer never claims more than its parts did.
+    ...(results.some(result => result.query.bounded) ? { bounded: true } : {}),
   } };
 }
 

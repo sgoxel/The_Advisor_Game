@@ -5,7 +5,8 @@ import { residentGpuHitAllows } from "../src/resident-gpu-pick.ts";
 import { structuralMeshBlocksSegment, residentOcclusionReachDepth } from "../src/resident-scene-occlusion.ts";
 import assert from "node:assert/strict";
 import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestKeyboardResident, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentQueryAreasOverlap, residentStationaryPartialCarryover, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentActorSearchContinues, residentFirstPreviewVisible, residentGateWatchFocus, selectedResidentVisibleInView, selectedResidentCurrentCarryover,
-  inspectedResidentSource, activeResidentWorkers, RESIDENT_SNAPSHOT_MAX_LAG_TICKS } from "../src/resident-query.ts";
+  inspectedResidentSource, activeResidentWorkers, RESIDENT_SNAPSHOT_MAX_LAG_TICKS,
+  RESIDENT_ACTOR_SCAN_BUDGET, residentActorScanContinues } from "../src/resident-query.ts";
 import { TIME_SCALE } from "../src/clock.ts";
 import { LazySimulation, residentOrderFor, residentFoundationAt, residentStandSeedFor, neighbourhoodSite, routineHasAnchorChange, fieldConnectorsAllowCore } from "../src/simulation.ts";
 import { villages, cities, nearbyPlaces, type Place } from "../src/geography.ts";
@@ -1117,4 +1118,31 @@ test("WP #355 an unfinished query reports which shard is still outstanding", () 
   const settled = queue.lifecycleEvidence();
   assert.deepEqual(settled.flights, [], "an answered query stops being outstanding");
   assert.equal(settled.snapshot?.partial, false, "the flight is now a complete snapshot, not partial facts");
+});
+
+test("WP #355 a progressive actor scan is bounded instead of evaluating a settlement", () => {
+  // Measured before this bound existed: one Hero-scale view evaluated 2,400
+  // residents and took 241 s, because any query that publishes actors
+  // progressively disabled every early exit. The bound must stop well short of a
+  // settlement while still allowing a crowd, and must be a real number.
+  assert.ok(RESIDENT_ACTOR_SCAN_BUDGET > 0 && RESIDENT_ACTOR_SCAN_BUDGET < 2400,
+    "the budget must be a positive bound far below a full settlement");
+  assert.equal(residentActorScanContinues(0), true);
+  assert.equal(residentActorScanContinues(RESIDENT_ACTOR_SCAN_BUDGET - 1), true);
+  assert.equal(residentActorScanContinues(RESIDENT_ACTOR_SCAN_BUDGET), false);
+  assert.equal(residentActorScanContinues(RESIDENT_ACTOR_SCAN_BUDGET + 1), false);
+  assert.equal(residentActorScanContinues(0, 0), false, "a zero budget evaluates nothing");
+  assert.equal(residentActorScanContinues(NaN), false, "an unreadable count never authorises work");
+  assert.equal(residentActorScanContinues(Infinity), false);
+});
+
+test("WP #355 a merged answer is bounded if any of its shards were", () => {
+  const shard = (bounded?: boolean) => ({
+    residents: [], query: { settlements: 1, candidateResidents: 2, evaluatedResidents: 2, returnedResidents: 0, ...(bounded ? { bounded } : {}) },
+  });
+  const rank = () => 0;
+  assert.equal(mergeResidentQueries([shard(), shard()], 10, rank).query.bounded, undefined,
+    "complete shards never claim a bound");
+  assert.equal(mergeResidentQueries([shard(), shard(true)], 10, rank).query.bounded, true,
+    "one bounded shard makes the merged answer bounded");
 });
