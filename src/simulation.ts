@@ -1474,11 +1474,19 @@ export function legalOpenGroundDetour(
     length = Math.hypot(dx, dz);
   if (length < 12 || length > 4000) return null;
   const sideX = -dz / length, sideZ = dx / length;
+  // A pivot must itself be standable: it is an exact endpoint of BOTH approach
+  // segments, so either one fails if the pivot is water, a wall or a cliff. A
+  // zero-length legal() call samples exactly that one point (one cached probe),
+  // so an unwalkable pivot is rejected for the price of one sample instead of two
+  // full segment walks. This can only skip candidates that were guaranteed to
+  // fail, so every route this function can find is unchanged.
+  const standable = (point: Offset) => legal(point, point);
   for (const radius of [24, 64, 160, 320]) {
     for (const progress of [.5, .25, .75]) {
       for (const side of [-1, 1]) {
         const pivot = { eastM: from.eastM + dx * progress + sideX * side * radius,
           northM: from.northM + dz * progress + sideZ * side * radius };
+        if (!standable(pivot)) continue;
         if (legal(from, pivot) && legal(pivot, to)) return [from, pivot, to];
       }
     }
@@ -1492,6 +1500,8 @@ export function legalOpenGroundDetour(
         const shiftX = sideX * side * radius, shiftZ = sideZ * side * radius,
           a = { eastM: from.eastM + dx * start + shiftX, northM: from.northM + dz * start + shiftZ },
           b = { eastM: from.eastM + dx * end + shiftX, northM: from.northM + dz * end + shiftZ };
+        // Both corridor ends are exact endpoints of the three legs below.
+        if (!standable(a) || !standable(b)) continue;
         if (legal(from, a) && legal(a, b) && legal(b, to)) return [from, a, b, to];
       }
     }
