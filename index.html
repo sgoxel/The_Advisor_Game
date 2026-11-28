@@ -13,6 +13,35 @@
     <link rel="stylesheet" href="/src/macro-geography.css" />
     <link rel="stylesheet" href="/src/political-atlas.css" />
     <link rel="stylesheet" href="/src/resident-inspector.css" />
+    <style>
+      /* Critical shell, inline on purpose. The application stylesheet is pulled in
+         by the module graph (main.ts imports style.css), which on a cold load lands
+         seconds after first paint. Until then the page used to paint raw unstyled
+         HTML: a white page with loose buttons and text. These few rules paint the
+         dark page and the full-screen loading overlay from the very first frame, so
+         nothing unstyled is ever visible. The real stylesheet loads afterwards and
+         takes over (same selectors, later in the cascade). */
+      html, body { margin: 0; background: #162521; color: #e8e2d0; }
+      body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+      /* Must match the application rule: the id selector below outranks the UA
+         [hidden] rule, so an early `hidden` (startup error path) still hides. */
+      [hidden] { display: none !important; }
+      #loading {
+        position: fixed; inset: 0; z-index: 10;
+        display: flex; align-items: center; justify-content: center; flex-direction: column;
+        background: radial-gradient(circle at 50% 40%, #24433b 0%, #162521 70%);
+        text-align: center;
+      }
+      #loading h2 { margin: 14px 0 0; font-size: 22px; letter-spacing: .02em; color: #f3e3b8; }
+      #loading p, #loading .load-percent { margin: 10px 0 0; font-size: 12px; color: #a9b8ae; }
+      #loading .load-bar {
+        margin-top: 14px; width: min(320px, 70vw); height: 6px;
+        background: #0f1a17; border-radius: 3px; overflow: hidden;
+      }
+      #loading .load-fill { height: 100%; width: 0; background: #d9b874; }
+      /* Decorative sprites need their real styles; show none of them unstyled. */
+      #loading .load-icons, #loading .load-confetti { display: none; }
+    </style>
     <title>The Advisor · World Atlas</title>
   </head>
   <body>

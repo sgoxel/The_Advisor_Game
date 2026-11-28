@@ -258,6 +258,12 @@ let coarseTerrainLayer: pc.Layer, coverageTerrainLayer: pc.Layer;
 let coverageTiles: Tile[] = [], coverageComplete = false, coverageStartedAt = 0, coverageDurationMs = 0;
 let loadPercent = 0;
 let initialWorldComplete = false;
+/** When terrain became coherent, i.e. when the loading overlay started waiting for
+ * the first resident facts. Bounds that wait so a fault shows the real world state. */
+let readinessHeldSince: number | null = null;
+/** The owner accepts up to two minutes of honest loading rather than a half-built
+ * town, so the overlay may hold this long before yielding to the real status line. */
+const LOADING_READINESS_TIMEOUT_MS = 120_000;
 const LOAD_MESSAGES = ["Reading the land from its seed…", "Raising mountains…", "Filling the rivers…", "Paving the roads…", "Building the villages…", "Polishing the castle…", "Waking the advisors…"];
 /** Monotonic, honest progress: worker start is 15 %, the rest is the share of terrain tiles prepared. */
 function setLoadingProgress(percent: number) {
@@ -1347,11 +1353,15 @@ function processStreaming(material: pc.StandardMaterial) {
     firstCoherentTerrainSinceWorkersMs = performance.now() - workerStartedAt;
   if (coverageComplete && !ready) {
     ready = true;
-    // Make coherent terrain interactive immediately, but 100% means the
-    // required scene and first authoritative resident facts are also ready.
-    // Remaining stages continue to report through the visible tile status.
+    // Make coherent terrain interactive immediately, but the loading overlay stays
+    // up until the world is genuinely ready: required detail AND the first
+    // authoritative resident facts. It used to fade out here, which showed a town
+    // with nobody in it for about seven measured seconds. The dismissal moved to
+    // the initialWorldReady block below; readinessHeldSince bounds that wait so an
+    // unrecoverable resident failure cannot hold the screen forever.
     setLoadingProgress(99);
-    setTimeout(()=>$("loading").classList.add("done"),350);
+    readinessHeldSince = performance.now();
+    $("loading-text").textContent = "Gathering the townsfolk…";
     // The first rendered resident is player-facing state, not optional scenery.
     // At the exact frame coarse terrain becomes usable, reserve an idle worker
     // for the authoritative snapshot BEFORE filling it with detail/prefetch.
@@ -1464,6 +1474,20 @@ function processStreaming(material: pc.StandardMaterial) {
   )) {
     initialWorldComplete = true;
     setLoadingProgress(100);
+    $("loading-text").textContent = "Entering the realm…";
+    // Now that terrain detail AND the first authoritative resident facts exist there
+    // is a real world to show, so the overlay may fade. A short delay lets 100% be
+    // seen instead of flashing past.
+    setTimeout(() => $("loading").classList.add("done"), 350);
+  } else if (!initialWorldComplete && readinessHeldSince !== null &&
+      performance.now() - readinessHeldSince > LOADING_READINESS_TIMEOUT_MS) {
+    // Bounded honesty: if resident facts cannot arrive at all (an unrecoverable
+    // worker fault), show the world and its true status rather than a hung overlay.
+    // The status line will still read "residents pending".
+    initialWorldComplete = true;
+    setLoadingProgress(100);
+    $("loading-text").textContent = "Continuing without resident information…";
+    setTimeout(() => $("loading").classList.add("done"), 350);
   }
   const detailLabel = terrainDetailLabel(coverageComplete, currentDetailSettled);
   // Compose first, then write only on change. A settled, unchanged frame must do
