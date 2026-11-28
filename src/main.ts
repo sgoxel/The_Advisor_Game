@@ -586,6 +586,61 @@ function positionActor(actor: pc.Entity, x: number, z: number) {
   actor.setLocalPosition(point.x, point.y, point.z);
 }
 
+/** The drawn street pool must never describe a moment Simulation has left.
+ *
+ * The pool is built from a worker snapshot, and a snapshot can be seconds old -
+ * tens of seconds while a straddling query runs - or older still after a clock
+ * jump. Trusting it meant a person who had walked home, gone indoors or fallen
+ * asleep kept standing in the street at their previous spot: measured on this
+ * build, 5 of 7 drawn actors were indoors and up to 33 source units from their
+ * authoritative feet, including two off-duty guards frozen on the gate post.
+ *
+ * Re-validating the small drawn set against authoritative Simulation every frame
+ * fixes that as a class, whatever made the snapshot stale. Cheap by construction:
+ * these identities were already evaluated to be drawn, so their projections are
+ * the warm case (measured: milliseconds for the whole visible set).
+ *
+ * Only presentation is corrected. Nothing here invents, moves or re-schedules a
+ * resident; Simulation remains the sole authority for who is where and indoors. */
+let lastReconciledTick = -1;
+let lastReconciledRevision = -1;
+/** Bumped whenever the drawn pool is rebuilt from a snapshot, so reconciliation
+ * re-runs even while the evidence clock is pinned and the tick cannot change. */
+let drawnPoolRevision = 0;
+function reconcileDrawnActors(pool: readonly pc.Entity[]) {
+  // Re-validate when Fantasy Time advances OR when the pool was rebuilt. A frozen
+  // evidence clock keeps the tick constant, so a tick-only gate would miss every
+  // later rebuild and let a stale snapshot place somebody wrongly again (measured:
+  // an 11-source-unit drift survived a pinned clock). The revision covers that.
+  if (simulation.tick === lastReconciledTick && drawnPoolRevision === lastReconciledRevision) return;
+  lastReconciledTick = simulation.tick;
+  lastReconciledRevision = drawnPoolRevision;
+  for (const actor of pool) {
+    if (!actor.enabled) continue;
+    const drawn = actorResidents.get(actor);
+    if (!drawn) continue;
+    const current = simulation.projectedResidentByCode(drawn.code);
+    // Not grounded or now indoors (asleep, at dinner, inside a shop): no street
+    // actor exists for this person at this Fantasy Time.
+    if (!current || !current.grounded || current.indoors) {
+      actor.enabled = false;
+      actorResidents.delete(actor);
+      actorMotion.delete(actor);
+      actorSources.delete(actor);
+      continue;
+    }
+    // Keep the remembered fact current so the card, picker, label and evidence
+    // all describe the same Fantasy Time as the sprite standing on screen.
+    actorResidents.set(actor, current);
+    if (current.activity !== "commute") {
+      // A finished walk must not keep gliding along an old window.
+      actorMotion.delete(actor);
+      actorSources.set(actor, { x: current.x, z: current.z });
+      positionActor(actor, current.x, current.z);
+    }
+  }
+}
+
 function refreshRenderFrameTransforms() {
   for (const { tile, entity } of tileCache.values())
     applyTileRenderTransform(tile, entity);
@@ -3248,6 +3303,9 @@ async function start() {
         }
         setText($("simulation-status"),
           `${simulation.stats.logicalResidents.toLocaleString()} logical residents · ${visible.length} visible actors · ${actors.length} pooled actors · ${snapshot?.partial ? "discovering more outdoor residents" : `${simulation.stats.query.evaluatedResidents.toLocaleString()} spatial candidates evaluated`}.`);
+        // The pool now holds snapshot-derived placements; reconciliation must run
+        // even if Fantasy Time is pinned and the tick cannot change.
+        drawnPoolRevision++;
       }
     }
     // An open character card follows Fantasy Time even when no worker snapshot
@@ -3264,6 +3322,10 @@ async function start() {
         lastRenderedPopup = { code: openPopupCode, tick: simulation.tick };
       }
     }
+    // Re-validate the drawn pool against authoritative Simulation before any of it
+    // is presented, so a stale worker snapshot can never leave somebody standing in
+    // the street after they have gone indoors or walked away.
+    reconcileDrawnActors(actors);
     // Per-frame walking: interpolate along the street route between Fantasy Time samples.
     if (actorMotion.size) {
       // Derive both position and animation from the SAME absolute Fantasy Time
@@ -3997,6 +4059,43 @@ async function start() {
             ageMs: Math.round(performance.now() - batch.dispatchedAtMs),
           })),
         };
+      },
+      /** Read-only: every actor currently drawn, beside its authoritative
+       * Simulation state at this Fantasy Time. The single source of truth for
+       * "is this drawn NPC where and when they should be?", so a placement bug is
+       * measured from the running world instead of inferred from a screenshot. */
+      drawnActorEvidence() {
+        const place = nearestPlace(view.x, view.z);
+        const gates = place ? settlementExteriorFor(place).gates : [];
+        const postDistance = (x: number, z: number) => {
+          let best = Infinity;
+          for (const gate of gates) for (const post of (gate.guardPosts.length ? gate.guardPosts : [gate]))
+            best = Math.min(best, Math.hypot(post.x - x, post.z - z));
+          return Number.isFinite(best) ? best : null;
+        };
+        return actors.filter(actor => actor.enabled).map(actor => {
+          const drawn = actorResidents.get(actor);
+          const authoritative = drawn ? simulation.projectedResidentByCode(drawn.code) : undefined;
+          const source = actorSources.get(actor);
+          return {
+            code: drawn?.code ?? null,
+            name: authoritative?.name ?? drawn?.name ?? null,
+            role: authoritative?.role ?? null,
+            /** What the card/panel would say right now. */
+            activity: authoritative?.activity ?? null,
+            indoors: authoritative?.indoors ?? null,
+            grounded: authoritative?.grounded ?? null,
+            /** True when this actor should not be drawn at all. */
+            shouldBeHidden: authoritative ? !authoritative.grounded || authoritative.indoors : null,
+            /** Drawn vs authoritative position, in source units. A non-zero value
+             * means the sprite does not stand where Simulation puts the person. */
+            drawnAt: source ? { x: source.x, z: source.z } : null,
+            authoritativeAt: authoritative ? { x: authoritative.x, z: authoritative.z } : null,
+            driftSourceUnits: source && authoritative
+              ? Math.hypot(wrapSourceX(source.x - authoritative.x), source.z - authoritative.z) : null,
+            distanceToNearestGatePost: source ? postDistance(source.x, source.z) : null,
+          };
+        });
       },
       /** Read-only, bounded actual gate-watch visual proof, in source space.
        * The watch roster is calculated by Simulation, never from the actor pool.
