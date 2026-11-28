@@ -462,6 +462,11 @@ export class ResidentQueryQueue {
         ? {
           id: this.snapshot.id, key: this.snapshot.key, tick: this.snapshot.tick,
           residents: this.snapshot.residents.length, partial: !!this.snapshot.partial,
+          /** Exact SEED facts, but the set stopped at its actor budget rather than
+           * covering the whole view. Reported so a bounded crowd is never mistaken
+           * for a settled population. */
+          bounded: !!this.snapshot.query?.bounded,
+          evaluatedResidents: this.snapshot.query?.evaluatedResidents ?? null,
         }
         : null,
     };
@@ -484,6 +489,14 @@ export class ResidentQueryQueue {
     if (!flight?.actors || !this.desired || flight.key !== this.desired.key ||
         currentTick === undefined || Math.abs(currentTick - flight.tick) > this.maxAgeTicks ||
         residents.length === 0) return false;
+    // A complete answer for this same view that is still inside its freshness bound
+    // outranks a partial one. Every refresh used to republish partials, which flipped
+    // a settled view back to "residents pending" for several seconds on each cycle
+    // (measured: ready -> pending -> ready roughly every ten seconds). Partial facts
+    // are only a first look; they must never downgrade a completed answer.
+    const settled = this.snapshot;
+    if (settled && !settled.partial && settled.key === flight.key &&
+        Math.abs(flight.tick - settled.tick) <= this.maxAgeTicks) return false;
     const previous = this.snapshot?.id === id ? this.snapshot.residents
       : retained.filter(resident => resident.grounded && !resident.indoors);
     const seen = new Set(previous.map(resident => resident.code));

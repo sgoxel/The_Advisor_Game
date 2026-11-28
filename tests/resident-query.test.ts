@@ -1146,3 +1146,30 @@ test("WP #355 a merged answer is bounded if any of its shards were", () => {
   assert.equal(mergeResidentQueries([shard(), shard(true)], 10, rank).query.bounded, true,
     "one bounded shard makes the merged answer bounded");
 });
+test("WP #355 a completed answer is never downgraded by a refresh's partial facts", () => {
+  // Measured: a settled close-up flipped back to "residents pending" roughly every
+  // ten seconds because every refresh republished partials over the complete answer.
+  const queue = new ResidentQueryQueue(3600);
+  const view = { ...request("street"), actors: true };
+  const actor = (code: string) => ({ code, grounded: true, indoors: false });
+  queue.offer(view);
+  const first = queue.take()!;
+  assert.equal(queue.complete(first.id, { ...result, residents: [actor("guard"), actor("merchant")] as never[] }, view.tick), true);
+  assert.equal(queue.ready, true);
+  // A refresh of the same view starts a new flight and streams partials.
+  queue.offer({ ...view, tick: view.tick + 24 });
+  const next = queue.take()!;
+  assert.equal(queue.appendPartial(next.id, [actor("guard")] as never[], view.tick + 24), false,
+    "an in-bound complete answer keeps the view settled");
+  assert.equal(queue.ready, true, "the view does not fall back to pending");
+  assert.equal(queue.current?.residents.length, 2, "the complete population is not replaced by a partial one");
+  // Once the refresh genuinely completes, its facts take over.
+  assert.equal(queue.complete(next.id, { ...result, residents: [actor("guard"), actor("merchant"), actor("laborer")] as never[] }, view.tick + 24), true);
+  assert.equal(queue.current?.residents.length, 3);
+  // A partial is still accepted when there is no settled answer to protect.
+  const fresh = new ResidentQueryQueue(3600);
+  fresh.offer(view);
+  const cold = fresh.take()!;
+  assert.equal(fresh.appendPartial(cold.id, [actor("guard")] as never[], view.tick), true,
+    "the first look at a view is still published progressively");
+});
