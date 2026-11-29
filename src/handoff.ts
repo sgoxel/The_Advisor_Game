@@ -52,10 +52,34 @@ export function scaleValueForHalfHeight(halfHeight: number): number {
     if (Math.abs(Math.log(candidate / denominator)) < Math.abs(Math.log(best / denominator))) best = candidate;
   return best;
 }
-export function scaleLabelForHalfHeight(halfHeight: number): string {
-  return scaleOptionLabel(scaleValueForHalfHeight(halfHeight));
+export function isHeroScale(halfHeight: number): boolean {
+  return scaleValueForHalfHeight(halfHeight) === SCALE_LADDER[0];
 }
-/** Close-up stops read as character views; the rest keep the map-scale notation. */
-export function scaleOptionLabel(value: number) {
+
+// Keep the diagnostic labels stable for capture and browser tooling.
+export function scaleLabelForHalfHeight(halfHeight: number): string {
+  const value = scaleValueForHalfHeight(halfHeight);
   return value === .2 ? "Hero" : value === .5 ? "Close" : `1/${value}`;
+}
+
+const scaleNames: Record<(typeof SCALE_LADDER)[number], string> = {
+  0.2: "Top-down view",
+  0.5: "Courtyard",
+  1: "Street",
+  2: "Neighbourhood",
+  5: "Village",
+  10: "Town",
+  20: "City",
+  50: "Countryside",
+  100: "District",
+  250: "Region",
+  500: "Province",
+  1000: "Country",
+  2500: "Continent",
+  5000: "Hemisphere",
+  10000: "Globe",
+};
+
+export function scaleOptionLabel(value: (typeof SCALE_LADDER)[number]): string {
+  return scaleNames[value];
 }

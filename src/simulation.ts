@@ -1,4 +1,5 @@
 import { setText } from "./idle-write-guard.ts";
+import { isHeroScale } from "./handoff.ts";
 import { compareText } from "./compare-text.ts";
 import { residentActorSearchContinues, residentActorScanContinues, residentFirstPreviewVisible, RESIDENT_ACTOR_SCAN_BUDGET } from "./resident-query.ts";
 import { climateSampleAt } from "./climate.ts";
@@ -2287,7 +2288,7 @@ export function readableResidentRoute(route: string): string {
 export function residentViewQuery(
   halfHeight: number, panelOpen: boolean, terrainReady: boolean,
 ) {
-  const actors = terrainReady && halfHeight < 20;
+  const actors = terrainReady && isHeroScale(halfHeight);
   return { actors, inspect: actors || (panelOpen && halfHeight < 80) };
 }
 

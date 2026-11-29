@@ -176,6 +176,9 @@ export function popupOwnedHomeFacing(ref: string): number | undefined {
   return resolvedSettlementHomeFacingFor(place, index);
 }
 let goTo: ((x: number, z: number, ref: string) => void) | undefined;
+let focusResident: ((code: string) => boolean) | undefined;
+export function setPopupResidentFocus(focus: (code: string) => boolean) { focusResident = focus; }
+
 export function setPopupNavigator(navigator: (x: number, z: number, ref: string) => void) { goTo = navigator; }
 /**
  * A list row that takes the camera to a place when clicked. The row only carries a reference
@@ -224,10 +227,8 @@ function install() {
       if (setProtagonistCode(code, "user") && lastResident) showNpcPopup(lastResident, lastPopupTick);
       return;
     }
-    // Re-focus the assigned protagonist at Hero scale without moving them.
-    if ((event.target as HTMLElement).closest("[data-focus-protagonist]") && currentKind === "npc" && currentCode) {
-      const point = currentNpcPoint;
-      if (point) goTo?.(point.x, point.z, `resident:${point.code.split("/RESIDENT/")[0]}:${point.code.split("/RESIDENT/")[1]}`);
+    if ((event.target as Element).closest("[data-focus-resident], [data-focus-protagonist]") && currentKind === "npc" && currentCode) {
+      if (focusResident?.(currentCode)) hideNpcPopup();
       return;
     }
     const advice = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-advice-site]");    if (advice && currentKind === "npc" && currentCode && siteVisitAdvisor && !advicePendingCode) {
@@ -339,7 +340,7 @@ export function hideNpcPopup() {
 export function protagonistRow(isProtagonist: boolean): string {
   return isProtagonist
     ? `<span class="npc-protagonist-badge" role="status">Your protagonist · you advise them</span>
-       <button type="button" class="info-go" data-focus-protagonist>Focus at Hero scale</button>`
+       <button type="button" class="info-go" data-focus-protagonist>Focus in Top-down view</button>`
     : `<button type="button" class="info-go" data-set-protagonist>Make this resident your protagonist</button>`;
 }
 
@@ -358,6 +359,8 @@ export function showNpcPopup(resident: Resident, tick: number) {
     : active?.matches('[data-go^="resident:"]') ? '[data-go^="resident:"]'
     : active?.matches("[data-advice-site]") ? "[data-advice-site]"
     : active?.matches("[data-give-item]") ? "[data-give-item]"
+    : active?.matches("[data-focus-resident]") ? "[data-focus-resident]"
+    : active?.matches("[data-focus-protagonist]") ? "[data-focus-protagonist]"
     : active?.matches("[data-close]") ? "[data-close]" : "";
   currentCode = resident.code;
   currentKind = "npc";
@@ -380,7 +383,12 @@ export function showNpcPopup(resident: Resident, tick: number) {
         <h2>${escape(resident.name)}</h2>
         <div class="npc-sub">${escape(resident.role.replaceAll("-", " "))} · ${resident.sex} · ${ageYears} years (${resident.ageGroup}) · ${escape(t.temperament)}</div>
       </div>
-      <button class="npc-close" data-close aria-label="Close character">×</button>
+      <div class="npc-head-actions">
+        <button type="button" class="icon-btn" data-focus-resident aria-label="Center map on resident" title="Center map on resident">
+          <svg class="ico" aria-hidden="true"><use href="#i-travel"/></svg>
+        </button>
+        <button type="button" class="npc-close" data-close aria-label="Close character">×</button>
+      </div>
     </div>
     <div class="npc-now">
       <div><span class="npc-label">Now</span><b id="npc-current-task">${escape(resident.task)}</b> <span class="npc-muted">· ${resident.indoors ? "indoors" : "outdoors"}</span></div>

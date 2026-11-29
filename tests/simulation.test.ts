@@ -441,17 +441,21 @@ test("resident inspector can resolve facts for cold actors in exact completed-in
     "limit-two outdoor scan must never evaluate more than four real residents");
 });
 
-test("resident inspector can resolve facts and close-up actors independently of optional scenery", () => {
+test("resident inspector can resolve facts and close-up actors independently of optional scenery", async () => {
+  const { HERO_HALF_HEIGHT, MIN_HALF_HEIGHT } = await import("../src/handoff.ts");
   assert.deepEqual(residentViewQuery(48, true, false), { actors: false, inspect: true },
     "village-scale inspection must not wait for terrain or meshes");
   assert.deepEqual(residentViewQuery(48, false, false), { actors: false, inspect: false },
     "hidden inspector performs no extra resident search");
-  assert.deepEqual(residentViewQuery(12, false, false), { actors: false, inspect: false },
+  assert.deepEqual(residentViewQuery(HERO_HALF_HEIGHT, false, false), { actors: false, inspect: false },
     "street sprites must not appear before coherent terrain is ready");
-  assert.deepEqual(residentViewQuery(12, false, true), { actors: true, inspect: true },
+  assert.deepEqual(residentViewQuery(HERO_HALF_HEIGHT, false, true), { actors: true, inspect: true },
     "street actors and inspection become available at coherent terrain without optional models");
-  assert.deepEqual(residentViewQuery(12, true, true), { actors: true, inspect: true },
+  assert.deepEqual(residentViewQuery(MIN_HALF_HEIGHT, true, true), { actors: true, inspect: true },
     "opening the inspector cannot delay valid close-up actors");
+  assert.deepEqual(residentViewQuery(HERO_HALF_HEIGHT * 1.4, false, true), { actors: true, inspect: true });
+  assert.deepEqual(residentViewQuery(HERO_HALF_HEIGHT * 1.96, false, true), { actors: false, inspect: false });
+  assert.deepEqual(residentViewQuery(HERO_HALF_HEIGHT * 2.5, true, true), { actors: false, inspect: true });
   assert.deepEqual(residentViewQuery(100, true, true), { actors: false, inspect: false },
     "remote city and realm views do not issue expensive resident searches");
 });
@@ -521,16 +525,16 @@ test("in-view gate duty facts are only real, physically reached day and night wa
     "invalid view cannot create guard sprites");
 });
 
-test("close street and gate watch remain character-visible at the navigation's real camera scale", async () => {
+test("settlement overview skips NPC actors while Hero gate watch shows them", async () => {
   const { HERO_HALF_HEIGHT } = await import("../src/handoff.ts");
   const place = villages[0];
   const gate = settlementExteriorFor(place).gates[0];
   const station = gate.guardPosts[0] ?? gate;
   assert.ok(Number.isFinite(station.x) && Number.isFinite(station.z),
     "the focus uses the real SEED gate post, not a fabricated map coordinate");
-  assert.equal(residentViewQuery(HERO_HALF_HEIGHT * 4, false, true).actors, true,
-    "the settlement visit must request actual NPC illustrations");
-  assert.equal(residentViewQuery(HERO_HALF_HEIGHT * 3, false, true).actors, true,
+  assert.equal(residentViewQuery(HERO_HALF_HEIGHT * 4, false, true).actors, false,
+    "the settlement overview must skip actor work");
+  assert.equal(residentViewQuery(HERO_HALF_HEIGHT, false, true).actors, true,
     "the gate-watch action must request actual duty residents");
   const tick = tickAtLocalTime(WORKDAY, 21 * HOUR, place.canonicalPosition.lon),
     watch = guardCoverageAt(place, tick)[0];

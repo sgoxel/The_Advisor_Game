@@ -116,6 +116,9 @@
         <button class="panel-tab" type="button" role="tab" id="region-tab-layers" data-tab="layers" aria-selected="false" aria-controls="region-pane-layers" title="Map layers">
           <svg class="ico" aria-hidden="true"><use href="#i-layers"/></svg><span>Layers</span>
         </button>
+        <button class="panel-tab" type="button" role="tab" id="region-tab-npcs" data-tab="npcs" aria-selected="false" aria-controls="region-pane-npcs" aria-label="NPC List" title="NPC List">
+          <svg class="ico" aria-hidden="true"><use href="#i-person"/></svg><span>NPC List</span>
+        </button>
         <button class="panel-tab" type="button" role="tab" id="region-tab-seed" data-tab="seed" aria-selected="false" aria-controls="region-pane-seed" title="World seed">
           <svg class="ico" aria-hidden="true"><use href="#i-seed"/></svg><span>Seed</span>
         </button>
@@ -152,6 +155,11 @@
           ></label>
           <p class="hint">Select the landscape to inspect a canonical planet point.</p>
         </div>
+      </div>
+
+      <div class="panel-pane" id="region-pane-npcs" data-pane="npcs" role="tabpanel" aria-labelledby="region-tab-npcs" hidden>
+        <p class="hint" id="npc-list-status" role="status">Finding nearby residents…</p>
+        <ul id="nearby-npc-list" class="nearby-npc-list" aria-label="Nearby residents"></ul>
       </div>
 
       <div class="panel-pane" id="region-pane-seed" data-pane="seed" role="tabpanel" aria-labelledby="region-tab-seed" hidden>
@@ -260,7 +268,7 @@
           Focused country: live · distant countries: coarse
         </p>
         <p class="hint">Residents follow their own seeded routines. Watch them, or ask one what they are doing.</p>
-        <button id="inspect-nearest" class="icon-btn wide" type="button" title="Inspect the nearest visible resident" aria-label="Inspect the nearest visible resident">
+        <button id="inspect-nearest" class="icon-btn wide" type="button" title="Inspect the nearest resident" aria-label="Inspect the nearest resident">
           <svg class="ico" aria-hidden="true"><use href="#i-person"/></svg><span class="btn-label">Nearest resident</span>
         </button>
       </div>

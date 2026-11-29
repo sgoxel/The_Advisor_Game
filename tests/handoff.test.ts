@@ -8,6 +8,7 @@ import {
   projectionTransitionForHalfHeight,
   advanceProjectionTransition,
   scaleLabelForHalfHeight,
+  scaleOptionLabel, SCALE_LADDER,
 } from "../src/handoff.ts";
 import {
   CANONICAL_PLANET_RADIUS,
@@ -36,11 +37,19 @@ test("projection blend is monotonic and reverses without resetting", () => {
   assert.ok(value < before && value >= 0);
 });
 
-test("player-facing labels use the canonical slash scale form", () => {
+test("diagnostic labels retain the canonical slash scale form", () => {
   for (const halfHeight of [HANDOFF_LOCAL_HALF_HEIGHT, HANDOFF_GLOBE_HALF_HEIGHT, 97])
     assert.match(scaleLabelForHalfHeight(halfHeight), /^1\/(10|20|50|100|250|500|1000|2500|5000|10000)$/);
 });
 
+
+test("the scale menu has a unique view name for every zoom stop", () => {
+  const names = SCALE_LADDER.map(scaleOptionLabel);
+  assert.equal(names[0], "Top-down view");
+  assert.equal(names[2], "Street");
+  assert.equal(names.at(-1), "Globe");
+  assert.equal(new Set(names).size, SCALE_LADDER.length);
+});
 
 test("Hero/Close labels stay inward of the shared 1/5 settlement icon boundary", async () => {
   const {SETTLEMENT_ICON_FROM_SCALE, politicalScaleDenominator:scale} = await import("../src/political-presentation.ts");

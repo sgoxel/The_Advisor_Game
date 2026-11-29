@@ -26,7 +26,7 @@ import { nearbyCriticalSites } from "./sites.ts";
 import { settlementHomeFor, settlementExteriorFor } from "./settlement-exterior.ts";
 import { daylightAt, daylightAtLongitude, advanceDaylight, type Daylight } from "./daylight.ts";
 import { FANTASY_DAY_SECONDS, clockLabel, fantasySecondOfDay, localDayIndex, localSecondOfDay, localWeekday, timeZoneOffsetHours } from "./clock.ts";
-import { anchorNames, buildingPopupCode, updateBuildingPopupOccupants, hideNpcPopup, npcPopupCode, residentObservationPoint, residentFocusPoint, setPopupNavigator, setSiteVisitAdvisor, setItemGiveAdvisor, setBelongingsReader, popupFocusHalfHeight, popupOwnedHomeFacing, ownedDoorPinAtFocus, type OwnedDoorViewPin, showBuildingPopup, showNpcPopup, showSettlementPopup, showWildernessPopup, type BuildingInfo } from "./npc-popup.ts";
+import { anchorNames, buildingPopupCode, updateBuildingPopupOccupants, hideNpcPopup, npcPopupCode, residentObservationPoint, residentFocusPoint, setPopupNavigator, setPopupResidentFocus, setSiteVisitAdvisor, setItemGiveAdvisor, setBelongingsReader, popupFocusHalfHeight, popupOwnedHomeFacing, ownedDoorPinAtFocus, type OwnedDoorViewPin, showBuildingPopup, showNpcPopup, showSettlementPopup, showWildernessPopup, type BuildingInfo } from "./npc-popup.ts";
 import type { Resident } from "./simulation.ts";
 import { wrapSourceX } from "./planet.ts";
 import "./style.css";
@@ -129,7 +129,7 @@ import {
   HANDOFF_GLOBE_HALF_HEIGHT,
   projectionTransitionForHalfHeight,
   advanceProjectionTransition,
-  scaleLabelForHalfHeight,
+  scaleLabelForHalfHeight, isHeroScale,
   SCALE_LADDER,
   MIN_HALF_HEIGHT, HERO_HALF_HEIGHT,
   scaleValueForHalfHeight,
@@ -441,6 +441,14 @@ let residentSearchWindow: Omit<ResidentQuery, "tick"> | undefined;
 // Resident index construction is cold and expensive: reuse its owning worker.
 const warmedResidentWorkers = new Set<number>();
 let residentResultReady = () => {};
+function npcListIsOpen(): boolean {
+  return !$("region-panel").classList.contains("minimized") && !$("region-pane-npcs").hidden;
+}
+
+function residentInspectorIsOpen(): boolean {
+  return npcListIsOpen() || !$("travel-panel").hidden;
+}
+
 function residentRequestForView(tick: number, limit: number, actors: boolean): ResidentQuery | undefined {
   const place = nearestPlace(view.x, view.z);
   if (!place) return;
@@ -790,8 +798,6 @@ function updateNavigationHud() {
   const approximate =
     Math.abs(canonicalFootprintForHalfHeight(view.halfHeight) / anchor - 1) >
     0.001;
-  for (const option of Array.from($<HTMLSelectElement>("map-scale").options))
-    option.textContent = `${scaleOptionLabel(Number(option.value))}${approximate && option.selected ? " ≈" : ""}`;
   $("scale-caption").textContent = approximate ? "Scale ≈" : "Scale";
   let pixels = innerWidth < 700 ? 64 : 104;
   let start: LonLat | undefined, end: LonLat | undefined;
@@ -1227,14 +1233,14 @@ function warmSettlements() {
   // Building up to four other town plans synchronously on this UI thread can
   // starve the first real resident canvas click. Keep optional cache warming
   // for wider views, but never compete with a close-up authority query.
-  if (residentViewQuery(view.halfHeight, !$("travel-panel").hidden, ready).inspect || residentQueries.busy) return;
+  if (residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready).inspect || residentQueries.busy) return;
   const idle = (globalThis as { requestIdleCallback?: (callback: () => void) => number }).requestIdleCallback ?? ((callback: () => void) => setTimeout(callback, 50));
   const near = (x: number, z: number) => Math.hypot(wrapSourceX(x - view.x), z - view.z),
     targets = places.filter((place) => !warmedPlaces.has(place.code) && near(place.x, place.z) < metresToSource(20_000)).sort((a, b) => near(a.x, a.z) - near(b.x, b.z)).slice(0, 4);
   for (const place of targets) idle(() => {
     // A player may zoom into the settlement before the idle callback executes.
     // Deferred prewarming must not lock their newly interactive resident view.
-    if (residentViewQuery(view.halfHeight, !$("travel-panel").hidden, ready).inspect || residentQueries.busy ||
+    if (residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready).inspect || residentQueries.busy ||
         warmedPlaces.has(place.code)) return;
     warmedPlaces.add(place.code);
     if (warmedPlaces.size > 32) warmedPlaces = new Set([...warmedPlaces].slice(-16));
@@ -1429,7 +1435,7 @@ function processStreaming(material: pc.StandardMaterial) {
     // At the exact frame coarse terrain becomes usable, reserve an idle worker
     // for the authoritative snapshot BEFORE filling it with detail/prefetch.
     // Otherwise a cold close-up can wait for entire mesh generation batches.
-    const mode = residentViewQuery(view.halfHeight, !$("travel-panel").hidden, ready);
+    const mode = residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready);
     if (mode.inspect) {
       const request = residentRequestForView(simulation.tick, residentQueryLimitForView(mode.actors), mode.actors);
       if (request) {
@@ -1448,7 +1454,7 @@ function processStreaming(material: pc.StandardMaterial) {
       // Nothing urgent left: keep warming the cache around the player in the background.
       else if (ready && !lodTransition && measuredStreamingFps >= 30 &&
         canPrefetchStreamingJob(inFlight+residentRunningWorkers(),uploads.length,idleWorkers.length,streamingBudget) &&
-        !residentViewQuery(view.halfHeight, !$("travel-panel").hidden, ready).inspect) prefetchNext(root);
+        !residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready).inspect) prefetchNext(root);
       if(inFlight===before)break;
     }
   }
@@ -1511,7 +1517,7 @@ function processStreaming(material: pc.StandardMaterial) {
       : "";
   // Terrain completion does not imply the current-view Simulation resident
   // query has returned. Read-only presentation; never changes a decision.
-  const residentMode = residentViewQuery(view.halfHeight, !$("travel-panel").hidden, ready);
+  const residentMode = residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready);
   const residentRequest = residentMode.inspect
     ? residentRequestForView(simulation.tick, residentQueryLimitForView(residentMode.actors), residentMode.actors)
     : undefined;
@@ -1952,7 +1958,8 @@ function setupControls() {
     ...SCALE_LADDER.map((value) => {
       const option = document.createElement("option");
       option.value = String(value);
-      option.textContent = scaleOptionLabel(value);
+      const footprint = CANONICAL_PLANET_DIAMETER * value / 10000;
+      option.textContent = `${scaleOptionLabel(value)} · ${distanceLabel(footprint)}`;
       return option;
     }),
   );
@@ -2073,6 +2080,14 @@ function setupControls() {
       y: finalSurfaceAt(view.x, view.z).surfaceHeight + 0.12,
       homeEntrance: document.getElementById("npc-home-entrance")?.textContent?.trim() ?? "",
     };
+  });
+  setPopupResidentFocus(code => {
+    const resident = simulation.projectedResidentByCode(code);
+    if (!resident) return false;
+    const point = residentFocusPoint(resident);
+    navigate(point.x, point.z, HERO_HALF_HEIGHT);
+    $("cell-panel").hidden = true;
+    return true;
   });
   $("home").onclick = () => {
     view.yaw = -0.22;
@@ -2238,8 +2253,7 @@ function setupTravel() {
   };
   $("visit-city").onclick = () => {
     const place = cities.find((p) => p.id === city.value)!;
-    // A destination visit should arrive at readable street detail, not a
-    // map-only camera scale that disables every resident illustration.
+    // Frame the destination streets for orientation.
     navigate(place.x, place.z, HERO_HALF_HEIGHT * 4);
     simulation.setFocus(place);
     $("travel-panel").hidden = true;
@@ -2974,6 +2988,41 @@ async function start() {
       ? { resident: selected.resident, clientX: rect.left + selected.x, clientY: rect.top + selected.y }
       : undefined;
   };
+  const npcList = $("nearby-npc-list"), npcListStatus = $("npc-list-status");
+  let nearestResidentPending = false, lastNpcListOpen = false, npcListSignature = "";
+  const inspectResidentByCode = (code: string) => {
+    const resident = simulation.projectedResidentByCode(code);
+    if (!resident) return;
+    residentPickGeneration++;
+    showNpcPopup(resident, simulation.tick);
+    document.querySelector<HTMLButtonElement>(".npc-close")?.focus({ preventScroll: true });
+  };
+  npcList.addEventListener("click", event => {
+    const code = (event.target as Element).closest<HTMLButtonElement>("button[data-resident-code]")?.dataset.residentCode;
+    if (code) {
+      nearestResidentPending = false;
+      inspectResidentByCode(code);
+    }
+  });
+  const updateNpcList = (residents: readonly Resident[], loading: boolean, queryAvailable: boolean) => {
+    const signature = JSON.stringify(residents.map(({ code, indoors }) => [code, indoors]));
+    if (signature !== npcListSignature) {
+      npcListSignature = signature;
+      npcList.replaceChildren(...residents.map(resident => {
+        const row = document.createElement("li"), button = document.createElement("button");
+        button.type = "button";
+        button.className = "icon-btn";
+        button.dataset.residentCode = resident.code;
+        button.textContent = `${resident.name} · ${resident.role.replaceAll("-", " ")}${resident.indoors ? " · indoors" : ""}`;
+        row.append(button);
+        return row;
+      }));
+    }
+    setText(npcListStatus, !queryAvailable ? "Zoom in on a settlement to find nearby NPCs."
+      : loading ? "Finding nearby residents…"
+      : residents.length ? `${residents.length} nearby ${residents.length === 1 ? "resident" : "residents"}`
+      : "No residents found near the map focus.");
+  };
   let lastSimulationRealSecond = -1, lastResidentSnapshot = "";
   let actorSnapshotTick = -Infinity;
   residentResultReady = () => { lastSimulationRealSecond = -1; };
@@ -3062,6 +3111,7 @@ async function start() {
     return result;
   };
   let lastResidentDetailVisible = smallDetailsVisible;
+  let lastHeroScale = isHeroScale(view.halfHeight);
   let lastResidentInspectorOpen = !$("travel-panel").hidden;
   const labelNodes = new Map<string, HTMLElement>();
   const labels = $("map-labels");
@@ -3123,14 +3173,19 @@ async function start() {
     // and lighting evidence cannot be captured at an unreadable hour.
     const simulationTick = effectiveTick(now);
     if(ready)updateWilderness(view.x,view.z,view.halfHeight,scaleValueForHalfHeight(view.halfHeight),projectionTransition,projectTransportGround);
-    const residentInspectorOpen = !$("travel-panel").hidden;
+    const npcListOpen = npcListIsOpen();
+    const residentInspectorOpen = residentInspectorIsOpen();
+    if (!npcListOpen) nearestResidentPending = false;
+    const heroScale = isHeroScale(view.halfHeight);
     if (realSecond !== lastSimulationRealSecond || lastResidentDetailVisible !== smallDetailsVisible ||
-        residentInspectorOpen !== lastResidentInspectorOpen || selectionDirty) {
+        heroScale !== lastHeroScale || npcListOpen !== lastNpcListOpen || residentInspectorOpen !== lastResidentInspectorOpen || selectionDirty) {
       // A camera-only focus/zoom changes the authoritative resident query key.
       // Dispatch its new view even when Fantasy Time is fixed (e.g. on-demand
       // evidence/replay). Otherwise "settled" can remain false indefinitely
       // with an idle resident worker and the previous view's snapshot.
       lastResidentDetailVisible = smallDetailsVisible;
+      lastHeroScale = heroScale;
+      lastNpcListOpen = npcListOpen;
       lastResidentInspectorOpen = residentInspectorOpen;
       if (view.halfHeight < 900)
         simulation.setFocus(nearestPlace(view.x, view.z));
@@ -3153,7 +3208,7 @@ async function start() {
       // Compute the canonical future close-view actor snapshot before terrain
       // completes. The existing residentMode.actors gate still prevents sprites
       // and selection from appearing before coherent world geometry.
-      const queryActors = residentMode.actors || (!ready && view.halfHeight < 20);
+      const queryActors = residentMode.actors || (!ready && heroScale);
       const query = residentMode.inspect || queryActors
         ? residentRequestForView(simulation.tick, residentQueryLimitForView(queryActors), queryActors) : undefined;
       // Read the previous authoritative result before switching camera keys;
@@ -3193,6 +3248,21 @@ async function start() {
       const projectedResidents = snapshot
         ? simulation.projectResidentView(snapshot.residents, displayTick, snapshot)
         : [];
+      if (npcListOpen) {
+        const nearby = recentSnapshot ? projectedResidents : [];
+        const loading = !!query && (!recentSnapshot || !!recentSnapshot.partial);
+        updateNpcList(nearby, loading, !!query);
+        if (nearestResidentPending && !loading) {
+          nearestResidentPending = false;
+          const lonScale = Math.cos(flatToLonLat(view.x, view.z).lat);
+          let nearest: Resident | undefined, distance = Infinity;
+          for (const resident of nearby) {
+            const candidate = Math.hypot(wrapSourceX(resident.x - view.x) * lonScale, resident.z - view.z);
+            if (candidate < distance) { nearest = resident; distance = candidate; }
+          }
+          if (nearest) inspectResidentByCode(nearest.code);
+        }
+      }
       const inspectedCode = npcPopupCode();
       const existingSelected = inspectedCode
         ? actors.find(actor => actor.enabled && actorResidents.get(actor)?.code === inspectedCode)
@@ -4066,7 +4136,7 @@ async function start() {
       residentBatchEvidence() {
         // Same derivation as the frame diagnostics: the current close-view request
         // and whether the queue already holds facts that answer it.
-        const mode = residentViewQuery(view.halfHeight, !$("travel-panel").hidden, ready),
+        const mode = residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready),
           request = mode.inspect
             ? residentRequestForView(simulation.tick, residentQueryLimitForView(mode.actors), mode.actors)
             : undefined,
@@ -4330,7 +4400,7 @@ async function start() {
         return { ...counts, samples };
       },
       get state() {
-        const residentMode = residentViewQuery(view.halfHeight, !$("travel-panel").hidden, ready),
+        const residentMode = residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready),
           residentRequest = residentMode.inspect ? residentRequestForView(simulation.tick, residentQueryLimitForView(residentMode.actors), residentMode.actors) : undefined,
           residentViewReady = !residentRequest || residentQueries.readyFor(residentRequest.key, residentRequest.tick);
         const flatReady = flatCoverageReady(),
@@ -4593,8 +4663,8 @@ async function start() {
   // Every action forwards to the authoritative controls above.
   setupUiShell({
     findNearestResident: () => {
-      canvas.focus({ preventScroll: true });
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      nearestResidentPending = true;
+      lastSimulationRealSecond = -1;
     },
   });
   app.start();
@@ -4631,8 +4701,8 @@ function mountProtagonistBar() {
     chip.hidden = false;
     chip.dataset.name = resident.name;
     name.textContent = resident.name;
-    chip.title = `Your protagonist: ${resident.name} — ${resident.role.replace(/-/g, " ")} of ${resident.settlement}. Click to focus at Hero scale.`;
-    chip.setAttribute("aria-label", `Focus your protagonist ${resident.name} at Hero scale`);
+    chip.title = `Your protagonist: ${resident.name} — ${resident.role.replace(/-/g, " ")} of ${resident.settlement}. Click to focus in Top-down view.`;
+    chip.setAttribute("aria-label", `Focus your protagonist ${resident.name} in Top-down view`);
   };
   if (chip) {
     chip.addEventListener("click", () => {
