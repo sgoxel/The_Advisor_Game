@@ -1462,6 +1462,7 @@ body.globe-mode .travel-button {
 .npc-bar i { display: block; height: 100%; border-radius: 99px; }
 .npc-routine ol { list-style: none; margin: 0; padding: 0; }
 .npc-routine li { display: grid; grid-template-columns: 44px 1fr auto; gap: 8px; padding: 3px 6px; border-radius: 6px; }
+[data-building-occupants] li { grid-template-columns: max-content 1fr auto; }
 .npc-routine li.past { color: #8d8572; }
 .npc-routine li.current { background: rgba(216, 185, 121, 0.18); color: #fff3d4; font-weight: 600; }
 .npc-routine time { font-variant-numeric: tabular-nums; color: #d8b979; }

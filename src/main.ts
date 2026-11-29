@@ -26,7 +26,7 @@ import { nearbyCriticalSites } from "./sites.ts";
 import { settlementHomeFor, settlementExteriorFor } from "./settlement-exterior.ts";
 import { daylightAt, daylightAtLongitude, advanceDaylight, type Daylight } from "./daylight.ts";
 import { FANTASY_DAY_SECONDS, clockLabel, fantasySecondOfDay, localDayIndex, localSecondOfDay, localWeekday, timeZoneOffsetHours } from "./clock.ts";
-import { anchorNames, hideNpcPopup, npcPopupCode, residentObservationPoint, residentFocusPoint, setPopupNavigator, setSiteVisitAdvisor, setItemGiveAdvisor, setBelongingsReader, popupFocusHalfHeight, popupOwnedHomeFacing, ownedDoorPinAtFocus, type OwnedDoorViewPin, showBuildingPopup, showNpcPopup, showSettlementPopup, showWildernessPopup, type BuildingInfo } from "./npc-popup.ts";
+import { anchorNames, buildingPopupCode, updateBuildingPopupOccupants, hideNpcPopup, npcPopupCode, residentObservationPoint, residentFocusPoint, setPopupNavigator, setSiteVisitAdvisor, setItemGiveAdvisor, setBelongingsReader, popupFocusHalfHeight, popupOwnedHomeFacing, ownedDoorPinAtFocus, type OwnedDoorViewPin, showBuildingPopup, showNpcPopup, showSettlementPopup, showWildernessPopup, type BuildingInfo } from "./npc-popup.ts";
 import type { Resident } from "./simulation.ts";
 import { wrapSourceX } from "./planet.ts";
 import "./style.css";
@@ -331,8 +331,6 @@ const tileCache = new Map<string, CachedTile>();
 const buildingGlowTiles = new Map<string, {
   buildings: readonly import("./geometry-core.ts").NightGlowBuilding[];
   entity: pc.Entity;
-  mesh: pc.Mesh;
-  key: string;
 }>();
 let buildingGlowKey = "";
 /**
@@ -352,8 +350,13 @@ function refreshBuildingGlow(tick: number, force = false) {
       closeLightingVisible && eveningGlow > GLOW_VISIBILITY_EPSILON,
     residents = night && visible ? (residentQueries.current?.residents ?? []) : [],
     all: LitBuilding[] = [];
-  for (const tile of buildingGlowTiles.values()) for (const building of tile.buildings) all.push(building);
-  const lit = visible ? litBuildingCodes(residents, all, second) : new Set<string>(),
+  if (night && visible) {
+    for (const tile of buildingGlowTiles.values())
+      if (tile.entity.parent?.enabled) all.push(...tile.buildings);
+  }
+  // The actor query prioritizes people outside. Resolve each visible house’s
+  // owner at the current Simulation tick, including accepted journeys.
+  const lit = litBuildingCodes(residents, all, second, code => simulation.projectedResidentByCode(code, tick)),
     key = `${night ? "n" : "d"}/${visible ? "v" : "h"}/${buildingGlowTiles.size}/${[...buildingGlowTiles.keys()].join(",")}/${litSetKey(lit)}`;
   if (key === buildingGlowKey) return;
   buildingGlowKey = key;
@@ -370,10 +373,7 @@ function refreshBuildingGlow(tick: number, force = false) {
     mesh.setColors32(merged.colors);
     mesh.setIndices(merged.indices);
     mesh.update(pc.PRIMITIVE_TRIANGLES);
-    const instance = tile.entity.render?.meshInstances[0];
-    if (!instance) { tile.entity.enabled = false; continue; }
-    instance.mesh = mesh;
-    tile.mesh = mesh;
+    tile.entity.render!.meshInstances = [new pc.MeshInstance(mesh, nightGlowMaterial!)];
     tile.entity.enabled = true;
   }
   buildingGlowStats = { lit: lit.size, rendered, tiles: buildingGlowTiles.size, night, codes: [...lit].sort() };
@@ -1150,7 +1150,10 @@ function tileLayerVisible(name:string):boolean {
 }
 function setLayers() {
   for (const { entity } of tileCache.values())
-    for (const child of entity.children as pc.Entity[]) child.enabled = tileLayerVisible(child.name);
+    for (const child of entity.children as pc.Entity[]) {
+      // Occupancy refresh owns this layer, including when it has no geometry.
+      if (child.name !== "nightGlowHomes") child.enabled = tileLayerVisible(child.name);
+    }
 }
 /**
  * Background prefetch: once everything on screen is loaded, the idle worker keeps generating
@@ -1335,10 +1338,9 @@ function processStreaming(material: pc.StandardMaterial) {
     // when Simulation-reported occupancy changes. Empty homes stay dark.
     const glowBuildings = (next.data as TileGeometry).nightGlowByBuilding;
     if (glowBuildings?.length) {
-      const glowMesh = new pc.Mesh(app.graphicsDevice);
       const glowEntity = new pc.Entity("nightGlowHomes");
       glowEntity.addComponent("render", {
-        meshInstances: [new pc.MeshInstance(glowMesh, nightGlowMaterial!)],
+        meshInstances: [],
         layers: [pc.LAYERID_WORLD],
         castShadows: false,
         receiveShadows: false,
@@ -1346,7 +1348,7 @@ function processStreaming(material: pc.StandardMaterial) {
       glowEntity.enabled = false;
       entity.addChild(glowEntity);
       buildingGlowTiles.set(next.jobKey, {
-        buildings: glowBuildings, entity: glowEntity, mesh: glowMesh, key: "",
+        buildings: glowBuildings, entity: glowEntity,
       });
     }
     tileCache.set(next.jobKey, {
@@ -1794,6 +1796,12 @@ function openSettlementCard(place: (typeof places)[number], returnFocus?: HTMLEl
   if (recentre) centreOn(place.x, place.z, place.kind === "city" ? 60 : 25);
   showSettlementPopup(place, populationOf(place), returnFocus);
 }
+let inspectedResidence: BuildingInfo | undefined;
+
+function houseOccupants(info: BuildingInfo, owner: ReturnType<typeof simulation.projectedResidentByCode>) {
+  return owner && residentOccupiesBuilding(owner, info) ? [owner] : [];
+}
+
 /**
  * Game-facing click: a building (or gate, field, well) under the point opens its card; ground inside a
  * settlement opens the town card. Both centre the view. Returns false for open country.
@@ -1809,16 +1817,17 @@ function openGameInfoAt(x: number, z: number) {
   }
   const settlement = places.find((place) => Math.hypot(wrapSourceX(place.x - x), place.z - z) < (place.kind === "city" ? metresToSource(760) : metresToSource(300)));
   if (best) {
-    // Use the residents the workers already computed for this view (current snapshot) instead of
-    // re-simulating the neighbourhood on the UI thread: rebuilding every nearby resident's routed
-    // schedule here froze the page for many seconds per click. The owner's name and role come from
-    // the seeded identity alone (no route work) when the owner is not in the snapshot.
     const known = residentQueries.current?.residents ?? [],
-      liveOwner = best.ownerId ? known.find((resident) => resident.code === best.ownerId) : undefined,
+      residence = best.kind === "residence" && best.ownerId ? best : undefined,
+      liveOwner = residence?.ownerId
+        ? simulation.projectedResidentByCode(residence.ownerId)
+        : known.find((resident) => resident.code === best.ownerId),
       owner = liveOwner ?? (best.ownerId ? simulation.residentIdentityByCode(best.ownerId) : undefined),
-      inside = known.filter((resident) => residentOccupiesBuilding(resident, best) &&
+      inside = residence ? houseOccupants(residence, liveOwner)
+        : known.filter((resident) => residentOccupiesBuilding(resident, best) &&
         (best.kind !== "service" || residentInsideRenderedService(resident, best)));
     centreOn(best.x, best.z);
+    inspectedResidence = residence;
     showBuildingPopup(best, settlement, owner, inside);
     return true;
   }
@@ -3127,6 +3136,10 @@ async function start() {
         simulation.setFocus(nearestPlace(view.x, view.z));
       simulation.advance(Math.max(simulation.tick, simulationTick));
       lastSimulationRealSecond = realSecond;
+      if (inspectedResidence?.ownerId && buildingPopupCode() === inspectedResidence.code) {
+        const owner = simulation.projectedResidentByCode(inspectedResidence.ownerId);
+        updateBuildingPopupOccupants(houseOccupants(inspectedResidence, owner));
+      }
       // Both clocks describe the tick actually in force: authoritative Simulation
       // time, which every resident and schedule is evaluated at. During a pinned
       // evidence capture that is the pinned tick, so the realm and local labels

@@ -22,6 +22,7 @@ test("the building click path never re-simulates the neighbourhood on the UI thr
   const start = main.indexOf("function openGameInfoAt("), end = main.indexOf("\nfunction ", start + 10);
   assert.ok(start > 0 && end > start, "openGameInfoAt found");
   const body = main.slice(start, end);
-  assert.doesNotMatch(body, /focusedResidents\(|residentByCode\(/, "house cards use the worker snapshot and seeded identity only");
+  assert.doesNotMatch(body, /focusedResidents\(|residentByCode\(/, "house cards must avoid a neighbourhood scan");
   assert.match(body, /residentQueries\.current/);
+  assert.match(body, /simulation\.projectedResidentByCode\(residence\.ownerId\)/);
 });

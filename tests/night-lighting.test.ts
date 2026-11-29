@@ -11,6 +11,7 @@ import { sourceUnitsPerMetreAt } from "../src/physical-scale.ts";
 import { buildTile } from "../src/geometry.ts";
 import { villages } from "../src/geography.ts";
 import { tileForPosition } from "../src/world.ts";
+import { convertTileGeometryToEnu } from "../src/render-frame.ts";
 
 const H = 3600;
 const at = (hour: number) => Math.round(hour * H);
@@ -78,6 +79,15 @@ test("the absent owner, a doorstep resident and a blocked route do not light a h
   assert.equal(litBuildingCodes([resident({ route: "BLOCKED:P/RESIDENCE/7/ENTRANCE" })], [home], at(23)).size, 0, "blocked route lit");
   // An empty settlement with an unresolved resident list is dark, never glowing.
   assert.equal(litBuildingCodes([], [home, neighbour], at(23)).size, 0);
+});
+
+test("house lighting resolves its indoor owner even when the actor list is empty", () => {
+  const ownedHome = { ...home, ownerId: "P/RESIDENT/7" };
+  const resolve = (code: string) => code === ownedHome.ownerId ? resident() : undefined;
+  assert.deepEqual([...litBuildingCodes([], [ownedHome, neighbour], at(23), resolve)], [home.code]);
+  assert.equal(litBuildingCodes([], [ownedHome], at(12), resolve).size, 0);
+  assert.equal(litBuildingCodes([resident()], [ownedHome], at(23),
+    () => resident({ indoors: false })).size, 0, "a stale actor snapshot must not light an empty house");
 });
 
 test("an indoor service worker lights only the plot they actually occupy", () => {
@@ -158,6 +168,7 @@ test("close LOD emits per-building window glow and keeps only lamps in the share
   assert.ok(buildings.length > 0, "close LOD must expose per-building glow");
   for (const building of buildings) {
     assert.ok(building.code.length > 0);
+    if (building.kind === "residence") assert.ok(building.ownerId?.includes("/RESIDENT/"));
     assert.ok(["residence", "service", "keep", "guard-post"].includes(building.kind), building.kind);
     assert.ok(building.widthM > 0 && building.depthM > 0);
     assert.ok(building.geometry.positions.length > 0, "empty glow entry shipped");
@@ -167,4 +178,19 @@ test("close LOD emits per-building window glow and keeps only lamps in the share
     perBuilding = buildings.reduce((sum, building) => sum + building.geometry.indices.length, 0);
   assert.ok(perBuilding > shared, "window glow still dominates the ungated layer");
   assert.equal(far.nightGlowByBuilding, undefined, "coarse LOD must not ship close-only glow");
+});
+
+test("window glow uses the same worker coordinates as facade geometry", () => {
+  const place = villages[0], tile = tileForPosition(place.x, place.z, 15);
+  const glass = quad(1), glow = quad(1);
+  const data = {
+    terrain: quad(0),
+    closeDetail: glass,
+    nightGlowByBuilding: [{ code: home.code, kind: home.kind, x: home.x, z: home.z,
+      widthM: 6, depthM: 8, yawRad: 0, geometry: glow }],
+  } as ReturnType<typeof buildTile>;
+  convertTileGeometryToEnu(tile, data);
+  assert.notDeepEqual(glass.positions, quad(1).positions);
+  assert.deepEqual(glow.positions, glass.positions);
+  assert.deepEqual(glow.normals, glass.normals);
 });

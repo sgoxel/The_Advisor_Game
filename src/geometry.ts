@@ -1574,7 +1574,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       windowGlows.set(feature.code, {
         builder: windowGlow,
         building: {
-          code: feature.code, kind: feature.kind, service: feature.service,
+          code: feature.code, kind: feature.kind, service: feature.service, ownerId: feature.ownerId,
           x: feature.x, z: feature.z,
           widthM: feature.widthM ?? feature.footprintWidth ?? 8,
           depthM: feature.depthM ?? feature.footprintDepth ?? 8,

@@ -307,6 +307,9 @@ let lastPopupTick = 0;
 export function npcPopupCode() {
   return root && !root.hidden && currentKind === "npc" ? currentCode : "";
 }
+export function buildingPopupCode() {
+  return root && !root.hidden && currentKind === "building" ? currentCode : "";
+}
 export function hideNpcPopup() {
   if (root) {
     root.hidden = true;
@@ -464,12 +467,27 @@ function buildingTitle(info: BuildingInfo) {
 }
 const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+function buildingOccupantsMarkup(inside: readonly Resident[]) {
+  return inside.length
+    ? `<ol>${inside.map(resident => `<li><time>${escape(resident.mood.label)}</time><span>${escape(resident.name)}</span><em>${escape(resident.task)}</em></li>`).join("")}</ol>`
+    : `<p class="npc-muted">Nobody is inside at the moment.</p>`;
+}
+
+let displayedBuildingOccupants = "";
+export function updateBuildingPopupOccupants(inside: readonly Resident[]) {
+  const markup = buildingOccupantsMarkup(inside);
+  if (markup === displayedBuildingOccupants) return;
+  const section = root?.querySelector("[data-building-occupants]");
+  if (section) section.innerHTML = displayedBuildingOccupants = markup;
+}
+
 /** Building card: name, type, owner, size, floors, settlement and who is inside right now. */
 export function showBuildingPopup(info: BuildingInfo, settlement: Place | undefined, owner: Pick<Resident, "name" | "role"> | undefined, inside: readonly Resident[]) {
   install();
   if (!root) return;
   currentCode = info.code;
   currentKind = "building";
+  displayedBuildingOccupants = buildingOccupantsMarkup(inside);
   const size = info.widthM && info.depthM ? `${info.widthM.toFixed(1)} × ${info.depthM.toFixed(1)} m (${Math.round(info.widthM * info.depthM)} m²)` : "",
     floors = info.house ? `${info.house.storeys} storey${info.house.storeys > 1 ? "s" : ""} · ${info.house.roomCount} rooms` : info.kind === "keep" ? "3 storeys · towers" : info.service === "inn" ? "2 storeys · common room and lodgings" : "",
     rows: [string, string][] = [];
@@ -487,9 +505,7 @@ export function showBuildingPopup(info: BuildingInfo, settlement: Place | undefi
       <button class="npc-close" data-close aria-label="Close">×</button>
     </div>
     <div class="npc-now">${rows.map(([label, value]) => `<div><span class="npc-label info-label">${escape(label)}</span>${escape(value)}</div>`).join("")}</div>
-    <section class="npc-routine"><h3>Inside now</h3>${inside.length
-      ? `<ol>${inside.map((resident) => `<li><time>${escape(resident.mood.label)}</time><span>${escape(resident.name)}</span><em>${escape(resident.task)}</em></li>`).join("")}</ol>`
-      : `<p class="npc-muted">Nobody is inside at the moment.</p>`}</section>`;
+    <section class="npc-routine"><h3>Inside now</h3><div data-building-occupants>${displayedBuildingOccupants}</div></section>`;
   root.hidden = false;
 }
 

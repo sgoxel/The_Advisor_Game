@@ -37,6 +37,7 @@ export function isNightSecond(localSecondOfDay: number): boolean {
 export type LitBuilding = {
   readonly code: string;
   readonly kind: string;
+  readonly ownerId?: string;
   readonly service?: string;
   readonly x: number;
   readonly z: number;
@@ -96,12 +97,18 @@ export function litBuildingCodes(
   residents: readonly LitResident[],
   buildings: readonly LitBuilding[],
   localSecondOfDay: number,
+  resolveResident?: (code: string) => LitResident | undefined,
 ): Set<string> {
   const lit = new Set<string>();
   if (!isNightSecond(localSecondOfDay)) return lit;
-  for (const building of buildings)
-    for (const resident of residents)
-      if (residentLightsBuilding(resident, building)) { lit.add(building.code); break; }
+  for (const building of buildings) {
+    if (building.kind === "residence" && building.ownerId && resolveResident) {
+      const owner = resolveResident(building.ownerId);
+      if (owner && residentLightsBuilding(owner, building)) lit.add(building.code);
+    } else if (residents.some(resident => residentLightsBuilding(resident, building))) {
+      lit.add(building.code);
+    }
+  }
   return lit;
 }
 
