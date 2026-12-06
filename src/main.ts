@@ -1208,7 +1208,8 @@ function combinedResourcePressureBytes(): number {
   const surface = globe ? globe.stats.textureWidth * globe.stats.textureHeight * 4 : 0;
   const vram = measureDeviceVram();
   const assets = vram ? { textures: 0, meshes: 0 } : measureAssetBytes();
-  const cpu = cachedGeometryBytes + ready + continuityCpuBytes() + (vram ? 0 : surface);
+  // The texture retains its source pixels even when device VRAM is measurable.
+  const cpu = cachedGeometryBytes + ready + continuityCpuBytes() + surface;
   const gpu = ready + (vram ? vram.total : cachedGeometryBytes + Math.ceil(surface * 4 / 3) + assets.textures + assets.meshes);
   return cpu + gpu;
 }

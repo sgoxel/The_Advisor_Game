@@ -124,9 +124,9 @@ export function buildLedger(input: LedgerInput): Ledger {
     // counting it on both sides is the conservative, honest choice.
     "ready-upload-cpu": ready,
     "ready-upload-gpu": ready,
-    // The device VRAM figure already covers the surface and assets, so the
-    // narrower estimates are reported as 0 when it is available.
-    "surface-texture-cpu": deviceReported ? 0 : surface,
+    // CPU pixels are retained for re-upload; device VRAM replaces only the
+    // GPU-side estimate for the same texture.
+    "surface-texture-cpu": surface,
     "surface-texture-gpu": deviceReported ? 0 : Math.ceil(surface * factor),
     "continuity-worker-cpu": bytes(input.continuityCpuBytes),
     "transient-worker-scratch": bytes(input.transientCpuBytes ?? 0),
