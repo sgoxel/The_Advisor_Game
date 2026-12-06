@@ -797,7 +797,7 @@ function updateNavigationHud() {
   const approximate =
     Math.abs(canonicalFootprintForHalfHeight(view.halfHeight) / anchor - 1) >
     0.001;
-  $("scale-caption").textContent = approximate ? "Scale ≈" : "Scale";
+  setText($("scale-caption"), approximate ? "Scale ≈" : "Scale");
   let pixels = innerWidth < 700 ? 64 : 104;
   let start: LonLat | undefined, end: LonLat | undefined;
   while (pixels >= 16) {
@@ -810,7 +810,7 @@ function updateNavigationHud() {
     const distanceM = surfaceDistance(start, end);
     rulerState = { pixels, distanceM, start, end };
     $("scale-line").style.width = `${pixels}px`;
-    $("scale-text").textContent = distanceLabel(distanceM);
+    setText($("scale-text"), distanceLabel(distanceM));
     $("scale-text").title = "Surface distance at map focus";
   }
 }
@@ -1290,7 +1290,7 @@ function refreshSelection() {
           : view.halfHeight < GLOBE_FROM
             ? "Country"
             : "Realm";
-  $("detail-name").textContent = name;
+  setText($("detail-name"), name);
   const dotCount = { Street: 5, Village: 4, Province: 3, Country: 2, Realm: 1 }[
     name
   ];
@@ -1298,13 +1298,13 @@ function refreshSelection() {
     .querySelectorAll(".detail-dots i")
     .forEach((dot, i) => dot.classList.toggle("active", i < dotCount));
   const s = nearestPlace(view.x, view.z);
-  $("place-name").textContent = globeShown
+  setText($("place-name"), globeShown
     ? continentalEnvelope(view.x, view.z) < 1
       ? continentAt(view.x, view.z).name
       : "The open sea"
     : s && Math.hypot(view.x - s.x, view.z - s.z) < 200
       ? s.name
-      : "The wild marches";
+      : "The wild marches");
   updateNavigationHud();
 }
 function processStreaming(material: pc.StandardMaterial) {
