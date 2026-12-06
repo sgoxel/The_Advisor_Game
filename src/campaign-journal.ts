@@ -407,6 +407,8 @@ export function loadJournal(storage: JournalStorage, campaignId: string): LoadRe
   // Something was stored and nothing valid could be read: say so plainly.
   if (liveRaw !== null && liveRaw !== undefined)
     return { problem: live?.ok === false ? live.reason : "The stored campaign history is invalid and was not used." };
+  if (pending?.ok === false)
+    return { problem: pending.reason };
   return { journal: emptyJournal(campaignId) };
 }
 

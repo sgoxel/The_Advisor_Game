@@ -277,6 +277,23 @@ test("corrupt live and corrupt pending are reported, never silently replaced", (
   assert.equal(storage.dump.get(journalStorageKey(CAMPAIGN)), "{ not json");
 });
 
+test("unreadable first-save pending history is reported instead of treated as a new campaign", () => {
+  const storage = memoryStorage();
+  const liveKey = journalStorageKey(CAMPAIGN);
+  const pendingKey = journalPendingKey(CAMPAIGN);
+  assert.deepEqual(loadJournal(storage, CAMPAIGN).journal?.events, []);
+  const written = serializeJournal(journalWith([event(120)]));
+  assert.ok(written.ok);
+  const truncated = written.payload.slice(0, -1);
+  storage.setItem(pendingKey, truncated);
+
+  const loaded = loadJournal(storage, CAMPAIGN);
+  assert.equal(loaded.journal, undefined);
+  assert.match(loaded.problem ?? "", /corrupt.*not used/);
+  assert.equal(storage.getItem(liveKey), null);
+  assert.equal(storage.getItem(pendingKey), truncated);
+});
+
 test("a storage that refuses writes reports failure and keeps the pending record", () => {
   const storage = memoryStorage();
   const journal = journalWith([event(120)]);
