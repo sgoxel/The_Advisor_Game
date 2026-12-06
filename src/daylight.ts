@@ -22,9 +22,8 @@ export type Daylight = {
   /** 0 at night, 1 in full day: used to switch shadows and similar effects. */
   daylight: number;
   /**
-   * Canonical darkness (22:00–05:00 local), the only window that may light an
-   * occupied building. `phase` below is the artistic label and may call dusk
-   * "night" only from 22:00, so the two never disagree about authority.
+   * Canonical night (22:00–05:00 local). Local lights can also glow during
+   * the dusk and dawn fade that follows the daylight value.
    */
   night: boolean;
   phase: "night" | "dawn" | "sunrise" | "day" | "golden hour" | "dusk";

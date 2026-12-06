@@ -81,8 +81,7 @@ export class AdvisorPanel {
     }
     this.renderSuggestions();
     this.refreshRelationship();
-    // The Advisor starts as a small speech bubble on every screen; the bubble
-    // or the quick dock expands the conversation on demand.
+    // Start collapsed so the quick dock or compact-screen button can open it.
     this.setExpanded(false);
     void ADVISOR_DIALOGUE_VERSION;
   }

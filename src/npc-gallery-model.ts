@@ -1,5 +1,6 @@
 import * as pc from 'playcanvas';
 import { npcModels } from './npc-models.ts';
+import { loadNpcContainer } from './npc-container.ts';
 import { attachPack, animationProfile, type PackController } from '../public/animations/action-adventure/player.js';
 
 /** Gallery-only model loading keeps the world's resident presentation independent. */
@@ -23,12 +24,7 @@ export async function loadGalleryCharacter(app: pc.AppBase) {
       const identity = url.href;
       let loading = loaded.get(identity);
       if (!loading) {
-        loading = new Promise<pc.ContainerResource>((resolve, reject) => {
-          app.assets.loadFromUrl(identity, 'container', (error, asset) => {
-            if (error || !asset) reject(new Error('3D model '+key+': '+error));
-            else resolve(asset.resource as pc.ContainerResource);
-          });
-        });
+        loading = loadNpcContainer(app, identity);
         loaded.set(identity, loading);
       }
       let resource: pc.ContainerResource;

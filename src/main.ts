@@ -346,17 +346,16 @@ function refreshBuildingGlow(tick: number, force = false) {
   const focusLon = flatToLonLat(view.x, view.z).lon,
     second = localSecondOfDay(tick, focusLon),
     night = isNightSecond(second),
-    visible = layers.structures && settlementDetailVisible && smallDetailsVisible &&
-      closeLightingVisible && eveningGlow > GLOW_VISIBILITY_EPSILON,
-    residents = night && visible ? (residentQueries.current?.residents ?? []) : [],
+    visible = tileLayerVisible("nightGlow"),
+    residents = visible ? (residentQueries.current?.residents ?? []) : [],
     all: LitBuilding[] = [];
-  if (night && visible) {
+  if (visible) {
     for (const tile of buildingGlowTiles.values())
       if (tile.entity.parent?.enabled) all.push(...tile.buildings);
   }
   // The actor query prioritizes people outside. Resolve each visible house’s
   // owner at the current Simulation tick, including accepted journeys.
-  const lit = litBuildingCodes(residents, all, second, code => simulation.projectedResidentByCode(code, tick)),
+  const lit = litBuildingCodes(residents, all, visible, code => simulation.projectedResidentByCode(code, tick)),
     key = `${night ? "n" : "d"}/${visible ? "v" : "h"}/${buildingGlowTiles.size}/${[...buildingGlowTiles.keys()].join(",")}/${litSetKey(lit)}`;
   if (key === buildingGlowKey) return;
   buildingGlowKey = key;

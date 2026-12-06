@@ -5,16 +5,8 @@
  * glow may be drawn. It never moves a resident, never changes a building and
  * never advances the clock.
  *
- * Two different questions are answered here and must not be confused:
- *
- * 1. `isNightSecond` — canonical darkness from docs/README.md (22:00–05:00).
- *    Only this window may light an occupied building.
- * 2. `litBuildingCodes` — of the buildings the player can see, which have a
- *    genuinely `indoors` resident of that exact building right now. Unknown or
- *    unresolved occupancy always fails dark.
- *
- * The artistic dusk/dawn gradient stays in `daylight.ts` and is cosmetic; it
- * can never light a building on its own.
+ * The renderer uses the shared dusk and dawn lighting fade. Windows also
+ * require a resident who is confirmed to be indoors in that building.
  */
 import type { Geometry } from "./geometry-core.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
@@ -96,11 +88,11 @@ function insideRenderedPlot(resident: Pick<LitResident, "x" | "z">, building: Li
 export function litBuildingCodes(
   residents: readonly LitResident[],
   buildings: readonly LitBuilding[],
-  localSecondOfDay: number,
+  lightingVisible: boolean,
   resolveResident?: (code: string) => LitResident | undefined,
 ): Set<string> {
   const lit = new Set<string>();
-  if (!isNightSecond(localSecondOfDay)) return lit;
+  if (!lightingVisible) return lit;
   for (const building of buildings) {
     if (building.kind === "residence" && building.ownerId && resolveResident) {
       const owner = resolveResident(building.ownerId);
