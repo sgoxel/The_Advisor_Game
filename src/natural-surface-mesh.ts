@@ -337,6 +337,17 @@ export function rebuildNaturalSurface(
     );
     return index;
   };
+  // Skirt tops must follow the emitted adaptive perimeter, including the
+  // shoreline and street cuts. An independent sampling grid can cut across
+  // a steep face and leave a thin vertical strip visible through the ground.
+  const perimeter: Sample[] = [];
+  const maxX = tile.minX + tile.size, maxZ = tile.minZ + tile.size;
+  const recordEdge = (a: Sample, b: Sample) => {
+    if ((a.x === b.x && (a.x === tile.minX || a.x === maxX)) ||
+        (a.z === b.z && (a.z === tile.minZ || a.z === maxZ))) {
+      perimeter.push(b, a);
+    }
+  };
   const emitTriangle = (
     a: Sample,
     b: Sample,
@@ -367,6 +378,11 @@ export function rebuildNaturalSurface(
     normals[ic * 3 + 1] += ny;
     normals[ic * 3 + 2] += nz;
     indices.push(ia, ib, ic);
+    if (group === "surface") {
+      recordEdge(a, b);
+      recordEdge(b, c);
+      recordEdge(c, a);
+    }
   };
   // Both shoreline and road-cut caches use default-sort lexicographic keys.
   // Compare the two exact strings without allocating and sorting a pair per cut.
@@ -580,30 +596,10 @@ export function rebuildNaturalSurface(
   // normalled edge vertices. Tests can validate canonical top heights directly.
   const surfaceVertices = positions.length / 3;
 
-  const borderStep = formations.length ? Math.max(tile.size/128,.125) : segments.length
-    ? Math.max(tile.size / 128, Math.min(tile.size >= 256 ? 2 : tile.size >= 128 ? 1 : 0.5, tile.size / 32))
-    : Math.max(4, tile.size / 128);
-  for (let edge = 0; edge < 4; edge++)
-    for (let offset = 0; offset < tile.size; offset += borderStep) {
-      const next = Math.min(tile.size, offset + borderStep),
-        point = (t: number) =>
-          edge === 0
-            ? sample(tile.minX + t, tile.minZ)
-            : edge === 1
-              ? sample(tile.minX + tile.size, tile.minZ + t)
-              : edge === 2
-                ? sample(tile.minX + tile.size - t, tile.minZ + tile.size)
-                : sample(tile.minX, tile.minZ + tile.size - t),
-        a = point(offset), b = point(next);
-      const skirt = (a: Sample,b: Sample) => quad(a,b,{...b,y:b.y-12},{...a,y:a.y-12},"skirt");
-      // A coarse dry-to-water chord can put the skirt's top above the real
-      // channel. Split it at the same exact shoreline used by the top surface.
-      if(wet(a)!==wet(b)) {
-        const boundary=cut(a,b);
-        skirt(a,wet(a)?boundary.wet:boundary.dry);
-        skirt(wet(b)?boundary.wet:boundary.dry,b);
-      } else skirt(a,b);
-    }
+  for (let i = 0; i < perimeter.length; i += 2) {
+    const a = perimeter[i], b = perimeter[i + 1];
+    quad(a, b, { ...b, y: b.y - 12 }, { ...a, y: a.y - 12 }, "skirt");
+  }
 
   for (let index = 0; index < positions.length / 3; index++) {
     const x = normals[index * 3],
@@ -633,6 +629,6 @@ export function rebuildNaturalSurface(
       (positions.length + normals.length + colors.length + indices.length + uvs.length) *
         8 +
       sampleCount * 200 + sampleRows.size * 128 +
-      skirtVertexIndices.size * 96 + (cuts.size + roadCuts.size) * 256,
+      perimeter.length * 8 + skirtVertexIndices.size * 96 + (cuts.size + roadCuts.size) * 256,
   };
 }

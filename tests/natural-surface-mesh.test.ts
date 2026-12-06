@@ -133,6 +133,30 @@ test("dense real crossing outer coverage respects the unchanged mesh cap", () =>
 });
 
 
+test("cliff tile skirts start on actual adaptive top edges", () => {
+  const tile = tileForPosition(-26817.80086086045, 27316.75066655874, 14);
+  const { geometry, surfaceVertices } = rebuildNaturalSurface(tile, buildTile(tile).terrain);
+  const { indices, positions } = geometry;
+  const key = (v: number) => positions.subarray(v * 3, v * 3 + 3).join("/");
+  const segment = (a: number, b: number) => [key(a), key(b)].sort().join("|");
+  const edges = new Set<string>();
+  let skirts = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i], b = indices[i + 1], c = indices[i + 2];
+    if (a < surfaceVertices) {
+      edges.add(segment(a, b));
+      edges.add(segment(b, c));
+      edges.add(segment(c, a));
+    } else if (positions[b * 3 + 1] > positions[c * 3 + 1] &&
+               positions[b * 3] === positions[c * 3] &&
+               positions[b * 3 + 2] === positions[c * 3 + 2]) {
+      assert.ok(edges.has(segment(a, b)), "skirt top cuts across the visible surface");
+      skirts++;
+    }
+  }
+  assert.ok(skirts > 0);
+});
+
 test("shoreline skirts do not hang above the real crossing water", () => {
   const p=finalSurfaceEvidenceAnchors().bridge;
   const tile=tileForPosition(p.x,p.z,14);
