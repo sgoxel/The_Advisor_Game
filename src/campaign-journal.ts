@@ -329,18 +329,19 @@ export type CommitResult =
 export function commitJournal(storage: JournalStorage, journal: CampaignJournal): CommitResult {
   const serialised = serializeJournal(journal);
   if (!serialised.ok) return { ok: false, reason: serialised.reason };
+  const { payload } = serialised;
   const liveKey = journalStorageKey(journal.campaignId);
   const pendingKey = journalPendingKey(journal.campaignId);
+  if (!parseJournal(payload, journal.campaignId).ok)
+    return { ok: false, reason: "The campaign history could not be verified before writing." };
   try {
-    storage.setItem(pendingKey, serialised.payload);
-    const written = parseJournal(storage.getItem(pendingKey), journal.campaignId);
-    if (!written.ok || written.journal.events.length !== journal.events.length) {
-      storage.removeItem(pendingKey);
+    // A valid but different journal can have the same number of events.
+    // Both reads must confirm the exact, already validated payload.
+    storage.setItem(pendingKey, payload);
+    if (storage.getItem(pendingKey) !== payload)
       return { ok: false, reason: "The campaign history could not be verified after writing." };
-    }
-    storage.setItem(liveKey, serialised.payload);
-    const promoted = parseJournal(storage.getItem(liveKey), journal.campaignId);
-    if (!promoted.ok || promoted.journal.events.length !== journal.events.length)
+    storage.setItem(liveKey, payload);
+    if (storage.getItem(liveKey) !== payload)
       return { ok: false, reason: "The campaign history could not be verified after promotion." };
     storage.removeItem(pendingKey);
     return { ok: true };

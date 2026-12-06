@@ -294,6 +294,47 @@ test("unreadable first-save pending history is reported instead of treated as a 
   assert.equal(storage.getItem(pendingKey), truncated);
 });
 
+test("a different valid pending save with the same event count is not promoted", () => {
+  const storage = memoryStorage();
+  const submitted = journalWith([event(300)]);
+  const other = serializeJournal(journalWith([event(120)]));
+  assert.ok(other.ok);
+  const otherBytes = other.payload;
+  const pendingKey = journalPendingKey(CAMPAIGN);
+  const liveKey = journalStorageKey(CAMPAIGN);
+  const replaced: JournalStorage = {
+    ...storage,
+    setItem: (key, value) => storage.setItem(key, key === pendingKey ? otherBytes : value),
+  };
+
+  const result = commitJournal(replaced, submitted);
+  assert.equal(result.ok, false);
+  assert.match(result.ok ? "" : result.reason, /after writing/);
+  assert.equal(storage.getItem(liveKey), null);
+  assert.equal(storage.getItem(pendingKey), otherBytes);
+});
+
+test("a different valid live save with the same event count does not clear pending", () => {
+  const storage = memoryStorage();
+  const submitted = journalWith([event(300)]);
+  const expected = serializeJournal(submitted);
+  const other = serializeJournal(journalWith([event(120)]));
+  assert.ok(expected.ok && other.ok);
+  const otherBytes = other.payload;
+  const pendingKey = journalPendingKey(CAMPAIGN);
+  const liveKey = journalStorageKey(CAMPAIGN);
+  const replaced: JournalStorage = {
+    ...storage,
+    setItem: (key, value) => storage.setItem(key, key === liveKey ? otherBytes : value),
+  };
+
+  const result = commitJournal(replaced, submitted);
+  assert.equal(result.ok, false);
+  assert.match(result.ok ? "" : result.reason, /after promotion/);
+  assert.equal(storage.getItem(liveKey), otherBytes);
+  assert.equal(storage.getItem(pendingKey), expected.payload);
+});
+
 test("a storage that refuses writes reports failure and keeps the pending record", () => {
   const storage = memoryStorage();
   const journal = journalWith([event(120)]);
