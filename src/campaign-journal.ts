@@ -357,10 +357,17 @@ export type LoadResult =
     }
   | { readonly journal?: undefined; readonly problem: string };
 
+function containsJournalHistory(candidate: CampaignJournal, previous: CampaignJournal): boolean {
+  // Parsed IDs are verified against event content. Compare membership, not a
+  // prefix: appendCampaignEvent sorts by fantasy time, not by insertion order.
+  const ids = new Set(candidate.events.map(event => event.id));
+  return previous.events.every(event => ids.has(event.id));
+}
+
 /**
- * Loads the authoritative journal. A valid pending record that was never
- * promoted is completed here, because that is exactly the torn state a failed
- * promotion leaves behind; nothing is invented to fill a gap.
+ * Loads the authoritative journal. Complete an interrupted promotion only if
+ * the verified pending save extends the live history, or there is no valid
+ * live save. Distinct histories are never automatically merged.
  */
 export function loadJournal(storage: JournalStorage, campaignId: string): LoadResult {
   const liveKey = journalStorageKey(campaignId);
@@ -377,14 +384,9 @@ export function loadJournal(storage: JournalStorage, campaignId: string): LoadRe
     ? undefined : parseJournal(liveRaw, campaignId);
   const pending = pendingRaw === null || pendingRaw === undefined
     ? undefined : parseJournal(pendingRaw, campaignId);
-  if (live?.ok) {
-    // A stale pending record after a successful promotion is debris, not data.
-    if (pendingRaw !== null && pendingRaw !== undefined) {
-      try { storage.removeItem(pendingKey); } catch { /* harmless */ }
-    }
-    return { journal: live.journal };
-  }
-  if (pending?.ok) {
+  if (pending?.ok && (!live?.ok ||
+      (pending.journal.events.length > live.journal.events.length &&
+        containsJournalHistory(pending.journal, live.journal)))) {
     const committed = commitJournal(storage, pending.journal);
     return {
       journal: pending.journal,
@@ -392,6 +394,15 @@ export function loadJournal(storage: JournalStorage, campaignId: string): LoadRe
         ? "An interrupted save was completed from its pending record."
         : "An interrupted save was recovered for this session but could not be re-saved.",
     };
+  }
+  if (live?.ok) {
+    // Discard invalid or redundant pending data. Keep divergent valid data
+    // untouched while resuming the last committed history.
+    if (pendingRaw !== null &&
+        (!pending?.ok || containsJournalHistory(live.journal, pending.journal))) {
+      try { storage.removeItem(pendingKey); } catch { /* harmless */ }
+    }
+    return { journal: live.journal };
   }
   // Something was stored and nothing valid could be read: say so plainly.
   if (liveRaw !== null && liveRaw !== undefined)
