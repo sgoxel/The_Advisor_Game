@@ -1556,6 +1556,7 @@ body:has(#cell-panel:not([hidden])) .map-controls [data-tip]::after { display: n
    Keep the readable inspector to its right rather than covering his body.
    Only presentation placement changes; source picking and feet remain intact. */
 @media (orientation: portrait) and (min-width: 701px) {
+  #focus-coordinates { bottom: calc(116px + env(safe-area-inset-bottom)); }
   #npc-popup { right: max(16px, calc(env(safe-area-inset-right) + 8px)); }
 }
 @media (min-width: 701px) and (max-height: 500px) {
