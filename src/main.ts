@@ -5,7 +5,7 @@ import { setupUiShell } from "./ui-shell.ts";
 import { emptyInventory, itemsHeldBy, parseInventory, seededItems, serializeInventory, type InventoryState } from "./inventory.ts";
 import { performItemTransfer } from "./item-transfer.ts";
 import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, type LitBuilding } from "./night-lighting.ts";
-import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentMayTakeIdleWorker, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentStationaryPartialCarryover, selectedResidentVisibleInView, selectedResidentCurrentCarryover, inspectedResidentSource, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentGateWatchFocus, residentSnapshotDisplayTick, RESIDENT_SNAPSHOT_MAX_LAG_TICKS, activeResidentWorkers, type ResidentQuery, type ResidentQueryJob, type ResidentQueryResult } from "./resident-query.ts";
+import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentMayTakeIdleWorker, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentStationaryPartialCarryover, selectedResidentVisibleInView, selectedResidentCurrentCarryover, inspectedResidentSource, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentGateWatchFocus, residentSnapshotDisplayTick, RESIDENT_SNAPSHOT_MAX_LAG_TICKS, RESIDENT_ACTOR_SCAN_BUDGET, RESIDENT_ACTOR_FIRST_LOOK_BUDGET, activeResidentWorkers, type ResidentQuery, type ResidentQueryJob, type ResidentQueryResult } from "./resident-query.ts";
 import { TIME_SCALE } from "./clock.ts";
 import { createWildernessOverlay } from "./wilderness-overlay.ts";
 import { nearbyWilderness } from "./wilderness.ts";
@@ -26,7 +26,7 @@ import { nearbyCriticalSites } from "./sites.ts";
 import { settlementHomeFor, settlementExteriorFor } from "./settlement-exterior.ts";
 import { daylightAt, daylightAtLongitude, advanceDaylight, type Daylight } from "./daylight.ts";
 import { FANTASY_DAY_SECONDS, clockLabel, fantasySecondOfDay, localDayIndex, localSecondOfDay, localWeekday, timeZoneOffsetHours } from "./clock.ts";
-import { anchorNames, hideNpcPopup, npcPopupCode, residentObservationPoint, residentFocusPoint, setPopupNavigator, setSiteVisitAdvisor, setItemGiveAdvisor, setBelongingsReader, popupFocusHalfHeight, popupOwnedHomeFacing, ownedDoorPinAtFocus, type OwnedDoorViewPin, showBuildingPopup, showNpcPopup, showSettlementPopup, showWildernessPopup, type BuildingInfo } from "./npc-popup.ts";
+import { anchorNames, buildingPopupCode, updateBuildingPopupOccupants, hideNpcPopup, npcPopupCode, residentObservationPoint, residentFocusPoint, setPopupNavigator, setPopupResidentFocus, setSiteVisitAdvisor, setItemGiveAdvisor, setBelongingsReader, popupFocusHalfHeight, popupOwnedHomeFacing, ownedDoorPinAtFocus, type OwnedDoorViewPin, showBuildingPopup, showNpcPopup, showSettlementPopup, showWildernessPopup, type BuildingInfo } from "./npc-popup.ts";
 import type { Resident } from "./simulation.ts";
 import { wrapSourceX } from "./planet.ts";
 import "./style.css";
@@ -129,7 +129,7 @@ import {
   HANDOFF_GLOBE_HALF_HEIGHT,
   projectionTransitionForHalfHeight,
   advanceProjectionTransition,
-  scaleLabelForHalfHeight,
+  scaleLabelForHalfHeight, isHeroScale,
   SCALE_LADDER,
   MIN_HALF_HEIGHT, HERO_HALF_HEIGHT,
   scaleValueForHalfHeight,
@@ -258,6 +258,12 @@ let coarseTerrainLayer: pc.Layer, coverageTerrainLayer: pc.Layer;
 let coverageTiles: Tile[] = [], coverageComplete = false, coverageStartedAt = 0, coverageDurationMs = 0;
 let loadPercent = 0;
 let initialWorldComplete = false;
+/** When terrain became coherent, i.e. when the loading overlay started waiting for
+ * the first resident facts. Bounds that wait so a fault shows the real world state. */
+let readinessHeldSince: number | null = null;
+/** The owner accepts up to two minutes of honest loading rather than a half-built
+ * town, so the overlay may hold this long before yielding to the real status line. */
+const LOADING_READINESS_TIMEOUT_MS = 120_000;
 const LOAD_MESSAGES = ["Reading the land from its seed…", "Raising mountains…", "Filling the rivers…", "Paving the roads…", "Building the villages…", "Polishing the castle…", "Waking the advisors…"];
 /** Monotonic, honest progress: worker start is 15 %, the rest is the share of terrain tiles prepared. */
 function setLoadingProgress(percent: number) {
@@ -282,6 +288,12 @@ const inputHandlerSamples = new BoundedTimingSamples();
 const drawCallSamples = new BoundedTimingSamples();
 const gpuFrameSamples = new BoundedTimingSamples();
 let rendererLossCount = 0;
+/** Consecutive completed frames that submitted no draw calls while the world
+ * claimed to be ready. A ready world that draws nothing shows only the clear
+ * colour, i.e. the reported flat dark-green screen; tracking it makes that state
+ * observable instead of silent. Presentation-only diagnostics. */
+let blindFrameRun = 0, blindFrameReports = 0;
+let lastBlindFrame: { at: number; backend: string; phase: string; tiles: number; pending: number } | undefined;
 const measureInput = <T extends Event>(handler: (event: T) => void) => (event: T) => {
   const started = performance.now();
   try { handler(event); }
@@ -319,8 +331,6 @@ const tileCache = new Map<string, CachedTile>();
 const buildingGlowTiles = new Map<string, {
   buildings: readonly import("./geometry-core.ts").NightGlowBuilding[];
   entity: pc.Entity;
-  mesh: pc.Mesh;
-  key: string;
 }>();
 let buildingGlowKey = "";
 /**
@@ -336,12 +346,16 @@ function refreshBuildingGlow(tick: number, force = false) {
   const focusLon = flatToLonLat(view.x, view.z).lon,
     second = localSecondOfDay(tick, focusLon),
     night = isNightSecond(second),
-    visible = layers.structures && settlementDetailVisible && smallDetailsVisible &&
-      closeLightingVisible && eveningGlow > GLOW_VISIBILITY_EPSILON,
-    residents = night && visible ? (residentQueries.current?.residents ?? []) : [],
+    visible = tileLayerVisible("nightGlow"),
+    residents = visible ? (residentQueries.current?.residents ?? []) : [],
     all: LitBuilding[] = [];
-  for (const tile of buildingGlowTiles.values()) for (const building of tile.buildings) all.push(building);
-  const lit = visible ? litBuildingCodes(residents, all, second) : new Set<string>(),
+  if (visible) {
+    for (const tile of buildingGlowTiles.values())
+      if (tile.entity.parent?.enabled) all.push(...tile.buildings);
+  }
+  // The actor query prioritizes people outside. Resolve each visible house’s
+  // owner at the current Simulation tick, including accepted journeys.
+  const lit = litBuildingCodes(residents, all, visible, code => simulation.projectedResidentByCode(code, tick)),
     key = `${night ? "n" : "d"}/${visible ? "v" : "h"}/${buildingGlowTiles.size}/${[...buildingGlowTiles.keys()].join(",")}/${litSetKey(lit)}`;
   if (key === buildingGlowKey) return;
   buildingGlowKey = key;
@@ -358,10 +372,7 @@ function refreshBuildingGlow(tick: number, force = false) {
     mesh.setColors32(merged.colors);
     mesh.setIndices(merged.indices);
     mesh.update(pc.PRIMITIVE_TRIANGLES);
-    const instance = tile.entity.render?.meshInstances[0];
-    if (!instance) { tile.entity.enabled = false; continue; }
-    instance.mesh = mesh;
-    tile.mesh = mesh;
+    tile.entity.render!.meshInstances = [new pc.MeshInstance(mesh, nightGlowMaterial!)];
     tile.entity.enabled = true;
   }
   buildingGlowStats = { lit: lit.size, rendered, tiles: buildingGlowTiles.size, night, codes: [...lit].sort() };
@@ -410,7 +421,17 @@ const uploads: {
   precision: PatchConversionStats;
 }[] = [];
 /** Tile-generation worker pool: one worker per spare core (see generationWorkerCount). */
-const residentQueries = new ResidentQueryQueue(TIME_SCALE * 2, TIME_SCALE);
+// How far a worker's genuine actor facts may trail Fantasy Time and still describe
+// the same part of the day. This was `TIME_SCALE * 2`: one tick is one fantasy
+// second and the world runs 24 ticks per real second, so that bound was 48 fantasy
+// seconds, i.e. TWO real seconds of worker latency. Measured on this machine, one
+// cold actor query needed 39.8 s inside the worker and 59.5 s round trip, about
+// 1,400 fantasy ticks: no cold result could ever be admitted, so a close-up kept
+// only partial actors on screen and reported residents pending forever. Re-admit
+// within the interval the presentation layer already guarantees it can represent
+// honestly (residentSnapshotDisplayTick re-derives beyond it), not a bound the
+// slowest supported device can never satisfy.
+const residentQueries = new ResidentQueryQueue(RESIDENT_SNAPSHOT_MAX_LAG_TICKS, TIME_SCALE);
 const residentOrder = new Map(places.map(place => [place.id, residentOrderFor(place)]));
 const residentPlacesById = new Map(places.map(place => [place.id, place]));
 // Preserve a complete source-space search window across small camera pans.
@@ -419,6 +440,14 @@ let residentSearchWindow: Omit<ResidentQuery, "tick"> | undefined;
 // Resident index construction is cold and expensive: reuse its owning worker.
 const warmedResidentWorkers = new Set<number>();
 let residentResultReady = () => {};
+function npcListIsOpen(): boolean {
+  return !$("region-panel").classList.contains("minimized") && !$("region-pane-npcs").hidden;
+}
+
+function residentInspectorIsOpen(): boolean {
+  return npcListIsOpen() || !$("travel-panel").hidden;
+}
+
 function residentRequestForView(tick: number, limit: number, actors: boolean): ResidentQuery | undefined {
   const place = nearestPlace(view.x, view.z);
   if (!place) return;
@@ -444,11 +473,24 @@ function offerResidentQuery(query: ResidentQuery) {
   if (firstResidentQueryOfferedAt === null) firstResidentQueryOfferedAt = now;
   if (firstResidentOfferSinceWorkersMs === null) firstResidentOfferSinceWorkersMs = now - workerStartedAt;
   residentPhaseTimings.offer(query.key, now);
-  residentQueries.offer(query);
+  // A first look at a view asks for a small crowd (fast), because every later query
+  // of the same view is warm and can fill the street in within a frame or two. A view
+  // that already has a settled answer asks for the full budget directly.
+  residentQueries.offer({
+    ...query,
+    ...(query.actors
+      ? {
+        actorBudget: residentQueries.current?.key === query.key
+          ? RESIDENT_ACTOR_SCAN_BUDGET
+          : RESIDENT_ACTOR_FIRST_LOOK_BUDGET,
+      }
+      : {}),
+  });
 }
 type ResidentBatch = {
   job: ResidentQueryJob; unsent: Set<number>; assignments: Map<number, number>;
   results: ResidentQueryResult[]; completed: Set<number>; count: number;
+  dispatchedAtMs: number;
 };
 const residentBatches = new Map<number, ResidentBatch>();
 /** Tiles, ready uploads and active resident shards share the same device admission. */
@@ -478,7 +520,7 @@ function dispatchResidentQuery() {
         const count = shards.length, now = performance.now();
         if (firstResidentDispatchSinceWorkersMs === null) firstResidentDispatchSinceWorkersMs = now - workerStartedAt;
         residentPhaseTimings.dispatch(job.id, job.key, now);
-        residentBatches.set(job.id, { job, count,
+        residentBatches.set(job.id, { job, count, dispatchedAtMs: now,
           unsent: new Set(shards.map(shard => shard.workerId)),
           assignments: new Map(shards.map(shard => [shard.workerId, shard.shardIndex])),
           results: [], completed: new Set() });
@@ -555,6 +597,61 @@ function applyTileRenderTransform(tile: Tile, entity: pc.Entity) {
 function positionActor(actor: pc.Entity, x: number, z: number) {
   const point = renderFrame.sourceToRender(x, z, finalSurfaceAt(x, z).surfaceHeight);
   actor.setLocalPosition(point.x, point.y, point.z);
+}
+
+/** The drawn street pool must never describe a moment Simulation has left.
+ *
+ * The pool is built from a worker snapshot, and a snapshot can be seconds old -
+ * tens of seconds while a straddling query runs - or older still after a clock
+ * jump. Trusting it meant a person who had walked home, gone indoors or fallen
+ * asleep kept standing in the street at their previous spot: measured on this
+ * build, 5 of 7 drawn actors were indoors and up to 33 source units from their
+ * authoritative feet, including two off-duty guards frozen on the gate post.
+ *
+ * Re-validating the small drawn set against authoritative Simulation every frame
+ * fixes that as a class, whatever made the snapshot stale. Cheap by construction:
+ * these identities were already evaluated to be drawn, so their projections are
+ * the warm case (measured: milliseconds for the whole visible set).
+ *
+ * Only presentation is corrected. Nothing here invents, moves or re-schedules a
+ * resident; Simulation remains the sole authority for who is where and indoors. */
+let lastReconciledTick = -1;
+let lastReconciledRevision = -1;
+/** Bumped whenever the drawn pool is rebuilt from a snapshot, so reconciliation
+ * re-runs even while the evidence clock is pinned and the tick cannot change. */
+let drawnPoolRevision = 0;
+function reconcileDrawnActors(pool: readonly pc.Entity[]) {
+  // Re-validate when Fantasy Time advances OR when the pool was rebuilt. A frozen
+  // evidence clock keeps the tick constant, so a tick-only gate would miss every
+  // later rebuild and let a stale snapshot place somebody wrongly again (measured:
+  // an 11-source-unit drift survived a pinned clock). The revision covers that.
+  if (simulation.tick === lastReconciledTick && drawnPoolRevision === lastReconciledRevision) return;
+  lastReconciledTick = simulation.tick;
+  lastReconciledRevision = drawnPoolRevision;
+  for (const actor of pool) {
+    if (!actor.enabled) continue;
+    const drawn = actorResidents.get(actor);
+    if (!drawn) continue;
+    const current = simulation.projectedResidentByCode(drawn.code);
+    // Not grounded or now indoors (asleep, at dinner, inside a shop): no street
+    // actor exists for this person at this Fantasy Time.
+    if (!current || !current.grounded || current.indoors) {
+      actor.enabled = false;
+      actorResidents.delete(actor);
+      actorMotion.delete(actor);
+      actorSources.delete(actor);
+      continue;
+    }
+    // Keep the remembered fact current so the card, picker, label and evidence
+    // all describe the same Fantasy Time as the sprite standing on screen.
+    actorResidents.set(actor, current);
+    if (current.activity !== "commute") {
+      // A finished walk must not keep gliding along an old window.
+      actorMotion.delete(actor);
+      actorSources.set(actor, { x: current.x, z: current.z });
+      positionActor(actor, current.x, current.z);
+    }
+  }
 }
 
 function refreshRenderFrameTransforms() {
@@ -700,8 +797,6 @@ function updateNavigationHud() {
   const approximate =
     Math.abs(canonicalFootprintForHalfHeight(view.halfHeight) / anchor - 1) >
     0.001;
-  for (const option of Array.from($<HTMLSelectElement>("map-scale").options))
-    option.textContent = `${scaleOptionLabel(Number(option.value))}${approximate && option.selected ? " ≈" : ""}`;
   $("scale-caption").textContent = approximate ? "Scale ≈" : "Scale";
   let pixels = innerWidth < 700 ? 64 : 104;
   let start: LonLat | undefined, end: LonLat | undefined;
@@ -1060,7 +1155,10 @@ function tileLayerVisible(name:string):boolean {
 }
 function setLayers() {
   for (const { entity } of tileCache.values())
-    for (const child of entity.children as pc.Entity[]) child.enabled = tileLayerVisible(child.name);
+    for (const child of entity.children as pc.Entity[]) {
+      // Occupancy refresh owns this layer, including when it has no geometry.
+      if (child.name !== "nightGlowHomes") child.enabled = tileLayerVisible(child.name);
+    }
 }
 /**
  * Background prefetch: once everything on screen is loaded, the idle worker keeps generating
@@ -1134,14 +1232,14 @@ function warmSettlements() {
   // Building up to four other town plans synchronously on this UI thread can
   // starve the first real resident canvas click. Keep optional cache warming
   // for wider views, but never compete with a close-up authority query.
-  if (residentViewQuery(view.halfHeight, !$("travel-panel").hidden, ready).inspect || residentQueries.busy) return;
+  if (residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready).inspect || residentQueries.busy) return;
   const idle = (globalThis as { requestIdleCallback?: (callback: () => void) => number }).requestIdleCallback ?? ((callback: () => void) => setTimeout(callback, 50));
   const near = (x: number, z: number) => Math.hypot(wrapSourceX(x - view.x), z - view.z),
     targets = places.filter((place) => !warmedPlaces.has(place.code) && near(place.x, place.z) < metresToSource(20_000)).sort((a, b) => near(a.x, a.z) - near(b.x, b.z)).slice(0, 4);
   for (const place of targets) idle(() => {
     // A player may zoom into the settlement before the idle callback executes.
     // Deferred prewarming must not lock their newly interactive resident view.
-    if (residentViewQuery(view.halfHeight, !$("travel-panel").hidden, ready).inspect || residentQueries.busy ||
+    if (residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready).inspect || residentQueries.busy ||
         warmedPlaces.has(place.code)) return;
     warmedPlaces.add(place.code);
     if (warmedPlaces.size > 32) warmedPlaces = new Set([...warmedPlaces].slice(-16));
@@ -1245,10 +1343,9 @@ function processStreaming(material: pc.StandardMaterial) {
     // when Simulation-reported occupancy changes. Empty homes stay dark.
     const glowBuildings = (next.data as TileGeometry).nightGlowByBuilding;
     if (glowBuildings?.length) {
-      const glowMesh = new pc.Mesh(app.graphicsDevice);
       const glowEntity = new pc.Entity("nightGlowHomes");
       glowEntity.addComponent("render", {
-        meshInstances: [new pc.MeshInstance(glowMesh, nightGlowMaterial!)],
+        meshInstances: [],
         layers: [pc.LAYERID_WORLD],
         castShadows: false,
         receiveShadows: false,
@@ -1256,7 +1353,7 @@ function processStreaming(material: pc.StandardMaterial) {
       glowEntity.enabled = false;
       entity.addChild(glowEntity);
       buildingGlowTiles.set(next.jobKey, {
-        buildings: glowBuildings, entity: glowEntity, mesh: glowMesh, key: "",
+        buildings: glowBuildings, entity: glowEntity,
       });
     }
     tileCache.set(next.jobKey, {
@@ -1324,16 +1421,20 @@ function processStreaming(material: pc.StandardMaterial) {
     firstCoherentTerrainSinceWorkersMs = performance.now() - workerStartedAt;
   if (coverageComplete && !ready) {
     ready = true;
-    // Make coherent terrain interactive immediately, but 100% means the
-    // required scene and first authoritative resident facts are also ready.
-    // Remaining stages continue to report through the visible tile status.
+    // Make coherent terrain interactive immediately, but the loading overlay stays
+    // up until the world is genuinely ready: required detail AND the first
+    // authoritative resident facts. It used to fade out here, which showed a town
+    // with nobody in it for about seven measured seconds. The dismissal moved to
+    // the initialWorldReady block below; readinessHeldSince bounds that wait so an
+    // unrecoverable resident failure cannot hold the screen forever.
     setLoadingProgress(99);
-    setTimeout(()=>$("loading").classList.add("done"),350);
+    readinessHeldSince = performance.now();
+    $("loading-text").textContent = "Gathering the townsfolk…";
     // The first rendered resident is player-facing state, not optional scenery.
     // At the exact frame coarse terrain becomes usable, reserve an idle worker
     // for the authoritative snapshot BEFORE filling it with detail/prefetch.
     // Otherwise a cold close-up can wait for entire mesh generation batches.
-    const mode = residentViewQuery(view.halfHeight, !$("travel-panel").hidden, ready);
+    const mode = residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready);
     if (mode.inspect) {
       const request = residentRequestForView(simulation.tick, residentQueryLimitForView(mode.actors), mode.actors);
       if (request) {
@@ -1352,7 +1453,7 @@ function processStreaming(material: pc.StandardMaterial) {
       // Nothing urgent left: keep warming the cache around the player in the background.
       else if (ready && !lodTransition && measuredStreamingFps >= 30 &&
         canPrefetchStreamingJob(inFlight+residentRunningWorkers(),uploads.length,idleWorkers.length,streamingBudget) &&
-        !residentViewQuery(view.halfHeight, !$("travel-panel").hidden, ready).inspect) prefetchNext(root);
+        !residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready).inspect) prefetchNext(root);
       if(inFlight===before)break;
     }
   }
@@ -1415,13 +1516,15 @@ function processStreaming(material: pc.StandardMaterial) {
       : "";
   // Terrain completion does not imply the current-view Simulation resident
   // query has returned. Read-only presentation; never changes a decision.
-  const residentMode = residentViewQuery(view.halfHeight, !$("travel-panel").hidden, ready);
+  const residentMode = residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready);
   const residentRequest = residentMode.inspect
     ? residentRequestForView(simulation.tick, residentQueryLimitForView(residentMode.actors), residentMode.actors)
     : undefined;
   const residentStatus = residentFactSuffix(
     Boolean(residentRequest),
     Boolean(residentRequest && residentQueries.readyFor(residentRequest.key, residentRequest.tick)),
+    // Honesty: a budgeted actor answer is exact but not the whole view.
+    Boolean(residentRequest && residentQueries.current?.query.bounded),
   );
   // Coarse terrain may be coherent while mandatory current-view detail is
   // missing, transitioning or still streaming. Avoid false "tiles ready".
@@ -1439,6 +1542,20 @@ function processStreaming(material: pc.StandardMaterial) {
   )) {
     initialWorldComplete = true;
     setLoadingProgress(100);
+    $("loading-text").textContent = "Entering the realm…";
+    // Now that terrain detail AND the first authoritative resident facts exist there
+    // is a real world to show, so the overlay may fade. A short delay lets 100% be
+    // seen instead of flashing past.
+    setTimeout(() => $("loading").classList.add("done"), 350);
+  } else if (!initialWorldComplete && readinessHeldSince !== null &&
+      performance.now() - readinessHeldSince > LOADING_READINESS_TIMEOUT_MS) {
+    // Bounded honesty: if resident facts cannot arrive at all (an unrecoverable
+    // worker fault), show the world and its true status rather than a hung overlay.
+    // The status line will still read "residents pending".
+    initialWorldComplete = true;
+    setLoadingProgress(100);
+    $("loading-text").textContent = "Continuing without resident information…";
+    setTimeout(() => $("loading").classList.add("done"), 350);
   }
   const detailLabel = terrainDetailLabel(coverageComplete, currentDetailSettled);
   // Compose first, then write only on change. A settled, unchanged frame must do
@@ -1684,6 +1801,12 @@ function openSettlementCard(place: (typeof places)[number], returnFocus?: HTMLEl
   if (recentre) centreOn(place.x, place.z, place.kind === "city" ? 60 : 25);
   showSettlementPopup(place, populationOf(place), returnFocus);
 }
+let inspectedResidence: BuildingInfo | undefined;
+
+function houseOccupants(info: BuildingInfo, owner: ReturnType<typeof simulation.projectedResidentByCode>) {
+  return owner && residentOccupiesBuilding(owner, info) ? [owner] : [];
+}
+
 /**
  * Game-facing click: a building (or gate, field, well) under the point opens its card; ground inside a
  * settlement opens the town card. Both centre the view. Returns false for open country.
@@ -1699,16 +1822,17 @@ function openGameInfoAt(x: number, z: number) {
   }
   const settlement = places.find((place) => Math.hypot(wrapSourceX(place.x - x), place.z - z) < (place.kind === "city" ? metresToSource(760) : metresToSource(300)));
   if (best) {
-    // Use the residents the workers already computed for this view (current snapshot) instead of
-    // re-simulating the neighbourhood on the UI thread: rebuilding every nearby resident's routed
-    // schedule here froze the page for many seconds per click. The owner's name and role come from
-    // the seeded identity alone (no route work) when the owner is not in the snapshot.
     const known = residentQueries.current?.residents ?? [],
-      liveOwner = best.ownerId ? known.find((resident) => resident.code === best.ownerId) : undefined,
+      residence = best.kind === "residence" && best.ownerId ? best : undefined,
+      liveOwner = residence?.ownerId
+        ? simulation.projectedResidentByCode(residence.ownerId)
+        : known.find((resident) => resident.code === best.ownerId),
       owner = liveOwner ?? (best.ownerId ? simulation.residentIdentityByCode(best.ownerId) : undefined),
-      inside = known.filter((resident) => residentOccupiesBuilding(resident, best) &&
+      inside = residence ? houseOccupants(residence, liveOwner)
+        : known.filter((resident) => residentOccupiesBuilding(resident, best) &&
         (best.kind !== "service" || residentInsideRenderedService(resident, best)));
     centreOn(best.x, best.z);
+    inspectedResidence = residence;
     showBuildingPopup(best, settlement, owner, inside);
     return true;
   }
@@ -1833,7 +1957,8 @@ function setupControls() {
     ...SCALE_LADDER.map((value) => {
       const option = document.createElement("option");
       option.value = String(value);
-      option.textContent = scaleOptionLabel(value);
+      const footprint = CANONICAL_PLANET_DIAMETER * value / 10000;
+      option.textContent = `${scaleOptionLabel(value)} · ${distanceLabel(footprint)}`;
       return option;
     }),
   );
@@ -1954,6 +2079,14 @@ function setupControls() {
       y: finalSurfaceAt(view.x, view.z).surfaceHeight + 0.12,
       homeEntrance: document.getElementById("npc-home-entrance")?.textContent?.trim() ?? "",
     };
+  });
+  setPopupResidentFocus(code => {
+    const resident = simulation.projectedResidentByCode(code);
+    if (!resident) return false;
+    const point = residentFocusPoint(resident);
+    navigate(point.x, point.z, HERO_HALF_HEIGHT);
+    $("cell-panel").hidden = true;
+    return true;
   });
   $("home").onclick = () => {
     view.yaw = -0.22;
@@ -2119,8 +2252,7 @@ function setupTravel() {
   };
   $("visit-city").onclick = () => {
     const place = cities.find((p) => p.id === city.value)!;
-    // A destination visit should arrive at readable street detail, not a
-    // map-only camera scale that disables every resident illustration.
+    // Frame the destination streets for orientation.
     navigate(place.x, place.z, HERO_HALF_HEIGHT * 4);
     simulation.setFocus(place);
     $("travel-panel").hidden = true;
@@ -2855,6 +2987,41 @@ async function start() {
       ? { resident: selected.resident, clientX: rect.left + selected.x, clientY: rect.top + selected.y }
       : undefined;
   };
+  const npcList = $("nearby-npc-list"), npcListStatus = $("npc-list-status");
+  let nearestResidentPending = false, lastNpcListOpen = false, npcListSignature = "";
+  const inspectResidentByCode = (code: string) => {
+    const resident = simulation.projectedResidentByCode(code);
+    if (!resident) return;
+    residentPickGeneration++;
+    showNpcPopup(resident, simulation.tick);
+    document.querySelector<HTMLButtonElement>(".npc-close")?.focus({ preventScroll: true });
+  };
+  npcList.addEventListener("click", event => {
+    const code = (event.target as Element).closest<HTMLButtonElement>("button[data-resident-code]")?.dataset.residentCode;
+    if (code) {
+      nearestResidentPending = false;
+      inspectResidentByCode(code);
+    }
+  });
+  const updateNpcList = (residents: readonly Resident[], loading: boolean, queryAvailable: boolean) => {
+    const signature = JSON.stringify(residents.map(({ code, indoors }) => [code, indoors]));
+    if (signature !== npcListSignature) {
+      npcListSignature = signature;
+      npcList.replaceChildren(...residents.map(resident => {
+        const row = document.createElement("li"), button = document.createElement("button");
+        button.type = "button";
+        button.className = "icon-btn";
+        button.dataset.residentCode = resident.code;
+        button.textContent = `${resident.name} · ${resident.role.replaceAll("-", " ")}${resident.indoors ? " · indoors" : ""}`;
+        row.append(button);
+        return row;
+      }));
+    }
+    setText(npcListStatus, !queryAvailable ? "Zoom in on a settlement to find nearby NPCs."
+      : loading ? "Finding nearby residents…"
+      : residents.length ? `${residents.length} nearby ${residents.length === 1 ? "resident" : "residents"}`
+      : "No residents found near the map focus.");
+  };
   let lastSimulationRealSecond = -1, lastResidentSnapshot = "";
   let actorSnapshotTick = -Infinity;
   residentResultReady = () => { lastSimulationRealSecond = -1; };
@@ -2943,6 +3110,7 @@ async function start() {
     return result;
   };
   let lastResidentDetailVisible = smallDetailsVisible;
+  let lastHeroScale = isHeroScale(view.halfHeight);
   let lastResidentInspectorOpen = !$("travel-panel").hidden;
   const labelNodes = new Map<string, HTMLElement>();
   const labels = $("map-labels");
@@ -3004,19 +3172,28 @@ async function start() {
     // and lighting evidence cannot be captured at an unreadable hour.
     const simulationTick = effectiveTick(now);
     if(ready)updateWilderness(view.x,view.z,view.halfHeight,scaleValueForHalfHeight(view.halfHeight),projectionTransition,projectTransportGround);
-    const residentInspectorOpen = !$("travel-panel").hidden;
+    const npcListOpen = npcListIsOpen();
+    const residentInspectorOpen = residentInspectorIsOpen();
+    if (!npcListOpen) nearestResidentPending = false;
+    const heroScale = isHeroScale(view.halfHeight);
     if (realSecond !== lastSimulationRealSecond || lastResidentDetailVisible !== smallDetailsVisible ||
-        residentInspectorOpen !== lastResidentInspectorOpen || selectionDirty) {
+        heroScale !== lastHeroScale || npcListOpen !== lastNpcListOpen || residentInspectorOpen !== lastResidentInspectorOpen || selectionDirty) {
       // A camera-only focus/zoom changes the authoritative resident query key.
       // Dispatch its new view even when Fantasy Time is fixed (e.g. on-demand
       // evidence/replay). Otherwise "settled" can remain false indefinitely
       // with an idle resident worker and the previous view's snapshot.
       lastResidentDetailVisible = smallDetailsVisible;
+      lastHeroScale = heroScale;
+      lastNpcListOpen = npcListOpen;
       lastResidentInspectorOpen = residentInspectorOpen;
       if (view.halfHeight < 900)
         simulation.setFocus(nearestPlace(view.x, view.z));
       simulation.advance(Math.max(simulation.tick, simulationTick));
       lastSimulationRealSecond = realSecond;
+      if (inspectedResidence?.ownerId && buildingPopupCode() === inspectedResidence.code) {
+        const owner = simulation.projectedResidentByCode(inspectedResidence.ownerId);
+        updateBuildingPopupOccupants(houseOccupants(inspectedResidence, owner));
+      }
       // Both clocks describe the tick actually in force: authoritative Simulation
       // time, which every resident and schedule is evaluated at. During a pinned
       // evidence capture that is the pinned tick, so the realm and local labels
@@ -3030,7 +3207,7 @@ async function start() {
       // Compute the canonical future close-view actor snapshot before terrain
       // completes. The existing residentMode.actors gate still prevents sprites
       // and selection from appearing before coherent world geometry.
-      const queryActors = residentMode.actors || (!ready && view.halfHeight < 20);
+      const queryActors = residentMode.actors || (!ready && heroScale);
       const query = residentMode.inspect || queryActors
         ? residentRequestForView(simulation.tick, residentQueryLimitForView(queryActors), queryActors) : undefined;
       // Read the previous authoritative result before switching camera keys;
@@ -3070,6 +3247,21 @@ async function start() {
       const projectedResidents = snapshot
         ? simulation.projectResidentView(snapshot.residents, displayTick, snapshot)
         : [];
+      if (npcListOpen) {
+        const nearby = recentSnapshot ? projectedResidents : [];
+        const loading = !!query && (!recentSnapshot || !!recentSnapshot.partial);
+        updateNpcList(nearby, loading, !!query);
+        if (nearestResidentPending && !loading) {
+          nearestResidentPending = false;
+          const lonScale = Math.cos(flatToLonLat(view.x, view.z).lat);
+          let nearest: Resident | undefined, distance = Infinity;
+          for (const resident of nearby) {
+            const candidate = Math.hypot(wrapSourceX(resident.x - view.x) * lonScale, resident.z - view.z);
+            if (candidate < distance) { nearest = resident; distance = candidate; }
+          }
+          if (nearest) inspectResidentByCode(nearest.code);
+        }
+      }
       const inspectedCode = npcPopupCode();
       const existingSelected = inspectedCode
         ? actors.find(actor => actor.enabled && actorResidents.get(actor)?.code === inspectedCode)
@@ -3199,6 +3391,9 @@ async function start() {
         }
         setText($("simulation-status"),
           `${simulation.stats.logicalResidents.toLocaleString()} logical residents · ${visible.length} visible actors · ${actors.length} pooled actors · ${snapshot?.partial ? "discovering more outdoor residents" : `${simulation.stats.query.evaluatedResidents.toLocaleString()} spatial candidates evaluated`}.`);
+        // The pool now holds snapshot-derived placements; reconciliation must run
+        // even if Fantasy Time is pinned and the tick cannot change.
+        drawnPoolRevision++;
       }
     }
     // An open character card follows Fantasy Time even when no worker snapshot
@@ -3215,6 +3410,10 @@ async function start() {
         lastRenderedPopup = { code: openPopupCode, tick: simulation.tick };
       }
     }
+    // Re-validate the drawn pool against authoritative Simulation before any of it
+    // is presented, so a stale worker snapshot can never leave somebody standing in
+    // the street after they have gone indoors or walked away.
+    reconcileDrawnActors(actors);
     // Per-frame walking: interpolate along the street route between Fantasy Time samples.
     if (actorMotion.size) {
       // Derive both position and animation from the SAME absolute Fantasy Time
@@ -3641,6 +3840,20 @@ async function start() {
     engineCpuUpdateSamples.record(stats.cpuUpdateTime);
     cpuRenderSamples.record(stats.cpuRenderTime);
     drawCallSamples.record(stats.drawCallCount);
+    // A ready world that submits nothing draws only the clear colour, which is the
+    // reported "whole screen is flat dark green". Record it honestly instead of
+    // leaving it invisible: the run of empty frames and the backend are enough to
+    // tell a culled/enable fault from a backend that accepted nothing.
+    if (ready && initialWorldComplete && stats.drawCallCount === 0) {
+      blindFrameRun++;
+      if (blindFrameRun === 30) {
+        blindFrameReports++;
+        lastBlindFrame = { at: Date.now(), backend: rendererState.backend, phase: rendererState.phase,
+          tiles: activeKeys.length, pending: pending.size };
+        console.warn(`[render] ${blindFrameRun} consecutive frames drew nothing ` +
+          `(backend ${rendererState.backend}, ${activeKeys.length} active tiles, ${pending.size} pending)`);
+      }
+    } else if (blindFrameRun > 0) blindFrameRun = 0;
     if (cpuFrameStartedAt > 0) cpuFrameSamples.record(performance.now() - cpuFrameStartedAt);
     if (profileGpu) gpuFrameSamples.record(stats.gpuFrameTime);
   });
@@ -3914,6 +4127,78 @@ async function start() {
         },
       },
       renderer: rendererState,
+      /** Read-only resident query lifecycle. An unfinished snapshot shows up as
+       * "busy forever, nothing ready, no error", which has several possible causes
+       * that look identical from the outside. This reports the actual state of every
+       * shard: never handed to a worker, handed but unanswered, or answered and
+       * rejected as no longer describing the current view. Pure observation. */
+      residentBatchEvidence() {
+        // Same derivation as the frame diagnostics: the current close-view request
+        // and whether the queue already holds facts that answer it.
+        const mode = residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready),
+          request = mode.inspect
+            ? residentRequestForView(simulation.tick, residentQueryLimitForView(mode.actors), mode.actors)
+            : undefined,
+          viewReady = !request || residentQueries.readyFor(request.key, request.tick);
+        return {
+          viewReady,
+          factStatus: !request ? "not-requested"
+            : viewReady ? "ready" : !ready ? "pending-world"
+              : residentQueries.busy ? "pending-worker" : "pending-dispatch",
+          workers: {
+            total: workers.length, idle: idleWorkers.length, generating: inFlight,
+            uploads: uploads.length, residentOccupied: residentRunningWorkers(),
+            warmed: [...warmedResidentWorkers],
+          },
+          queue: residentQueries.lifecycleEvidence(),
+          batches: [...residentBatches.values()].map(batch => ({
+            id: batch.job.id, key: batch.job.key, tick: batch.job.tick,
+            actors: !!batch.job.actors, shards: batch.count,
+            handedToWorker: batch.count - batch.unsent.size, answered: batch.completed.size,
+            /** Worker ids still waiting for a free worker: a shard listed here was
+             * never sent, so its batch cannot complete no matter how long it waits. */
+            waitingForWorker: [...batch.unsent],
+            ageMs: Math.round(performance.now() - batch.dispatchedAtMs),
+          })),
+        };
+      },
+      /** Read-only: every actor currently drawn, beside its authoritative
+       * Simulation state at this Fantasy Time. The single source of truth for
+       * "is this drawn NPC where and when they should be?", so a placement bug is
+       * measured from the running world instead of inferred from a screenshot. */
+      drawnActorEvidence() {
+        const place = nearestPlace(view.x, view.z);
+        const gates = place ? settlementExteriorFor(place).gates : [];
+        const postDistance = (x: number, z: number) => {
+          let best = Infinity;
+          for (const gate of gates) for (const post of (gate.guardPosts.length ? gate.guardPosts : [gate]))
+            best = Math.min(best, Math.hypot(post.x - x, post.z - z));
+          return Number.isFinite(best) ? best : null;
+        };
+        return actors.filter(actor => actor.enabled).map(actor => {
+          const drawn = actorResidents.get(actor);
+          const authoritative = drawn ? simulation.projectedResidentByCode(drawn.code) : undefined;
+          const source = actorSources.get(actor);
+          return {
+            code: drawn?.code ?? null,
+            name: authoritative?.name ?? drawn?.name ?? null,
+            role: authoritative?.role ?? null,
+            /** What the card/panel would say right now. */
+            activity: authoritative?.activity ?? null,
+            indoors: authoritative?.indoors ?? null,
+            grounded: authoritative?.grounded ?? null,
+            /** True when this actor should not be drawn at all. */
+            shouldBeHidden: authoritative ? !authoritative.grounded || authoritative.indoors : null,
+            /** Drawn vs authoritative position, in source units. A non-zero value
+             * means the sprite does not stand where Simulation puts the person. */
+            drawnAt: source ? { x: source.x, z: source.z } : null,
+            authoritativeAt: authoritative ? { x: authoritative.x, z: authoritative.z } : null,
+            driftSourceUnits: source && authoritative
+              ? Math.hypot(wrapSourceX(source.x - authoritative.x), source.z - authoritative.z) : null,
+            distanceToNearestGatePost: source ? postDistance(source.x, source.z) : null,
+          };
+        });
+      },
       /** Read-only, bounded actual gate-watch visual proof, in source space.
        * The watch roster is calculated by Simulation, never from the actor pool.
        * Screenshot jobs compare that real duty with actually enabled sprites. */
@@ -4114,7 +4399,7 @@ async function start() {
         return { ...counts, samples };
       },
       get state() {
-        const residentMode = residentViewQuery(view.halfHeight, !$("travel-panel").hidden, ready),
+        const residentMode = residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready),
           residentRequest = residentMode.inspect ? residentRequestForView(simulation.tick, residentQueryLimitForView(residentMode.actors), residentMode.actors) : undefined,
           residentViewReady = !residentRequest || residentQueries.readyFor(residentRequest.key, residentRequest.tick);
         const flatReady = flatCoverageReady(),
@@ -4229,6 +4514,10 @@ async function start() {
             engineVramBytesEstimated: app.stats.vramTotalBytes,
             longFrameCount: slowFrameCount,
             rendererLossCount,
+            // A ready world that submits no draw calls draws only the clear colour:
+            // the reported flat dark-green screen. Reported so it can be diagnosed
+            // from the running page rather than from a screenshot.
+            blankFrames: { consecutive: blindFrameRun, reports: blindFrameReports, last: lastBlindFrame ?? null },
             presentation: projectionTransition <= 0.001 ? "flat" : projectionTransition >= 0.999 ? "globe" : "transition",
             scaleLabel: scaleLabelForHalfHeight(view.halfHeight),
             continuousFootprintM: canonicalFootprintForHalfHeight(view.halfHeight),
@@ -4373,8 +4662,8 @@ async function start() {
   // Every action forwards to the authoritative controls above.
   setupUiShell({
     findNearestResident: () => {
-      canvas.focus({ preventScroll: true });
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      nearestResidentPending = true;
+      lastSimulationRealSecond = -1;
     },
   });
   app.start();
@@ -4411,8 +4700,8 @@ function mountProtagonistBar() {
     chip.hidden = false;
     chip.dataset.name = resident.name;
     name.textContent = resident.name;
-    chip.title = `Your protagonist: ${resident.name} — ${resident.role.replace(/-/g, " ")} of ${resident.settlement}. Click to focus at Hero scale.`;
-    chip.setAttribute("aria-label", `Focus your protagonist ${resident.name} at Hero scale`);
+    chip.title = `Your protagonist: ${resident.name} — ${resident.role.replace(/-/g, " ")} of ${resident.settlement}. Click to focus in Top-down view.`;
+    chip.setAttribute("aria-label", `Focus your protagonist ${resident.name} in Top-down view`);
   };
   if (chip) {
     chip.addEventListener("click", () => {

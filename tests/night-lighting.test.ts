@@ -6,14 +6,17 @@ import {
   type LitBuilding, type LitResident,
 } from "../src/night-lighting.ts";
 import { daylightAt } from "../src/daylight.ts";
+import { eveningLightWeight } from "../src/street-lighting.ts";
 import { residentInsideRenderedService, residentOccupiesBuilding } from "../src/simulation.ts";
 import { sourceUnitsPerMetreAt } from "../src/physical-scale.ts";
 import { buildTile } from "../src/geometry.ts";
 import { villages } from "../src/geography.ts";
 import { tileForPosition } from "../src/world.ts";
+import { convertTileGeometryToEnu } from "../src/render-frame.ts";
 
 const H = 3600;
 const at = (hour: number) => Math.round(hour * H);
+const localLightsVisible = (hour: number) => eveningLightWeight(daylightAt(at(hour)).daylight) > 1e-4;
 
 test("canonical darkness is exactly 22:00-04:59 local and never earlier", () => {
   assert.equal(NIGHT_START_SECOND, at(22));
@@ -56,28 +59,37 @@ const resident = (over: Partial<LitResident> = {}): LitResident => ({
   x: 100, z: 50, ...over,
 });
 
-test("an empty house is dark at every hour of the night window", () => {
-  for (const hour of [22, 23, 0, 3, 4.99])
-    assert.equal(litBuildingCodes([], [home], at(hour)).size, 0, `empty house lit at ${hour}`);
+test("an empty house stays dark when local lighting is active", () => {
+  for (const hour of [21 + 50 / 60, 22, 23, 0, 3, 4.99])
+    assert.equal(litBuildingCodes([], [home], localLightsVisible(hour)).size, 0, `empty house lit at ${hour}`);
 });
 
-test("a resident home indoors lights only their own house, only inside 22:00-05:00", () => {
+test("an occupied house lights at dusk and night while an empty neighbour stays dark", () => {
   const people = [resident()];
-  for (const hour of [22, 23, 0, 3, 4.99]) {
-    const lit = litBuildingCodes(people, [home, neighbour], at(hour));
+  for (const hour of [21 + 50 / 60, 22, 23, 0, 3, 4.99]) {
+    const lit = litBuildingCodes(people, [home, neighbour], localLightsVisible(hour));
     assert.deepEqual([...lit], [home.code], `house light wrong at ${hour}:00`);
   }
-  for (const hour of [21.99, 5, 12, 20.5])
-    assert.equal(litBuildingCodes(people, [home, neighbour], at(hour)).size, 0,
-      `occupancy light leaked outside the night window at ${hour}`);
+  for (const hour of [9, 12, 16])
+    assert.equal(litBuildingCodes(people, [home, neighbour], localLightsVisible(hour)).size, 0,
+      `occupancy light leaked in full daylight at ${hour}`);
 });
 
 test("the absent owner, a doorstep resident and a blocked route do not light a house", () => {
-  assert.equal(litBuildingCodes([resident({ indoors: false })], [home], at(23)).size, 0, "outdoors owner lit the house");
-  assert.equal(litBuildingCodes([resident({ route: "P/RESIDENCE/8/ENTRANCE" })], [home], at(23)).size, 0, "wrong house lit");
-  assert.equal(litBuildingCodes([resident({ route: "BLOCKED:P/RESIDENCE/7/ENTRANCE" })], [home], at(23)).size, 0, "blocked route lit");
+  assert.equal(litBuildingCodes([resident({ indoors: false })], [home], localLightsVisible(23)).size, 0, "outdoors owner lit the house");
+  assert.equal(litBuildingCodes([resident({ route: "P/RESIDENCE/8/ENTRANCE" })], [home], localLightsVisible(23)).size, 0, "wrong house lit");
+  assert.equal(litBuildingCodes([resident({ route: "BLOCKED:P/RESIDENCE/7/ENTRANCE" })], [home], localLightsVisible(23)).size, 0, "blocked route lit");
   // An empty settlement with an unresolved resident list is dark, never glowing.
-  assert.equal(litBuildingCodes([], [home, neighbour], at(23)).size, 0);
+  assert.equal(litBuildingCodes([], [home, neighbour], localLightsVisible(23)).size, 0);
+});
+
+test("house lighting resolves its indoor owner even when the actor list is empty", () => {
+  const ownedHome = { ...home, ownerId: "P/RESIDENT/7" };
+  const resolve = (code: string) => code === ownedHome.ownerId ? resident() : undefined;
+  assert.deepEqual([...litBuildingCodes([], [ownedHome, neighbour], localLightsVisible(23), resolve)], [home.code]);
+  assert.equal(litBuildingCodes([], [ownedHome], localLightsVisible(12), resolve).size, 0);
+  assert.equal(litBuildingCodes([resident()], [ownedHome], localLightsVisible(23),
+    () => resident({ indoors: false })).size, 0, "a stale actor snapshot must not light an empty house");
 });
 
 test("an indoor service worker lights only the plot they actually occupy", () => {
@@ -96,7 +108,7 @@ test("an indoor service worker lights only the plot they actually occupy", () =>
     x: 300 + metric.x * 40, z: 80,
   });
   assert.equal(residentLightsBuilding(elsewhere, service), false, "a distant indoor worker lit the inn");
-  assert.equal(litBuildingCodes([worker], [home, service], at(23)).size, 1);
+  assert.equal(litBuildingCodes([worker], [home, service], localLightsVisible(23)).size, 1);
 });
 
 test("the light rule matches Simulation's own occupancy verdicts", () => {
@@ -158,6 +170,7 @@ test("close LOD emits per-building window glow and keeps only lamps in the share
   assert.ok(buildings.length > 0, "close LOD must expose per-building glow");
   for (const building of buildings) {
     assert.ok(building.code.length > 0);
+    if (building.kind === "residence") assert.ok(building.ownerId?.includes("/RESIDENT/"));
     assert.ok(["residence", "service", "keep", "guard-post"].includes(building.kind), building.kind);
     assert.ok(building.widthM > 0 && building.depthM > 0);
     assert.ok(building.geometry.positions.length > 0, "empty glow entry shipped");
@@ -167,4 +180,19 @@ test("close LOD emits per-building window glow and keeps only lamps in the share
     perBuilding = buildings.reduce((sum, building) => sum + building.geometry.indices.length, 0);
   assert.ok(perBuilding > shared, "window glow still dominates the ungated layer");
   assert.equal(far.nightGlowByBuilding, undefined, "coarse LOD must not ship close-only glow");
+});
+
+test("window glow uses the same worker coordinates as facade geometry", () => {
+  const place = villages[0], tile = tileForPosition(place.x, place.z, 15);
+  const glass = quad(1), glow = quad(1);
+  const data = {
+    terrain: quad(0),
+    closeDetail: glass,
+    nightGlowByBuilding: [{ code: home.code, kind: home.kind, x: home.x, z: home.z,
+      widthM: 6, depthM: 8, yawRad: 0, geometry: glow }],
+  } as ReturnType<typeof buildTile>;
+  convertTileGeometryToEnu(tile, data);
+  assert.notDeepEqual(glass.positions, quad(1).positions);
+  assert.deepEqual(glow.positions, glass.positions);
+  assert.deepEqual(glow.normals, glass.normals);
 });

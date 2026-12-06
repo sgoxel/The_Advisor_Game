@@ -162,9 +162,23 @@ function project(basis: Basis, point: Unit) {
     up: dot(point, basis.up),
   };
 }
+/** cos/sin of a shape's fixed rotation, memoized per recipe object.
+ *
+ * Shape recipes are immutable SEED geometry: `rotation` never changes after the
+ * recipe is built, so recomputing its cosine and sine on every sampled point is
+ * pure waste. This is a cache of two derived constants, not of any world fact, so
+ * the sampled field is bit-identical to recomputing them. */
+const shapeRotation = new WeakMap<Shape, { cos: number; sin: number }>();
+function shapeRotationOf(shape: Shape) {
+  let cached = shapeRotation.get(shape);
+  if (!cached) {
+    cached = { cos: Math.cos(shape.rotation), sin: Math.sin(shape.rotation) };
+    shapeRotation.set(shape, cached);
+  }
+  return cached;
+}
 function shapeScore(shape: Shape, east: number, north: number): number {
-  const c = Math.cos(shape.rotation),
-    s = Math.sin(shape.rotation),
+  const rotation = shapeRotationOf(shape), c = rotation.cos, s = rotation.sin,
     dx = east - shape.east,
     dy = north - shape.north,
     x = c * dx + s * dy,

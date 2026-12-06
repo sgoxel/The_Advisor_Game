@@ -57,7 +57,10 @@ self.onmessage = async (event: MessageEvent<TileJob | ResidentQueryJob>) => {
             first => self.postMessage({ kind: "resident-first-fact", id: job.id, shard: job.shard?.index, resident: first }),
             job.actors === true ? batch => self.postMessage({
               kind: "resident-progress", id: job.id, shard: job.shard?.index, residents: batch,
-            }) : undefined);
+            }) : undefined,
+            // A first look spends a small budget so the player sees people sooner;
+            // later warm queries of the same view fill the street in.
+            job.actorBudget);
         } finally { if (routeProbes) endResidentRouteProbes(); }
       })();
       const completedAt = performance.now(), workerSendEpochMs = performance.timeOrigin + completedAt;

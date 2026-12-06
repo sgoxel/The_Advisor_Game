@@ -47,7 +47,7 @@ export function residentWalkingHeadingDelta(
   };
 }
 
-export type ResidentQuery = { key: string; placeCode: string; x: number; z: number; radius: number; limit: number; tick: number; actors?: boolean };
+export type ResidentQuery = { key: string; placeCode: string; x: number; z: number; radius: number; limit: number; tick: number; actors?: boolean; actorBudget?: number };
 export type ResidentQueryJob = ResidentQuery & { kind: "residents"; id: number; shard?: { index: number; count: number }; mainSentEpochMs?: number; routeProbes?: boolean };
 export type ResidentQueryResult = { residents: Resident[]; query: QueryStats };
 /** The initially coherent world may supply resident facts during later zoom
@@ -148,6 +148,50 @@ export function residentFirstPreviewVisible(
 export function residentActorSearchContinues(evaluated: number, outdoorCount: number, limit: number): boolean {
   return limit > 0 && outdoorCount < limit && evaluated < limit * 2 &&
     (outdoorCount === 0 || evaluated < limit);
+}
+
+/** Upper bound on how many residents one actor query may evaluate in order to
+ * fill a view with visible people.
+ *
+ * The worker publishes outdoor actors progressively, and an unbounded scan made
+ * that mean "evaluate the whole settlement": measured at Ashcrest mid-afternoon,
+ * one Hero-scale view evaluated 2,400 residents and took 241 s, against 8
+ * residents and 5.2 s for the same view without the progressive callback. The
+ * extra work bought actors far outside anything a player can see or click.
+ *
+ * A bound is honest only if it is visible: a query that stops here reports
+ * `bounded`, so presentation can say the population is bounded rather than claim
+ * the whole view is settled. Every resident that IS evaluated and returned is an
+ * exact SEED fact. Residents beyond the bound are not invented - they are simply
+ * not part of this answer, and the existing reuse/re-derivation path keeps the
+ * drawn population consistent with absolute Fantasy Time. */
+export const RESIDENT_ACTOR_SCAN_BUDGET = 160;
+
+/** Evaluations a FIRST actor look at a view may spend, before its population is
+ * fully known.
+ *
+ * The first query of a view is the only expensive one: 27.3 s cold for the full
+ * 160-evaluation budget on a software-GL machine, against 13.6 s for 32
+ * evaluations and 7.1 s for 16. Every later query of the same view costs
+ * milliseconds, because the composed-surface and canonical-path caches are then
+ * warm for that view.
+ *
+ * So the first look asks for a small, useful crowd the player can see and click,
+ * and the follow-up full-budget queries fill the street in within a frame or two.
+ * Nothing is invented: the small look returns exact residents, and the view keeps
+ * filling in through appendPartial while it stays settled.
+ *
+ * 32 is chosen over 16 because the first ~16 evaluations are dominated by the cold
+ * index build, so 32 buys twice the crowd for a little more than half the time. */
+export const RESIDENT_ACTOR_FIRST_LOOK_BUDGET = 32;
+
+/** Does a progressive actor scan continue past this point? A progressive scan is
+ * filling a visible crowd rather than one inspector slot, so it may exceed the
+ * single-actor quota, but never the budget above. */
+export function residentActorScanContinues(
+  evaluated: number, budget: number = RESIDENT_ACTOR_SCAN_BUDGET,
+): boolean {
+  return budget > 0 && Number.isFinite(evaluated) && evaluated < budget;
 }
 
 /** Frame the real physically present watch, not an unoccupied design-time
@@ -420,6 +464,31 @@ export class ResidentQueryQueue {
     return snapshot && snapshot.key === this.desired?.key && this.desired &&
       Math.abs(this.desired.tick - snapshot.tick) <= this.maxAgeTicks ? snapshot : undefined;
   }
+  /** Read-only lifecycle view of what the queue is still waiting on, for field
+   * diagnosis of an unfinished snapshot. Two stuck states look identical from the
+   * outside (busy forever, nothing ready, no error) but are different defects: a
+   * dispatched shard that was never handed to a worker, versus a worker that never
+   * answers. This distinguishes them without changing any world state. */
+  lifecycleEvidence() {
+    return {
+      desired: this.desired
+        ? { key: this.desired.key, tick: this.desired.tick, actors: !!this.desired.actors } : null,
+      flights: [...this.flights.values()].map(job => ({
+        id: job.id, key: job.key, tick: job.tick, actors: !!job.actors,
+      })),
+      snapshot: this.snapshot
+        ? {
+          id: this.snapshot.id, key: this.snapshot.key, tick: this.snapshot.tick,
+          residents: this.snapshot.residents.length, partial: !!this.snapshot.partial,
+          /** Exact SEED facts, but the set stopped at its actor budget rather than
+           * covering the whole view. Reported so a bounded crowd is never mistaken
+           * for a settled population. */
+          bounded: !!this.snapshot.query?.bounded,
+          evaluatedResidents: this.snapshot.query?.evaluatedResidents ?? null,
+        }
+        : null,
+    };
+  }
   take(allowLatestBesideObsolete = false): ResidentQueryJob | undefined {
     if (!this.desired || this.current?.tick === this.desired.tick) return;
     if (this.flights.size >= (allowLatestBesideObsolete ? 2 : 1)) return;
@@ -438,6 +507,34 @@ export class ResidentQueryQueue {
     if (!flight?.actors || !this.desired || flight.key !== this.desired.key ||
         currentTick === undefined || Math.abs(currentTick - flight.tick) > this.maxAgeTicks ||
         residents.length === 0) return false;
+    // A complete answer for this same view that is still inside its freshness bound
+    // outranks a partial one. Every refresh used to republish partials, which flipped
+    // a settled view back to "residents pending" for several seconds on each cycle
+    // (measured: ready -> pending -> ready roughly every ten seconds). Partial facts
+    // are only a first look; they must never downgrade a completed answer.
+    const settled = this.snapshot;
+    if (settled && !settled.partial && settled.key === flight.key &&
+        Math.abs(flight.tick - settled.tick) <= this.maxAgeTicks) {
+      // The view stays settled, but a longer scan may have found people the first
+      // look did not reach. Add only genuinely new outdoor residents and keep the
+      // completed state, so a crowd can fill in without the view flickering back to
+      // pending and without ever dropping somebody already drawn.
+      const known = new Set(settled.residents.map(resident => resident.code));
+      const added = residents.filter(resident => {
+        if (!resident.grounded || resident.indoors || known.has(resident.code)) return false;
+        known.add(resident.code);
+        return true;
+      });
+      if (!added.length) return false;
+      this.snapshot = {
+        ...settled,
+        residents: [...settled.residents, ...added],
+        query: settled.query
+          ? { ...settled.query, returnedResidents: settled.residents.length + added.length }
+          : settled.query,
+      };
+      return true;
+    }
     const previous = this.snapshot?.id === id ? this.snapshot.residents
       : retained.filter(resident => resident.grounded && !resident.indoors);
     const seen = new Set(previous.map(resident => resident.code));
@@ -529,6 +626,9 @@ export function mergeResidentQueries(results: ResidentQueryResult[], limit: numb
     candidateResidents: results.reduce((sum, result) => sum + result.query.candidateResidents, 0),
     evaluatedResidents: results.reduce((sum, result) => sum + result.query.evaluatedResidents, 0),
     returnedResidents: residents.length,
+    // A shard set is bounded if any shard stopped at its budget, so a merged
+    // answer never claims more than its parts did.
+    ...(results.some(result => result.query.bounded) ? { bounded: true } : {}),
   } };
 }
 

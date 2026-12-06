@@ -4,6 +4,7 @@ import {
   countries,
   countryAtPosition,
   macroGeography,
+  places,
   villages,
   type Country,
   type Place,
@@ -557,62 +558,116 @@ function gateway(country: Country, city: Place): PoliticalBorderGateway | undefi
   return undefined;
 }
 
-export const politicalSettlementSitePlans = [...cities, ...villages]
-  .map(buildSitePlan)
-  .filter((plan): plan is PoliticalSettlementSitePlan => Boolean(plan));
+/** Every place by id, so one settlement's plan can be derived on demand. */
+const placeById = new Map(places.map((place) => [place.id, place] as const));
 
-export const politicalSettlementSiteById = new Map(
-  politicalSettlementSitePlans.map((plan) => [plan.placeId, plan] as const),
-);
-
-export const politicalAccessLinks: PoliticalAccessLink[] = [];
-export const politicalBorderGateways: PoliticalBorderGateway[] = [];
-for (const country of countries) {
-  const countryCities = cities
-    .filter((city) => city.continent === country.continent && city.country === country.id)
-    .sort((a, b) => a.city - b.city || compareText(a.id, b.id));
-  const backbone = countryCities[0];
-  if (!backbone) continue;
-  for (const city of countryCities.slice(1)) politicalAccessLinks.push(link(city, backbone, country));
-  for (const village of villages.filter(
-    (candidate) => candidate.continent === country.continent && candidate.country === country.id,
-  )) {
-    const parentId = village.id.slice(0, village.id.lastIndexOf("/")),
-      parent = countryCities.find((city) => city.id === parentId);
-    if (parent) politicalAccessLinks.push(link(village, parent, country));
-  }
-  const reservedGateway = gateway(country, backbone);
-  if (reservedGateway) politicalBorderGateways.push(reservedGateway);
+/** One settlement's plan, built on first request and then memoized.
+ *
+ * This used to be a module-level `[...cities, ...villages].map(buildSitePlan)`,
+ * which derived ALL ~360 settlement plans synchronously while the module was being
+ * evaluated. That runs on the main thread before the first frame is painted and
+ * blocked it for seconds - the owner-reported "Page Unresponsive" while loading -
+ * even though production code only ever asks for a single settlement by id.
+ * Deriving the same place's plan on demand produces a bit-identical result (the
+ * inputs are immutable SEED facts) and moves the cost off startup entirely. */
+const sitePlanCache = new Map<string, PoliticalSettlementSitePlan | undefined>();
+export function politicalSettlementSiteFor(placeId: string): PoliticalSettlementSitePlan | undefined {
+  if (sitePlanCache.has(placeId)) return sitePlanCache.get(placeId);
+  const place = placeById.get(placeId),
+    plan = place ? buildSitePlan(place) : undefined;
+  sitePlanCache.set(placeId, plan);
+  return plan;
 }
 
-export const politicalSettlementAccessSummary = {
-  sites: politicalSettlementSitePlans.length,
-  expectedSites: cities.length + villages.length,
-  links: politicalAccessLinks.length,
-  feasibleLinks: politicalAccessLinks.filter((candidate) => candidate.feasible).length,
-  countries: countries.length,
-  borderGateways: politicalBorderGateways.length,
-  freshwaterOrCoastalSites: politicalSettlementSitePlans.filter(
-    (site) => site.waterContext === "freshwater-lake" || site.waterContext === "coast",
-  ).length,
-  drylandExceptions: politicalSettlementSitePlans.filter(
-    (site) => site.waterContext === "dryland-exception",
-  ).length,
-} as const;
+/** Every settlement's plan, derived on demand. Atlas/test/telemetry use only; a
+ * single-place lookup must never pay for the whole world. */
+export function politicalSettlementSitePlans(): PoliticalSettlementSitePlan[] {
+  return [...cities, ...villages]
+    .map((place) => politicalSettlementSiteFor(place.id))
+    .filter((plan): plan is PoliticalSettlementSitePlan => Boolean(plan));
+}
+
+/** Read-only map view over the lazily built plans. Every production caller uses
+ * `.get(placeId)`, which now derives at most one plan instead of the whole world. */
+class LazySettlementSiteIndex implements ReadonlyMap<string, PoliticalSettlementSitePlan> {
+  get size() { return politicalSettlementSitePlans().length; }
+  get(placeId: string) { return politicalSettlementSiteFor(placeId); }
+  has(placeId: string) { return politicalSettlementSiteFor(placeId) !== undefined; }
+  entries(): MapIterator<[string, PoliticalSettlementSitePlan]> {
+    return politicalSettlementSitePlans().map((plan) => [plan.placeId, plan] as [string, PoliticalSettlementSitePlan])[Symbol.iterator]();
+  }
+  keys(): MapIterator<string> { return politicalSettlementSitePlans().map((plan) => plan.placeId)[Symbol.iterator](); }
+  values(): MapIterator<PoliticalSettlementSitePlan> { return politicalSettlementSitePlans()[Symbol.iterator](); }
+  forEach(callback: (value: PoliticalSettlementSitePlan, key: string, map: ReadonlyMap<string, PoliticalSettlementSitePlan>) => void, thisArg?: unknown) {
+    for (const [key, value] of this.entries()) callback.call(thisArg, value, key, this);
+  }
+  [Symbol.iterator]() { return this.entries(); }
+  readonly [Symbol.toStringTag] = "LazySettlementSiteIndex";
+}
+
+export const politicalSettlementSiteById: ReadonlyMap<string, PoliticalSettlementSitePlan> =
+  new LazySettlementSiteIndex();
+
+/** Country backbone links and reserved border gateways, derived once on demand. */
+let accessCache: { links: PoliticalAccessLink[]; gateways: PoliticalBorderGateway[] } | undefined;
+function politicalAccess() {
+  if (accessCache) return accessCache;
+  const links: PoliticalAccessLink[] = [], gateways: PoliticalBorderGateway[] = [];
+  for (const country of countries) {
+    const countryCities = cities
+      .filter((city) => city.continent === country.continent && city.country === country.id)
+      .sort((a, b) => a.city - b.city || compareText(a.id, b.id));
+    const backbone = countryCities[0];
+    if (!backbone) continue;
+    for (const city of countryCities.slice(1)) links.push(link(city, backbone, country));
+    for (const village of villages.filter(
+      (candidate) => candidate.continent === country.continent && candidate.country === country.id,
+    )) {
+      const parentId = village.id.slice(0, village.id.lastIndexOf("/")),
+        parent = countryCities.find((city) => city.id === parentId);
+      if (parent) links.push(link(village, parent, country));
+    }
+    const reservedGateway = gateway(country, backbone);
+    if (reservedGateway) gateways.push(reservedGateway);
+  }
+  accessCache = { links, gateways };
+  return accessCache;
+}
+
+export function politicalAccessLinks(): PoliticalAccessLink[] { return politicalAccess().links; }
+export function politicalBorderGateways(): PoliticalBorderGateway[] { return politicalAccess().gateways; }
+
+export function politicalSettlementAccessSummary() {
+  const plans = politicalSettlementSitePlans(), links = politicalAccessLinks();
+  return {
+    sites: plans.length,
+    expectedSites: cities.length + villages.length,
+    links: links.length,
+    feasibleLinks: links.filter((candidate) => candidate.feasible).length,
+    countries: countries.length,
+    borderGateways: politicalBorderGateways().length,
+    freshwaterOrCoastalSites: plans.filter(
+      (site) => site.waterContext === "freshwater-lake" || site.waterContext === "coast",
+    ).length,
+    drylandExceptions: plans.filter(
+      (site) => site.waterContext === "dryland-exception",
+    ).length,
+  } as const;
+}
 
 export function politicalSettlementAccessFingerprint() {
   return [
-    ...politicalSettlementSitePlans.map(
+    ...politicalSettlementSitePlans().map(
       (site) =>
         `${site.placeCode}:${site.envelopeRadiusM}:${site.plotCapacity}:${site.waterContext}:${site.entrance.lon.toFixed(6)},${site.entrance.lat.toFixed(6)}`,
     ),
-    ...politicalAccessLinks.map(
+    ...politicalAccessLinks().map(
       (candidate) =>
         `${candidate.id}:${candidate.feasible ? 1 : 0}:${candidate.waypoints
           .map((point) => `${point.lon.toFixed(6)},${point.lat.toFixed(6)}`)
           .join(";")}`,
     ),
-    ...politicalBorderGateways.map(
+    ...politicalBorderGateways().map(
       (candidate) =>
         `${candidate.id}:${candidate.inside.lon.toFixed(6)},${candidate.inside.lat.toFixed(6)}`,
     ),

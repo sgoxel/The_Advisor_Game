@@ -1330,6 +1330,20 @@ body.globe-mode .travel-button {
     grid-row: 2 / 4;
   }
 }
+.nearby-npc-list {
+  display: grid;
+  gap: 5px;
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.nearby-npc-list button {
+  width: 100%;
+  min-height: 44px;
+  padding: 7px 10px;
+  text-align: left;
+  white-space: normal;
+}
 .cell-name {
   margin-top: 6px;
   color: var(--gold);
@@ -1447,6 +1461,8 @@ body.globe-mode .travel-button {
 .npc-head { display: grid; grid-template-columns: 74px 1fr auto; gap: 12px; align-items: start; }
 .npc-picture { width: 74px; height: 96px; object-fit: contain; object-position: bottom; background: radial-gradient(circle at 50% 70%, #2e4a41, #1b2e29); border-radius: 10px; border: 1px solid #d8b97933; }
 .npc-sub { color: #cdbf9f; text-transform: capitalize; }
+.npc-head-actions { display: flex; align-items: center; gap: 4px; }
+.npc-head-actions [data-focus-resident] { min-width: 44px; min-height: 44px; }
 .npc-close { background: none; border: 0; color: #d8b979; font-size: 24px; line-height: 1; cursor: pointer; padding: 0 2px; }
 .npc-now { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.05); display: grid; gap: 4px; }
 .npc-label { display: inline-block; width: 46px; color: #a99d82; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
@@ -1466,6 +1482,7 @@ body.globe-mode .travel-button {
 .npc-bar i { display: block; height: 100%; border-radius: 99px; }
 .npc-routine ol { list-style: none; margin: 0; padding: 0; }
 .npc-routine li { display: grid; grid-template-columns: 44px 1fr auto; gap: 8px; padding: 3px 6px; border-radius: 6px; }
+[data-building-occupants] li { grid-template-columns: max-content 1fr auto; }
 .npc-routine li.past { color: #8d8572; }
 .npc-routine li.current { background: rgba(216, 185, 121, 0.18); color: #fff3d4; font-weight: 600; }
 .npc-routine time { font-variant-numeric: tabular-nums; color: #d8b979; }

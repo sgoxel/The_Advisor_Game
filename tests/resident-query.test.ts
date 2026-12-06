@@ -5,7 +5,9 @@ import { residentGpuHitAllows } from "../src/resident-gpu-pick.ts";
 import { structuralMeshBlocksSegment, residentOcclusionReachDepth } from "../src/resident-scene-occlusion.ts";
 import assert from "node:assert/strict";
 import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestKeyboardResident, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentQueryAreasOverlap, residentStationaryPartialCarryover, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentActorSearchContinues, residentFirstPreviewVisible, residentGateWatchFocus, selectedResidentVisibleInView, selectedResidentCurrentCarryover,
-  inspectedResidentSource, activeResidentWorkers } from "../src/resident-query.ts";
+  inspectedResidentSource, activeResidentWorkers, RESIDENT_SNAPSHOT_MAX_LAG_TICKS,
+  RESIDENT_ACTOR_SCAN_BUDGET, residentActorScanContinues } from "../src/resident-query.ts";
+import { TIME_SCALE } from "../src/clock.ts";
 import { LazySimulation, residentOrderFor, residentFoundationAt, residentStandSeedFor, neighbourhoodSite, routineHasAnchorChange, fieldConnectorsAllowCore } from "../src/simulation.ts";
 import { villages, cities, nearbyPlaces, type Place } from "../src/geography.ts";
 import { settlementExteriorFor, settlementHomeFor, settlementHomeAnchorFor } from "../src/settlement-exterior.ts";
@@ -1055,4 +1057,145 @@ test("a resident query never takes the last idle worker while mandatory terrain 
   assert.equal(residentMayTakeIdleWorker(1, false), true);
   assert.equal(residentMayTakeIdleWorker(2, true), true);
   assert.equal(residentMayTakeIdleWorker(0, false), false);
+});
+
+test("WP #355 a real cold actor query that trailed the world is still admitted", () => {
+  // Measured on this machine: one cold actor query needed 39.8 s inside the
+  // worker and 59.5 s round trip. At 24 fantasy ticks per real second that is
+  // about 1,400 ticks. Those are genuine SEED facts for the current camera view;
+  // discarding them left the street with one partial guard and "residents
+  // pending" forever, so a slow device could never show a complete population.
+  const trailingTicks = Math.round(59.5 * TIME_SCALE);
+  const queue = new ResidentQueryQueue(RESIDENT_SNAPSHOT_MAX_LAG_TICKS, TIME_SCALE);
+  queue.offer({ ...request("street"), actors: true });
+  const job = queue.take()!;
+  assert.ok(trailingTicks > 48, "this is far past the two-real-second bound that used to decide admission");
+  assert.equal(queue.complete(job.id, { ...result, residents: [{ code: "guard", grounded: true, indoors: false }] as never[] },
+    job.tick + trailingTicks), true, "verified facts for the current view are not thrown away for being slow");
+  assert.equal(queue.readyFor(job.key, job.tick + trailingTicks), true);
+  // The discarded-by-slowness behaviour that caused the defect, kept explicit:
+  // the same query and the same measured lag under the bound this file used.
+  const strict = new ResidentQueryQueue(TIME_SCALE * 2, TIME_SCALE);
+  strict.offer({ ...request("street"), actors: true });
+  const strictJob = strict.take()!;
+  assert.equal(strict.complete(strictJob.id, result, strictJob.tick + trailingTicks), false,
+    "the old bound could never admit this query at all");
+});
+
+test("WP #355 facts from another part of the day never become current-view truth", () => {
+  const queue = new ResidentQueryQueue(RESIDENT_SNAPSHOT_MAX_LAG_TICKS, TIME_SCALE);
+  queue.offer({ ...request("street", 1_000), actors: true });
+  const job = queue.take()!;
+  assert.equal(queue.complete(job.id, result, job.tick + RESIDENT_SNAPSHOT_MAX_LAG_TICKS), true,
+    "the same part of the day is still the current view's truth");
+  queue.offer({ ...request("street", job.tick + 2 * RESIDENT_SNAPSHOT_MAX_LAG_TICKS), actors: true });
+  const late = queue.take()!;
+  assert.notEqual(late.id, job.id);
+  assert.equal(queue.complete(late.id, result, late.tick + RESIDENT_SNAPSHOT_MAX_LAG_TICKS + 1), false,
+    "an answer describing an earlier part of the day cannot claim the view is settled");
+  assert.equal(queue.readyFor(late.key, late.tick + RESIDENT_SNAPSHOT_MAX_LAG_TICKS + 1), false);
+});
+
+test("WP #355 an unfinished query reports which shard is still outstanding", () => {
+  // "busy forever, nothing ready, no error" has several causes that look alike
+  // from the outside, so the queue must say what it is actually waiting on.
+  const queue = new ResidentQueryQueue(RESIDENT_SNAPSHOT_MAX_LAG_TICKS, TIME_SCALE);
+  assert.deepEqual(queue.lifecycleEvidence(), { desired: null, flights: [], snapshot: null });
+  const view = { ...request("street"), actors: true };
+  queue.offer(view);
+  assert.deepEqual(queue.lifecycleEvidence().flights, [], "offering is not dispatching");
+  const job = queue.take()!;
+  const waiting = queue.lifecycleEvidence();
+  assert.deepEqual(waiting.desired, { key: view.key, tick: view.tick, actors: true });
+  assert.equal(waiting.flights.length, 1);
+  assert.deepEqual(waiting.flights[0], { id: job.id, key: view.key, tick: view.tick, actors: true });
+  assert.equal(waiting.snapshot, null, "an unanswered shard has no actor facts at all");
+  assert.equal(queue.appendPartial(job.id, [{ code: "guard", grounded: true, indoors: false }] as never[], job.tick), true);
+  const partial = queue.lifecycleEvidence();
+  assert.equal(partial.snapshot?.partial, true);
+  assert.equal(partial.flights.length, 1, "partial facts never release the outstanding flight");
+  assert.equal(queue.complete(job.id, { ...result, residents: [] as never[] }, job.tick), true);
+  const settled = queue.lifecycleEvidence();
+  assert.deepEqual(settled.flights, [], "an answered query stops being outstanding");
+  assert.equal(settled.snapshot?.partial, false, "the flight is now a complete snapshot, not partial facts");
+});
+
+test("WP #355 a progressive actor scan is bounded instead of evaluating a settlement", () => {
+  // Measured before this bound existed: one Hero-scale view evaluated 2,400
+  // residents and took 241 s, because any query that publishes actors
+  // progressively disabled every early exit. The bound must stop well short of a
+  // settlement while still allowing a crowd, and must be a real number.
+  assert.ok(RESIDENT_ACTOR_SCAN_BUDGET > 0 && RESIDENT_ACTOR_SCAN_BUDGET < 2400,
+    "the budget must be a positive bound far below a full settlement");
+  assert.equal(residentActorScanContinues(0), true);
+  assert.equal(residentActorScanContinues(RESIDENT_ACTOR_SCAN_BUDGET - 1), true);
+  assert.equal(residentActorScanContinues(RESIDENT_ACTOR_SCAN_BUDGET), false);
+  assert.equal(residentActorScanContinues(RESIDENT_ACTOR_SCAN_BUDGET + 1), false);
+  assert.equal(residentActorScanContinues(0, 0), false, "a zero budget evaluates nothing");
+  assert.equal(residentActorScanContinues(NaN), false, "an unreadable count never authorises work");
+  assert.equal(residentActorScanContinues(Infinity), false);
+});
+
+test("WP #355 a merged answer is bounded if any of its shards were", () => {
+  const shard = (bounded?: boolean) => ({
+    residents: [], query: { settlements: 1, candidateResidents: 2, evaluatedResidents: 2, returnedResidents: 0, ...(bounded ? { bounded } : {}) },
+  });
+  const rank = () => 0;
+  assert.equal(mergeResidentQueries([shard(), shard()], 10, rank).query.bounded, undefined,
+    "complete shards never claim a bound");
+  assert.equal(mergeResidentQueries([shard(), shard(true)], 10, rank).query.bounded, true,
+    "one bounded shard makes the merged answer bounded");
+});
+test("WP #355 a completed answer is never downgraded by a refresh's partial facts", () => {
+  // Measured: a settled close-up flipped back to "residents pending" roughly every
+  // ten seconds because every refresh republished partials over the complete answer.
+  const queue = new ResidentQueryQueue(3600);
+  const view = { ...request("street"), actors: true };
+  const actor = (code: string) => ({ code, grounded: true, indoors: false });
+  queue.offer(view);
+  const first = queue.take()!;
+  assert.equal(queue.complete(first.id, { ...result, residents: [actor("guard"), actor("merchant")] as never[] }, view.tick), true);
+  assert.equal(queue.ready, true);
+  // A refresh of the same view starts a new flight and streams partials.
+  queue.offer({ ...view, tick: view.tick + 24 });
+  const next = queue.take()!;
+  assert.equal(queue.appendPartial(next.id, [actor("guard")] as never[], view.tick + 24), false,
+    "an in-bound complete answer keeps the view settled");
+  assert.equal(queue.ready, true, "the view does not fall back to pending");
+  assert.equal(queue.current?.residents.length, 2, "the complete population is not replaced by a partial one");
+  // Once the refresh genuinely completes, its facts take over.
+  assert.equal(queue.complete(next.id, { ...result, residents: [actor("guard"), actor("merchant"), actor("laborer")] as never[] }, view.tick + 24), true);
+  assert.equal(queue.current?.residents.length, 3);
+  // A partial is still accepted when there is no settled answer to protect.
+  const fresh = new ResidentQueryQueue(3600);
+  fresh.offer(view);
+  const cold = fresh.take()!;
+  assert.equal(fresh.appendPartial(cold.id, [actor("guard")] as never[], view.tick), true,
+    "the first look at a view is still published progressively");
+});
+
+test("WP #355 a settled view fills in new people without flickering back to pending", () => {
+  // Design: the first look may return a smaller crowd than the view contains, so a
+  // later scan can add people. That must never mean "pending" again, and must never
+  // drop somebody already drawn.
+  const queue = new ResidentQueryQueue(3600);
+  const view = { ...request("street"), actors: true };
+  const actor = (code: string) => ({ code, grounded: true, indoors: false });
+  queue.offer(view);
+  const first = queue.take()!;
+  assert.equal(queue.complete(first.id, { ...result, residents: [actor("guard")] as never[] }, view.tick), true);
+  assert.equal(queue.ready, true);
+
+  queue.offer({ ...view, tick: view.tick + 24 });
+  const next = queue.take()!;
+  // The refresh reaches people the first look did not: they are appended.
+  assert.equal(queue.appendPartial(next.id, [actor("guard"), actor("merchant")] as never[], view.tick + 24), true);
+  assert.deepEqual(queue.current?.residents.map(r => r.code), ["guard", "merchant"],
+    "new people are added, known ones are not duplicated");
+  assert.equal(queue.ready, true, "the view stays settled while it fills in");
+  assert.notEqual(queue.current?.partial, true, "filling in never demotes the answer to partial");
+  // An identical batch adds nothing and does not disturb the view.
+  assert.equal(queue.appendPartial(next.id, [actor("guard")] as never[], view.tick + 24), false);
+  // Indoor facts are never appended as street actors.
+  assert.equal(queue.appendPartial(next.id, [{ ...actor("baker"), indoors: true }] as never[], view.tick + 24), false);
 });

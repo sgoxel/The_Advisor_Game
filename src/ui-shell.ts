@@ -118,6 +118,7 @@ export function setupUiShell(options: UiShellOptions = {}): void {
 
   const findNearest = () => {
     if (travelPanel && !travelPanel.hidden) press("close-travel");
+    openRegion("npcs");
     options.findNearestResident?.();
   };
 

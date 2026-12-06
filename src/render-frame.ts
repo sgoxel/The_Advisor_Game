@@ -200,8 +200,7 @@ export function convertTileGeometryToEnu(
     origin = tilePatchOrigin(tile);
   let maxHorizontalM = 0,
     maxFloat32ErrorM = 0;
-  for (const [kind, geometry] of Object.entries(data)) {
-    if (!isGeometryLayer(geometry)) continue;
+  const convert = (geometry: Geometry, terrain = false) => {
     const p = geometry.positions;
     for (let i = 0; i < p.length; i += 3) {
       const sourceX = originX + p[i],
@@ -219,11 +218,15 @@ export function convertTileGeometryToEnu(
         Math.abs(fz - z) * CANONICAL_METRES_PER_SOURCE_UNIT,
       );
       p[i] = fx;
-      if(kind === "terrain") p[i + 1] = Math.fround(elevationToRenderY(p[i + 1]));
+      if (terrain) p[i + 1] = Math.fround(elevationToRenderY(p[i + 1]));
       p[i + 2] = fz;
     }
     recomputeNormals(geometry);
-  }
+  };
+  for (const [kind, geometry] of Object.entries(data))
+    if (isGeometryLayer(geometry)) convert(geometry, kind === "terrain");
+  // Emissive panes share the same tile transform as the facade glass.
+  for (const { geometry } of data.nightGlowByBuilding ?? []) convert(geometry);
   return { maxHorizontalM, maxFloat32ErrorM };
 }
 

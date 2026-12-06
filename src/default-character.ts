@@ -1,5 +1,6 @@
 import * as pc from "playcanvas";
 import { CHARACTER_TYPES } from "./characters.ts";
+import { loadNpcContainer } from "./npc-container.ts";
 import {
   characterModelManifest, characterModelFile, characterVisualFormat, characterDrawableMeshes, characterModelRenderable, characterModelVisibleOrInvalidate, characterModelFootPlacement, characterCutoutOrientation, characterCutoutScale, sameCharacterAssignment, loadSharedCharacterArtwork, loadSharedCharacterManifest, loadSharedOwnerModel, invalidateSharedOwnerModel, usableOwnerModel,
   type CharacterVisualFormat, type CharacterModelManifest,
@@ -82,15 +83,9 @@ export async function loadDefaultCharacter(app: pc.AppBase) {
   function ownerModel(file: string): Promise<pc.ContainerResource | null> {
     return loadSharedOwnerModel(file, resources, requested => {
       const url = new URL(`characters/models/${requested}`, document.baseURI).href;
-      return new Promise<pc.ContainerResource | null>(resolve => {
-        app.assets.loadFromUrl(url, "container", (error, asset) => {
-          if (error || !asset?.resource) {
-            console.warn("Optional character model unavailable; keeping illustration", requested, error);
-            resolve(null);
-            return;
-          }
-          resolve(asset.resource);
-        });
+      return loadNpcContainer(app, url).catch(error => {
+        console.warn("Optional character model unavailable; keeping illustration", requested, error);
+        return null;
       });
     });
   }

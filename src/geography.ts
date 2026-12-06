@@ -275,9 +275,18 @@ function buildCountries(): Country[] {
 
 export const countries = buildCountries();
 
+/** The two boundary phases of a country are fixed SEED constants. They were being
+ * re-derived, including two string hashes each, for every country at every sampled
+ * point; with ten countries per continent that dominated the profile. Memoizing the
+ * derived constants changes no world fact. */
+const politicalWarpPhases = new Map<string, { a: number; b: number }>();
 function politicalWarp(position: LonLat, country: Country) {
-  const phaseA = TAU * addressed(`${country.code}/BOUNDARY/A`),
-    phaseB = TAU * addressed(`${country.code}/BOUNDARY/B`),
+  let phases = politicalWarpPhases.get(country.code);
+  if (!phases) {
+    phases = { a: TAU * addressed(`${country.code}/BOUNDARY/A`), b: TAU * addressed(`${country.code}/BOUNDARY/B`) };
+    politicalWarpPhases.set(country.code, phases);
+  }
+  const phaseA = phases.a, phaseB = phases.b,
     wave =
       Math.sin(position.lon * 7 + position.lat * 3 + phaseA) +
       0.65 * Math.cos(position.lat * 11 - position.lon * 4 + phaseB) +

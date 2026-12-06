@@ -43,6 +43,7 @@ export type TileGeometry = {
 export type NightGlowBuilding = {
   code: string;
   kind: string;
+  ownerId?: string;
   service?: string;
   x: number;
   z: number;

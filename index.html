@@ -13,6 +13,35 @@
     <link rel="stylesheet" href="/src/macro-geography.css" />
     <link rel="stylesheet" href="/src/political-atlas.css" />
     <link rel="stylesheet" href="/src/resident-inspector.css" />
+    <style>
+      /* Critical shell, inline on purpose. The application stylesheet is pulled in
+         by the module graph (main.ts imports style.css), which on a cold load lands
+         seconds after first paint. Until then the page used to paint raw unstyled
+         HTML: a white page with loose buttons and text. These few rules paint the
+         dark page and the full-screen loading overlay from the very first frame, so
+         nothing unstyled is ever visible. The real stylesheet loads afterwards and
+         takes over (same selectors, later in the cascade). */
+      html, body { margin: 0; background: #162521; color: #e8e2d0; }
+      body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+      /* Must match the application rule: the id selector below outranks the UA
+         [hidden] rule, so an early `hidden` (startup error path) still hides. */
+      [hidden] { display: none !important; }
+      #loading {
+        position: fixed; inset: 0; z-index: 10;
+        display: flex; align-items: center; justify-content: center; flex-direction: column;
+        background: radial-gradient(circle at 50% 40%, #24433b 0%, #162521 70%);
+        text-align: center;
+      }
+      #loading h2 { margin: 14px 0 0; font-size: 22px; letter-spacing: .02em; color: #f3e3b8; }
+      #loading p, #loading .load-percent { margin: 10px 0 0; font-size: 12px; color: #a9b8ae; }
+      #loading .load-bar {
+        margin-top: 14px; width: min(320px, 70vw); height: 6px;
+        background: #0f1a17; border-radius: 3px; overflow: hidden;
+      }
+      #loading .load-fill { height: 100%; width: 0; background: #d9b874; }
+      /* Decorative sprites need their real styles; show none of them unstyled. */
+      #loading .load-icons, #loading .load-confetti { display: none; }
+    </style>
     <title>The Advisor · World Atlas</title>
   </head>
   <body>
@@ -87,6 +116,9 @@
         <button class="panel-tab" type="button" role="tab" id="region-tab-layers" data-tab="layers" aria-selected="false" aria-controls="region-pane-layers" title="Map layers">
           <svg class="ico" aria-hidden="true"><use href="#i-layers"/></svg><span>Layers</span>
         </button>
+        <button class="panel-tab" type="button" role="tab" id="region-tab-npcs" data-tab="npcs" aria-selected="false" aria-controls="region-pane-npcs" aria-label="NPC List" title="NPC List">
+          <svg class="ico" aria-hidden="true"><use href="#i-person"/></svg><span>NPC List</span>
+        </button>
         <button class="panel-tab" type="button" role="tab" id="region-tab-seed" data-tab="seed" aria-selected="false" aria-controls="region-pane-seed" title="World seed">
           <svg class="ico" aria-hidden="true"><use href="#i-seed"/></svg><span>Seed</span>
         </button>
@@ -123,6 +155,11 @@
           ></label>
           <p class="hint">Select the landscape to inspect a canonical planet point.</p>
         </div>
+      </div>
+
+      <div class="panel-pane" id="region-pane-npcs" data-pane="npcs" role="tabpanel" aria-labelledby="region-tab-npcs" hidden>
+        <p class="hint" id="npc-list-status" role="status">Finding nearby residents…</p>
+        <ul id="nearby-npc-list" class="nearby-npc-list" aria-label="Nearby residents"></ul>
       </div>
 
       <div class="panel-pane" id="region-pane-seed" data-pane="seed" role="tabpanel" aria-labelledby="region-tab-seed" hidden>
@@ -231,7 +268,7 @@
           Focused country: live · distant countries: coarse
         </p>
         <p class="hint">Residents follow their own seeded routines. Watch them, or ask one what they are doing.</p>
-        <button id="inspect-nearest" class="icon-btn wide" type="button" title="Inspect the nearest visible resident" aria-label="Inspect the nearest visible resident">
+        <button id="inspect-nearest" class="icon-btn wide" type="button" title="Inspect the nearest resident" aria-label="Inspect the nearest resident">
           <svg class="ico" aria-hidden="true"><use href="#i-person"/></svg><span class="btn-label">Nearest resident</span>
         </button>
       </div>

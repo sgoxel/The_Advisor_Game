@@ -39,3 +39,14 @@ test("coherent preview is interactive but never completes initial world loading 
   assert.equal(initialWorldReady(false, true, true, true), false,
     "neither resident data nor detail can stand in for coherent terrain");
 });
+
+test("a bounded resident answer is never labelled as a settled population", () => {
+  // Every resident in a budgeted answer is exact, but the set is not the whole
+  // view, so the status must not read like a complete population. This is the
+  // label that keeps a bounded crowd honest instead of looking like proof.
+  assert.equal(residentFactSuffix(true, true, true), " · residents ready (bounded)");
+  assert.equal(residentFactSuffix(true, true, false), " · residents ready");
+  assert.equal(residentFactSuffix(true, false, true), " · residents pending",
+    "a bounded marker never turns an unfinished query into a ready one");
+  assert.equal(residentFactSuffix(false, true, true), "");
+});

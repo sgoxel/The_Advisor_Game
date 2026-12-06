@@ -4,13 +4,20 @@ export interface RendererDevice {
   destroy: () => void;
 }
 export async function initializeRenderer<T extends RendererDevice>(
-  environment: { secure: boolean; gpuAvailable: boolean },
+  environment: {
+    secure: boolean; gpuAvailable: boolean;
+    /** Explicit backend request from the page. Used to isolate a backend-specific
+     * rendering fault without editing code; the default stays automatic. */
+    requireBackend?: "webgpu" | "webgl2";
+  },
   createGpu: () => T,
   createGl: () => T,
 ): Promise<{ device: T; fallbackReason: string }> {
   const messageOf = (error: unknown) =>
     error instanceof Error ? error.message : String(error);
-  let fallbackReason = !environment.secure
+  let fallbackReason = environment.requireBackend === "webgl2"
+    ? "WebGL2 requested explicitly."
+    : !environment.secure
     ? "WebGPU requires a secure context."
     : !environment.gpuAvailable
       ? "This browser does not expose WebGPU."
