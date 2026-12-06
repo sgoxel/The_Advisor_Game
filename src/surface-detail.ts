@@ -111,9 +111,12 @@ vec4 sdRock3D(vec3 p, float fp) {
   float visible = sdVis(2.5, fp);
   // Smooth, world-anchored rock grain without dark closed noise contours:
   // those repeated cells read as a tile grid in the original Close cliff.
-  float tone = (broad - 0.5) * 0.20 * visible + (grain - 0.5) * 0.12 * sdVis(0.4, fp);
+  // Broad, gently dipping beds give an exposed face a height reference.
+  // Vary thickness along the face without drawing a contour around each cell.
+  float beds = sdNoise3(vec3(p.x * 0.09, p.y * 0.65 + p.x * 0.04 + broad * 0.45, p.z * 0.09));
+  float tone = (beds - 0.5) * 0.56 * visible + (broad - 0.5) * 0.20 * visible + (grain - 0.5) * 0.12 * sdVis(0.4, fp);
   return vec4(vec3(1.0 + tone),
-    (broad - 0.5) * 0.012 + (grain - 0.5) * 0.008);
+    (beds - 0.5) * 0.055 + (broad - 0.5) * 0.012 + (grain - 0.5) * 0.008);
 }
 vec4 sdBlocks(vec2 uv, vec2 size, float joint, float fp, float toneAmp) {
   vec2 b = uv / size; float row = floor(b.y); b.x += 0.5 * (row - 2.0 * floor(row * 0.5));
@@ -361,9 +364,12 @@ fn sdGroove(edge: f32, width: f32, fp: f32) -> f32 { return 1.0 - smoothstep(wid
 fn sdRock3D(p: vec3f, fp: f32) -> vec4f {
   let broad = sdNoise3(p * 0.28); let grain = sdNoise3(p * 1.7);
   let visible = sdVis(2.5, fp);
-  let tone = (broad - 0.5) * 0.20 * visible + (grain - 0.5) * 0.12 * sdVis(0.4, fp);
+  // Broad, gently dipping beds give an exposed face a height reference.
+  // Vary thickness along the face without drawing a contour around each cell.
+  let beds = sdNoise3(vec3f(p.x * 0.09, p.y * 0.65 + p.x * 0.04 + broad * 0.45, p.z * 0.09));
+  let tone = (beds - 0.5) * 0.56 * visible + (broad - 0.5) * 0.20 * visible + (grain - 0.5) * 0.12 * sdVis(0.4, fp);
   return vec4f(vec3f(1.0 + tone),
-    (broad - 0.5) * 0.012 + (grain - 0.5) * 0.008);
+    (beds - 0.5) * 0.055 + (broad - 0.5) * 0.012 + (grain - 0.5) * 0.008);
 }
 fn sdBlocks(uv: vec2f, size: vec2f, joint: f32, fp: f32, toneAmp: f32) -> vec4f {
   var b = uv / size; let row = floor(b.y); b.x = b.x + 0.5 * (row - 2.0 * floor(row * 0.5));
