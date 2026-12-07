@@ -286,6 +286,21 @@ function resolveStaticPlan(place: Place, plan: SettlementExteriorPlan) {
   }
   return rememberResolution(place.code, { staticAnchors, staticOccupants, homes: new Map() });
 }
+/** Read already-resolved public plots without creating a view tile or homes. */
+export function resolvedFarmPasturesFor(place: Place) {
+  const plan = settlementExteriorFor(place), resolved = resolveStaticPlan(place, plan),
+    farm = plan.plots.find(p => p.service === "farmstead" && p.ownerId && resolved.staticAnchors.get(p.id));
+  if (!farm?.ownerId) return [];
+  const well = plan.plots.find(p => p.kind === "well" && resolved.staticAnchors.get(p.id));
+  return plan.plots.flatMap(p => {
+    if (p.kind !== "field" || p.fieldForm !== "pasture" || (p.ownerId && p.ownerId !== farm.ownerId)) return [];
+    const centre = resolved.staticAnchors.get(p.id);
+    return centre ? [{ placeCode: place.code, pastureId: p.id, farmsteadId: farm.id,
+      ownerId: farm.ownerId!, centre: { ...centre }, yawRad: p.yawRad, width: p.width, depth: p.depth,
+      well: well ? { ...resolved.staticAnchors.get(well.id)! } : null }] : [];
+  });
+}
+
 /** Extra frontage options must not extend through a different resident's
  * original owned house. Only nearby SEED lots are examined. */
 function conflictsWithAssignedHome(place: Place, plan: SettlementExteriorPlan,
