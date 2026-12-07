@@ -2365,6 +2365,8 @@ async function start() {
   app.root.addChild(flatRoot);
   let rabbitScene: Awaited<ReturnType<typeof createRabbitScene>> | undefined;
   let rabbitSceneRequested = false;
+  let cattleScene: ReturnType<typeof import("./cattle-scene.ts").createCattleScene> | undefined;
+  let cattleSceneRequested = false;
   globe = new GlobeView(app);
   // Allocate after the engine reserves World/Depth/Skybox/UI layer IDs.
   coarseTerrainLayer = new pc.Layer({name:"Coarse terrain background"});
@@ -3184,6 +3186,12 @@ async function start() {
         .catch(error => console.warn("Wild rabbits could not be displayed", error));
     }
     rabbitScene?.update(rabbitDetail, view.x, view.z, rabbitHalfHeightM, simulationTick);
+    if (rabbitDetail && !cattleSceneRequested) {
+      cattleSceneRequested = true;
+      void import("./cattle-scene.ts").then(({ createCattleScene }) => { cattleScene = createCattleScene(app, flatRoot, renderFrame); })
+        .catch(error => console.warn("Domestic cattle scene could not be initialized", error));
+    }
+    cattleScene?.update(rabbitDetail, view.x, view.z, rabbitHalfHeightM, simulationTick);
     const npcListOpen = npcListIsOpen();
     const residentInspectorOpen = residentInspectorIsOpen();
     if (!npcListOpen) nearestResidentPending = false;
@@ -3922,6 +3930,7 @@ async function start() {
       seed: WORLD_SEED,
       workerSeeds: () => Object.fromEntries(workerSeeds),
       rabbitScene: () => rabbitScene?.evidence() ?? null,
+      cattleScene: () => cattleScene?.evidence() ?? null,
       campaign: () => campaignIdentity ? { id: campaignIdentity.id, seed: campaignIdentity.seed, createdAtMs: campaignIdentity.createdAtMs } : null,
       /**
        * Read-only view of the durable campaign history (WP-S010-008-003). Reports
