@@ -4,6 +4,7 @@ import { localDayIndex, tickAtLocalTime } from "../src/clock.ts";
 import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "../src/config.ts";
 import { CANONICAL_PLANET_RADIUS as R, greatCircleDistance, type LonLat } from "../src/planet.ts";
 import { resolveWildDuckRaft, wildDucksAt, type DuckShore } from "../src/wild-duck-raft.ts";
+import { wildDuckModel } from "../src/wild-duck-model.ts";
 
 const shore = { lon: 0.3, lat: 0 };
 const anchor = { shore, inwardBearing: 0, lakeId: "controlled-lake" };
@@ -75,4 +76,27 @@ test("the per-day stagger does not snap ducks across the lake at midnight", () =
   const midnight = wildDucksAt(raft, tickAt(86_400));
   assert.deepEqual(midnight, before);
   assert.ok(midnight.every(a => a.action === "preen"));
+});
+
+test("the same swimmer faces opposite ways on outward and return legs", () => {
+  const raft=resolve()!;
+  for(let i=0;i<raft.members.length;i++) {
+    const frames=Array.from({length:120},(_,s)=>wildDucksAt(raft,tickAt(s))[i]);
+    const went=frames.find((x,j)=>j>0 && x.action==="swim" && northM(x.position)>northM(frames[j-1].position))!;
+    const back=frames.find((x,j)=>j>0 && x.action==="swim" && northM(x.position)<northM(frames[j-1].position))!;
+    assert.ok(went && back);
+    assert.equal(back.bearing-went.bearing,Math.PI);
+  }
+});
+
+test("each authored duck tier and pose straddles the waterline in metres", () => {
+  for(const pose of ["swim","dabble","preen"] as const) {
+    const hero=wildDuckModel("hero",pose),close=wildDuckModel("close",pose);
+    assert.ok(close.triangles<hero.triangles && hero.triangles<900);
+    for(const m of [hero,close]) {
+      const y=Array.from(m.positions).filter((_,i)=>i%3===1);
+      assert.ok(Math.min(...y)<-.03 && Math.max(...y)>.16 && Math.max(...y)<.36);
+      assert.equal(m.colors.length,m.triangles*12);
+    }
+  }
 });

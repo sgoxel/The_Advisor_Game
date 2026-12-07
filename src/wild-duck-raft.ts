@@ -88,6 +88,7 @@ export type WildDuckState = Readonly<{
   code: string;
   position: Readonly<CanonicalPosition>;
   action: "swim" | "dabble" | "preen";
+  bearing: number;
 }>;
 
 /** Continuous out-and-back, with a bankward idle phase aligned across each local-day boundary. Query order and camera visibility are not simulation inputs. */
@@ -103,6 +104,12 @@ export function wildDucksAt(raft: WildDuckRaft, fantasyTick: number): WildDuckSt
       phase < 76 ? [1, "dabble"] :
       phase < 76 + LEG_SECONDS ? [1 - (phase - 76) / LEG_SECONDS, "swim"] : [0, "preen"]) as [number, WildDuckState["action"]];
     const point = along(member.bankward, raft.inwardBearing, WATER_START_M + fraction * (WATER_END_M - WATER_START_M));
-    return { code: member.code, action, position: { ...point, elevation: raft.waterElevation } };
+    const bearing = raft.inwardBearing + (phase >= 76 && phase < 76 + LEG_SECONDS ? Math.PI : 0);
+    return { code: member.code, action, bearing, position: { ...point, elevation: raft.waterElevation } };
   });
+}
+
+/** A local, metre-scale direction reference, independent of camera and LOD. */
+export function duckFacingPoint(state: WildDuckState): LonLat {
+  return along(state.position, state.bearing, 1);
 }
