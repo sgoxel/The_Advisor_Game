@@ -19,6 +19,7 @@
  *    rather than silently dropped. This is honest verified promotion, not a
  *    claim of transactional durability.
  */
+import { validRoadObstructionPlan } from "./road-obstruction-plan.ts";
 import { DEFAULT_WORLD_SEED, WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
 
 export const JOURNAL_VERSION = "campaign-journal-v1";
@@ -33,6 +34,7 @@ const MAX_SUBJECT = 256;
 export const CAMPAIGN_EVENT_TYPES = Object.freeze([
   "site-visit-decided",
   "site-visit-returned",
+  "road-obstruction",
 ] as const);
 export type CampaignEventType = (typeof CAMPAIGN_EVENT_TYPES)[number];
 
@@ -120,6 +122,7 @@ function validDetail(type: CampaignEventType, detail: string): boolean {
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
   const record = parsed as Record<string, unknown>;
+  if (type === "road-obstruction") return validRoadObstructionPlan(record);
   if (record.worldObstructionKey !== undefined &&
       !(typeof record.worldObstructionKey === "string" && /^obs-[0-9a-f]{16}$/.test(record.worldObstructionKey)))
     return false;
@@ -423,6 +426,7 @@ export function projectSiteVisits(journal: CampaignJournal): ReplayedSiteVisit[]
   type ReturnDetail = { homeReturnTick: number; worldObstructionKey?: string };
   const bySubject = new Map<string, { decided?: ReplayedSiteVisit; returned?: ReturnDetail }>();
   for (const event of journal.events) {
+    if (event.type === "road-obstruction") continue;
     const slot = bySubject.get(event.subject) ?? {};
     if (event.type === "site-visit-decided") {
       if (slot.decided) continue;

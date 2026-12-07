@@ -95,6 +95,7 @@ import { startOverCampaign } from "./seed-dialog.ts";
 import { buildLedger } from "./memory-ledger.ts";
 import { describeDeviceLoss, describeRecovery, type PreservedState, type RebuildTarget, type RecoveryReport } from "./renderer-recovery.ts";
 import { LazySimulation, populationOf, guardCoverageAt, dutyGuardCodesNearView, residentOccupiesBuilding, residentInsideRenderedService, residentViewQuery, residentOrderFor, residentWalkableSurface, itemExchangeLegalBetween } from "./simulation.ts";
+import type { ResidentJourneyObstructionSource } from "./resident-transport-journey.ts";
 import { FantasyClock } from "./clock.ts";
 import { createRenderer, rendererState } from "./renderer.ts";
 import { GlobeView } from "./globe-view.ts";
@@ -558,7 +559,8 @@ let smallDetailsVisible = settlementSmallDetailsVisible(scaleValueForHalfHeight(
 let forestBodiesVisible = forestBodiesVisibleAtScale(scaleValueForHalfHeight(view.halfHeight));
 let closeLightingVisible = closeLightingEnabled(scaleValueForHalfHeight(view.halfHeight));
 const pressed = new Set<string>();
-const simulation = new LazySimulation();
+let campaignRoadObstructionSource: ResidentJourneyObstructionSource | undefined;
+const simulation = new LazySimulation(journey => campaignRoadObstructionSource?.(journey));
 const clock = new FantasyClock();
 const actorSources = new Map<pc.Entity, { x: number; z: number }>();
 /** Resident drawn by each actor, for click picking. */
@@ -2589,6 +2591,7 @@ async function start() {
     try { return globalThis.localStorage ?? undefined; } catch { return undefined; }
   })();
   let loadedVisits: readonly unknown[] = [];
+  let roadHistoryRefused = false;
   /** True when every stored event arrived by migration, so rejection can discard it. */
   let journalIsLegacyImport = false;
   if (journalStorage) {
@@ -2612,7 +2615,24 @@ async function start() {
           }
         } catch { /* an unreadable legacy blob is left untouched, never guessed at */ }
       }
-      loadedVisits = projectSiteVisits(campaignJournal);
+      if (campaignJournal.events.some(event => event.type === "road-obstruction")) {
+        try {
+          const [{ restoreCampaignRoadObstructionSource }, { siteTransportNetwork }] = await Promise.all([
+            import("./campaign-road-obstructions.ts"), import("./site-transport-network.ts"),
+          ]);
+          const roads = new Map(siteTransportNetwork.roadEdges.map(road => [road.code, road]));
+          const verified = restoreCampaignRoadObstructionSource(campaignJournal, roads);
+          if (verified.ok) campaignRoadObstructionSource = verified.source;
+          else {
+            roadHistoryRefused = true;
+            journalStatus = { saved: false, problem: verified.reason };
+          }
+        } catch {
+          roadHistoryRefused = true;
+          journalStatus = { saved: false, problem: "Saved road incidents could not be revalidated." };
+        }
+      }
+      if (!roadHistoryRefused) loadedVisits = projectSiteVisits(campaignJournal);
     } else {
       journalStatus = { saved: false, problem: loaded.problem };
     }
@@ -2634,7 +2654,7 @@ async function start() {
    * actor or an item twice. A failed commit is reported, never glossed over.
    */
   const saveSiteVisits = () => {
-    if (!journalStorage) return;
+    if (!journalStorage || roadHistoryRefused) return;
     const recorded = recordSiteVisits(campaignJournal, simulation.savedSiteVisitHistory().visits);
     if (recorded.added === 0 && !journalStatus.problem) return;
     campaignJournal = recorded.journal;

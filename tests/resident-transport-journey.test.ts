@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { emptyJournal, parseJournal, projectSiteVisits, recordSiteVisits, serializeJournal } from "../src/campaign-journal.ts";
+import type { RoadObstructionPlan } from "../src/road-obstruction-plan.ts";
+import { recordCampaignRoadObstruction, restoreCampaignRoadObstructionSource } from "../src/campaign-road-obstructions.ts";
 import { REAL_EPOCH_MS, TIME_SCALE, localWeekday, tickAtLocalTime } from "../src/clock.ts";
 import { greatCircleDistance, sourceToLonLat, wrapSourceX } from "../src/planet.ts";
 import { villages } from "../src/geography.ts";
@@ -754,6 +756,86 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
   assert.equal(delayedArrival?.route, `ARRIVED: ${siteCode}`);
   assert.equal(delayedArrival?.travelProgress, 1);
   assert.equal(sourceCalls, 3, "fact resolution happens only at admission or replay validation");
+
+  // Mint a bounded incident against actual dry SEED road ownership, with
+  // geometry rebuilt from the canonical centreline on both live and replay.
+  const worldRoads = new Map(siteTransportNetwork.roadEdges.map(road => [road.code, road])),
+    worldCampaign = emptyJournal("actual-seed-obstruction");
+  let obstructionEntry: Extract<ReturnType<typeof recordCampaignRoadObstruction>, { ok: true }> | undefined;
+  let encounterTick = 0;
+  for (const roadCode of journey.edgeCodes) {
+    const road = worldRoads.get(roadCode)!;
+    for (const fraction of [.25, .5, .75]) {
+      const segment = Math.min(road.centerline.length - 2, Math.floor(road.centerline.length * fraction)),
+        plan = { kind: "fallen-log" as const, segment, stationPermille: 500, durationSeconds: 80 },
+        candidate = recordCampaignRoadObstruction(worldCampaign, roadCode, decidedTick, plan, worldRoads);
+      if (!candidate.ok) continue;
+      const frame = transportObstacleFrame(candidate.fact.origin),
+        index = indexResidentObstacles([candidate.fact.fact]);
+      for (let i = 1; i < journey.stations.length; i++) {
+        const a = frame(journey.stations[i - 1]), b = frame(journey.stations[i]);
+        if (Math.min(Math.hypot(a.eastM, a.northM), Math.hypot(b.eastM, b.northM)) > 30 ||
+            Math.hypot(a.eastM - b.eastM, a.northM - b.northM) > 100) continue;
+        const hit = index.firstContact(a, b, decidedTick, candidate.fact.clearanceM);
+        if (!hit) continue;
+        const before = journey.cumulativeMetres[i - 1], after = journey.cumulativeMetres[i],
+          roadDistance = before + (after - before) * hit.contactFraction;
+        let lo = decidedTick, hi = low; // previously computed normal arrival
+        while (lo < hi) {
+          const mid = Math.floor((lo + hi) / 2);
+          if (residentTransportJourneyAt(journey, mid).distanceM >= roadDistance) hi = mid;
+          else lo = mid + 1;
+        }
+        const timed = recordCampaignRoadObstruction(worldCampaign, roadCode, lo - 10, plan, worldRoads);
+        assert.ok(timed.ok);
+        obstructionEntry = timed;
+        encounterTick = lo + 4;
+        break;
+      }
+      if (obstructionEntry) break;
+    }
+    if (obstructionEntry) break;
+  }
+  assert.ok(obstructionEntry, "one actual SEED road and timed crossing admit a bounded physical incident");
+  const worldEvent = obstructionEntry.journal.events[0],
+    replayedPlan = JSON.parse(worldEvent.detail) as RoadObstructionPlan;
+  const repeat = recordCampaignRoadObstruction(obstructionEntry.journal,
+    worldEvent.subject, worldEvent.tick, replayedPlan, worldRoads);
+  assert.ok(repeat.ok);
+  assert.equal(repeat.journal, obstructionEntry.journal, "a repeat does not add a second world object");
+  assert.equal(recordCampaignRoadObstruction(worldCampaign, worldEvent.subject, worldEvent.tick,
+    replayedPlan, worldRoads, (x, z) => ({ ...finalSurfaceAt(x, z), groundMaterialOwnerId: null })).ok, false,
+    "a contributing road cannot authorize a blocker over an unrelated final surface");
+  assert.equal(recordCampaignRoadObstruction(worldCampaign, worldEvent.subject, worldEvent.tick,
+    { ...replayedPlan, segment: 16_383 }, worldRoads).ok, false,
+    "saved coordinates cannot conjure a nonexistent road segment");
+  const worldSource = restoreCampaignRoadObstructionSource(obstructionEntry.journal, worldRoads);
+  assert.ok(worldSource.ok);
+  const closed = new LazySimulation(worldSource.source);
+  closed.advance(decidedTick);
+  assert.ok(await closed.tryBeginSelfDirectedSiteVisit(chosenCode, corridor));
+  closed.advance(encounterTick);
+  const stalled = closed.projectedResidentByCode(chosenCode);
+  assert.ok(stalled?.route.startsWith("BLOCKED:"), "verified world incident is active after departure");
+  assert.equal(stalled.code, chosenCode);
+  const checkpoint = closed.savedSiteVisitHistory(),
+    combined = recordSiteVisits(obstructionEntry.journal, checkpoint.visits),
+    wire = serializeJournal(combined.journal);
+  assert.ok(wire.ok);
+  const cold = parseJournal(wire.payload, worldCampaign.campaignId);
+  assert.ok(cold.ok);
+  const restoredSource = restoreCampaignRoadObstructionSource(cold.journal, worldRoads);
+  assert.ok(restoredSource.ok);
+  const coldSim = new LazySimulation(restoredSource.source);
+  coldSim.advance(encounterTick);
+  assert.equal(await coldSim.restoreSiteVisitHistory({ ...checkpoint, visits: projectSiteVisits(cold.journal) }), true);
+  assert.deepEqual(coldSim.projectedResidentByCode(chosenCode), stalled);
+  assert.equal(restoreCampaignRoadObstructionSource(cold.journal, new Map()).ok, false,
+    "a missing canonical road cannot be resurrected from a saved blocker");
+  const incidentEnds = obstructionEntry.fact.fact.activeUntil;
+  assert.equal(coldSim.projectedResidentByCode(chosenCode, incidentEnds)?.x, stalled.x);
+  assert.equal(coldSim.projectedResidentByCode(chosenCode, incidentEnds)?.z, stalled.z);
+  assert.doesNotMatch(coldSim.projectedResidentByCode(chosenCode, incidentEnds + 1)?.route ?? "", /^BLOCKED/);
 
   const options = siteVisitCorridors(siteTransportNetwork, place!.id);
   assert.deepEqual(options[0], { from: originCode, to: siteCode, edgeCodes: [...corridor!.edgeCodes] },
