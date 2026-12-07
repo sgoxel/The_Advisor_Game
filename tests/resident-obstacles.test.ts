@@ -81,7 +81,7 @@ test("overlapping the starting point returns no invented clear point and ties us
   for (const ordered of [facts, [...facts].reverse()]) {
     const index = indexResidentObstacles(ordered);
     assert.deepEqual(index.firstContact(p(0, 0), p(2, 0), 10, 0), {
-      obstacleId: "a-log", contactFraction: 0, lastClear: null,
+      obstacleId: "a-log", contactFraction: 0, lastClear: null, lastClearFraction: null,
     });
     assert.equal(index.firstContact(p(-2, 0), p(2, 0), 10, 0)?.obstacleId, "a-log");
   }

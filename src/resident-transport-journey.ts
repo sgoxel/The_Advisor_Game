@@ -1,8 +1,9 @@
 import { fantasySecondOfDay, timeZoneOffsetHours } from "./clock.ts";
-import { greatCircleDistance, sourceToLonLat, wrapSourceX } from "./planet.ts";
+import { CANONICAL_METRES_PER_SOURCE_UNIT, greatCircleDistance, sourceToLonLat, wrapSourceX } from "./planet.ts";
 import { GOOD_ROAD_WALK_SPEED_MPS } from "./travel.ts";
 import { finalSurfaceAt, finalSurfaceLocalSlopeAt } from "./world-core.ts";
 import type { FinalSurface } from "./final-surface.ts";
+import type { ResidentObstacleIndex } from "./resident-obstacles.ts";
 import type { Resident } from "./simulation.ts";
 import { residentWalkableSurface } from "./simulation.ts";
 import type { TransportNode, TransportRoadEdge, TransportBridge } from "./transport-network.ts";
@@ -398,6 +399,18 @@ export function residentTransportJourneyAt(
       walkingSecondsAt(journey.departedTick, journey.originLongitude)),
     travelled = Math.min(journey.distanceM, elapsed * GOOD_ROAD_WALK_SPEED_MPS),
     progress = travelled / journey.distanceM;
+  const { x, z } = transportPositionAtDistance(journey, travelled),
+    status = tick < journey.departedTick ? "not-departed" :
+      progress >= 1 ? "arrived" :
+      // The accepted departure instant itself may be inside the overnight
+      // rest window. A zero-distance actor is not "walking" just because
+      // this is the first Fantasy Time tick of the approved journey.
+      walkingSecondsAt(tick, journey.originLongitude) ===
+      walkingSecondsAt(tick - 1, journey.originLongitude) ? "resting" : "walking";
+  return { residentCode: journey.residentCode, x, z, status, progress, distanceM: travelled };
+}
+
+function transportPositionAtDistance(journey: ValidatedResidentJourney, travelled: number) {
   let low = 0, high = journey.cumulativeMetres.length - 1;
   while (low < high) {
     const middle = Math.floor((low + high) / 2);
@@ -408,13 +421,67 @@ export function residentTransportJourneyAt(
     start = journey.cumulativeMetres[index - 1], end = journey.cumulativeMetres[index],
     ratio = Math.max(0, Math.min(1, (travelled - start) / (end - start))),
     x = wrapSourceX(a.x + wrapSourceX(b.x - a.x) * ratio),
-    z = a.z + (b.z - a.z) * ratio,
-    status = tick < journey.departedTick ? "not-departed" :
-      progress >= 1 ? "arrived" :
-      // The accepted departure instant itself may be inside the overnight
-      // rest window. A zero-distance actor is not "walking" just because
-      // this is the first Fantasy Time tick of the approved journey.
-      walkingSecondsAt(tick, journey.originLongitude) ===
-      walkingSecondsAt(tick - 1, journey.originLongitude) ? "resting" : "walking";
-  return { residentCode: journey.residentCode, x, z, status, progress, distanceM: travelled };
+    z = a.z + (b.z - a.z) * ratio;
+  return { x, z, index };
+}
+
+/** Use the same stable local metre frame for footprint placement and movement.
+ * This affine tangent approximation is for short local sweeps, not a new route
+ * length model. Source Z points south; halfway across the seam is still local. */
+export function transportObstacleFrame(origin: Source) {
+  const { lat } = sourceToLonLat(origin.x, origin.z),
+    eastScale = Math.cos(lat) * CANONICAL_METRES_PER_SOURCE_UNIT;
+  if (eastScale < 1e-6) throw new RangeError("Obstacle frame cannot be centred at a pole.");
+  return (point: Source) => ({
+    eastM: wrapSourceX(point.x - origin.x) * eastScale,
+    northM: (origin.z - point.z) * CANONICAL_METRES_PER_SOURCE_UNIT,
+  });
+}
+
+/** Advance one short constant-fact movement window of an already admitted
+ * journey. A scheduler must split at activation/removal and keep the returned
+ * distance as the next starting distance, not reproject free-walk elapsed time.
+ * No preview, road mutation, alternate-route selection or scheduler is here. */
+export function advanceResidentTransportWindow(
+  journey: ValidatedResidentJourney, distanceM: number, startTick: number, endTick: number,
+  overlay: ResidentObstacleIndex, project: ReturnType<typeof transportObstacleFrame>,
+  clearanceM: number,
+) {
+  if (!Number.isSafeInteger(startTick) || !Number.isSafeInteger(endTick) ||
+      startTick < journey.departedTick || endTick <= startTick || endTick - startTick > 60 ||
+      !Number.isFinite(distanceM) || distanceM < 0 || distanceM > journey.distanceM ||
+      overlay.changesInside(startTick, endTick))
+    throw new RangeError("Transport window must be short, valid and split at obstacle events.");
+
+  const budgetM = GOOD_ROAD_WALK_SPEED_MPS *
+    (walkingSecondsAt(endTick, journey.originLongitude) - walkingSecondsAt(startTick, journey.originLongitude));
+  const targetM = Math.min(journey.distanceM, distanceM + budgetM);
+  const position = (metres: number, obstacleId: string | null) => {
+    const { x, z } = transportPositionAtDistance(journey, metres);
+    return { residentCode: journey.residentCode, siteNode: journey.siteNode, distanceM: metres, x, z, obstacleId };
+  };
+  let startM = distanceM, start = transportPositionAtDistance(journey, startM);
+  let index = start.index;
+  if (journey.cumulativeMetres[index] === startM) index++;
+  // No walking during rest, and nothing to block after the true arrival.
+  while (startM < targetM) {
+    const endM = Math.min(targetM, journey.cumulativeMetres[index]);
+    const end = endM === journey.cumulativeMetres[index] ?
+      journey.stations[index] : transportPositionAtDistance(journey, endM);
+    const from = project(start), to = project(end);
+    const hit = overlay.firstContact(from, to, startTick, clearanceM);
+    if (hit) {
+      // Carry the proven-clear fraction along the original road, never project
+      // onto a different road. Back off 1 mm to cover coordinate roundoff.
+      const safeM = hit.lastClearFraction === null ? startM :
+        Math.max(startM, startM + (endM - startM) * hit.lastClearFraction - .001);
+      // Identical retries may narrow the contact bracket by a few nanometres.
+      // Hold the existing stop rather than accumulating roundoff as progress.
+      return position(safeM - startM <= 1e-6 ? startM : safeM, hit.obstacleId);
+    }
+    startM = endM;
+    start = { ...end, index };
+    index++;
+  }
+  return position(targetM, null);
 }

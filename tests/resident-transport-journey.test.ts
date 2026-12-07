@@ -8,7 +8,8 @@ import { transportBridgeByCode } from "../src/transport-network.ts";
 import { createTransportWalkingIndex, transportWalkingRouteViaRequiredEdge } from "../src/transport-walking-route.ts";
 import { residentAt, residentLocalTransportApproach, residentLocalTransportSegmentLegal } from "../src/simulation.ts";
 import { planTransportRouteCorridorByLeg } from "../src/transport-route-corridor.ts";
-import { prepareResidentTransportJourney, prepareResidentTransportJourneyWithApproach, prepareResidentTransportReturnJourney, appendResidentReturnToOwnedDoor, residentTransportJourneyAt, type ValidatedResidentJourney } from "../src/resident-transport-journey.ts";
+import { prepareResidentTransportJourney, prepareResidentTransportJourneyWithApproach, prepareResidentTransportReturnJourney, appendResidentReturnToOwnedDoor, residentTransportJourneyAt, advanceResidentTransportWindow, transportObstacleFrame, type ValidatedResidentJourney } from "../src/resident-transport-journey.ts";
+import { indexResidentObstacles } from "../src/resident-obstacles.ts";
 import type { FinalSurface } from "../src/final-surface.ts";
 import { finalSurfaceAt } from "../src/world-core.ts";
 import { ResidentSiteVisitJournal, residentChoosesSiteVisit } from "../src/resident-transport-events.ts";
@@ -555,6 +556,44 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
   }
   assert.ok(accepted && selected,
     "one actual autonomous SEED resident must lawfully decide and traverse the preverified owned-bridge itinerary");
+  // An in-test accepted local blocker snapshot exercises actual movement
+  // on this same independently admitted journey, not a manufactured path.
+  const journey = accepted.journey, project = transportObstacleFrame(journey.stations[0]),
+    beforeObstacle = residentTransportJourneyAt(journey, decidedTick + 20),
+    logCentre = project(residentTransportJourneyAt(journey, decidedTick + 25)),
+    obstacle = indexResidentObstacles([{
+      id: "test/fallen-log", activeFrom: decidedTick + 20, activeUntil: decidedTick + 40,
+      footprint: {
+        a: { eastM: logCentre.eastM - .4, northM: logCentre.northM },
+        b: { eastM: logCentre.eastM + .4, northM: logCentre.northM },
+        radiusM: .2,
+      },
+    }]);
+  const step = (metres: number, start: number, end: number) =>
+    advanceResidentTransportWindow(journey, metres, decidedTick + start, decidedTick + end, obstacle, project, .25);
+  assert.throws(() => step(0, 0, 30), /split at obstacle events/);
+  assert.deepEqual(step(0, 0, 20), {
+    residentCode: journey.residentCode, siteNode: journey.siteNode,
+    x: beforeObstacle.x, z: beforeObstacle.z, distanceM: beforeObstacle.distanceM, obstacleId: null,
+  });
+  const stopped = step(beforeObstacle.distanceM, 20, 30);
+  assert.equal(stopped.obstacleId, "test/fallen-log");
+  assert.equal(stopped.residentCode, chosenCode);
+  assert.equal(stopped.siteNode, siteCode);
+  assert.ok(stopped.distanceM > beforeObstacle.distanceM && stopped.distanceM < 25);
+  assert.deepEqual(obstacle.blockingIds(project(stopped), project(stopped), decidedTick + 30, .25), [],
+    "the same resident stopped on lawful ground before contact, not inside the footprint");
+  assert.deepEqual(step(beforeObstacle.distanceM, 20, 30), stopped,
+    "the same accepted journey and Fantasy ticks reconstruct exactly the same stop");
+  const stillStopped = step(stopped.distanceM, 30, 40);
+  assert.equal(stillStopped.distanceM, stopped.distanceM);
+  assert.equal(stillStopped.obstacleId, stopped.obstacleId);
+  const resumed = step(stopped.distanceM, 40, 50);
+  assert.equal(resumed.obstacleId, null);
+  assert.equal(resumed.distanceM, stopped.distanceM + 10,
+    "removal resumes at the last clear coordinate without recovering lost time");
+  assert.deepEqual(journey.edgeCodes, corridor.edgeCodes, "the accepted road route was not altered");
+
   const options = siteVisitCorridors(siteTransportNetwork, place!.id);
   assert.deepEqual(options[0], { from: originCode, to: siteCode, edgeCodes: [...corridor!.edgeCodes] },
     "on-screen Advisor suggestion must surface this truly lawful original Campaign-SEED route first");

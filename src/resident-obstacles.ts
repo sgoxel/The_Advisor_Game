@@ -88,6 +88,20 @@ export function indexResidentObstacles(facts: readonly ResidentObstacle[]) {
     }
   }
 
+  const transitionTicks = [...new Set([...byId.values()].flatMap(
+    fact => fact.activeUntil === undefined ? [fact.activeFrom] : [fact.activeFrom, fact.activeUntil],
+  ))].sort((a, b) => a - b);
+
+  function changesInside(startTick: number, endTick: number): boolean {
+    let lo = 0, hi = transitionTicks.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (transitionTicks[mid] <= startTick) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo < transitionTicks.length && transitionTicks[lo] < endTick;
+  }
+
   function blockers(from: ObstaclePoint, to: ObstaclePoint, tick: number, clearanceM: number): ResidentObstacle[] {
     if (!Number.isSafeInteger(tick) || tick < 0)
       throw new RangeError("Obstacle queries require a nonnegative integer fantasy tick.");
@@ -115,7 +129,7 @@ export function indexResidentObstacles(facts: readonly ResidentObstacle[]) {
     const initial = hitBy(from);
     // An obstacle can appear around a stationary resident. Don't invent a clear
     // point or move the resident out of it here.
-    if (initial) return { obstacleId: initial.id, contactFraction: 0, lastClear: null };
+    if (initial) return { obstacleId: initial.id, contactFraction: 0, lastClear: null, lastClearFraction: null };
     let clear = 0, contact = 1, first = hits[0];
     // "Prefix has contact" is monotonic even when the final endpoint is clear.
     // Keep one verified-clear end and one hit end, never step past the bracket.
@@ -127,10 +141,11 @@ export function indexResidentObstacles(facts: readonly ResidentObstacle[]) {
         first = hit;
       } else clear = mid;
     }
-    return { obstacleId: first.id, contactFraction: contact, lastClear: at(clear) };
+    return { obstacleId: first.id, contactFraction: contact, lastClear: at(clear), lastClearFraction: clear };
   }
 
   return {
+    changesInside,
     /** IDs are sorted for determinism, not ordered by time of contact. */
     blockingIds(from: ObstaclePoint, to: ObstaclePoint, tick: number, clearanceM: number): string[] {
       return blockers(from, to, tick, clearanceM).map(fact => fact.id);
@@ -147,3 +162,5 @@ export function indexResidentObstacles(facts: readonly ResidentObstacle[]) {
     },
   };
 }
+
+export type ResidentObstacleIndex = ReturnType<typeof indexResidentObstacles>;
