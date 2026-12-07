@@ -77,44 +77,99 @@ function pointToSegment(x: number, z: number, [ax, az]: XZ, [bx, bz]: XZ) {
   return Math.hypot(x - ax - dx * along, z - az - dz * along);
 }
 
+type Lane = readonly [XZ, XZ];
+
+function rabbitOffset(origin: CanonicalPosition, p: CanonicalPosition): XZ {
+  const point = positionToEnu(p, origin);
+  return [point.east, point.north];
+}
+
+function traceRabbitBearing(origin: CanonicalPosition, territory: string, seed: string, generation: string,
+  sample: (point: LonLat) => RabbitSite, reserved: readonly Lane[], clearance: number,
+  bearing: number, secondsPerMetre: number): ForagePath {
+  const rad = bearing * Math.PI / 180, eastM = Math.sin(rad), northM = Math.cos(rad),
+    heights = [origin.elevation];
+  for (let step = 1; step <= FORAGE_STEPS; step++) {
+    const east = eastM * FORAGE_SAMPLE_M * step, north = northM * FORAGE_SAMPLE_M * step,
+      p = enuToPosition({ east, north, up: 0 }, origin);
+    if (reserved.some(([a, b]) => pointToSegment(east, north, a, b) < clearance) ||
+        canonicalCell(p.lon, p.lat, RABBIT_TERRITORY_LEVEL, seed, generation).id !== territory) break;
+    const site = sample(p);
+    if (!isRabbitHabitat(site) || Math.abs(site.elevation - heights[step - 1]) > MAX_GRADIENT * FORAGE_SAMPLE_M) break;
+    heights.push(site.elevation);
+  }
+  const distance = (heights.length - 1) * FORAGE_SAMPLE_M;
+  return Object.freeze({ yaw: (540 - bearing) % 360, east: eastM * distance, north: northM * distance,
+    heights: Object.freeze(heights), travelSeconds: Math.round(secondsPerMetre * distance) });
+}
+
 /** Try a bounded sequence of directions and keep the longest legal prefix.
  * Reserve other rabbits' anchors and earlier certified paths. The clearance
  * includes a margin for the gap between each pair of samples. */
 export function proveForagePath(rabbit: Rabbit, territory: string, seed: string, generation: string,
   sample: (point: LonLat) => RabbitSite, others: readonly Rabbit[], routed: readonly Rabbit[],
   group?: { bearing: number; lanes: readonly (readonly CanonicalPosition[])[] }): ForagePath | undefined {
-  const base = group?.bearing ?? digest(`${rabbit.code}/FORAGE`) % 360, at = (p: CanonicalPosition): XZ => {
-    const point = positionToEnu(p, rabbit.position);
-    return [point.east, point.north];
-  }, reserved: [XZ, XZ][] = others.map(other => {
-    const start = at(other.position), previous = routed.find(member => member.code === other.code)?.foragePath;
-    return [start, previous ? at(enuToPosition({ east: previous.east, north: previous.north, up: 0 }, other.position)) : start];
-  });
+  const base = group?.bearing ?? digest(`${rabbit.code}/FORAGE`) % 360,
+    at = (p: CanonicalPosition) => rabbitOffset(rabbit.position, p),
+    reserved: Lane[] = others.map(other => {
+      const start = at(other.position), previous = routed.find(member => member.code === other.code)?.foragePath;
+      return [start, previous ? at(enuToPosition({ east: previous.east, north: previous.north, up: 0 }, other.position)) : start];
+    });
   for (const lane of group?.lanes ?? []) {
     for (let i = 1; i < lane.length; i++) reserved.push([at(lane[i - 1]), at(lane[i])]);
   }
   const clearance = RABBIT_CLEARANCE_M + (group ? FORAGE_SAMPLE_M / 2 : 0);
   let best: ForagePath | undefined;
   for (const turn of CANDIDATE_TURN_DEGREES) {
-    const bearing = (base + turn + 360) % 360, rad = bearing * Math.PI / 180,
-      eastM = Math.sin(rad), northM = Math.cos(rad), heights = [rabbit.position.elevation];
-    for (let step = 1; step <= FORAGE_STEPS; step++) {
-      const east = eastM * FORAGE_SAMPLE_M * step, north = northM * FORAGE_SAMPLE_M * step,
-        p = enuToPosition({ east, north, up: 0 }, rabbit.position);
-      if (reserved.some(([a, b]) => pointToSegment(east, north, a, b) < clearance) ||
-          canonicalCell(p.lon, p.lat, RABBIT_TERRITORY_LEVEL, seed, generation).id !== territory) break;
-      const site = sample(p);
-      if (!isRabbitHabitat(site) || Math.abs(site.elevation - heights[step - 1]) > MAX_GRADIENT * FORAGE_SAMPLE_M) break;
-      heights.push(site.elevation);
-    }
-    const distance = (heights.length - 1) * FORAGE_SAMPLE_M;
-    if (distance >= MIN_SAFE_REACH_M && (!best || heights.length > best.heights.length)) {
-      best = Object.freeze({ yaw: (540 - bearing) % 360, east: eastM * distance, north: northM * distance,
-        heights: Object.freeze(heights), travelSeconds: Math.round(32 * distance) });
-    }
-    if (heights.length === FORAGE_STEPS + 1) break;
+    const path = traceRabbitBearing(rabbit.position, territory, seed, generation, sample, reserved, clearance,
+      (base + turn + 360) % 360, 32);
+    const reach = (path.heights.length - 1) * FORAGE_SAMPLE_M;
+    if (reach >= MIN_SAFE_REACH_M && (!best || path.heights.length > best.heights.length)) best = path;
+    if (reach === FORAGE_REACH_M) break;
   }
   return best;
+}
+
+const RETREAT_REACH_MIN_M = 3;
+
+export type RabbitRetreat = Readonly<{ kind: "away" | "lateral"; path: ForagePath }>
+  | Readonly<{ kind: "hold"; path: null }>;
+
+/** Given a proven encounter direction, try a useful directly-away run first.
+ * Otherwise choose the longest legal forward/lateral detour; never turn back
+ * toward the source or jump past a failed sample. Occupied approaches and
+ * reservations are passed in world coordinates by the authoritative caller. */
+export function proveRabbitRetreat(origin: CanonicalPosition, awayEast: number, awayNorth: number,
+  territory: string, seed: string, generation: string, sample: (point: LonLat) => RabbitSite,
+  occupied: readonly (readonly CanonicalPosition[])[] = []): RabbitRetreat {
+  const hold = { kind: "hold", path: null } as const;
+  if (!Number.isFinite(awayEast) || !Number.isFinite(awayNorth) || (!awayEast && !awayNorth) ||
+      !isRabbitHabitat(sample(origin)) ||
+      canonicalCell(origin.lon, origin.lat, RABBIT_TERRITORY_LEVEL, seed, generation).id !== territory)
+    return hold;
+  const base = (Math.atan2(awayEast, awayNorth) * 180 / Math.PI + 360) % 360,
+    rightFirst = digest(`${territory}/RETREAT_SIDE`) % 2 === 0 ? 1 : -1,
+    reserved: Lane[] = [];
+  for (const lane of occupied) {
+    for (let i = 0; i < lane.length; i++) {
+      const point = rabbitOffset(origin, lane[i]);
+      reserved.push([i === 0 ? point : rabbitOffset(origin, lane[i - 1]), point]);
+    }
+  }
+  const clearance = RABBIT_CLEARANCE_M + FORAGE_SAMPLE_M / 2;
+  if (reserved.some(([a, b]) => pointToSegment(0, 0, a, b) < clearance)) return hold;
+  const trace = (turn: number) => traceRabbitBearing(origin, territory, seed, generation, sample, reserved,
+    clearance, (base + turn + 360) % 360, 12),
+    canRun = (path: ForagePath) => (path.heights.length - 1) * FORAGE_SAMPLE_M >= RETREAT_REACH_MIN_M,
+    direct = trace(0);
+  if (canRun(direct)) return { kind: "away", path: direct };
+  let alternate: ForagePath | null = null;
+  for (const turn of [45 * rightFirst, -45 * rightFirst, 90 * rightFirst, -90 * rightFirst]) {
+    const path = trace(turn);
+    if (canRun(path) && (!alternate || path.heights.length > alternate.heights.length)) alternate = path;
+    if ((path.heights.length - 1) * FORAGE_SAMPLE_M === FORAGE_REACH_M) break;
+  }
+  return alternate ? { kind: "lateral", path: alternate } : hold;
 }
 
 function rabbitSchedule(rabbit: Rabbit, fantasyTick: number) {
