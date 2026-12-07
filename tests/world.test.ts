@@ -591,8 +591,8 @@ test("real front-wall doorstep approaches never enter a house or jump to a side 
     eastEightMetres = 8 * metre / cosLat;
   const polarFront = settlementFrontDoorWalkway(highLat, Math.PI / 2,
     { x: highLat.x + eastEightMetres, z: highLat.z, width: 2 * metre });
-  assert.ok(polarFront && Math.abs(polarFront.length / metre - 7) < .001,
-    "high-latitude doorway remains seven physical metres from the road edge");
+  assert.ok(polarFront && Math.abs(polarFront.length / metre - (8 - cosLat)) < .001,
+    "high-latitude approach ends at the street edge in source space");
   assert.equal(settlementFrontDoorWalkway(door, 0, street(0, 1)), null,
     "sub-metre gaps do not add a decorative walkway into a street");
 });
