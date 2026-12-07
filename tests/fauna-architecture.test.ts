@@ -1,8 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 import { TERRAIN_PALETTE } from "../src/climate.ts";
 
 const doc = readFileSync(new URL("../docs/FAUNA_ARCHITECTURE.md", import.meta.url), "utf8");
@@ -102,23 +100,70 @@ test("the document cites dated public sources", () => {
   assert.match(references, /doi:10\.1145\/37401\.37406/, "Reynolds boids citation missing");
 });
 
-test("the research WP is honestly labelled and no runtime fauna code exists yet", () => {
+test("the historical research WP is honestly labelled, not runtime evidence", () => {
   assert.match(doc, /VISUAL: N\/A \(research-only; no runtime visuals modified\)/);
   assert.match(doc, /does \*\*not\*\* claim that any animal exists/i);
+});
 
-  // Guard against accidental scope creep into the follow-on implementation WP.
-  const srcRoot = fileURLToPath(new URL("../src/", import.meta.url));
-  const files: string[] = [];
-  const walk = (dir: string) => {
-    for (const name of readdirSync(dir)) {
-      const full = join(dir, name);
-      if (statSync(full).isDirectory()) walk(full);
-      else if (name.endsWith(".ts")) files.push(full);
-    }
-  };
-  walk(srcRoot);
-  const runtime = files
-    .map((file) => readFileSync(file, "utf8"))
-    .filter((source) => /\b(?:fauna|animalHerd|speciesPopulation|spawnAnimal)\b/.test(source));
-  assert.deepEqual(runtime, [], "runtime fauna code exists; WP-S010-009-001 is research-only");
+const goodRabbitSite = { terrain: "meadow" as const, dryNaturalGround: true, outsideSettlement: true,
+  waterClearanceM: 41, gradient: .2, elevation: 12 };
+
+test("rabbit habitat fails closed on water, housing, poor terrain, steep slopes and missing measurements", async () => {
+  const { isRabbitHabitat } = await import("../src/rabbit-warren.ts");
+  assert.equal(isRabbitHabitat(goodRabbitSite), true);
+  for (const invalid of [
+    { ...goodRabbitSite, terrain: "tundra" as const },
+    { ...goodRabbitSite, dryNaturalGround: false },
+    { ...goodRabbitSite, outsideSettlement: false },
+    { ...goodRabbitSite, waterClearanceM: 40 },
+    { ...goodRabbitSite, waterClearanceM: NaN },
+    { ...goodRabbitSite, gradient: .47 },
+    { ...goodRabbitSite, elevation: NaN },
+  ]) assert.equal(isRabbitHabitat(invalid), false);
+});
+
+test("a rabbit warren is keyed to its SEED territory and cannot invent a third valid animal", async () => {
+  const { resolveRabbitWarren } = await import("../src/rabbit-warren.ts");
+  const point = { lon: .001, lat: .001 }, sample = () => ({ ...goodRabbitSite }),
+    warren = resolveRabbitWarren(point, "first-seed", "v1", sample);
+  assert.ok(warren);
+  assert.equal(warren.rabbits.length, 3);
+  assert.equal(new Set(warren.rabbits.map(rabbit => rabbit.code)).size, 3);
+  assert.ok(Object.isFrozen(warren.rabbits[0].position));
+  assert.deepEqual(resolveRabbitWarren(warren.rabbits[2].position, "first-seed", "v1", sample), warren);
+  const nextSeed = resolveRabbitWarren(point, "second-seed", "v1", sample);
+  assert.notEqual(nextSeed?.code, warren.code);
+  let probes = 0;
+  assert.equal(resolveRabbitWarren(point, "first-seed", "v1", () =>
+    ({ ...goodRabbitSite, dryNaturalGround: ++probes <= 2 })), null);
+  assert.equal(probes, 9);
+});
+
+test("real SEED wilderness near Deep Sablewell resolves three rabbits with stable anchors and Fantasy actions", async () => {
+  const [
+    { rabbitActionAt, isRabbitHabitat },
+    { seededRabbitWarrenAt, rabbitSiteAt },
+    { places },
+    { tickAtLocalTime },
+  ] = await Promise.all([
+    import("../src/rabbit-warren.ts"), import("../src/world-rabbit-warrens.ts"),
+    import("../src/geography.ts"), import("../src/clock.ts"),
+  ]);
+  const wilderness = { lon: -3.036333503656097, lat: .6626764002659757 },
+    warren = seededRabbitWarrenAt(wilderness);
+  assert.ok(warren);
+  assert.equal(warren.territory, "ADVISOR-0126-ALDERWICK/PLANET/v5/F5/L12/2264/3655");
+  assert.equal(warren.rabbits.length, 3);
+  assert.equal(seededRabbitWarrenAt(places[0].canonicalPosition), null, "no wild warren in a real city");
+  assert.deepEqual(seededRabbitWarrenAt(warren.rabbits[1].position), warren,
+    "reading through a different point in the territory does not move or replace animals");
+  for (const rabbit of warren.rabbits) {
+    assert.equal(isRabbitHabitat(rabbitSiteAt(rabbit.position)), true);
+    assert.equal(rabbit.position.elevation, rabbitSiteAt(rabbit.position).elevation);
+    const morning = tickAtLocalTime(2, 6 * 3600, rabbit.position.lon),
+      night = tickAtLocalTime(2, 23 * 3600, rabbit.position.lon);
+    assert.equal(rabbitActionAt(rabbit, morning), "forage");
+    assert.equal(rabbitActionAt(rabbit, night), "rest");
+    assert.equal(rabbitActionAt(rabbit, morning), "forage", "out-of-order reads retain identical activity");
+  }
 });
