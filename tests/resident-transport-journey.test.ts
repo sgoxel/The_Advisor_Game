@@ -648,6 +648,17 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
   assert.equal(detouringView?.x, walked[inDetour].x);
   assert.equal(detouringView?.z, walked[inDetour].z);
   assert.equal(detouringView?.walkAhead, undefined);
+  bypassSim.advance(detourTick);
+  const mid = detourTick + .5, pose = bypassSim.roadObstructionPoseAt(chosenCode, mid),
+    boundedTime = timedDetour.at(mid);
+  assert.ok(pose?.moving, "the actual accepted bypass has a continuous moving pose");
+  assert.equal(pose.x, boundedTime.x);
+  assert.equal(pose.z, boundedTime.z);
+  assert.equal(bypassSim.tick, detourTick, "sampling a presentation pose cannot advance Fantasy time");
+  assert.equal(bypassSim.roadObstructionPoseAt(chosenCode, detourTick + TIME_SCALE + .01), undefined);
+  assert.equal(bypassSim.roadObstructionPoseAt(chosenCode, detourTick - .01), undefined);
+  assert.equal(bypassSim.roadObstructionPoseAt("an invented resident", mid), undefined);
+
 
   // Deliberately wider than either bounded flank, on the same approach.
   const beforeMetres = project(beforeObstacle), dx = logCentre.eastM - beforeMetres.eastM,
@@ -818,6 +829,12 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
   const stalled = closed.projectedResidentByCode(chosenCode);
   assert.ok(stalled?.route.startsWith("BLOCKED:"), "verified world incident is active after departure");
   assert.equal(stalled.code, chosenCode);
+  const stoppedPose = closed.roadObstructionPoseAt(chosenCode, encounterTick + .5);
+  assert.ok(stoppedPose);
+  assert.equal(stoppedPose.moving, false);
+  assert.equal(stoppedPose.x, stalled.x);
+  assert.equal(stoppedPose.z, stalled.z);
+
   const checkpoint = closed.savedSiteVisitHistory(),
     combined = recordSiteVisits(obstructionEntry.journal, checkpoint.visits),
     wire = serializeJournal(combined.journal);

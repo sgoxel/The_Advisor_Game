@@ -3448,7 +3448,6 @@ async function start() {
     // Re-validate the drawn pool against authoritative Simulation before any of it
     // is presented, so a stale worker snapshot can never leave somebody standing in
     // the street after they have gone indoors or walked away.
-    roadObstructionVisual?.update(simulation.tick, ready && !globeShown && view.halfHeight < 45);
     reconcileDrawnActors(actors);
     // Per-frame walking: interpolate along the street route between Fantasy Time samples.
     if (actorMotion.size) {
@@ -3486,6 +3485,24 @@ async function start() {
       for (const [actor] of visibleActors) {
         const point = separated.get(actorResidents.get(actor)!.code);
         if (point) positionActor(actor, point.x, point.z);
+      }
+    }
+    // #679: only travellers whose accepted journey met a world obstruction
+    // use this additional pose. Sample their verified phase directly instead
+    // of interpolating the old road, or jumping between one-second snapshots.
+    // Apply last so generic crowd separation cannot nudge them into the log.
+    if (campaignRoadIncident) {
+      const exactTick = evidenceTickPinned ?? Math.max(0, (now - clock.epoch) * TIME_SCALE / 1000) + evidenceTickShift,
+        presentationTick = Math.max(simulation.tick, Math.min(simulation.tick + TIME_SCALE, exactTick));
+      roadObstructionVisual?.update(presentationTick, ready && !globeShown && view.halfHeight < 45);
+      for (const actor of actors) {
+        const resident = actor.enabled ? actorResidents.get(actor) : undefined;
+        const pose = resident && simulation.roadObstructionPoseAt(resident.code, presentationTick);
+        if (!pose) continue;
+        const direction = residentWalkingHeadingDelta({ x: pose.previousX, z: pose.previousZ }, pose);
+        actorSources.set(actor, { x: pose.x, z: pose.z });
+        positionActor(actor, pose.x, pose.z);
+        characterVisuals.move(actor, pose.moving ? .8 : 0, direction.east, direction.south);
       }
     }
     // Nearby people occasionally trade a short line. This is scenery, not a

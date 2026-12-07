@@ -3365,6 +3365,15 @@ export class LazySimulation {
    * even when a routine worker snapshot arrives late. No route or actor is created. */
   get acceptedSiteVisitCount() { return this.siteVisitJournal?.count ?? 0; }
 
+  /** Read a pose on only the already-verified incident trajectory. The
+   * renderer may not read beyond the regular one-real-second walk window. */
+  roadObstructionPoseAt(residentCode: string, presentationTick: number) {
+    if (!Number.isFinite(presentationTick) || presentationTick < this.tick ||
+        presentationTick > this.tick + TIME_SCALE) return undefined;
+    return this.siteVisitJournal?.obstructionPoseAt(residentCode, presentationTick);
+  }
+
+
   /** Read-only validated departure event; not yet an applied worker-visible trip. */
   preparedSiteVisitFor(residentCode: string) {
     return this.siteVisitJournal?.eventFor(residentCode);

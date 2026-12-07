@@ -345,5 +345,22 @@ export class ResidentSiteVisitJournal {
         : event ? this.step(event.journey, tick) : undefined
       : undefined;
   }
+  /** Only obstruction incidents use this read-only close-view pose. The
+   * accepted timeline already owns corners, clearance and departure time;
+   * drawing its fractional position cannot choose a route or advance time. */
+  obstructionPoseAt(residentCode: string, tick: number) {
+    if (!Number.isFinite(tick) || tick < 0) return undefined;
+    const event = this.visits.get(residentCode), home = this.returns.get(residentCode);
+    const accepted = home && tick >= home.decidedTick ? home : event;
+    const timeline = accepted && tick >= accepted.decidedTick && this.obstructed.get(accepted.journey);
+    if (!timeline) return undefined;
+    const current = timeline.at(tick);
+    // Only use a previous sample from this same accepted leg for heading.
+    // A forward probe would animate a resident while still stopped.
+    const previous = timeline.at(Math.max(accepted.decidedTick, tick - .125));
+    const moving = current.status === "walking" &&
+      (current.x !== previous.x || current.z !== previous.z);
+    return { x: current.x, z: current.z, previousX: previous.x, previousZ: previous.z, moving };
+  }
   get count() { return this.visits.size; }
 }
