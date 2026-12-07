@@ -398,6 +398,20 @@ export function settlementFrontDoorWalkway(
     yawRad: Math.atan2(ux, uz), length: metresToSource(lengthM) };
 }
 
+/** Real paddock footprint, not an owner or a stable assignment. A planned
+ * field without a selected legal anchor does not become a usable paddock. */
+export function resolvedHorsePaddocksFor(place: Place) {
+  if (place.kind !== "village") return [];
+  const plan = settlementExteriorFor(place), resolved = resolveStaticPlan(place, plan);
+  return plan.plots.flatMap(plot => {
+    if (plot.kind !== "field" || plot.fieldForm !== "paddock" || plot.widthM === undefined || plot.depthM === undefined) return [];
+    const centre = resolved.staticAnchors.get(plot.id);
+    if (!centre) return [];
+    return [{ id:plot.id, placeCode:place.code, form:"paddock" as const,
+      centre:{x:centre.x,z:centre.z}, yawRad:plot.yawRad, widthM:plot.widthM, depthM:plot.depthM }];
+  });
+}
+
 /** Resolve one canonical home against the same legal lot and street frontage as
  * the rendered building. Unlike candidate[0], this may be absent or shifted. */
 export function resolvedSettlementHomeDoorFor(place: Place, index: number): { x: number; z: number } | undefined {

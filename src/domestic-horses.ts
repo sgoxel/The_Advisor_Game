@@ -1,0 +1,78 @@
+import { climateSampleAt, type TerrainClass } from "./climate.ts";
+import { localSecondOfDay } from "./clock.ts";
+import { freshwaterAccessAt } from "./hydrology.ts";
+import { greatCircleDistance, sourceToLonLat, wrapSourceX, type CanonicalPosition } from "./planet.ts";
+import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
+import { finalSurfaceAt, finalSurfaceLocalSlopeAt, resolvedHorsePaddocksFor } from "./world.ts";
+import type { Place } from "./geography.ts";
+
+type Paddock = ReturnType<typeof resolvedHorsePaddocksFor>[number];
+/** From a resolved owned stable and an explicit stable–paddock association.
+ * A farmstead, trough, or field by itself is not stable authority. */
+export type HorseStable = Readonly<{
+  id: string; placeCode: string; ownerId: string; paddockId: string;
+  stalls: number; horses: number;
+}>;
+type Horse = Readonly<{ code: string; position: Readonly<CanonicalPosition>; yaw: number }>;
+export type HorseHerd = Readonly<{ stableId: string; ownerId: string; paddockId: string;
+  waterDistanceM: number; members: readonly Horse[] }>;
+type HorseSite = Readonly<{ terrain: TerrainClass; clear: boolean; gradient: number; waterM: number; elevation: number }>;
+const WATER_M = 200, MAX_GRADIENT = Math.tan(15 * Math.PI / 180), SPACING_M = 3.4, EDGE_M = 1.8;
+const HABITATS = new Set<TerrainClass>(["grassland","meadow","dryland"]);
+const digest = (s: string) => Array.from(s).reduce((h,c)=>Math.imul(h^c.charCodeAt(0),16777619),2166136261)>>>0;
+const nearWater = (m: number) => Number.isFinite(m) && m >= 0 && m <= WATER_M;
+
+export function horseSiteAt(p: Paddock, x: number, z: number): HorseSite {
+  const point = sourceToLonLat(x,z), s = finalSurfaceAt(x,z);
+  const clear = s.walkable && s.water.kind==="none" && s.deckHeight===null &&
+    (s.traversal==="open"||s.traversal==="difficult") && (s.reservedUse===null||s.reservedUse===p.placeCode);
+  return { clear, elevation:s.surfaceHeight, terrain:climateSampleAt(point,s.surfaceHeight).terrainClass,
+    gradient:clear?finalSurfaceLocalSlopeAt(x,z):Infinity,waterM:clear?freshwaterAccessAt(point).distanceM:Infinity };
+}
+
+/** Read a bounded paddock at its canonical placement; fail closed on missing
+ * stable, bad occupancy, unsuitable land or lack of water. Never spawn a
+ * partial herd if the assigned horses do not all have safe standing space. */
+export function horsesForPaddock(p: Paddock, stable: HorseStable | null,
+  siteAt: (x: number,z: number)=>HorseSite = (x,z)=>horseSiteAt(p,x,z)): HorseHerd | null {
+  if (!stable?.ownerId || !stable.id || stable.paddockId!==p.id || stable.placeCode!==p.placeCode ||
+      !Number.isInteger(stable.stalls) || !Number.isInteger(stable.horses) ||
+      stable.horses<1 || stable.horses>5 || stable.horses>stable.stalls ||
+      ![p.widthM,p.depthM,p.yawRad,p.centre.x,p.centre.z].every(Number.isFinite) ||
+      Math.min(p.widthM,p.depthM)<EDGE_M*2) return null;
+  const waterDistanceM=siteAt(p.centre.x,p.centre.z).waterM;
+  if (!nearWater(waterDistanceM)) return null;
+  const scale=sourceUnitsPerMetreAt(p.centre.z), c=Math.cos(p.yawRad),s=Math.sin(p.yawRad),
+    code=`${p.id}/HERD/HORSES/${stable.id}`, members:Horse[]=[];
+  const slots=[0,-1,1].flatMap(j=>[0,-1,1].map(i=>({i,j,key:`${i+1}/${j+1}`})))
+    .sort((a,b)=>digest(`${code}/${a.key}`)-digest(`${code}/${b.key}`)||a.j-b.j||a.i-b.i);
+  for(const slot of slots){
+    const east=slot.i*SPACING_M,south=slot.j*SPACING_M;
+    if(Math.abs(east)+EDGE_M>p.widthM/2||Math.abs(south)+EDGE_M>p.depthM/2)continue;
+    const x=wrapSourceX(p.centre.x+(east*c+south*s)*scale.x),
+      z=p.centre.z+(-east*s+south*c)*scale.z,
+      point=sourceToLonLat(x,z), site=siteAt(x,z);
+    if(!site.clear||!HABITATS.has(site.terrain)||!nearWater(site.waterM)||
+       !Number.isFinite(site.gradient)||site.gradient<0||site.gradient>MAX_GRADIENT||
+       !Number.isFinite(site.elevation)||members.some(h=>greatCircleDistance(h.position,point)<3.35))continue;
+    const id=`${code}/${slot.key}`;
+    members.push(Object.freeze({code:id,position:Object.freeze({...point,elevation:site.elevation}),yaw:digest(id)%360}));
+    if(members.length===stable.horses)return Object.freeze({stableId:stable.id,ownerId:stable.ownerId,paddockId:p.id,
+      waterDistanceM,members:Object.freeze(members)});
+  }
+  return null;
+}
+
+export function horseHerdsFor(place: Place, stableFor: (paddockId: string)=>HorseStable | null = ()=>null): readonly HorseHerd[] {
+  return resolvedHorsePaddocksFor(place).flatMap(p=>{
+    const herd=horsesForPaddock(p,stableFor(p.id));
+    return herd?[herd]:[];
+  });
+}
+
+export function horseStateAt(horse: Horse, tick: number) {
+  if (!Number.isSafeInteger(tick)||tick<0)throw new RangeError("Expected a non-negative Fantasy tick");
+  const second=localSecondOfDay(tick,horse.position.lon),stagger=digest(`${horse.code}/GRAZE`)%600;
+  return {position:horse.position,yaw:horse.yaw,
+    action:second>=6*3600&&second<18*3600&&(second+stagger)%600<420?"graze" as const:"rest" as const};
+}
