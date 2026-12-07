@@ -1,0 +1,108 @@
+import { localDayIndex, localSecondOfDay } from "./clock.ts";
+import type { TerrainClass } from "./climate.ts";
+import { CANONICAL_PLANET_RADIUS, canonicalCell, type CanonicalPosition, type LonLat } from "./planet.ts";
+
+const WATER_START_M = 1.6;
+const WATER_END_M = 7.6;
+const LANE_GAP_M = 1.25;
+const BANK_SLOPE = Math.tan(8 * Math.PI / 180);
+const MIN_SWIM_DEPTH_M = 0.2;
+const PERIOD_SECONDS = 120;
+const LEG_SECONDS = 24;
+
+export type DuckShore = Readonly<{
+  terrain: TerrainClass;
+  /** Nonnegative grade (rise/run), supplied by the final surface authority. */
+  gradient: number;
+  clearOfReservations: boolean;
+  water: Readonly<{ kind: "lake"; id: string; surfaceElevation: number; depthM: number }> | null;
+}>;
+
+/** A caller-supplied, canonical shoreline anchor, not the focus point. Supply
+ * only one designated anchor per water body/cell; this resolver does not
+ * discover shoreline anchors, global herds, or domestic ownership. */
+export type DuckShoreAnchor = Readonly<{ shore: LonLat; inwardBearing: number; lakeId: string }>;
+type Duck = Readonly<{ code: string; bankward: LonLat }>;
+export type WildDuckRaft = Readonly<{
+  code: string;
+  shore: LonLat;
+  inwardBearing: number;
+  waterElevation: number;
+  members: readonly Duck[];
+}>;
+
+function digest(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+function along(start: LonLat, bearing: number, m: number): LonLat {
+  const a = m / CANONICAL_PLANET_RADIUS,
+    lat = Math.asin(Math.sin(start.lat) * Math.cos(a) + Math.cos(start.lat) * Math.sin(a) * Math.cos(bearing)),
+    lon = start.lon + Math.atan2(Math.sin(bearing) * Math.sin(a) * Math.cos(start.lat),
+      Math.cos(a) - Math.sin(start.lat) * Math.sin(lat));
+  return { lon: ((lon + 3 * Math.PI) % (2 * Math.PI)) - Math.PI, lat };
+}
+
+function validBank(site: DuckShore): boolean {
+  return site.clearOfReservations && site.water === null &&
+    (site.terrain === "grassland" || site.terrain === "beach") &&
+    Number.isFinite(site.gradient) && site.gradient >= 0 && site.gradient <= BANK_SLOPE;
+}
+
+/** Bounded wild-lake pilot: 3–5 wet, parallel lanes backed by a legal bank.
+ * Every quarter metre of every lane must belong to the same lake and surface
+ * plane. An invalid lane invalidates the whole raft; no partial flock appears. */
+export function resolveWildDuckRaft(anchor: DuckShoreAnchor, seed: string, generation: string,
+  sample: (point: LonLat) => DuckShore): WildDuckRaft | null {
+  const { shore, inwardBearing, lakeId } = anchor;
+  if (!lakeId || !Number.isFinite(inwardBearing) || !Number.isFinite(shore.lon) || Math.abs(shore.lon) > Math.PI ||
+    !Number.isFinite(shore.lat) || Math.abs(shore.lat) >= Math.PI / 2 || !validBank(sample(shore))) return null;
+  const cell = canonicalCell(shore.lon, shore.lat, 12, seed, generation),
+    code = `${cell.id}/WILD/ducks/LAKE/${encodeURIComponent(lakeId)}/HERD/0`,
+    count = 3 + digest(code + "/SIZE") % 3;
+  let waterElevation: number | undefined;
+  const members: Duck[] = [];
+  for (let i = 0; i < count; i++) {
+    const offset = (i - (count - 1) / 2) * LANE_GAP_M,
+      bankward = along(shore, inwardBearing + (offset < 0 ? -1 : 1) * Math.PI / 2, Math.abs(offset));
+    if (!validBank(sample(bankward))) return null;
+    const steps = Math.ceil((WATER_END_M - WATER_START_M) / 0.25);
+    for (let j = 0; j <= steps; j++) {
+      const site = sample(along(bankward, inwardBearing, WATER_START_M + (WATER_END_M - WATER_START_M) * j / steps)),
+        w = site.water;
+      if (!site.clearOfReservations || !w || w.kind !== "lake" || w.id !== lakeId ||
+        (site.terrain !== "lake" && site.terrain !== "beach" && site.terrain !== "grassland") ||
+        !Number.isFinite(w.depthM) || w.depthM < MIN_SWIM_DEPTH_M || !Number.isFinite(w.surfaceElevation)) return null;
+      waterElevation ??= w.surfaceElevation;
+      if (Math.abs(waterElevation - w.surfaceElevation) > 0.005) return null;
+    }
+    members.push(Object.freeze({ code: `${code}/${i}`, bankward: Object.freeze(bankward) }));
+  }
+  return Object.freeze({ code, shore: Object.freeze({ ...shore }), inwardBearing, waterElevation: waterElevation!,
+    members: Object.freeze(members) });
+}
+
+export type WildDuckState = Readonly<{
+  code: string;
+  position: Readonly<CanonicalPosition>;
+  action: "swim" | "dabble" | "preen";
+}>;
+
+/** Continuous out-and-back, with a bankward idle phase aligned across each local-day boundary. Query order and camera visibility are not simulation inputs. */
+export function wildDucksAt(raft: WildDuckRaft, fantasyTick: number): WildDuckState[] {
+  if (!Number.isSafeInteger(fantasyTick) || fantasyTick < 0) throw new RangeError("Expected a non-negative Fantasy tick");
+  const seconds = localSecondOfDay(fantasyTick, raft.shore.lon),
+    day = localDayIndex(fantasyTick, raft.shore.lon);
+  return raft.members.map(member => {
+    const stagger = digest(`${member.code}/${day}/SWIM`) % 25,
+      phase = (seconds + stagger) % PERIOD_SECONDS;
+    const [fraction, action] = (phase < 25 ? [0, "preen"] :
+      phase < 25 + LEG_SECONDS ? [(phase - 25) / LEG_SECONDS, "swim"] :
+      phase < 76 ? [1, "dabble"] :
+      phase < 76 + LEG_SECONDS ? [1 - (phase - 76) / LEG_SECONDS, "swim"] : [0, "preen"]) as [number, WildDuckState["action"]];
+    const point = along(member.bankward, raft.inwardBearing, WATER_START_M + fraction * (WATER_END_M - WATER_START_M));
+    return { code: member.code, action, position: { ...point, elevation: raft.waterElevation } };
+  });
+}
