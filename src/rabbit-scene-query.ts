@@ -1,3 +1,4 @@
+import type { AssetMesh } from "./asset-meshes.ts";
 import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
 import { canonicalCell, cubeFaceToUnit, greatCircleDistance, unitToLonLat, type LonLat } from "./planet.ts";
 import { RABBIT_TERRITORY_LEVEL, type RabbitWarren } from "./rabbit-warren.ts";
@@ -26,7 +27,7 @@ export function rabbitTerritoriesNear(point: LonLat): ReadonlyMap<string, LonLat
   return result;
 }
 
-type SceneWarren = RabbitWarren & { entrance?: RabbitEntrance };
+type SceneWarren = RabbitWarren & { entrance?: RabbitEntrance; entranceMesh?: AssetMesh };
 
 export function createRabbitSceneQuery(resolve: (p: LonLat) => SceneWarren | null,
   schedule: (run: () => void) => void) {
@@ -54,8 +55,9 @@ export function createRabbitSceneQuery(resolve: (p: LonLat) => SceneWarren | nul
     step,
     entrances(focus: LonLat) {
       return [...requested.keys()].flatMap(id => {
-        const entrance = cache.get(id)?.entrance;
-        return entrance && greatCircleDistance(focus, entrance.mouth) <= radiusM ? [entrance] : [];
+        const entry = cache.get(id);
+        const entrance = entry?.entrance, mesh = entry?.entranceMesh;
+        return entrance && mesh && greatCircleDistance(focus, entrance.mouth) <= radiusM ? [{ entrance, mesh }] : [];
       });
     },
     visible(focus: LonLat) {

@@ -1,7 +1,6 @@
 import * as pc from "playcanvas";
 import { parseGlb, type AssetMesh } from "./asset-meshes.ts";
 import { enuToPosition, greatCircleDistance, lonLatToSource, sourceToLonLat, type LonLat } from "./planet.ts";
-import { rabbitEntranceMesh } from "./rabbit-entrance-mesh.ts";
 import type { RabbitEntrance } from "./rabbit-warren-entrance.ts";
 import { RABBIT_POSES, rabbitPoseMesh, type RabbitPose } from "./rabbit-pose.ts";
 import { rabbitStateAt, type Rabbit, type RabbitState } from "./rabbit-warren.ts";
@@ -80,18 +79,17 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
       tiers: Record<Tier, { mesh: pc.Mesh; instance: pc.MeshInstance; entity: pc.Entity; triangles: number }>;
     }>,
     query = createRabbitSceneQuery(seededRabbitSceneWarrenAt, schedule);
-  const mouthCpu = rabbitEntranceMesh(), mouthMesh = geometryFromAsset(device, mouthCpu),
-    mouthMaterial = material.clone();
+  const mouthMaterial = material.clone();
   mouthMaterial.cull = pc.CULLFACE_NONE;
   mouthMaterial.update();
-  const mouths: pc.Entity[] = [];
+  const mouths: { entity: pc.Entity; source?: AssetMesh; mesh?: pc.Mesh }[] = [];
   root.enabled = false;
   parent.addChild(root);
   const matrix = new pc.Mat4(), position = new pc.Vec3(), rotation = new pc.Quat(),
     scale = new pc.Vec3(elevationToRenderY(1), elevationToRenderY(1), elevationToRenderY(1));
   let focus: LonLat | null = null, visible: readonly Rabbit[] = [], previousRevision = -1,
     rebase = -1, tier: Tier = "close", tick = -1, disposed = false,
-    states: readonly RabbitState[] = [], entrances: readonly RabbitEntrance[] = [];
+    states: readonly RabbitState[] = [], entrances: readonly { entrance: RabbitEntrance; mesh: AssetMesh }[] = [];
   app.once("destroy", () => {
     disposed = true;
     query.request(null);
@@ -100,7 +98,7 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
       for (const { mesh } of Object.values(batch.tiers)) mesh.destroy();
       batch.buffer.destroy();
     }
-    mouthMesh.destroy();
+    for (const mouth of mouths) mouth.mesh?.destroy();
     mouthMaterial.destroy();
     material.destroy();
   });
@@ -124,16 +122,24 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
         entrances = query.entrances(point);
         while (mouths.length < entrances.length) {
           const mouth = new pc.Entity("Rabbit warren exterior");
-          mouth.addComponent("render", { meshInstances: [new pc.MeshInstance(mouthMesh, mouthMaterial)],
+          mouth.addComponent("render", { meshInstances: [],
             layers: [pc.LAYERID_WORLD], castShadows: false, receiveShadows: true });
           mouth.setLocalScale(scale);
           root.addChild(mouth);
-          mouths.push(mouth);
+          mouths.push({ entity: mouth });
         }
-        mouths.forEach((entity, i) => {
-          const entrance = entrances[i];
-          entity.enabled = Boolean(entrance);
-          if (!entrance) return;
+        mouths.forEach((item, i) => {
+          const { entity } = item, record = entrances[i];
+          entity.enabled = Boolean(record);
+          if (!record) return;
+          const { entrance, mesh: source } = record;
+          if (item.source !== source) {
+            const next = geometryFromAsset(device, source);
+            entity.render!.meshInstances = [new pc.MeshInstance(next, mouthMaterial)];
+            item.mesh?.destroy();
+            item.mesh = next;
+            item.source = source;
+          }
           const p = entrance.mouth, bearing = entrance.bearing * Math.PI / 180,
             face = enuToPosition({ east: Math.sin(bearing), north: Math.cos(bearing), up: 0 }, p),
             a = lonLatToSource(p.lon, p.lat), b = lonLatToSource(face.lon, face.lat),
@@ -176,8 +182,8 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
         instances: root.enabled ? visible.length : 0,
         renderedPoses: { rest: root.enabled ? poses.rest.tiers[tier].instance.instancingCount : 0,
           forage: root.enabled ? poses.forage.tiers[tier].instance.instancingCount : 0 },
-        entranceTriCount: mouthCpu.triangles,
-        entrances: entrances.map(({ code, mouth, bearing }) => ({ code, mouth, bearing })),
+        entranceTriCount: entrances[0]?.mesh.triangles ?? 0,
+        entrances: entrances.map(({ entrance: { code, mouth, bearing } }) => ({ code, mouth, bearing })),
         layer: pc.LAYERID_WORLD,
         rabbits: visible.map((rabbit, i) => ({ code: rabbit.code, anchor: rabbit.position, ...states[i] })) };
     },

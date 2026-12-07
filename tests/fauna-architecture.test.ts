@@ -463,14 +463,38 @@ test("a returning rabbit delayed by an occupied approach waits on its own legal 
 test("the exterior entrance remains a small 3D recess with earthen lip and dark end wall", async () => {
   const { rabbitEntranceMesh } = await import("../src/rabbit-entrance-mesh.ts");
   const mesh = rabbitEntranceMesh();
-  assert.ok(mesh.triangles < 100);
+  assert.ok(mesh.triangles <= 110);
   assert.equal(mesh.colors.length, mesh.triangles * 3);
   for (let i = 0; i < mesh.triangles; i++) {
     const p = mesh.positions.subarray(i * 9, i * 9 + 9);
     const x = [p[0], p[3], p[6]], y = [p[1], p[4], p[7]], z = [p[2], p[5], p[8]];
     assert.ok(p.every(Number.isFinite) && x.every(v => Math.abs(v) < .8) &&
-      y.every(v => v >= -.25 && v < .65) && z.every(v => v >= -1 && v < .4));
-    if (mesh.colors[i * 3] === 3) assert.ok(z.every(v => Math.abs(v + .40) < 1e-6));
+      y.every(v => v >= -.25 && v < .65) && z.every(v => v >= -1 && v < .75));
+    if (mesh.colors[i * 3] === 3) assert.ok(z.every(v => v <= .121 && v >= -.401));
   }
-  assert.equal(mesh.colors.filter((v, i) => i % 3 === 0 && v === 3).length, 10);
+  assert.equal(mesh.colors.filter((v, i) => i % 3 === 0 && v === 3).length, 16);
+});
+
+test("the exterior banks and worn soil follow a sloped canonical surface without opening vertex seams", async () => {
+  const { rabbitEntranceMesh } = await import("../src/rabbit-entrance-mesh.ts");
+  const flat = rabbitEntranceMesh();
+  let calls = 0;
+  const slope = (x: number, z: number) => .2 * x - .15 * z;
+  const planted = rabbitEntranceMesh((x, z) => { calls++; return slope(x, z); });
+  assert.deepEqual(planted.colors, flat.colors);
+  assert.deepEqual(planted.indices, flat.indices);
+  assert.ok(calls < flat.positions.length / 3, "shared coordinates do not re-query composed terrain");
+  for (let i = 0; i < flat.positions.length; i += 3) {
+    const [x, y, z] = flat.positions.subarray(i, i + 3);
+    assert.ok(Math.abs(planted.positions[i + 1] - y - slope(x, z)) < 1e-7);
+  }
+});
+
+test("the grounded entrance mesh binds to the same real Deep Sablewell site", async () => {
+  const { seededRabbitSceneWarrenAt } = await import("../src/world-rabbit-warrens.ts");
+  const warren = seededRabbitSceneWarrenAt({ lon: -3.036333503656097, lat: .6626764002659757 });
+  assert.ok(warren && "entranceMesh" in warren);
+  assert.equal(warren.entrance.code, warren.code + "/ENTRANCE/0");
+  assert.equal(warren.entranceMesh.triangles, 106);
+  assert.ok(warren.entranceMesh.positions.every(Number.isFinite));
 });
