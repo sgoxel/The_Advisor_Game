@@ -390,9 +390,10 @@ export function settlementFrontDoorWalkway(
   // source-space angles would choose the wrong frontage at high latitude.
   const ux = eastM / distanceM, uz = northM / distanceM;
   if (ux * Math.sin(yawRad) + uz * Math.cos(yawRad) < .65) return null;
-  const lengthM = distanceM - street.width / metric.z * .5;
+  const streetEdgeFraction = 1 - street.width / (2 * Math.hypot(dx, dz));
+  const lengthM = distanceM * streetEdgeFraction;
   if (lengthM <= 1.2 || lengthM >= 40) return null;
-  const midpoint = lengthM / (2 * distanceM);
+  const midpoint = streetEdgeFraction / 2;
   return { x: wrapSourceX(door.x + dx * midpoint), z: door.z + dz * midpoint,
     yawRad: Math.atan2(ux, uz), length: metresToSource(lengthM) };
 }
