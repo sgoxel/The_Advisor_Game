@@ -95,7 +95,8 @@ import { startOverCampaign } from "./seed-dialog.ts";
 import { buildLedger } from "./memory-ledger.ts";
 import { describeDeviceLoss, describeRecovery, type PreservedState, type RebuildTarget, type RecoveryReport } from "./renderer-recovery.ts";
 import { LazySimulation, populationOf, guardCoverageAt, dutyGuardCodesNearView, residentOccupiesBuilding, residentInsideRenderedService, residentViewQuery, residentOrderFor, residentWalkableSurface, itemExchangeLegalBetween } from "./simulation.ts";
-import type { ResidentJourneyObstructionSource } from "./resident-transport-journey.ts";
+import type { ResidentJourneyObstruction, ResidentJourneyObstructionSource } from "./resident-transport-journey.ts";
+import type { createRoadObstructionVisual } from "./road-obstruction-visual.ts";
 import { FantasyClock } from "./clock.ts";
 import { createRenderer, rendererState } from "./renderer.ts";
 import { GlobeView } from "./globe-view.ts";
@@ -2592,6 +2593,8 @@ async function start() {
   })();
   let loadedVisits: readonly unknown[] = [];
   let roadHistoryRefused = false;
+  let campaignRoadIncident: ResidentJourneyObstruction | undefined;
+  let roadObstructionVisual: ReturnType<typeof createRoadObstructionVisual> | undefined;
   /** True when every stored event arrived by migration, so rejection can discard it. */
   let journalIsLegacyImport = false;
   if (journalStorage) {
@@ -2622,14 +2625,26 @@ async function start() {
           ]);
           const roads = new Map(siteTransportNetwork.roadEdges.map(road => [road.code, road]));
           const verified = restoreCampaignRoadObstructionSource(campaignJournal, roads);
-          if (verified.ok) campaignRoadObstructionSource = verified.source;
-          else {
+          if (verified.ok) {
+            campaignRoadObstructionSource = verified.source;
+            campaignRoadIncident = verified.incident;
+          } else {
             roadHistoryRefused = true;
             journalStatus = { saved: false, problem: verified.reason };
           }
         } catch {
           roadHistoryRefused = true;
           journalStatus = { saved: false, problem: "Saved road incidents could not be revalidated." };
+        }
+      }
+      if (campaignRoadIncident) {
+        try {
+          const { createRoadObstructionVisual } = await import("./road-obstruction-visual.ts");
+          roadObstructionVisual = createRoadObstructionVisual(flatRoot, renderFrame, campaignRoadIncident);
+        } catch (error) {
+          // A missing visual can be diagnosed, but cannot reopen a blocked road
+          // or invalidate an otherwise valid campaign save.
+          console.warn("Road obstruction visual could not be created.", error);
         }
       }
       if (!roadHistoryRefused) loadedVisits = projectSiteVisits(campaignJournal);
@@ -3433,6 +3448,7 @@ async function start() {
     // Re-validate the drawn pool against authoritative Simulation before any of it
     // is presented, so a stale worker snapshot can never leave somebody standing in
     // the street after they have gone indoors or walked away.
+    roadObstructionVisual?.update(simulation.tick, ready && !globeShown && view.halfHeight < 45);
     reconcileDrawnActors(actors);
     // Per-frame walking: interpolate along the street route between Fantasy Time samples.
     if (actorMotion.size) {
@@ -3945,6 +3961,12 @@ async function start() {
       }),
       /** Read-only: why the last stored history replay was refused, if it was. */
       journalReplayProblem: () => simulation.lastReplayProblem ?? null,
+      /** Read-only world fact for exact renderer captures. */
+      roadObstruction: () => campaignRoadIncident ? {
+        id: campaignRoadIncident.fact.id, origin: campaignRoadIncident.origin,
+        activeFrom: campaignRoadIncident.fact.activeFrom, activeUntil: campaignRoadIncident.fact.activeUntil,
+        visible: roadObstructionVisual?.visible ?? false,
+      } : null,
       /**
        * Evidence-only: reproduce device loss/restore without a real driver reset.
        * Fires the same engine events the app handles, so the recovery path under

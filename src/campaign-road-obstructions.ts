@@ -79,13 +79,13 @@ export function recordCampaignRoadObstruction(
  * camera focus. Use the same rebuild on both a fresh journey and reload. */
 export function restoreCampaignRoadObstructionSource(
   journal: CampaignJournal, roads: ReadonlyMap<string, Road>, sample: Sample = finalSurfaceAt,
-): { ok: true; source: ResidentJourneyObstructionSource } | { ok: false; reason: string } {
+): { ok: true; source: ResidentJourneyObstructionSource; incident?: ResidentJourneyObstruction } | { ok: false; reason: string } {
   const events = journal.events.filter(event => event.type === "road-obstruction");
   if (events.length > 1) return { ok: false, reason: "Multiple road incidents exceed the pilot limit." };
   const event = events[0];
   if (!event) return { ok: true, source: () => undefined };
   const fact = event.campaignId === journal.campaignId ? verifyRoadObstruction(event, roads, sample) : null;
   if (!fact) return { ok: false, reason: "A saved road incident no longer resolves to its original SEED road." };
-  return { ok: true, source: journey => journey.edgeCodes.includes(event.subject) &&
+  return { ok: true, incident: fact, source: journey => journey.edgeCodes.includes(event.subject) &&
     journey.departedTick < fact.fact.activeUntil ? fact : undefined };
 }
