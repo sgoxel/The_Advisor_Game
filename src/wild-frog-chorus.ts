@@ -73,6 +73,7 @@ export function wildFrogsAt(chorus:WildFrogChorus,tick:number) {
     if(action==="hop") liftM=.13*4*fraction*(1-fraction);
     const k=Math.min(hopSteps-1,Math.floor(fraction*hopSteps)),
       t=fraction*hopSteps-k,elevation=frog.heights[k]*(1-t)+frog.heights[k+1]*t;
-    return {code:frog.code,action,liftM,position:{...move(frog.bank,chorus.towardWater+Math.PI,HOP_M*fraction),elevation}};
+    const bearing=chorus.towardWater+(phase>=23&&phase<56?Math.PI:0);
+    return {code:frog.code,action,liftM,bearing,position:{...move(frog.bank,chorus.towardWater+Math.PI,HOP_M*fraction),elevation}};
   });
 }

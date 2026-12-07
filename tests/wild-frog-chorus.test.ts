@@ -4,6 +4,7 @@ import {localDayIndex,tickAtLocalTime} from "../src/clock.ts";
 import {WORLD_FOUNDATION_VERSION,WORLD_SEED} from "../src/config.ts";
 import {CANONICAL_PLANET_RADIUS as R,greatCircleDistance,type LonLat} from "../src/planet.ts";
 import {resolveWildFrogChorus,wildFrogsAt,type FrogBankSample} from "../src/wild-frog-chorus.ts";
+import {wildFrogModel} from "../src/wild-frog-model.ts";
 
 const anchor={shore:{lon:.3,lat:0},waterCode:"controlled-bank",towardWater:0};
 const dry:FrogBankSample={terrain:"grassland",grade:.03,elevation:3.1,unreserved:true,water:null};
@@ -51,4 +52,25 @@ test("offscreen time, arbitrary lookup order and day rollover preserve frog stat
   const expected=[9,26,58,155,730].map(s=>wildFrogsAt(first,tick(s)));
   [4,1,3,0,2].forEach(i=>assert.deepEqual(wildFrogsAt(second,tick([9,26,58,155,730][i])),expected[i]));
   assert.deepEqual(wildFrogsAt(second,tick(86399)),wildFrogsAt(second,tick(86400)));
+});
+
+test("authored frog poses are grounded and both mesh tiers keep metric scale",()=>{
+  for(const pose of ["bask","hop","croak"] as const) {
+    const near=wildFrogModel("hero",pose),far=wildFrogModel("close",pose);
+    assert.ok(near.triangles>far.triangles && near.triangles<=900 && far.triangles<=450);
+    for(const m of [near,far]) {
+      const heights=Array.from(m.positions).filter((_,i)=>i%3===1);
+      assert.ok(Math.min(...heights)>=-1e-6 && Math.min(...heights)<.006);
+      assert.ok(Math.max(...heights)>.085 && Math.max(...heights)<.12);
+      assert.equal(m.colors.length,m.triangles*12);
+    }
+  }
+});
+
+test("forward and return use opposite bearings at the same hop apex",()=>{
+  const c=resolve()!, frames=Array.from({length:90},(_,s)=>wildFrogsAt(c,tick(s))[0]);
+  const apex=frames.filter(s=>Math.abs(s.liftM-.13)<1e-9);
+  assert.equal(apex.length,2);
+  assert.deepEqual(apex[0].position,apex[1].position);
+  assert.equal(Math.abs(apex[0].bearing-apex[1].bearing),Math.PI);
 });
