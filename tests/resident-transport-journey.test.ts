@@ -668,6 +668,8 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
   const home = await selected!.considerAdvisorHomeReturn(chosenCode);
   assert.equal(typeof home.started, "boolean");
   let ownedDoorPoint: { x: number; z: number } | undefined;
+  let doorstepApproach: { point: { x: number; z: number }; tick: number } | undefined;
+  let doorstepArrivalTick: number | undefined;
   let returnBridgePoint: { x: number; z: number } | undefined,
     returnBridgeTick: number | undefined,
     returnBank: { point: { x: number; z: number }; tick: number } | undefined;
@@ -702,7 +704,29 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
     returnBridgePoint = { x: step.x, z: step.z };
     returnBridgeTick = before;
     returnBank = dryApproachWitness(returning!.journey, destinationTick, destinationTick + 30*86400);
-    const next = destinationTick + 30*86400;
+    const next = destinationTick + 30*86400, journey = returning!.journey;
+    if (process.env.S005_VISUAL_WITNESS) {
+      const firstTickAt = (distanceM: number) => {
+        let low = destinationTick, high = next;
+        while (low < high) {
+          const middle = Math.floor((low + high) / 2);
+          if (residentTransportJourneyAt(journey, middle).distanceM < distanceM) low = middle + 1;
+          else high = middle;
+        }
+        return low;
+      };
+      const lastSegment = journey.distanceM - journey.cumulativeMetres.at(-2)!;
+      const approachTick = firstTickAt(journey.distanceM - Math.min(lastSegment * .9, 4));
+      const step = residentTransportJourneyAt(journey, approachTick);
+      assert.equal(step.residentCode, chosenCode);
+      assert.equal(step.status, "walking");
+      assert.ok(journey.distanceM - step.distanceM > 0 && journey.distanceM - step.distanceM <= 4);
+      assert.ok(finalSurfaceAt(step.x, step.z).walkable);
+      doorstepApproach = { tick: approachTick, point: { x: step.x, z: step.z } };
+      doorstepArrivalTick = firstTickAt(journey.distanceM);
+      assert.equal(residentTransportJourneyAt(journey, doorstepArrivalTick).status, "arrived");
+      assert.ok(approachTick < doorstepArrivalTick);
+    }
     selected!.advance(next);
     const atHome = selected!.projectedResidentByCode(chosenCode);
     ownedDoorPoint = atHome && { x: atHome.x, z: atHome.z };
@@ -731,6 +755,7 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
         Math.round((tick + 0.5) * 1000 / TIME_SCALE),
       door = selected!.residentByCode(chosenCode)!.homeEntrance;
     for (const tick of [lowTick, outboundBank.tick, destinationTick, destinationTick + 30*86400,
+      ...(doorstepApproach ? [doorstepApproach.tick, doorstepArrivalTick!] : []),
       ...(returnBridgeTick === undefined ? [] : [returnBridgeTick]),
       ...(returnBank ? [returnBank.tick] : [])])
       assert.equal(Math.floor((fixedMs(tick) - REAL_EPOCH_MS) * TIME_SCALE / 1000), tick,
@@ -748,6 +773,10 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
       returnBank: returnBank?.point ?? null,
       returnBankFixedMs: returnBank ? fixedMs(returnBank.tick) : null,
       ownedDoorPoint,
+      doorstepApproach: doorstepApproach ? {
+        point: doorstepApproach.point, fixedMs: fixedMs(doorstepApproach.tick),
+      } : null,
+      doorstepArrivalFixedMs: doorstepArrivalTick === undefined ? null : fixedMs(doorstepArrivalTick),
       bridgeFixedMs: fixedMs(lowTick),
       returnBridge: returnBridgePoint ?? null,
       returnBridgeFixedMs: returnBridgeTick === undefined ? null : fixedMs(returnBridgeTick),
