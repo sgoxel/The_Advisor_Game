@@ -172,7 +172,7 @@ type NaturalSurfaceMesh = {
 class NaturalSurfaceBudgetExceeded extends RangeError {}
 
 export function rebuildNaturalSurface(tile: Tile, original: Geometry): NaturalSurfaceMesh {
-  if (tile.size !== 256) return buildNaturalSurface(tile, original, false);
+  if (tile.size !== 256 && tile.size !== 1024 && tile.size !== 2048) return buildNaturalSurface(tile, original, false);
   try {
     return buildNaturalSurface(tile, original, true);
   } catch (error) {
@@ -568,7 +568,8 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
     // The ordinary 128- and 256-unit detail meshes have a four-unit
     // pigment grid. A 256-unit adaptive tile must not stretch the same dry
     // forest pigment over a feature-free 16-unit polygon next to a river or road.
-    const dryForestPigment = refineForestPigment && size > 4 &&
+    const pigmentStride = tile.size > 512 ? 32 : 4;
+    const dryForestPigment = refineForestPigment && size > pigmentStride &&
       !formation && !river && !major && !nearCoast && !prepared &&
       middle.surface.vegetationDensityScale > 0.35 &&
       a.wet === "none" && b.wet === "none" && c.wet === "none" && d.wet === "none" && middle.wet === "none" &&
