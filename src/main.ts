@@ -8,6 +8,7 @@ import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, type Lit
 import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentMayTakeIdleWorker, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentStationaryPartialCarryover, selectedResidentVisibleInView, selectedResidentCurrentCarryover, inspectedResidentSource, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentGateWatchFocus, residentSnapshotDisplayTick, RESIDENT_SNAPSHOT_MAX_LAG_TICKS, RESIDENT_ACTOR_SCAN_BUDGET, RESIDENT_ACTOR_FIRST_LOOK_BUDGET, activeResidentWorkers, type ResidentQuery, type ResidentQueryJob, type ResidentQueryResult } from "./resident-query.ts";
 import { TIME_SCALE } from "./clock.ts";
 import { createWildernessOverlay } from "./wilderness-overlay.ts";
+import type { createRabbitScene } from "./rabbit-scene.ts";
 import { nearbyWilderness } from "./wilderness.ts";
 import { compareText } from "./compare-text.ts";
 import {SETTLEMENT_ICON_FROM_SCALE, settlementSmallDetailsVisible} from "./political-presentation.ts";
@@ -2362,6 +2363,8 @@ async function start() {
   app.root.addChild(camera);
   flatRoot = new pc.Entity("Flat world");
   app.root.addChild(flatRoot);
+  let rabbitScene: Awaited<ReturnType<typeof createRabbitScene>> | undefined;
+  let rabbitSceneRequested = false;
   globe = new GlobeView(app);
   // Allocate after the engine reserves World/Depth/Skybox/UI layer IDs.
   coarseTerrainLayer = new pc.Layer({name:"Coarse terrain background"});
@@ -3172,6 +3175,15 @@ async function start() {
     // and lighting evidence cannot be captured at an unreadable hour.
     const simulationTick = effectiveTick(now);
     if(ready)updateWilderness(view.x,view.z,view.halfHeight,scaleValueForHalfHeight(view.halfHeight),projectionTransition,projectTransportGround);
+    const rabbitHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
+      rabbitDetail = ready && layers.nature && projectionTransition <= 0.001 && rabbitHalfHeightM < 80;
+    if (rabbitDetail && !rabbitSceneRequested) {
+      rabbitSceneRequested = true;
+      void import("./rabbit-scene.ts").then(({ createRabbitScene }) => createRabbitScene(app, flatRoot, renderFrame))
+        .then(scene => { rabbitScene = scene; })
+        .catch(error => console.warn("Wild rabbits could not be displayed", error));
+    }
+    rabbitScene?.update(rabbitDetail, view.x, view.z, rabbitHalfHeightM, simulationTick);
     const npcListOpen = npcListIsOpen();
     const residentInspectorOpen = residentInspectorIsOpen();
     if (!npcListOpen) nearestResidentPending = false;
@@ -3909,6 +3921,7 @@ async function start() {
     value: {
       seed: WORLD_SEED,
       workerSeeds: () => Object.fromEntries(workerSeeds),
+      rabbitScene: () => rabbitScene?.evidence() ?? null,
       campaign: () => campaignIdentity ? { id: campaignIdentity.id, seed: campaignIdentity.seed, createdAtMs: campaignIdentity.createdAtMs } : null,
       /**
        * Read-only view of the durable campaign history (WP-S010-008-003). Reports
