@@ -167,3 +167,65 @@ test("real SEED wilderness near Deep Sablewell resolves three rabbits with stabl
     assert.equal(rabbitActionAt(rabbit, morning), "forage", "out-of-order reads retain identical activity");
   }
 });
+
+test("the baked rabbit GLBs use grounded metric geometry and fit both triangle tiers", async () => {
+  const { parseGlb } = await import("../src/asset-meshes.ts");
+  for (const [tier, minimum, maximum] of [["hero", 350, 900], ["close", 180, 450]] as const) {
+    const file = readFileSync(new URL(`../src/models/rabbit_${tier}.glb`, import.meta.url)),
+      bytes = Uint8Array.from(file), mesh = parseGlb(bytes.buffer);
+    assert.ok(mesh.triangles >= minimum && mesh.triangles <= maximum, tier);
+    assert.equal(mesh.indices.length, mesh.triangles * 3);
+    assert.equal(mesh.colors.length, mesh.triangles * 3);
+    assert.ok(mesh.indices.every(index => index < mesh.positions.length / 3));
+    const heights = Array.from(mesh.positions).filter((_, i) => i % 3 === 1),
+      forward = Array.from(mesh.positions).filter((_, i) => i % 3 === 2);
+    assert.ok(mesh.positions.every(Number.isFinite));
+    assert.equal(Math.min(...heights), 0, "feet contact the origin");
+    assert.ok(Math.max(...heights) > .3 && Math.max(...heights) < .5, "rabbit is not inflated for visibility");
+    assert.ok(Math.max(...forward) - Math.min(...forward) > .40 &&
+      Math.max(...forward) - Math.min(...forward) < .46);
+    const jsonBytes = new DataView(bytes.buffer).getUint32(12, true);
+    const spec = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + jsonBytes)));
+    assert.deepEqual(spec.nodes, [{ mesh: 0 }], "loader ignores node transforms; geometry must already be baked");
+    assert.equal(spec.skins, undefined);
+    assert.equal(spec.animations, undefined);
+    assert.equal(spec.textures, undefined);
+  }
+});
+
+test("rabbit scene reads bounded canonical territory data and cancels stale queued view work", async () => {
+  const [{ createRabbitSceneQuery, rabbitTerritoriesNear }, { resolveRabbitWarren }, config] = await Promise.all([
+    import("../src/rabbit-scene-query.ts"), import("../src/rabbit-warren.ts"), import("../src/config.ts"),
+  ]);
+  const near = { lon: -3.036145383153004, lat: .6628480840180732 },
+    far = { lon: 0, lat: 0 },
+    territory = rabbitTerritoriesNear(near).keys().next().value;
+  assert.ok(territory);
+  const resolved = resolveRabbitWarren(near, config.WORLD_SEED, config.WORLD_FOUNDATION_VERSION, () => goodRabbitSite);
+  assert.ok(resolved);
+  let calls = 0;
+  const queue: (() => void)[] = [], q = createRabbitSceneQuery(p => {
+    calls++;
+    return rabbitTerritoriesNear(p).keys().next().value === territory ? resolved : null;
+  }, callback => queue.push(callback));
+  q.request(near);
+  q.step(); q.step();
+  assert.equal(queue.length, 1, "one outstanding territory resolution");
+  q.request(null); queue.shift()!();
+  assert.equal(calls, 0, "departing far view never resolves the stale territory");
+  q.request(near);
+  for (let i = 0; i < 12; i++) { q.step(); queue.shift()?.(); }
+  assert.equal(calls, rabbitTerritoriesNear(near).size);
+  assert.ok(calls <= 9);
+  const before = q.visible(near);
+  assert.ok(before.length > 0);
+  q.request(far);
+  assert.deepEqual(q.visible(far), []);
+  q.request(near); q.step();
+  assert.deepEqual(q.visible(near), before, "view changes preserve canonical identity and grounded anchors");
+  assert.equal(queue.length, 0);
+  const seam = rabbitTerritoriesNear({ lon: Math.PI / 4, lat: 0 });
+  assert.ok(seam.size <= 9);
+  assert.ok(new Set([...seam.keys()].map(id => id.split("/L")[0])).size > 1,
+    "close-band territory sampling crosses the cube seam");
+});

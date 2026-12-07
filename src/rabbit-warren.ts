@@ -2,7 +2,7 @@ import { localSecondOfDay } from "./clock.ts";
 import type { TerrainClass } from "./climate.ts";
 import { canonicalCell, cubeFaceToUnit, greatCircleDistance, unitToLonLat, type CanonicalPosition, type LonLat } from "./planet.ts";
 
-const TERRITORY_LEVEL = 12;
+export const RABBIT_TERRITORY_LEVEL = 12;
 const SLOT_FRACTIONS = [.24, .50, .76] as const;
 const MAX_GRADIENT = Math.tan(25 * Math.PI / 180);
 const HABITATS = new Set<TerrainClass>(["meadow", "temperate-forest", "grassland"]);
@@ -36,7 +36,7 @@ export function isRabbitHabitat(site: RabbitSite): boolean {
  * population is materialized. No partial warren is visible when legality fails. */
 export function resolveRabbitWarren(point: LonLat, seed: string, generation: string,
   sample: (point: LonLat) => RabbitSite): RabbitWarren | null {
-  const cell = canonicalCell(point.lon, point.lat, TERRITORY_LEVEL, seed, generation),
+  const cell = canonicalCell(point.lon, point.lat, RABBIT_TERRITORY_LEVEL, seed, generation),
     code = `${cell.id}/WILD/rabbits/HERD/0`,
     size = 2 ** cell.level;
   const candidates = SLOT_FRACTIONS.flatMap((v, row) => SLOT_FRACTIONS.map((u, column) => ({
