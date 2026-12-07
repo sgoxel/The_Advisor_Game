@@ -582,6 +582,23 @@ function prepareLocalBypass(
   };
 }
 
+/** Content identity for a world-event dependency, not a saved position or
+ * permission to materialize a blocker. Replay must find the same trusted
+ * fact even if a saved file presents a structurally valid key. */
+function obstructionKey(obstruction: ResidentJourneyObstruction) {
+  const { origin, fact, clearanceM } = obstruction, { footprint } = fact;
+  const payload = JSON.stringify([fact.id, fact.activeFrom, fact.activeUntil,
+    origin.x, origin.z, footprint.a.eastM, footprint.a.northM,
+    footprint.b.eastM, footprint.b.northM, footprint.radiusM, clearanceM]);
+  let a = 2166136261, b = 3166136261;
+  for (let i = 0; i < payload.length; i++) {
+    const code = payload.charCodeAt(i);
+    a = Math.imul(a ^ code, 16777619);
+    b = Math.imul(b ^ (code + 31 * i), 2246822519);
+  }
+  return `obs-${(a >>> 0).toString(16).padStart(8, "0")}${(b >>> 0).toString(16).padStart(8, "0")}`;
+}
+
 /** Precompute at most five short movement sweeps once for an admitted journey.
  * The returned read model never replays the historical path from departure,
  * and querying one viewport, worker, or tick cannot change canonical movement. */
@@ -608,6 +625,7 @@ export function prepareTransportObstruction(
         contactWalkingTime = walkingSecondsAt(journey.departedTick, journey.originLongitude) + stopM / GOOD_ROAD_WALK_SPEED_MPS,
         sinceContact = (atTick: number) => walkingSecondsAt(atTick, journey.originLongitude) - contactWalkingTime;
       return Object.freeze({
+        worldObstructionKey: obstructionKey(obstruction),
         at(atTick: number): ResidentTransportStep {
           const free = residentTransportJourneyAt(journey, atTick);
           if (atTick < start || free.distanceM <= stopM) return free;

@@ -3333,11 +3333,18 @@ export class LazySimulation {
           record.decidedTick as number);
         if (!accepted)
           return reject(`A stored journey for ${record.residentCode.split("/").slice(-1)[0]} no longer passes the current road, bridge, grade or resident-decision check.`);
+        if (record.worldObstructionKey !== this.replaySiteVisitJournal.obstructionKeyFor(accepted.journey))
+          return reject("A stored journey does not match its verified world obstacle history.");
         if (record.homeReturnTick !== undefined) {
-          if (!Number.isSafeInteger(record.homeReturnTick) ||
-              (record.homeReturnTick as number) > replayTick ||
-              !await this.verifyHomeReturnAt(record.residentCode, record.homeReturnTick as number))
+          if (!Number.isSafeInteger(record.homeReturnTick) || (record.homeReturnTick as number) > replayTick)
+            return reject("A stored homeward journey had an impossible return time.");
+          const returned = await this.verifyHomeReturnAt(record.residentCode, record.homeReturnTick as number);
+          if (!returned)
             return reject("A stored homeward journey no longer passes the door, street or grade check.");
+          if (record.homeObstructionKey !== this.replaySiteVisitJournal.obstructionKeyFor(returned.journey))
+            return reject("A stored homeward journey does not match its verified world obstacle history.");
+        } else if (record.homeObstructionKey !== undefined) {
+          return reject("An obstacle dependency cannot refer to a nonexistent return journey.");
         }
       }
       // Publish once all sixteen-or-fewer original decisions and every

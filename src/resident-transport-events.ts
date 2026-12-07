@@ -69,6 +69,8 @@ export type SavedResidentVisit = Readonly<{
   to: string;
   edgeCodes: readonly string[];
   homeReturnTick?: number;
+  worldObstructionKey?: string;
+  homeObstructionKey?: string;
 }>;
 
 
@@ -172,6 +174,10 @@ export class ResidentSiteVisitJournal {
     }
   }
 
+  obstructionKeyFor(journey: ValidatedResidentJourney | undefined) {
+    return journey && this.obstructed.get(journey)?.worldObstructionKey;
+  }
+
   private step(journey: ValidatedResidentJourney, tick: number) {
     return this.obstructed.get(journey)?.at(tick) ?? residentTransportJourneyAt(journey, tick);
   }
@@ -246,14 +252,20 @@ export class ResidentSiteVisitJournal {
    * Never accept serialized x/z path samples, height, acceptedByResident,
    * character position or arrival as trusted Simulation data. */
   savedVisits(): SavedResidentVisit[] {
-    return [...this.visits.values()].map(event => Object.freeze({
-      residentCode: event.residentCode,
-      decidedTick: event.decidedTick,
-      from: event.fromNode, to: event.siteNode,
-      edgeCodes: Object.freeze([...event.journey.edgeCodes]),
-      ...(this.returns.has(event.residentCode)
-        ? { homeReturnTick: this.returns.get(event.residentCode)!.decidedTick } : {}),
-    }));
+    return [...this.visits.values()].map(event => {
+      const home = this.returns.get(event.residentCode),
+        worldObstructionKey = this.obstructionKeyFor(event.journey),
+        homeObstructionKey = this.obstructionKeyFor(home?.journey);
+      return Object.freeze({
+        residentCode: event.residentCode,
+        decidedTick: event.decidedTick,
+        from: event.fromNode, to: event.siteNode,
+        edgeCodes: Object.freeze([...event.journey.edgeCodes]),
+        ...(home ? { homeReturnTick: home.decidedTick } : {}),
+        ...(worldObstructionKey ? { worldObstructionKey } : {}),
+        ...(homeObstructionKey ? { homeObstructionKey } : {}),
+      });
+    });
   }
 
   /** Never invent a second actor: overlay by exact original identity only. */

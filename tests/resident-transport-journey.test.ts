@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { emptyJournal, parseJournal, projectSiteVisits, recordSiteVisits, serializeJournal } from "../src/campaign-journal.ts";
 import { REAL_EPOCH_MS, TIME_SCALE, localWeekday, tickAtLocalTime } from "../src/clock.ts";
 import { greatCircleDistance, sourceToLonLat, wrapSourceX } from "../src/planet.ts";
 import { villages } from "../src/geography.ts";
@@ -699,11 +700,40 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
     "cold worker result projects the same stopped coordinates without camera authority");
   assert.equal(sourceCalls, 1, "views never admit or reprocess obstacle events");
 
+  const history = blockedSim.savedSiteVisitHistory(), campaignId = "obstruction-roundtrip";
+  assert.match(history.visits[0].worldObstructionKey ?? "", /^obs-[0-9a-f]{16}$/);
+  const saved = recordSiteVisits(emptyJournal(campaignId), history.visits);
+  assert.equal(saved.added, 1);
+  const encoded = serializeJournal(saved.journal);
+  assert.ok(encoded.ok);
+  const decoded = parseJournal(encoded.payload, campaignId);
+  assert.ok(decoded.ok);
+  const serializedHistory = { ...history, visits: projectSiteVisits(decoded.journal) };
+  assert.deepEqual(serializedHistory, history, "campaign storage does not erase the world dependency");
+
   const blockedReload = new LazySimulation(acceptedFacts);
   blockedReload.advance(blockedTick);
-  assert.equal(await blockedReload.restoreSiteVisitHistory(blockedSim.savedSiteVisitHistory()), true);
+  assert.equal(await blockedReload.restoreSiteVisitHistory(serializedHistory), true);
   assert.deepEqual(blockedReload.projectedResidentByCode(chosenCode), blocked,
     "the same external world facts reconstruct exactly the same stop after journal import");
+
+  const notFound = new LazySimulation();
+  notFound.advance(blockedTick);
+  assert.equal(await notFound.restoreSiteVisitHistory(serializedHistory), false);
+  assert.match(notFound.lastReplayProblem ?? "", /world obstacle history/);
+  assert.equal(notFound.preparedSiteVisitFor(chosenCode), undefined,
+    "missing world facts cannot silently restore an unrestricted path");
+
+  const changed = new LazySimulation(candidate => candidate.residentCode === chosenCode ?
+    { origin: journey.stations[0], fact: { ...wideLog, activeUntil: wideLog.activeUntil + 1 }, clearanceM: .25 } : undefined);
+  changed.advance(blockedTick);
+  assert.equal(await changed.restoreSiteVisitHistory(serializedHistory), false);
+  assert.match(changed.lastReplayProblem ?? "", /world obstacle history/);
+
+  const missingKey = { ...serializedHistory, visits: serializedHistory.visits.map(v => ({ ...v, worldObstructionKey: undefined })) };
+  assert.equal(await blockedReload.restoreSiteVisitHistory(missingKey), false);
+  assert.deepEqual(blockedReload.projectedResidentByCode(chosenCode), blocked,
+    "an invalid reload must leave an already accepted actor and stop intact");
   blockedSim.advance(decidedTick + 50);
   const resumedView = blockedSim.projectedResidentByCode(chosenCode);
   const resumeExpected = expectedBlocked.at(decidedTick + 50);
@@ -723,7 +753,7 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
   const delayedArrival = blockedSim.projectedResidentByCode(chosenCode, low + 86400);
   assert.equal(delayedArrival?.route, `ARRIVED: ${siteCode}`);
   assert.equal(delayedArrival?.travelProgress, 1);
-  assert.equal(sourceCalls, 2, "one world fact resolution per accepted journey, including verified import");
+  assert.equal(sourceCalls, 3, "fact resolution happens only at admission or replay validation");
 
   const options = siteVisitCorridors(siteTransportNetwork, place!.id);
   assert.deepEqual(options[0], { from: originCode, to: siteCode, edgeCodes: [...corridor!.edgeCodes] },
