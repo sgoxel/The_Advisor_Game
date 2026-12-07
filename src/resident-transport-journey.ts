@@ -4,6 +4,7 @@ import { GOOD_ROAD_WALK_SPEED_MPS, OPEN_GROUND_WALK_SPEED_MPS } from "./travel.t
 import { finalSurfaceAt, finalSurfaceLocalSlopeAt } from "./world-core.ts";
 import type { FinalSurface } from "./final-surface.ts";
 import { indexResidentObstacles, type ObstaclePoint, type ResidentObstacle, type ResidentObstacleIndex } from "./resident-obstacles.ts";
+import { planResidentAlternateRoad, type ResidentAlternateRoadContext } from "./resident-alternate-road.ts";
 import { planResidentObstacleBypass } from "./resident-obstacle-bypass.ts";
 import type { Resident } from "./simulation.ts";
 import { residentWalkableSurface } from "./simulation.ts";
@@ -394,7 +395,7 @@ function walkingSecondsAt(tick: number, longitude: number) {
 export type ResidentTransportStep = Readonly<{
   residentCode: string; x: number; z: number;
   status: "not-departed" | "walking" | "resting" | "arrived" | "blocked";
-  progress: number; distanceM: number; obstacleId?: string; detouring?: true;
+  progress: number; distanceM: number; obstacleId?: string; detouring?: true; alternateRoad?: true;
 }>;
 
 export function residentTransportJourneyAt(
@@ -514,6 +515,8 @@ export type ResidentJourneyObstruction = Readonly<{
   origin: Source;
   fact: ResidentObstacle & Readonly<{ activeUntil: number }>;
   clearanceM: number;
+  /** Only a world-authorized physical incident identifies its occupied road. */
+  roadCode?: string;
 }>;
 export type ResidentJourneyObstructionSource =
   (journey: ValidatedResidentJourney) => ResidentJourneyObstruction | undefined;
@@ -604,6 +607,7 @@ function obstructionKey(obstruction: ResidentJourneyObstruction) {
  * and querying one viewport, worker, or tick cannot change canonical movement. */
 export function prepareTransportObstruction(
   journey: ValidatedResidentJourney, obstruction: ResidentJourneyObstruction, ground?: ResidentBypassGround,
+  roadContext?: ResidentAlternateRoadContext,
 ) {
   const index = indexResidentObstacles([obstruction.fact]),
     { id, activeFrom, activeUntil } = obstruction.fact,
@@ -622,6 +626,10 @@ export function prepareTransportObstruction(
     if (step.obstacleId) {
       const stopM = reached,
         bypass = ground ? prepareLocalBypass(journey, stopM, tick, obstruction, index, project, ground) : null,
+        alternate = !bypass && roadContext && obstruction.roadCode ? planResidentAlternateRoad({
+          ...roadContext, journey, stopDistanceM: stopM, tick, clearanceM: obstruction.clearanceM,
+          blockedRoadCode: obstruction.roadCode, overlay: index, project,
+        }) : null,
         contactWalkingTime = walkingSecondsAt(journey.departedTick, journey.originLongitude) + stopM / GOOD_ROAD_WALK_SPEED_MPS,
         sinceContact = (atTick: number) => walkingSecondsAt(atTick, journey.originLongitude) - contactWalkingTime;
       return Object.freeze({
@@ -638,11 +646,22 @@ export function prepareTransportObstruction(
             return transportStepAtDistance(journey, atTick,
               Math.min(journey.distanceM, bypass.rejoinM + (elapsed - bypass.travelSeconds) * GOOD_ROAD_WALK_SPEED_MPS));
           }
+          if (alternate) {
+            const travelled = sinceContact(atTick) * GOOD_ROAD_WALK_SPEED_MPS;
+            if (travelled >= alternate.distanceM) return transportStepAtDistance(journey, atTick, journey.distanceM);
+            const point = transportPositionAtDistance({
+              ...journey, stations: alternate.points, cumulativeMetres: alternate.cumulativeMetres,
+            }, Math.max(0, travelled));
+            const progressDistance = stopM + (journey.distanceM - stopM) * travelled / alternate.distanceM,
+              roadStep = transportStepAtDistance(journey, atTick, progressDistance);
+            return { ...roadStep, x: point.x, z: point.z, alternateRoad: true };
+          }
           if (atTick < activeUntil) return transportStepAtDistance(journey, atTick, stopM, id);
           const distanceM = Math.min(journey.distanceM, stopM + daylight(activeUntil, atTick));
           return transportStepAtDistance(journey, atTick, distanceM);
         },
         canPreviewOnRoad(atTick: number, wantedTick: number) {
+          if (alternate) return sinceContact(wantedTick) <= 0;
           return !bypass || sinceContact(wantedTick) <= 0 || sinceContact(atTick) >= bypass.travelSeconds;
         },
         // Do not animate an actor using post-removal movement before removal.

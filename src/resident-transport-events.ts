@@ -1,3 +1,4 @@
+import type { ResidentAlternateRoadContext } from "./resident-alternate-road.ts";
 import type { Resident } from "./simulation.ts";
 import { TIME_SCALE } from "./clock.ts";
 import { sourceToLonLat, wrapSourceX } from "./planet.ts";
@@ -131,7 +132,8 @@ export function projectResidentSiteVisit(
     route: blocked ? `BLOCKED: ${event.siteNode}` : arrived ? `ARRIVED: ${event.siteNode}` : `SITE VISIT: ${event.siteNode}`,
     task: blocked ? "Waiting for a clear route" : arrived ? "Arrived at verified site" :
       resting ? "Resting during verified journey" :
-      step.detouring ? "Walking around a blocked road" : "Travelling on verified SEED roads",
+      step.detouring ? "Walking around a blocked road" :
+      step.alternateRoad ? "Travelling via a verified alternate road" : "Travelling on verified SEED roads",
     activity: arrived ? "stroll" : blocked || resting ? "rest" : "commute",
     activityProgress: step.progress,
     travelProgress: step.progress, travelDistanceM: event.journey.distanceM,
@@ -162,14 +164,15 @@ export class ResidentSiteVisitJournal {
     this.obstructionSource = obstructionSource;
   }
 
-  private prepareObstruction(journey: ValidatedResidentJourney, ground?: Omit<ResidentBypassGround, "routeEndM">) {
+  private prepareObstruction(journey: ValidatedResidentJourney,
+    ground?: Omit<ResidentBypassGround, "routeEndM">, alternate?: ResidentAlternateRoadContext) {
     const fact = this.obstructionSource?.(journey);
     if (fact) {
       // The settlement owns only its accepted local approach up to the
       // original macro gate, never off-road land alongside distant links.
       const gateIndex = ground && journey.macroStart ? journey.stations.indexOf(journey.macroStart) : -1;
       const resolved = prepareTransportObstruction(journey, fact, ground && gateIndex > 0
-        ? { ...ground, routeEndM: journey.cumulativeMetres[gateIndex] } : undefined);
+        ? { ...ground, routeEndM: journey.cumulativeMetres[gateIndex] } : undefined, alternate);
       if (resolved) this.obstructed.set(journey, resolved);
     }
   }
@@ -192,6 +195,7 @@ export class ResidentSiteVisitJournal {
     localSegmentLegal: (a: Source, b: Source) => boolean,
     surfaceAt?: Parameters<typeof prepareResidentTransportJourneyWithApproach>[9],
     slopeAt?: Parameters<typeof prepareResidentTransportJourneyWithApproach>[10],
+    alternate?: ResidentAlternateRoadContext,
   ): ResidentSiteVisitEvent | null {
     if (this.visits.size >= 16 || this.visits.has(residentCode) || !Number.isSafeInteger(tick) || tick < 0 ||
         !nodes.has(corridor.from) || !nodes.has(corridor.to)) return null;
@@ -211,7 +215,8 @@ export class ResidentSiteVisitJournal {
       kind: "resident-site-visit", residentCode, decidedTick: tick,
       fromNode: corridor.from, siteNode: corridor.to, journey,
     });
-    this.prepareObstruction(journey, { legalEnclosure: localSegmentLegal, surfaceAt, slopeAt });
+    this.prepareObstruction(journey, { legalEnclosure: localSegmentLegal, surfaceAt, slopeAt },
+      alternate);
     this.visits.set(residentCode, event);
     return event;
   }

@@ -42,7 +42,7 @@ function verifyRoadObstruction(
     if (!surface.walkable || surface.water.kind !== "none" ||
         !Number.isFinite(surface.surfaceHeight) || surface.traversal === "blocked") return null;
   }
-  return Object.freeze({ origin: Object.freeze(origin), clearanceM: RESIDENT_CLEARANCE_M,
+  return Object.freeze({ origin: Object.freeze(origin), clearanceM: RESIDENT_CLEARANCE_M, roadCode: road.code,
     fact: Object.freeze({ id: event.id, activeFrom: event.tick, activeUntil: event.tick + plan.durationSeconds,
       footprint: Object.freeze({
         a: Object.freeze({ eastM: -halfE, northM: -halfN }),

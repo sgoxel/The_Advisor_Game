@@ -3156,7 +3156,8 @@ export class LazySimulation {
     return journal.tryStart(residentCode, tick, route, roads, nodes,
       index.adjacency, siteTransportNetwork.bridges,
       (resident, gate) => residentLocalTransportApproach(place, resident, gate),
-      (from, to) => residentLocalTransportSegmentLegal(place, from, to));
+      (from, to) => residentLocalTransportSegmentLegal(place, from, to), undefined, undefined,
+      { originalFrom: route.from, roads, nodes, adjacency: index.adjacency });
   }
 
   /**
