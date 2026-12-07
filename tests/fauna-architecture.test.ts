@@ -388,3 +388,74 @@ test("unsafe approach interiors cannot be skipped to create a partial or disconn
     assert.ok(samples <= 12, "rejects at the first bad sample of each candidate fan");
   }
 });
+
+test("the shared approach arbitrates simultaneous arriving and leaving rabbits independent of input order", async () => {
+  const { reserveRabbitCrossings } = await import("../src/rabbit-warren-crossing.ts");
+  const requests = [
+    { rabbitCode: "a", direction: "return" as const, due: 100 },
+    { rabbitCode: "b", direction: "exit" as const, due: 100 },
+    { rabbitCode: "c", direction: "return" as const, due: 101 },
+  ];
+  const schedule = reserveRabbitCrossings(requests);
+  assert.deepEqual(reserveRabbitCrossings([...requests].reverse()), schedule);
+  assert.deepEqual(schedule.map(c => [c.rabbitCode, c.start, c.end]), [
+    ["a", 100, 164], ["b", 164, 228], ["c", 228, 292],
+  ]);
+});
+
+test("a real shared warren varies its states while preserving identity and separation across arbitrary time queries", async () => {
+  const [{ seededRabbitEntranceAt }, { reserveRabbitCrossings, rabbitCrossingsForDay, rabbitEntranceStatesAt },
+    { localDayIndex, tickAtLocalTime }, { greatCircleDistance }] = await Promise.all([
+    import("../src/world-rabbit-warrens.ts"), import("../src/rabbit-warren-crossing.ts"),
+    import("../src/clock.ts"), import("../src/planet.ts"),
+  ]);
+  const entrance = seededRabbitEntranceAt({ lon: -3.036333503656097, lat: .6626764002659757 });
+  assert.ok(entrance);
+  const lon = entrance.mouth.lon, tick = (second: number) => tickAtLocalTime(2, second, lon);
+  const day = localDayIndex(tick(12000), lon), schedule = rabbitCrossingsForDay(entrance, day);
+  const at = (second: number) => rabbitEntranceStatesAt(entrance, tick(second));
+  const first = schedule[0], firstStep = at(first.start + 16);
+  assert.equal(firstStep.find(r => r.phase === "exiting")?.rabbitCode, first.rabbitCode);
+  assert.ok(firstStep.some(r => r.phase === "inside" && r.position === null));
+  assert.ok(at(23 * 3600).every(r => r.phase === "inside"));
+  assert.deepEqual(at(first.start + 16), firstStep, "direct revisit after time jumps has no previous-view dependency");
+  assert.deepEqual(rabbitEntranceStatesAt({ ...entrance, approaches: [...entrance.approaches].reverse() }, tick(first.start + 16)), firstStep);
+  const available = new Set<string>();
+  for (const event of schedule) {
+    for (const second of [event.start - 1, event.start, event.start + 16, event.start + 32, event.end - 1, event.end]) {
+      const states = at(second);
+      for (const state of states) available.add(state.phase);
+      assert.ok(states.filter(r => r.phase === "exiting" || r.phase === "returning").length <= 1);
+      const visible = states.flatMap(r => r.position ? [r.position] : []);
+      for (let i = 0; i < visible.length; i++) for (let j = i + 1; j < visible.length; j++)
+        assert.ok(greatCircleDistance(visible[i], visible[j]) >= .7);
+    }
+  }
+  for (const required of ["inside", "exiting", "linger", "returning"]) assert.ok(available.has(required), required);
+  assert.deepEqual(reserveRabbitCrossings(schedule.map(({ rabbitCode, direction, due }) => ({ rabbitCode, direction, due }))), schedule);
+});
+
+test("a returning rabbit delayed by an occupied approach waits on its own legal landing", async () => {
+  const [{ seededRabbitEntranceAt }, { rabbitCrossingsForDay, rabbitEntranceStatesAt },
+    { localDayIndex, tickAtLocalTime }] = await Promise.all([
+    import("../src/world-rabbit-warrens.ts"), import("../src/rabbit-warren-crossing.ts"), import("../src/clock.ts"),
+  ]);
+  const entrance = seededRabbitEntranceAt({ lon: -3.036333503656097, lat: .6626764002659757 });
+  assert.ok(entrance);
+  const lon = entrance.mouth.lon;
+  for (let day = 2; day < 9; day++) {
+    const time = (second: number) => tickAtLocalTime(day, second, lon);
+    const plan = rabbitCrossingsForDay(entrance, localDayIndex(time(0), lon));
+    const queued = plan.find(c => c.direction === "return" && c.start > c.due);
+    if (!queued) continue;
+    const check = (second: number) => rabbitEntranceStatesAt(entrance, time(second))
+      .find(r => r.rabbitCode === queued.rabbitCode)!;
+    assert.equal(check(queued.due).phase, "waiting");
+    assert.deepEqual(check(queued.start - 1).position,
+      entrance.approaches.find(p => p.rabbitCode === queued.rabbitCode)!.points.at(-1));
+    assert.equal(check(queued.start).phase, "returning");
+    assert.equal(check(queued.end).position, null);
+    return;
+  }
+  assert.fail("expected a deterministic busy-mouth case on the reference SEED");
+});
