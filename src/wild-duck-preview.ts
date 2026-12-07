@@ -12,7 +12,7 @@ export function duckRenderPlacement(frame:Pick<LocalRenderFrame,"sourceToRender"
   return {root,yaw};
 }
 
-/** Controlled preview only. No discovery, water ownership, or gameplay hooks. */
+/** Draw supplied resolved facts; no lake discovery, occupancy, or gameplay hooks. */
 export function createWildDuckPreview(app:pc.AppBase,parent:pc.Entity,frame:LocalRenderFrame) {
   const root=new pc.Entity("Wild fauna: duck preview"), material=new pc.StandardMaterial(),
     models=new Map<string,pc.Mesh>(), instances=new Map<string,{entity:pc.Entity;key:string}>(),
@@ -35,7 +35,8 @@ export function createWildDuckPreview(app:pc.AppBase,parent:pc.Entity,frame:Loca
     models.set(key,mesh);
     return mesh;
   }
-  let entries:ReturnType<typeof project>[]=[], disposed=false;
+  let entries:ReturnType<typeof project>[]=[], disposed=false, last:WildDuckRaft|null=null,
+    lastTick=-1,lastRebase=-1,lastTier:DuckTier="hero";
   function project(state:WildDuckState) { return {...state,...duckRenderPlacement(frame,state)}; }
   app.once("destroy",()=>{
     disposed=true;
@@ -46,9 +47,9 @@ export function createWildDuckPreview(app:pc.AppBase,parent:pc.Entity,frame:Loca
   return {
     update(raft:WildDuckRaft|null, focused:boolean,tick:number,tier:DuckTier) {
       if(disposed) return;
-      root.enabled=false;
-      entries=[];
-      if(!raft || !focused) return;
+      if(!raft || !focused) {root.enabled=false; entries=[]; last=null; return;}
+      if(raft===last && tick===lastTick && tier===lastTier && frame.stats.rebases===lastRebase) return;
+      last=raft;lastTick=tick;lastTier=tier;lastRebase=frame.stats.rebases;
       entries=wildDucksAt(raft,tick).map(project);
       const live=new Set(entries.map(e=>e.code));
       for(const [code,slot] of instances) if(!live.has(code)) {slot.entity.destroy(); instances.delete(code);}

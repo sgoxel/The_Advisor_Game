@@ -2,7 +2,7 @@ import { climateSampleAt, type TerrainClass } from "./climate.ts";
 import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
 import type { FinalSurface } from "./final-surface.ts";
 import { macroLakes, macroSampleAt, type LakeRecipe } from "./macro-geography.ts";
-import { CANONICAL_PLANET_RADIUS, lonLatToSource, type LonLat } from "./planet.ts";
+import { CANONICAL_PLANET_RADIUS, greatCircleDistance, lonLatToSource, type LonLat } from "./planet.ts";
 import { duckOffset, resolveWildDuckRaft, type DuckShore, type DuckShoreAnchor, type WildDuckRaft } from "./wild-duck-raft.ts";
 import { finalSurfaceAt, finalSurfaceLocalSlopeAt } from "./world-core.ts";
 
@@ -94,4 +94,24 @@ export function seededWildDuckRaftForLake(lakeCode:string) {
   },worldWildDuckRaftAt);
   seededRafts.set(lakeCode,result);
   return result;
+}
+
+/** Presentation lookup. Distance only culls an existing SEED placement. A
+ * conservative lake envelope avoids resolving every shoreline on each visit. */
+export function wildDuckRaftNearFocus(focus: LonLat, halfHeightM:number) {
+  if(!Number.isFinite(halfHeightM) || halfHeightM <= 0 || halfHeightM >= 80 ||
+    !Number.isFinite(focus.lon) || !Number.isFinite(focus.lat)) return null;
+  let distanceLimit=Math.min(110, halfHeightM*1.55+16),best:WildDuckRaft|null=null;
+  for(const lake of macroLakes) {
+    const bound=lake.radiusRad*Math.max(1,lake.aspect)*1.8*CANONICAL_PLANET_RADIUS;
+    if(greatCircleDistance(focus,lake.center)>bound+distanceLimit+4) continue;
+    const raft=seededWildDuckRaftForLake(lake.code);
+    if(!raft) continue;
+    const d=greatCircleDistance(focus,raft.shore);
+    if(d<distanceLimit || (d===distanceLimit && best && raft.code<best.code)) {
+      best=raft;
+      distanceLimit=d;
+    }
+  }
+  return best;
 }

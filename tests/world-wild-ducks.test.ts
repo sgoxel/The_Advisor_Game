@@ -4,9 +4,9 @@ import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "../src/config.ts";
 import { composeFinalSurface, type SurfaceBase } from "../src/final-surface.ts";
 import { macroLakes, macroSampleAt } from "../src/macro-geography.ts";
 import { CANONICAL_PLANET_RADIUS as R, lonLatToSource } from "../src/planet.ts";
-import { resolveWildDuckRaft, wildDucksAt } from "../src/wild-duck-raft.ts";
+import { duckOffset, resolveWildDuckRaft, wildDucksAt } from "../src/wild-duck-raft.ts";
 import { finalSurfaceAt } from "../src/world-core.ts";
-import { duckShoreFromSurface, seededWildDuckRaftForLake, selectDuckRaftForLake, worldDuckShoreAt, worldWildDuckRaftAt } from "../src/world-wild-ducks.ts";
+import { duckShoreFromSurface, seededWildDuckRaftForLake, selectDuckRaftForLake, wildDuckRaftNearFocus, worldDuckShoreAt, worldWildDuckRaftAt } from "../src/world-wild-ducks.ts";
 
 const lake = macroLakes[0];
 
@@ -85,4 +85,14 @@ test("bounded selection gives no placement when every bank is refused or the lak
   assert.equal(attempts,16);
   assert.equal(seededWildDuckRaftForLake("unknown-lake"),null);
   assert.equal(seededWildDuckRaftForLake(macroLakes[0].code),null,"fixed dryland lake stays empty");
+});
+
+test("focus only exposes a canonical raft; zoom and distance never alter it", () => {
+  const raft=seededWildDuckRaftForLake(macroLakes[2].code)!;
+  assert.ok(raft);
+  assert.equal(wildDuckRaftNearFocus(raft.shore,12),raft);
+  assert.equal(wildDuckRaftNearFocus(raft.shore,36),raft);
+  assert.equal(wildDuckRaftNearFocus(raft.shore,80),null);
+  assert.equal(wildDuckRaftNearFocus(duckOffset(raft.shore,0,200),12),null);
+  assert.equal(wildDuckRaftNearFocus(raft.shore,12),raft);
 });
