@@ -16,6 +16,7 @@ import {
   loadJournal,
   parseJournal,
   projectSiteVisits,
+  recordSiteVisits,
   serializeJournal,
   validateCampaignEvent,
   type CampaignEvent,
@@ -180,6 +181,26 @@ test("projecting the journal twice yields identical site-visit history", () => {
   ]);
   // And one decision never becomes two residents.
   assert.equal(first.filter((visit) => visit.residentCode === "resident/one").length, 1);
+});
+
+test("campaign visits roundtrip independent outward and return obstacle dependencies", () => {
+  const visit = {
+    residentCode: "resident/one", decidedTick: 120, from: "home", to: "market",
+    edgeCodes: ["edge/a", "edge/b"], homeReturnTick: 480,
+    worldObstructionKey: "obs-0011223344556677", homeObstructionKey: "obs-8899aabbccddeeff",
+  };
+  const first = recordSiteVisits(emptyJournal(CAMPAIGN), [visit]);
+  assert.equal(first.added, 2);
+  const second = recordSiteVisits(first.journal, [visit]);
+  assert.equal(second.added, 0);
+  assert.equal(second.journal, first.journal);
+  const encoded = serializeJournal(first.journal);
+  assert.ok(encoded.ok);
+  const decoded = parseJournal(encoded.payload, CAMPAIGN);
+  assert.ok(decoded.ok);
+  assert.deepEqual(projectSiteVisits(decoded.journal), [visit]);
+  assert.equal(recordSiteVisits(emptyJournal(CAMPAIGN), [{ ...visit, worldObstructionKey: [] }]).added, 0);
+  assert.equal(recordSiteVisits(emptyJournal(CAMPAIGN), [{ ...visit, homeReturnTick: undefined }]).added, 0);
 });
 
 test("commits are verified before promotion and leave no pending debris", () => {

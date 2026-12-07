@@ -19,6 +19,7 @@ import { transportNetwork, transportRoadsNear } from "./transport-network.ts";
 import { transportRoadArcStations } from "./transport-bridge-surface.ts";
 import { GOOD_ROAD_WALK_SPEED_MPS } from "./travel.ts";
 import type { ResidentSiteVisitJournal } from "./resident-transport-events.ts";
+import type { ResidentJourneyObstruction, ResidentJourneyObstructionSource, ValidatedResidentJourney } from "./resident-transport-journey.ts";
 import {
   CANONICAL_METRES_PER_SOURCE_UNIT,
   CANONICAL_PLANET_RADIUS,
@@ -2559,8 +2560,54 @@ export class LazySimulation {
   private replaySiteVisitJournal?: ResidentSiteVisitJournal;
   private restoringSiteVisits = false;
   private inspector?: HTMLElement;
+  private readonly residentObstructionSource?: ResidentJourneyObstructionSource;
+  private readonly activeRoadObstructionCampaign?: () => string | undefined;
+  private liveRoadObstruction?: ResidentJourneyObstruction;
+  private admittingRoadObstruction = false;
 
-  constructor() {
+  private obstructionForJourney(journey: ValidatedResidentJourney) {
+    const live = this.liveRoadObstruction;
+    if (live?.roadCode && journey.edgeCodes.includes(live.roadCode) &&
+        (live.fact.activeUntil === undefined || journey.departedTick < live.fact.activeUntil)) return live;
+    return this.residentObstructionSource?.(journey);
+  }
+
+  /** World incident admission, not a player/renderer action. Accept only an
+   * independently verified road fact at the current Fantasy tick. A refused
+   * storage commit or invalid journey preflight changes neither world nor NPC. */
+  async tryAdmitCampaignRoadObstruction(
+    fact: ResidentJourneyObstruction, persist: () => boolean,
+  ): Promise<boolean> {
+    const campaignId = this.activeRoadObstructionCampaign?.();
+    if (!campaignId || this.liveRoadObstruction || this.restoringSiteVisits || this.admittingRoadObstruction ||
+        fact.fact.activeFrom !== this.tick) return false;
+    this.admittingRoadObstruction = true;
+    try {
+      const { isVerifiedCampaignRoadObstruction } = await import("./campaign-road-obstructions.ts");
+      if (fact.fact.activeFrom !== this.tick || this.restoringSiteVisits || this.liveRoadObstruction ||
+          campaignId !== this.activeRoadObstructionCampaign?.() ||
+          !isVerifiedCampaignRoadObstruction(fact, campaignId)) return false;
+      const stage = this.siteVisitJournal?.stageLiveObstruction(fact, this.tick);
+      if (stage === null || persist() !== true) return false;
+      this.liveRoadObstruction = fact;
+      stage?.();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      this.admittingRoadObstruction = false;
+    }
+  }
+
+
+  /** A world-owned source must give the same accepted obstacle events on live
+   * and historical admission. The UI/worker does not supply or modify it. */
+  constructor(
+    residentObstructionSource?: ResidentJourneyObstructionSource,
+    activeRoadObstructionCampaign?: () => string | undefined,
+  ) {
+    this.residentObstructionSource = residentObstructionSource;
+    this.activeRoadObstructionCampaign = activeRoadObstructionCampaign;
     if (typeof document !== "undefined") this.installInspector();
   }
 
@@ -3146,12 +3193,13 @@ export class LazySimulation {
       index = createTransportWalkingIndex(siteTransportNetwork);
     const journal = this.replaySiteVisitJournal ??
       (this.siteVisitJournal ??= new ResidentSiteVisitJournal(
-        (code, atTick) => this.residentByCode(code, atTick),
+        (code, atTick) => this.residentByCode(code, atTick), journey => this.obstructionForJourney(journey),
       ));
     return journal.tryStart(residentCode, tick, route, roads, nodes,
       index.adjacency, siteTransportNetwork.bridges,
       (resident, gate) => residentLocalTransportApproach(place, resident, gate),
-      (from, to) => residentLocalTransportSegmentLegal(place, from, to));
+      (from, to) => residentLocalTransportSegmentLegal(place, from, to), undefined, undefined,
+      { originalFrom: route.from, roads, nodes, adjacency: index.adjacency });
   }
 
   /**
@@ -3304,13 +3352,14 @@ export class LazySimulation {
         input.foundation !== "v5" || !Array.isArray(input.visits) ||
         input.visits.length > 16)
       return reject("The stored journey history was written for a different world or version.");
-    if (this.restoringSiteVisits) return reject("Saved journeys were already being revalidated.");
+    if (this.restoringSiteVisits || this.admittingRoadObstruction)
+      return reject("A world history transaction is already in progress.");
     const replayTick = this.tick;
     this.restoringSiteVisits = true;
     try {
       const { ResidentSiteVisitJournal } = await import("./resident-transport-events.ts");
       this.replaySiteVisitJournal = new ResidentSiteVisitJournal(
-        (code, atTick) => this.residentByCode(code, atTick));
+        (code, atTick) => this.residentByCode(code, atTick), journey => this.obstructionForJourney(journey));
       const seen = new Set<string>();
       for (const raw of input.visits) {
         if (!raw || typeof raw !== "object") return reject("A stored journey record was malformed.");
@@ -3328,11 +3377,18 @@ export class LazySimulation {
           record.decidedTick as number);
         if (!accepted)
           return reject(`A stored journey for ${record.residentCode.split("/").slice(-1)[0]} no longer passes the current road, bridge, grade or resident-decision check.`);
+        if (record.worldObstructionKey !== this.replaySiteVisitJournal.obstructionKeyFor(accepted.journey, record.worldObstructionKey !== undefined))
+          return reject("A stored journey does not match its verified world obstacle history.");
         if (record.homeReturnTick !== undefined) {
-          if (!Number.isSafeInteger(record.homeReturnTick) ||
-              (record.homeReturnTick as number) > replayTick ||
-              !await this.verifyHomeReturnAt(record.residentCode, record.homeReturnTick as number))
+          if (!Number.isSafeInteger(record.homeReturnTick) || (record.homeReturnTick as number) > replayTick)
+            return reject("A stored homeward journey had an impossible return time.");
+          const returned = await this.verifyHomeReturnAt(record.residentCode, record.homeReturnTick as number);
+          if (!returned)
             return reject("A stored homeward journey no longer passes the door, street or grade check.");
+          if (record.homeObstructionKey !== this.replaySiteVisitJournal.obstructionKeyFor(returned.journey, record.homeObstructionKey !== undefined))
+            return reject("A stored homeward journey does not match its verified world obstacle history.");
+        } else if (record.homeObstructionKey !== undefined) {
+          return reject("An obstacle dependency cannot refer to a nonexistent return journey.");
         }
       }
       // Publish once all sixteen-or-fewer original decisions and every
@@ -3351,6 +3407,15 @@ export class LazySimulation {
   /** Accepted, Simulation-validated travel requires current Fantasy Time projection
    * even when a routine worker snapshot arrives late. No route or actor is created. */
   get acceptedSiteVisitCount() { return this.siteVisitJournal?.count ?? 0; }
+
+  /** Read a pose on only the already-verified incident trajectory. The
+   * renderer may not read beyond the regular one-real-second walk window. */
+  roadObstructionPoseAt(residentCode: string, presentationTick: number) {
+    if (!Number.isFinite(presentationTick) || presentationTick < this.tick ||
+        presentationTick > this.tick + TIME_SCALE) return undefined;
+    return this.siteVisitJournal?.obstructionPoseAt(residentCode, presentationTick);
+  }
+
 
   /** Read-only validated departure event; not yet an applied worker-visible trip. */
   preparedSiteVisitFor(residentCode: string) {

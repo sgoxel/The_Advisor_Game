@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { commitJournal, emptyJournal, journalStorageKey, parseJournal, projectSiteVisits, recordSiteVisits, serializeJournal } from "../src/campaign-journal.ts";
+import type { RoadObstructionPlan } from "../src/road-obstruction-plan.ts";
+import { recordCampaignRoadObstruction, restoreCampaignRoadObstructionSource } from "../src/campaign-road-obstructions.ts";
 import { REAL_EPOCH_MS, TIME_SCALE, localWeekday, tickAtLocalTime } from "../src/clock.ts";
-import { greatCircleDistance, sourceToLonLat } from "../src/planet.ts";
+import { greatCircleDistance, sourceToLonLat, wrapSourceX } from "../src/planet.ts";
 import { villages } from "../src/geography.ts";
 import { siteTransportNetwork } from "../src/site-transport-network.ts";
 import { transportBridgeByCode } from "../src/transport-network.ts";
 import { createTransportWalkingIndex, transportWalkingRouteViaRequiredEdge } from "../src/transport-walking-route.ts";
 import { residentAt, residentLocalTransportApproach, residentLocalTransportSegmentLegal } from "../src/simulation.ts";
 import { planTransportRouteCorridorByLeg } from "../src/transport-route-corridor.ts";
-import { prepareResidentTransportJourney, prepareResidentTransportJourneyWithApproach, prepareResidentTransportReturnJourney, appendResidentReturnToOwnedDoor, residentTransportJourneyAt, type ValidatedResidentJourney } from "../src/resident-transport-journey.ts";
+import { prepareResidentTransportJourney, prepareResidentTransportJourneyWithApproach, prepareResidentTransportReturnJourney, appendResidentReturnToOwnedDoor, residentTransportJourneyAt, advanceResidentTransportWindow, transportObstacleFrame, prepareTransportObstruction, residentBypassSegmentLegal, type ResidentJourneyObstructionSource, type ValidatedResidentJourney } from "../src/resident-transport-journey.ts";
+import { indexResidentObstacles } from "../src/resident-obstacles.ts";
 import type { FinalSurface } from "../src/final-surface.ts";
 import { finalSurfaceAt } from "../src/world-core.ts";
 import { ResidentSiteVisitJournal, residentChoosesSiteVisit } from "../src/resident-transport-events.ts";
@@ -60,6 +64,18 @@ function surfaceAt(x: number, _z: number, deckRemoved = false) {
     deckOwnerIds: deck ? ["d"] : [],
   } as unknown as FinalSurface;
 }
+
+test("new bypass connectors reject enclosure refusal, wet decks, and excessive grade", () => {
+  const a = { x: 0, z: 0 }, b = { x: .5, z: 0 },
+    dry = { walkable: true, water: { kind: "none" }, groundHeight: 5, surfaceHeight: 5,
+      traversal: "ground", deckHeight: null } as unknown as FinalSurface,
+    wet = { ...dry, water: { ...dry.water, kind: "river" }, traversal: "bridge", deckHeight: 5 } as FinalSurface,
+    ground = { legalEnclosure: () => true, surfaceAt: () => dry, slopeAt: () => 0 };
+  assert.equal(residentBypassSegmentLegal(a, b, ground), true);
+  assert.equal(residentBypassSegmentLegal(a, b, { ...ground, legalEnclosure: () => false }), false);
+  assert.equal(residentBypassSegmentLegal(a, b, { ...ground, surfaceAt: x => x > 0 && x < .5 ? wet : dry }), false);
+  assert.equal(residentBypassSegmentLegal(a, b, { ...ground, slopeAt: () => .081 }), false);
+});
 
 test("synthetic five-road actor fixture preserves lawful shared-bank and arrival semantics", () => {
   const planned = planTransportRouteCorridorByLeg(route, roads, nodes, adjacency);
@@ -555,6 +571,350 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
   }
   assert.ok(accepted && selected,
     "one actual autonomous SEED resident must lawfully decide and traverse the preverified owned-bridge itinerary");
+  // An in-test accepted local blocker snapshot exercises actual movement
+  // on this same independently admitted journey, not a manufactured path.
+  const journey = accepted.journey, project = transportObstacleFrame(journey.stations[0]),
+    beforeObstacle = residentTransportJourneyAt(journey, decidedTick + 20),
+    logCentre = project(residentTransportJourneyAt(journey, decidedTick + 25)),
+    logFact = {
+      id: "test/fallen-log", activeFrom: decidedTick + 20, activeUntil: decidedTick + 40,
+      footprint: {
+        a: { eastM: logCentre.eastM - .4, northM: logCentre.northM },
+        b: { eastM: logCentre.eastM + .4, northM: logCentre.northM },
+        radiusM: .2,
+      },
+    },
+    obstacle = indexResidentObstacles([logFact]);
+  const step = (metres: number, start: number, end: number) =>
+    advanceResidentTransportWindow(journey, metres, decidedTick + start, decidedTick + end, obstacle, project, .25);
+  assert.throws(() => step(0, 0, 30), /split at obstacle events/);
+  assert.deepEqual(step(0, 0, 20), {
+    residentCode: journey.residentCode, siteNode: journey.siteNode,
+    x: beforeObstacle.x, z: beforeObstacle.z, distanceM: beforeObstacle.distanceM, obstacleId: null,
+  });
+  const stopped = step(beforeObstacle.distanceM, 20, 30);
+  assert.equal(stopped.obstacleId, "test/fallen-log");
+  assert.equal(stopped.residentCode, chosenCode);
+  assert.equal(stopped.siteNode, siteCode);
+  assert.ok(stopped.distanceM > beforeObstacle.distanceM && stopped.distanceM < 25);
+  assert.deepEqual(obstacle.blockingIds(project(stopped), project(stopped), decidedTick + 30, .25), [],
+    "the same resident stopped on lawful ground before contact, not inside the footprint");
+  assert.deepEqual(step(beforeObstacle.distanceM, 20, 30), stopped,
+    "the same accepted journey and Fantasy ticks reconstruct exactly the same stop");
+  const stillStopped = step(stopped.distanceM, 30, 40);
+  assert.equal(stillStopped.distanceM, stopped.distanceM);
+  assert.equal(stillStopped.obstacleId, stopped.obstacleId);
+  const resumed = step(stopped.distanceM, 40, 50);
+  assert.equal(resumed.obstacleId, null);
+  assert.equal(resumed.distanceM, stopped.distanceM + 10,
+    "removal resumes at the last clear coordinate without recovering lost time");
+  assert.deepEqual(journey.edgeCodes, corridor.edgeCodes, "the accepted road route was not altered");
+
+  // Test the real route against each new connector's canonical settlement
+  // enclosure and final-surface geometry, not a permissive renderer flag.
+  const timedDetour = prepareTransportObstruction(journey, {
+    origin: journey.stations[0], fact: logFact, clearanceM: .25,
+  }, { legalEnclosure: (a, b) => residentLocalTransportSegmentLegal(place, a, b) });
+  assert.ok(timedDetour);
+  const walked = Array.from({ length: 23 }, (_, i) => timedDetour.at(decidedTick + 23 + i));
+  assert.ok(walked.some(sample => sample.detouring), "the actual accepted SEED road has a lawful nearby bypass");
+  assert.ok(walked.every(sample => sample.residentCode === chosenCode && sample.status !== "blocked"));
+  assert.ok(walked.every((sample, i) => i === 0 ||
+    greatCircleDistance(sourceToLonLat(sample.x, sample.z), sourceToLonLat(walked[i - 1].x, walked[i - 1].z)) <= 1.00001),
+    "the bypass and road rejoin must not teleport");
+  assert.equal(timedDetour.canPreviewOnRoad(decidedTick + 20, decidedTick + 44), false,
+    "preview cannot skip the whole bypass with a straight road chord");
+  const afterDetour = walked.at(-1)!;
+  assert.equal(afterDetour.detouring, undefined);
+  assert.ok(afterDetour.distanceM < 45 && afterDetour.distanceM > resumed.distanceM - 5,
+    "saved road station resumes beyond the obstacle without erasing elapsed travel time");
+  assert.deepEqual({ x: afterDetour.x, z: afterDetour.z }, (() => {
+    const forward = journey.cumulativeMetres.findIndex(m => m >= afterDetour.distanceM),
+      a = journey.stations[forward - 1], b = journey.stations[forward],
+      t = (afterDetour.distanceM - journey.cumulativeMetres[forward - 1]) /
+        (journey.cumulativeMetres[forward] - journey.cumulativeMetres[forward - 1]);
+    return { x: wrapSourceX(a.x + wrapSourceX(b.x - a.x) * t), z: a.z + (b.z - a.z) * t };
+  })(), "rejoin uses the exact same canonical road, not a parallel invented road");
+
+  const bypassSim = new LazySimulation(candidate => candidate.residentCode === chosenCode &&
+    candidate.departedTick === decidedTick && candidate.siteNode === siteCode ?
+    { origin: journey.stations[0], fact: logFact, clearanceM: .25 } : undefined);
+  bypassSim.advance(decidedTick);
+  assert.ok(await bypassSim.tryBeginSelfDirectedSiteVisit(chosenCode, corridor));
+  const inDetour = walked.findIndex(sample => sample.detouring),
+    detourTick = decidedTick + 23 + inDetour,
+    detouringView = bypassSim.projectedResidentByCode(chosenCode, detourTick);
+  assert.equal(detouringView?.task, "Walking around a blocked road");
+  assert.equal(detouringView?.x, walked[inDetour].x);
+  assert.equal(detouringView?.z, walked[inDetour].z);
+  assert.equal(detouringView?.walkAhead, undefined);
+  bypassSim.advance(detourTick);
+  const mid = detourTick + .5, pose = bypassSim.roadObstructionPoseAt(chosenCode, mid),
+    boundedTime = timedDetour.at(mid);
+  assert.ok(pose?.moving, "the actual accepted bypass has a continuous moving pose");
+  assert.equal(pose.x, boundedTime.x);
+  assert.equal(pose.z, boundedTime.z);
+  assert.equal(bypassSim.tick, detourTick, "sampling a presentation pose cannot advance Fantasy time");
+  assert.equal(bypassSim.roadObstructionPoseAt(chosenCode, detourTick + TIME_SCALE + .01), undefined);
+  assert.equal(bypassSim.roadObstructionPoseAt(chosenCode, detourTick - .01), undefined);
+  assert.equal(bypassSim.roadObstructionPoseAt("an invented resident", mid), undefined);
+
+
+  // Deliberately wider than either bounded flank, on the same approach.
+  const beforeMetres = project(beforeObstacle), dx = logCentre.eastM - beforeMetres.eastM,
+    dz = logCentre.northM - beforeMetres.northM, length = Math.hypot(dx, dz),
+    sideX = -dz / length * 7, sideZ = dx / length * 7,
+    wideLog = { ...logFact, footprint: {
+      a: { eastM: logCentre.eastM - sideX, northM: logCentre.northM - sideZ },
+      b: { eastM: logCentre.eastM + sideX, northM: logCentre.northM + sideZ },
+      radiusM: logFact.footprint.radiusM,
+    } };
+  const expectedBlocked = prepareTransportObstruction(journey, {
+    origin: journey.stations[0], fact: wideLog, clearanceM: .25,
+  });
+  assert.ok(expectedBlocked);
+  let sourceCalls = 0;
+  const acceptedFacts: ResidentJourneyObstructionSource = candidate => {
+    sourceCalls++;
+    return candidate.residentCode === chosenCode && candidate.departedTick === decidedTick &&
+      candidate.siteNode === siteCode ?
+      { origin: journey.stations[0], fact: wideLog, clearanceM: .25 } : undefined;
+  };
+  const blockedSim = new LazySimulation(acceptedFacts);
+  blockedSim.advance(decidedTick);
+  const blockedVisit = await blockedSim.tryBeginSelfDirectedSiteVisit(chosenCode, corridor);
+  assert.ok(blockedVisit);
+  assert.deepEqual(blockedVisit.journey.edgeCodes, journey.edgeCodes);
+  const justBefore = blockedSim.projectedResidentByCode(chosenCode, decidedTick + 23);
+  assert.ok(justBefore?.walkAhead?.length, "the real walk retains a safe projected segment to the stop");
+  const blockedTick = decidedTick + 30;
+  blockedSim.advance(blockedTick);
+  const blocked = blockedSim.projectedResidentByCode(chosenCode);
+  assert.ok(blocked && blocked.route === `BLOCKED: ${siteCode}`);
+  assert.equal(blocked.walkAhead, undefined, "worker/render cannot interpolate through the footprint");
+  assert.equal(blocked.code, chosenCode);
+  const blockedExpected = expectedBlocked.at(blockedTick);
+  assert.equal(blocked.x, blockedExpected.x);
+  assert.equal(blocked.z, blockedExpected.z);
+  assert.ok(blocked.travelProgress! < 1, "blocked movement cannot fabricate arrival");
+  const beforeRemoval = blockedSim.projectedResidentByCode(chosenCode, decidedTick + 39);
+  const atRemoval = blockedSim.projectedResidentByCode(chosenCode, decidedTick + 40);
+  assert.equal(beforeRemoval?.x, blocked.x);
+  assert.equal(beforeRemoval?.z, blocked.z);
+  assert.equal(atRemoval?.x, blocked.x);
+  assert.equal(atRemoval?.z, blocked.z);
+  assert.doesNotMatch(atRemoval?.route ?? "", /^BLOCKED/);
+  const view = { x: blocked.x, z: blocked.z, radius: 10, limit: 16 };
+  const routine = blockedSim.residentByCode(chosenCode, decidedTick);
+  assert.ok(routine);
+  assert.deepEqual(blockedSim.projectResidentView([routine], blockedTick, view), [blocked],
+    "main projection reconciles a stale worker without spawning a second actor");
+  assert.deepEqual(blockedSim.projectResidentView([], blockedTick, view), [blocked],
+    "cold worker result projects the same stopped coordinates without camera authority");
+  assert.equal(sourceCalls, 1, "views never admit or reprocess obstacle events");
+
+  const history = blockedSim.savedSiteVisitHistory(), campaignId = "obstruction-roundtrip";
+  assert.match(history.visits[0].worldObstructionKey ?? "", /^obs-[0-9a-f]{16}$/);
+  const saved = recordSiteVisits(emptyJournal(campaignId), history.visits);
+  assert.equal(saved.added, 1);
+  const encoded = serializeJournal(saved.journal);
+  assert.ok(encoded.ok);
+  const decoded = parseJournal(encoded.payload, campaignId);
+  assert.ok(decoded.ok);
+  const serializedHistory = { ...history, visits: projectSiteVisits(decoded.journal) };
+  assert.deepEqual(serializedHistory, history, "campaign storage does not erase the world dependency");
+
+  const blockedReload = new LazySimulation(acceptedFacts);
+  blockedReload.advance(blockedTick);
+  assert.equal(await blockedReload.restoreSiteVisitHistory(serializedHistory), true);
+  assert.deepEqual(blockedReload.projectedResidentByCode(chosenCode), blocked,
+    "the same external world facts reconstruct exactly the same stop after journal import");
+
+  const notFound = new LazySimulation();
+  notFound.advance(blockedTick);
+  assert.equal(await notFound.restoreSiteVisitHistory(serializedHistory), false);
+  assert.match(notFound.lastReplayProblem ?? "", /world obstacle history/);
+  assert.equal(notFound.preparedSiteVisitFor(chosenCode), undefined,
+    "missing world facts cannot silently restore an unrestricted path");
+
+  const changed = new LazySimulation(candidate => candidate.residentCode === chosenCode ?
+    { origin: journey.stations[0], fact: { ...wideLog, activeUntil: wideLog.activeUntil + 1 }, clearanceM: .25 } : undefined);
+  changed.advance(blockedTick);
+  assert.equal(await changed.restoreSiteVisitHistory(serializedHistory), false);
+  assert.match(changed.lastReplayProblem ?? "", /world obstacle history/);
+
+  const missingKey = { ...serializedHistory, visits: serializedHistory.visits.map(v => ({ ...v, worldObstructionKey: undefined })) };
+  assert.equal(await blockedReload.restoreSiteVisitHistory(missingKey), false);
+  assert.deepEqual(blockedReload.projectedResidentByCode(chosenCode), blocked,
+    "an invalid reload must leave an already accepted actor and stop intact");
+  blockedSim.advance(decidedTick + 50);
+  const resumedView = blockedSim.projectedResidentByCode(chosenCode);
+  const resumeExpected = expectedBlocked.at(decidedTick + 50);
+  assert.ok(resumedView && resumedView.x === resumeExpected.x && resumedView.z === resumeExpected.z);
+  assert.equal(resumedView.travelProgress, resumeExpected.progress);
+  let low = decidedTick, high = decidedTick + Math.ceil(journey.distanceM / (16 * 3600) + 2) * 86400;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (residentTransportJourneyAt(journey, mid).status === "arrived") high = mid;
+    else low = mid + 1;
+  }
+  blockedSim.advance(low);
+  assert.ok(blockedSim.projectedResidentByCode(chosenCode)!.travelProgress! < 1,
+    "the former arrival tick cannot fabricate arrival after a real stop");
+  assert.equal((await blockedSim.considerAdvisorHomeReturn(chosenCode)).started, false,
+    "the same journal must refuse a return before actual arrival");
+  const delayedArrival = blockedSim.projectedResidentByCode(chosenCode, low + 86400);
+  assert.equal(delayedArrival?.route, `ARRIVED: ${siteCode}`);
+  assert.equal(delayedArrival?.travelProgress, 1);
+  assert.equal(sourceCalls, 3, "fact resolution happens only at admission or replay validation");
+
+  // Mint a bounded incident against actual dry SEED road ownership, with
+  // geometry rebuilt from the canonical centreline on both live and replay.
+  const worldRoads = new Map(siteTransportNetwork.roadEdges.map(road => [road.code, road])),
+    worldCampaign = emptyJournal("actual-seed-obstruction");
+  let obstructionEntry: Extract<ReturnType<typeof recordCampaignRoadObstruction>, { ok: true }> | undefined;
+  let encounterTick = 0;
+  for (const roadCode of journey.edgeCodes) {
+    const road = worldRoads.get(roadCode)!;
+    for (const fraction of [.25, .5, .75]) {
+      const segment = Math.min(road.centerline.length - 2, Math.floor(road.centerline.length * fraction)),
+        plan = { kind: "fallen-log" as const, segment, stationPermille: 500, durationSeconds: 80 },
+        candidate = recordCampaignRoadObstruction(worldCampaign, roadCode, decidedTick, plan, worldRoads);
+      if (!candidate.ok) continue;
+      const frame = transportObstacleFrame(candidate.fact.origin),
+        index = indexResidentObstacles([candidate.fact.fact]);
+      for (let i = 1; i < journey.stations.length; i++) {
+        const a = frame(journey.stations[i - 1]), b = frame(journey.stations[i]);
+        if (Math.min(Math.hypot(a.eastM, a.northM), Math.hypot(b.eastM, b.northM)) > 30 ||
+            Math.hypot(a.eastM - b.eastM, a.northM - b.northM) > 100) continue;
+        const hit = index.firstContact(a, b, decidedTick, candidate.fact.clearanceM);
+        if (!hit) continue;
+        const before = journey.cumulativeMetres[i - 1], after = journey.cumulativeMetres[i],
+          roadDistance = before + (after - before) * hit.contactFraction;
+        let lo = decidedTick, hi = low; // previously computed normal arrival
+        while (lo < hi) {
+          const mid = Math.floor((lo + hi) / 2);
+          if (residentTransportJourneyAt(journey, mid).distanceM >= roadDistance) hi = mid;
+          else lo = mid + 1;
+        }
+        const timed = recordCampaignRoadObstruction(worldCampaign, roadCode, lo - 10, plan, worldRoads);
+        assert.ok(timed.ok);
+        obstructionEntry = timed;
+        encounterTick = lo + 4;
+        break;
+      }
+      if (obstructionEntry) break;
+    }
+    if (obstructionEntry) break;
+  }
+  assert.ok(obstructionEntry, "one actual SEED road and timed crossing admit a bounded physical incident");
+  const worldEvent = obstructionEntry.journal.events[0],
+    replayedPlan = JSON.parse(worldEvent.detail) as RoadObstructionPlan;
+  const repeat = recordCampaignRoadObstruction(obstructionEntry.journal,
+    worldEvent.subject, worldEvent.tick, replayedPlan, worldRoads);
+  assert.ok(repeat.ok);
+  assert.equal(repeat.journal, obstructionEntry.journal, "a repeat does not add a second world object");
+  assert.equal(recordCampaignRoadObstruction(worldCampaign, worldEvent.subject, worldEvent.tick,
+    replayedPlan, worldRoads, (x, z) => ({ ...finalSurfaceAt(x, z), groundMaterialOwnerId: null })).ok, false,
+    "a contributing road cannot authorize a blocker over an unrelated final surface");
+  assert.equal(recordCampaignRoadObstruction(worldCampaign, worldEvent.subject, worldEvent.tick,
+    { ...replayedPlan, segment: 16_383 }, worldRoads).ok, false,
+    "saved coordinates cannot conjure a nonexistent road segment");
+  const worldSource = restoreCampaignRoadObstructionSource(obstructionEntry.journal, worldRoads);
+  assert.ok(worldSource.ok);
+  const closed = new LazySimulation(worldSource.source);
+  closed.advance(decidedTick);
+  assert.ok(await closed.tryBeginSelfDirectedSiteVisit(chosenCode, corridor));
+  closed.advance(encounterTick);
+  const stalled = closed.projectedResidentByCode(chosenCode);
+  assert.ok(stalled?.route.startsWith("BLOCKED:"), "verified world incident is active after departure");
+  assert.equal(stalled.code, chosenCode);
+  const stoppedPose = closed.roadObstructionPoseAt(chosenCode, encounterTick + .5);
+  assert.ok(stoppedPose);
+  assert.equal(stoppedPose.moving, false);
+  assert.equal(stoppedPose.x, stalled.x);
+  assert.equal(stoppedPose.z, stalled.z);
+
+  const checkpoint = closed.savedSiteVisitHistory(),
+    combined = recordSiteVisits(obstructionEntry.journal, checkpoint.visits),
+    wire = serializeJournal(combined.journal);
+  assert.ok(wire.ok);
+  const cold = parseJournal(wire.payload, worldCampaign.campaignId);
+  assert.ok(cold.ok);
+  const restoredSource = restoreCampaignRoadObstructionSource(cold.journal, worldRoads);
+  assert.ok(restoredSource.ok);
+  const coldSim = new LazySimulation(restoredSource.source);
+  coldSim.advance(encounterTick);
+  assert.equal(await coldSim.restoreSiteVisitHistory({ ...checkpoint, visits: projectSiteVisits(cold.journal) }), true);
+  assert.deepEqual(coldSim.projectedResidentByCode(chosenCode), stalled);
+  assert.equal(restoreCampaignRoadObstructionSource(cold.journal, new Map()).ok, false,
+    "a missing canonical road cannot be resurrected from a saved blocker");
+  // No preloaded source: admit the actual world incident after this actor's
+  // independent departure and after its original decision has been recorded.
+  const movingSim = new LazySimulation(undefined, () => worldCampaign.campaignId);
+  movingSim.advance(decidedTick);
+  const alreadyWalking = await movingSim.tryBeginSelfDirectedSiteVisit(chosenCode, corridor);
+  assert.ok(alreadyWalking);
+  let liveJournal = recordSiteVisits(worldCampaign, movingSim.savedSiteVisitHistory().visits).journal;
+  const immutableDeparture = liveJournal.events[0];
+  let storageCalls = 0;
+  const storageBytes = new Map<string, string>(), storage = {
+    getItem: (key: string) => storageBytes.get(key) ?? null,
+    setItem: (key: string, value: string) => { storageBytes.set(key, value); },
+    removeItem: (key: string) => { storageBytes.delete(key); },
+  };
+  assert.ok(commitJournal(storage, liveJournal).ok);
+  const persist = () => {
+    storageCalls++;
+    const recorded = recordCampaignRoadObstruction(liveJournal, worldEvent.subject, worldEvent.tick, replayedPlan, worldRoads);
+    if (!recorded.ok || !commitJournal(storage, recorded.journal).ok) return false;
+    liveJournal = recorded.journal;
+    return true;
+  };
+  assert.equal(await movingSim.tryAdmitCampaignRoadObstruction(obstructionEntry.fact, persist), false,
+    "future proposals cannot silently change a current journey");
+  movingSim.advance(worldEvent.tick);
+  const atActivation = movingSim.projectedResidentByCode(chosenCode);
+  assert.equal(await movingSim.tryAdmitCampaignRoadObstruction({ ...obstructionEntry.fact }, persist), false,
+    "copying fields does not constitute the current canonical proof");
+  const otherCampaign = recordCampaignRoadObstruction(emptyJournal("other-campaign-same-seed"),
+    worldEvent.subject, worldEvent.tick, replayedPlan, worldRoads);
+  assert.ok(otherCampaign.ok);
+  assert.notEqual(otherCampaign.fact.fact.id, obstructionEntry.fact.fact.id);
+  assert.equal(await movingSim.tryAdmitCampaignRoadObstruction(otherCampaign.fact, persist), false,
+    "a valid exact proof for another campaign on the same SEED and tick must be refused");
+  assert.equal(storageCalls, 0, "foreign campaign must not reach the journal writer");
+  assert.equal(await movingSim.tryAdmitCampaignRoadObstruction(obstructionEntry.fact, () => false), false);
+  assert.equal(movingSim.roadObstructionPoseAt(chosenCode, worldEvent.tick), undefined,
+    "failed storage cannot publish a new movement timeline");
+  assert.equal(await movingSim.tryAdmitCampaignRoadObstruction(obstructionEntry.fact, persist), true);
+  assert.equal(await movingSim.tryAdmitCampaignRoadObstruction(obstructionEntry.fact, persist), false);
+  assert.equal(storageCalls, 1);
+  const afterAdmission = movingSim.projectedResidentByCode(chosenCode);
+  assert.ok(atActivation && afterAdmission);
+  assert.deepEqual([afterAdmission.code, afterAdmission.x, afterAdmission.z, afterAdmission.travelProgress],
+    [atActivation.code, atActivation.x, atActivation.z, atActivation.travelProgress],
+    "the new active fact cannot rewrite movement up to the current tick");
+  assert.notDeepEqual(afterAdmission.walkAhead, atActivation.walkAhead,
+    "a newly admitted obstacle must invalidate the old future walk preview");
+  assert.strictEqual(movingSim.preparedSiteVisitFor(chosenCode), alreadyWalking);
+  movingSim.advance(encounterTick);
+  assert.deepEqual(movingSim.projectedResidentByCode(chosenCode), stalled,
+    "an already-walking resident stops at exactly the same site as verified cold replay");
+  const again = recordSiteVisits(liveJournal, movingSim.savedSiteVisitHistory().visits);
+  assert.equal(again.added, 0, "the world event cannot generate a new identity for the original departure");
+  assert.ok(again.journal.events.some(event => event === immutableDeparture));
+  const liveBytes = serializeJournal(again.journal);
+  assert.ok(liveBytes.ok && liveBytes.payload === wire.payload,
+    "preloaded and late-admitted world events converge to identical campaign bytes");
+  assert.equal(storageBytes.get(journalStorageKey(worldCampaign.campaignId)), liveBytes.payload,
+    "the real journal writer promoted the verified world event without rewriting the departure");
+
+  const incidentEnds = obstructionEntry.fact.fact.activeUntil;
+  assert.equal(coldSim.projectedResidentByCode(chosenCode, incidentEnds)?.x, stalled.x);
+  assert.equal(coldSim.projectedResidentByCode(chosenCode, incidentEnds)?.z, stalled.z);
+  assert.doesNotMatch(coldSim.projectedResidentByCode(chosenCode, incidentEnds + 1)?.route ?? "", /^BLOCKED/);
+
   const options = siteVisitCorridors(siteTransportNetwork, place!.id);
   assert.deepEqual(options[0], { from: originCode, to: siteCode, edgeCodes: [...corridor!.edgeCodes] },
     "on-screen Advisor suggestion must surface this truly lawful original Campaign-SEED route first");

@@ -19,6 +19,7 @@
  *    rather than silently dropped. This is honest verified promotion, not a
  *    claim of transactional durability.
  */
+import { validRoadObstructionPlan } from "./road-obstruction-plan.ts";
 import { DEFAULT_WORLD_SEED, WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
 
 export const JOURNAL_VERSION = "campaign-journal-v1";
@@ -33,6 +34,7 @@ const MAX_SUBJECT = 256;
 export const CAMPAIGN_EVENT_TYPES = Object.freeze([
   "site-visit-decided",
   "site-visit-returned",
+  "road-obstruction",
 ] as const);
 export type CampaignEventType = (typeof CAMPAIGN_EVENT_TYPES)[number];
 
@@ -120,6 +122,10 @@ function validDetail(type: CampaignEventType, detail: string): boolean {
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
   const record = parsed as Record<string, unknown>;
+  if (type === "road-obstruction") return validRoadObstructionPlan(record);
+  if (record.worldObstructionKey !== undefined &&
+      !(typeof record.worldObstructionKey === "string" && /^obs-[0-9a-f]{16}$/.test(record.worldObstructionKey)))
+    return false;
   if (type === "site-visit-decided") {
     const edges = record.edgeCodes;
     return Number.isSafeInteger(record.decidedTick) && (record.decidedTick as number) >= 0 &&
@@ -407,6 +413,8 @@ export type ReplayedSiteVisit = {
   readonly to: string;
   readonly edgeCodes: readonly string[];
   readonly homeReturnTick?: number;
+  readonly worldObstructionKey?: string;
+  readonly homeObstructionKey?: string;
 };
 
 /**
@@ -415,21 +423,24 @@ export type ReplayedSiteVisit = {
  * journal any number of times yields the same list.
  */
 export function projectSiteVisits(journal: CampaignJournal): ReplayedSiteVisit[] {
-  const bySubject = new Map<string, { decided?: ReplayedSiteVisit; returned?: number }>();
+  type ReturnDetail = { homeReturnTick: number; worldObstructionKey?: string };
+  const bySubject = new Map<string, { decided?: ReplayedSiteVisit; returned?: ReturnDetail }>();
   for (const event of journal.events) {
+    if (event.type === "road-obstruction") continue;
     const slot = bySubject.get(event.subject) ?? {};
     if (event.type === "site-visit-decided") {
       if (slot.decided) continue;
-      const detail = JSON.parse(event.detail) as { decidedTick: number; from: string; to: string; edgeCodes: string[] };
+      const detail = JSON.parse(event.detail) as { decidedTick: number; from: string; to: string; edgeCodes: string[]; worldObstructionKey?: string };
       slot.decided = {
         residentCode: event.subject,
         decidedTick: detail.decidedTick,
         from: detail.from,
         to: detail.to,
         edgeCodes: detail.edgeCodes,
+        ...(detail.worldObstructionKey ? { worldObstructionKey: detail.worldObstructionKey } : {}),
       };
     } else if (slot.returned === undefined) {
-      slot.returned = (JSON.parse(event.detail) as { homeReturnTick: number }).homeReturnTick;
+      slot.returned = JSON.parse(event.detail) as ReturnDetail;
     }
     bySubject.set(event.subject, slot);
   }
@@ -437,7 +448,8 @@ export function projectSiteVisits(journal: CampaignJournal): ReplayedSiteVisit[]
     .filter((slot) => slot.decided !== undefined)
     .map((slot) => slot.returned === undefined
       ? slot.decided!
-      : { ...slot.decided!, homeReturnTick: slot.returned })
+      : { ...slot.decided!, homeReturnTick: slot.returned.homeReturnTick,
+        ...(slot.returned.worldObstructionKey ? { homeObstructionKey: slot.returned.worldObstructionKey } : {}) })
     .sort((a, b) => a.decidedTick - b.decidedTick || (a.residentCode < b.residentCode ? -1 : 1));
 }
 
@@ -460,6 +472,7 @@ export function recordSiteVisits(journal: CampaignJournal, visits: unknown): Rec
   for (const raw of visits) {
     if (!raw || typeof raw !== "object") { skipped++; continue; }
     const visit = raw as Record<string, unknown>;
+    if (visit.homeObstructionKey !== undefined && visit.homeReturnTick === undefined) { skipped++; continue; }
     const decidedTick = Number(visit.decidedTick);
     const created = createCampaignEvent(journal.campaignId, {
       type: "site-visit-decided",
@@ -470,6 +483,7 @@ export function recordSiteVisits(journal: CampaignJournal, visits: unknown): Rec
         from: visit.from,
         to: visit.to,
         edgeCodes: visit.edgeCodes,
+        worldObstructionKey: visit.worldObstructionKey,
       }),
     });
     if (!created.ok) { skipped++; continue; }
@@ -482,7 +496,7 @@ export function recordSiteVisits(journal: CampaignJournal, visits: unknown): Rec
       type: "site-visit-returned",
       tick: returnTick,
       subject: String(visit.residentCode ?? ""),
-      detail: JSON.stringify({ homeReturnTick: returnTick }),
+      detail: JSON.stringify({ homeReturnTick: returnTick, worldObstructionKey: visit.homeObstructionKey }),
     });
     if (!returned.ok) { skipped++; continue; }
     const applied = appendCampaignEvent(working, returned.event);

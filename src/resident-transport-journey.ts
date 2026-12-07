@@ -1,8 +1,11 @@
 import { fantasySecondOfDay, timeZoneOffsetHours } from "./clock.ts";
-import { greatCircleDistance, sourceToLonLat, wrapSourceX } from "./planet.ts";
-import { GOOD_ROAD_WALK_SPEED_MPS } from "./travel.ts";
+import { CANONICAL_METRES_PER_SOURCE_UNIT, greatCircleDistance, sourceToLonLat, wrapSourceX } from "./planet.ts";
+import { GOOD_ROAD_WALK_SPEED_MPS, OPEN_GROUND_WALK_SPEED_MPS } from "./travel.ts";
 import { finalSurfaceAt, finalSurfaceLocalSlopeAt } from "./world-core.ts";
 import type { FinalSurface } from "./final-surface.ts";
+import { indexResidentObstacles, type ObstaclePoint, type ResidentObstacle, type ResidentObstacleIndex } from "./resident-obstacles.ts";
+import { planResidentAlternateRoad, type ResidentAlternateRoadContext } from "./resident-alternate-road.ts";
+import { planResidentObstacleBypass } from "./resident-obstacle-bypass.ts";
 import type { Resident } from "./simulation.ts";
 import { residentWalkableSurface } from "./simulation.ts";
 import type { TransportNode, TransportRoadEdge, TransportBridge } from "./transport-network.ts";
@@ -389,15 +392,39 @@ function walkingSecondsAt(tick: number, longitude: number) {
 /** A pure absolute-time projection of one already-validated Simulation event.
  * The caller retains the same SEED actor; this does not make an Advisor command
  * or a camera route preview authoritative. */
+export type ResidentTransportStep = Readonly<{
+  residentCode: string; x: number; z: number;
+  status: "not-departed" | "walking" | "resting" | "arrived" | "blocked";
+  progress: number; distanceM: number; obstacleId?: string; detouring?: true; alternateRoad?: true;
+}>;
+
 export function residentTransportJourneyAt(
   journey: ValidatedResidentJourney,
   tick: number,
-): Readonly<{ residentCode: string; x: number; z: number; status: "not-departed" | "walking" | "resting" | "arrived"; progress: number; distanceM: number }> {
+): ResidentTransportStep {
   const elapsed = tick <= journey.departedTick ? 0 :
     Math.max(0, walkingSecondsAt(tick, journey.originLongitude) -
       walkingSecondsAt(journey.departedTick, journey.originLongitude)),
-    travelled = Math.min(journey.distanceM, elapsed * GOOD_ROAD_WALK_SPEED_MPS),
-    progress = travelled / journey.distanceM;
+    travelled = Math.min(journey.distanceM, elapsed * GOOD_ROAD_WALK_SPEED_MPS);
+  return transportStepAtDistance(journey, tick, travelled);
+}
+
+function transportStepAtDistance(
+  journey: ValidatedResidentJourney, tick: number, travelled: number, obstacleId?: string,
+): ResidentTransportStep {
+  const progress = travelled / journey.distanceM;
+  const { x, z } = transportPositionAtDistance(journey, travelled),
+    status = obstacleId ? "blocked" : tick < journey.departedTick ? "not-departed" :
+      progress >= 1 ? "arrived" :
+      // The accepted departure instant itself may be inside the overnight
+      // rest window. A zero-distance actor is not "walking" just because
+      // this is the first Fantasy Time tick of the approved journey.
+      walkingSecondsAt(tick, journey.originLongitude) ===
+      walkingSecondsAt(tick - 1, journey.originLongitude) ? "resting" : "walking";
+  return { residentCode: journey.residentCode, x, z, status, progress, distanceM: travelled, ...(obstacleId ? { obstacleId } : {}) };
+}
+
+function transportPositionAtDistance(journey: ValidatedResidentJourney, travelled: number) {
   let low = 0, high = journey.cumulativeMetres.length - 1;
   while (low < high) {
     const middle = Math.floor((low + high) / 2);
@@ -408,13 +435,244 @@ export function residentTransportJourneyAt(
     start = journey.cumulativeMetres[index - 1], end = journey.cumulativeMetres[index],
     ratio = Math.max(0, Math.min(1, (travelled - start) / (end - start))),
     x = wrapSourceX(a.x + wrapSourceX(b.x - a.x) * ratio),
-    z = a.z + (b.z - a.z) * ratio,
-    status = tick < journey.departedTick ? "not-departed" :
-      progress >= 1 ? "arrived" :
-      // The accepted departure instant itself may be inside the overnight
-      // rest window. A zero-distance actor is not "walking" just because
-      // this is the first Fantasy Time tick of the approved journey.
-      walkingSecondsAt(tick, journey.originLongitude) ===
-      walkingSecondsAt(tick - 1, journey.originLongitude) ? "resting" : "walking";
-  return { residentCode: journey.residentCode, x, z, status, progress, distanceM: travelled };
+    z = a.z + (b.z - a.z) * ratio;
+  return { x, z, index };
+}
+
+/** Use the same stable local metre frame for footprint placement and movement.
+ * This affine tangent approximation is for short local sweeps, not a new route
+ * length model. Source Z points south; halfway across the seam is still local. */
+export function transportObstacleFrame(origin: Source) {
+  const { lat } = sourceToLonLat(origin.x, origin.z),
+    eastScale = Math.cos(lat) * CANONICAL_METRES_PER_SOURCE_UNIT;
+  if (eastScale < 1e-6) throw new RangeError("Obstacle frame cannot be centred at a pole.");
+  const project = (point: Source) => ({
+    eastM: wrapSourceX(point.x - origin.x) * eastScale,
+    northM: (origin.z - point.z) * CANONICAL_METRES_PER_SOURCE_UNIT,
+  });
+  return Object.assign(project, {
+    unproject: (point: ObstaclePoint): Source => ({
+      x: wrapSourceX(origin.x + point.eastM / eastScale),
+      z: origin.z - point.northM / CANONICAL_METRES_PER_SOURCE_UNIT,
+    }),
+  });
+}
+
+/** Advance one short constant-fact movement window of an already admitted
+ * journey. A scheduler must split at activation/removal and keep the returned
+ * distance as the next starting distance, not reproject free-walk elapsed time.
+ * No preview, road mutation, alternate-route selection or scheduler is here. */
+export function advanceResidentTransportWindow(
+  journey: ValidatedResidentJourney, distanceM: number, startTick: number, endTick: number,
+  overlay: ResidentObstacleIndex, project: ReturnType<typeof transportObstacleFrame>,
+  clearanceM: number,
+) {
+  if (!Number.isSafeInteger(startTick) || !Number.isSafeInteger(endTick) ||
+      startTick < journey.departedTick || endTick <= startTick || endTick - startTick > 60 ||
+      !Number.isFinite(distanceM) || distanceM < 0 || distanceM > journey.distanceM ||
+      overlay.changesInside(startTick, endTick))
+    throw new RangeError("Transport window must be short, valid and split at obstacle events.");
+
+  const budgetM = GOOD_ROAD_WALK_SPEED_MPS *
+    (walkingSecondsAt(endTick, journey.originLongitude) - walkingSecondsAt(startTick, journey.originLongitude));
+  const targetM = Math.min(journey.distanceM, distanceM + budgetM);
+  const position = (metres: number, obstacleId: string | null) => {
+    const { x, z } = transportPositionAtDistance(journey, metres);
+    return { residentCode: journey.residentCode, siteNode: journey.siteNode, distanceM: metres, x, z, obstacleId };
+  };
+  let startM = distanceM, start = transportPositionAtDistance(journey, startM);
+  let index = start.index;
+  if (journey.cumulativeMetres[index] === startM) index++;
+  // No walking during rest, and nothing to block after the true arrival.
+  while (startM < targetM) {
+    const endM = Math.min(targetM, journey.cumulativeMetres[index]);
+    const end = endM === journey.cumulativeMetres[index] ?
+      journey.stations[index] : transportPositionAtDistance(journey, endM);
+    const from = project(start), to = project(end);
+    const hit = overlay.firstContact(from, to, startTick, clearanceM);
+    if (hit) {
+      // Carry the proven-clear fraction along the original road, never project
+      // onto a different road. Back off 1 mm to cover coordinate roundoff.
+      const safeM = hit.lastClearFraction === null ? startM :
+        Math.max(startM, startM + (endM - startM) * hit.lastClearFraction - .001);
+      // Identical retries may narrow the contact bracket by a few nanometres.
+      // Hold the existing stop rather than accumulating roundoff as progress.
+      return position(safeM - startM <= 1e-6 ? startM : safeM, hit.obstacleId);
+    }
+    startM = endM;
+    start = { ...end, index };
+    index++;
+  }
+  return position(targetM, null);
+}
+
+
+/** Trusted world input for this pilot: one already accepted local incident
+ * with a known removal tick, in its supplied stable local metre frame. No
+ * renderer can create one. Longer, open-ended or overlapping events require
+ * the world lifecycle journal, not extra queries over an entire route. */
+export type ResidentJourneyObstruction = Readonly<{
+  origin: Source;
+  fact: ResidentObstacle & Readonly<{ activeUntil: number }>;
+  clearanceM: number;
+  /** Only a world-authorized physical incident identifies its occupied road. */
+  roadCode?: string;
+  /** The canonical campaign event, not a trip admission, owns this fact. */
+  persistedSeparately?: true;
+}>;
+export type ResidentJourneyObstructionSource =
+  (journey: ValidatedResidentJourney) => ResidentJourneyObstruction | undefined;
+
+/** Report a new off-road connector only if the authoritative caller accepts
+ * its wall/gate enclosure and every metre of final surface remains dry,
+ * walkable and within the existing eight-percent transport slope limit. */
+export type ResidentBypassGround = Readonly<{
+  legalEnclosure: (a: Source, b: Source) => boolean;
+  /** Authority may be limited to an existing local approach, before the gate. */
+  routeEndM?: number;
+  surfaceAt?: Sample;
+  slopeAt?: (x: number, z: number) => number;
+}>;
+
+export function residentBypassSegmentLegal(a: Source, b: Source, ground: ResidentBypassGround) {
+  const metres = distance(a, b);
+  if (!(metres > 0 && metres <= 24.1) || !ground.legalEnclosure(a, b)) return false;
+  const count = Math.ceil(metres), surfaceAt = ground.surfaceAt ?? finalSurfaceAt,
+    slopeAt = ground.slopeAt ?? finalSurfaceLocalSlopeAt;
+  let previousHeight: number | undefined;
+  for (let i = 0; i <= count; i++) {
+    const x = wrapSourceX(a.x + wrapSourceX(b.x - a.x) * i / count),
+      z = a.z + (b.z - a.z) * i / count,
+      surface = surfaceAt(x, z), slope = slopeAt(x, z);
+    if (surface.water.kind !== "none" || !residentWalkableSurface(surface) ||
+        !Number.isFinite(surface.surfaceHeight) || !(slope >= 0 && slope <= .08) ||
+        (previousHeight !== undefined && Math.abs(surface.surfaceHeight - previousHeight) > .08 * metres / count))
+      return false;
+    previousHeight = surface.surfaceHeight;
+  }
+  return true;
+}
+
+function prepareLocalBypass(
+  journey: ValidatedResidentJourney, stopM: number, tick: number,
+  obstruction: ResidentJourneyObstruction, overlay: ResidentObstacleIndex,
+  project: ReturnType<typeof transportObstacleFrame>, ground: ResidentBypassGround,
+) {
+  const { a, b, radiusM } = obstruction.fact.footprint,
+    span = Math.hypot(b.eastM - a.eastM, b.northM - a.northM),
+    rejoinM = stopM + Math.min(23, 2 + span + 2 * (radiusM + obstruction.clearanceM));
+  if (rejoinM >= Math.min(journey.distanceM, ground.routeEndM ?? Infinity)) return null;
+  const from = transportPositionAtDistance(journey, stopM), to = transportPositionAtDistance(journey, rejoinM),
+    bypass = planResidentObstacleBypass(project(from), project(to), obstruction.fact, overlay, tick,
+      obstruction.clearanceM, (p, q) => residentBypassSegmentLegal(project.unproject(p), project.unproject(q), ground));
+  if (!bypass) return null;
+  const points = [from, ...bypass.points.slice(1, -1).map(project.unproject), to];
+  const legs = points.slice(1).map((p, i) => distance(points[i], p));
+  const travelSeconds = legs.reduce((sum, lengthM) => sum + lengthM, 0) / OPEN_GROUND_WALK_SPEED_MPS;
+  // Never manufacture early arrival due to an approximate local projection.
+  if (!(travelSeconds > (rejoinM - stopM) / GOOD_ROAD_WALK_SPEED_MPS)) return null;
+  return {
+    rejoinM, travelSeconds,
+    at(seconds: number): Source {
+      let remaining = Math.max(0, seconds * OPEN_GROUND_WALK_SPEED_MPS);
+      for (let i = 0; i < legs.length; i++) {
+        if (remaining <= legs[i]) {
+          const a = points[i], b = points[i + 1], ratio = remaining / legs[i];
+          return { x: wrapSourceX(a.x + wrapSourceX(b.x - a.x) * ratio), z: a.z + (b.z - a.z) * ratio };
+        }
+        remaining -= legs[i];
+      }
+      return to;
+    },
+  };
+}
+
+/** Content identity for a world-event dependency, not a saved position or
+ * permission to materialize a blocker. Replay must find the same trusted
+ * fact even if a saved file presents a structurally valid key. */
+function obstructionKey(obstruction: ResidentJourneyObstruction) {
+  const { origin, fact, clearanceM } = obstruction, { footprint } = fact;
+  const payload = JSON.stringify([fact.id, fact.activeFrom, fact.activeUntil,
+    origin.x, origin.z, footprint.a.eastM, footprint.a.northM,
+    footprint.b.eastM, footprint.b.northM, footprint.radiusM, clearanceM]);
+  let a = 2166136261, b = 3166136261;
+  for (let i = 0; i < payload.length; i++) {
+    const code = payload.charCodeAt(i);
+    a = Math.imul(a ^ code, 16777619);
+    b = Math.imul(b ^ (code + 31 * i), 2246822519);
+  }
+  return `obs-${(a >>> 0).toString(16).padStart(8, "0")}${(b >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+/** Precompute at most five short movement sweeps once for an admitted journey.
+ * The returned read model never replays the historical path from departure,
+ * and querying one viewport, worker, or tick cannot change canonical movement. */
+export function prepareTransportObstruction(
+  journey: ValidatedResidentJourney, obstruction: ResidentJourneyObstruction, ground?: ResidentBypassGround,
+  roadContext?: ResidentAlternateRoadContext,
+) {
+  const index = indexResidentObstacles([obstruction.fact]),
+    { id, activeFrom, activeUntil } = obstruction.fact,
+    project = transportObstacleFrame(obstruction.origin),
+    start = Math.max(activeFrom, journey.departedTick),
+    daylight = (from: number, to: number) => GOOD_ROAD_WALK_SPEED_MPS *
+      (walkingSecondsAt(to, journey.originLongitude) - walkingSecondsAt(from, journey.originLongitude));
+  if (!Number.isSafeInteger(activeUntil) || activeUntil - activeFrom > 300 || !Number.isFinite(obstruction.clearanceM) || obstruction.clearanceM < 0)
+    throw new RangeError("Obstruction pilot requires one bounded event and a valid clearance.");
+  if (start >= activeUntil) return undefined;
+  let reached = residentTransportJourneyAt(journey, start).distanceM;
+  for (let tick = start; tick < activeUntil && reached < journey.distanceM;) {
+    const next = Math.min(tick + 60, activeUntil),
+      step = advanceResidentTransportWindow(journey, reached, tick, next, index, project, obstruction.clearanceM);
+    reached = step.distanceM;
+    if (step.obstacleId) {
+      const stopM = reached,
+        bypass = ground ? prepareLocalBypass(journey, stopM, tick, obstruction, index, project, ground) : null,
+        alternate = !bypass && roadContext && obstruction.roadCode ? planResidentAlternateRoad({
+          ...roadContext, journey, stopDistanceM: stopM, tick, clearanceM: obstruction.clearanceM,
+          blockedRoadCode: obstruction.roadCode, overlay: index, project,
+        }) : null,
+        contactWalkingTime = walkingSecondsAt(journey.departedTick, journey.originLongitude) + stopM / GOOD_ROAD_WALK_SPEED_MPS,
+        sinceContact = (atTick: number) => walkingSecondsAt(atTick, journey.originLongitude) - contactWalkingTime;
+      return Object.freeze({
+        worldObstructionKey: obstructionKey(obstruction),
+        at(atTick: number): ResidentTransportStep {
+          const free = residentTransportJourneyAt(journey, atTick);
+          if (atTick < start || free.distanceM <= stopM) return free;
+          if (bypass) {
+            const elapsed = sinceContact(atTick);
+            if (elapsed < bypass.travelSeconds) {
+              const onRoad = transportStepAtDistance(journey, atTick, stopM);
+              return { ...onRoad, ...bypass.at(elapsed), detouring: true };
+            }
+            return transportStepAtDistance(journey, atTick,
+              Math.min(journey.distanceM, bypass.rejoinM + (elapsed - bypass.travelSeconds) * GOOD_ROAD_WALK_SPEED_MPS));
+          }
+          if (alternate) {
+            const travelled = sinceContact(atTick) * GOOD_ROAD_WALK_SPEED_MPS;
+            if (travelled >= alternate.distanceM) return transportStepAtDistance(journey, atTick, journey.distanceM);
+            const point = transportPositionAtDistance({
+              ...journey, stations: alternate.points, cumulativeMetres: alternate.cumulativeMetres,
+            }, Math.max(0, travelled));
+            const progressDistance = stopM + (journey.distanceM - stopM) * travelled / alternate.distanceM,
+              roadStep = transportStepAtDistance(journey, atTick, progressDistance);
+            return { ...roadStep, x: point.x, z: point.z, alternateRoad: true };
+          }
+          if (atTick < activeUntil) return transportStepAtDistance(journey, atTick, stopM, id);
+          const distanceM = Math.min(journey.distanceM, stopM + daylight(activeUntil, atTick));
+          return transportStepAtDistance(journey, atTick, distanceM);
+        },
+        canPreviewOnRoad(atTick: number, wantedTick: number) {
+          if (alternate) return sinceContact(wantedTick) <= 0;
+          return !bypass || sinceContact(wantedTick) <= 0 || sinceContact(atTick) >= bypass.travelSeconds;
+        },
+        // Do not animate an actor using post-removal movement before removal.
+        limitPreviewTick(atTick: number, wantedTick: number) {
+          return atTick < activeUntil ? Math.min(wantedTick, activeUntil) : wantedTick;
+        },
+      });
+    }
+    tick = next;
+  }
+  return undefined;
 }

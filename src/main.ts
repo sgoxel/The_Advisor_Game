@@ -95,6 +95,8 @@ import { startOverCampaign } from "./seed-dialog.ts";
 import { buildLedger } from "./memory-ledger.ts";
 import { describeDeviceLoss, describeRecovery, type PreservedState, type RebuildTarget, type RecoveryReport } from "./renderer-recovery.ts";
 import { LazySimulation, populationOf, guardCoverageAt, dutyGuardCodesNearView, residentOccupiesBuilding, residentInsideRenderedService, residentViewQuery, residentOrderFor, residentWalkableSurface, itemExchangeLegalBetween } from "./simulation.ts";
+import type { ResidentJourneyObstruction, ResidentJourneyObstructionSource } from "./resident-transport-journey.ts";
+import type { createRoadObstructionVisual } from "./road-obstruction-visual.ts";
 import { FantasyClock } from "./clock.ts";
 import { createRenderer, rendererState } from "./renderer.ts";
 import { GlobeView } from "./globe-view.ts";
@@ -558,7 +560,11 @@ let smallDetailsVisible = settlementSmallDetailsVisible(scaleValueForHalfHeight(
 let forestBodiesVisible = forestBodiesVisibleAtScale(scaleValueForHalfHeight(view.halfHeight));
 let closeLightingVisible = closeLightingEnabled(scaleValueForHalfHeight(view.halfHeight));
 const pressed = new Set<string>();
-const simulation = new LazySimulation();
+let campaignRoadObstructionSource: ResidentJourneyObstructionSource | undefined;
+const simulation = new LazySimulation(
+  journey => campaignRoadObstructionSource?.(journey),
+  () => campaignJournal.campaignId === "no-campaign" ? undefined : campaignJournal.campaignId,
+);
 const clock = new FantasyClock();
 const actorSources = new Map<pc.Entity, { x: number; z: number }>();
 /** Resident drawn by each actor, for click picking. */
@@ -2589,6 +2595,9 @@ async function start() {
     try { return globalThis.localStorage ?? undefined; } catch { return undefined; }
   })();
   let loadedVisits: readonly unknown[] = [];
+  let roadHistoryRefused = false;
+  let campaignRoadIncident: ResidentJourneyObstruction | undefined;
+  let roadObstructionVisual: ReturnType<typeof createRoadObstructionVisual> | undefined;
   /** True when every stored event arrived by migration, so rejection can discard it. */
   let journalIsLegacyImport = false;
   if (journalStorage) {
@@ -2612,7 +2621,36 @@ async function start() {
           }
         } catch { /* an unreadable legacy blob is left untouched, never guessed at */ }
       }
-      loadedVisits = projectSiteVisits(campaignJournal);
+      if (campaignJournal.events.some(event => event.type === "road-obstruction")) {
+        try {
+          const [{ restoreCampaignRoadObstructionSource }, { siteTransportNetwork }] = await Promise.all([
+            import("./campaign-road-obstructions.ts"), import("./site-transport-network.ts"),
+          ]);
+          const roads = new Map(siteTransportNetwork.roadEdges.map(road => [road.code, road]));
+          const verified = restoreCampaignRoadObstructionSource(campaignJournal, roads);
+          if (verified.ok) {
+            campaignRoadObstructionSource = verified.source;
+            campaignRoadIncident = verified.incident;
+          } else {
+            roadHistoryRefused = true;
+            journalStatus = { saved: false, problem: verified.reason };
+          }
+        } catch {
+          roadHistoryRefused = true;
+          journalStatus = { saved: false, problem: "Saved road incidents could not be revalidated." };
+        }
+      }
+      if (campaignRoadIncident) {
+        try {
+          const { createRoadObstructionVisual } = await import("./road-obstruction-visual.ts");
+          roadObstructionVisual = createRoadObstructionVisual(flatRoot, renderFrame, campaignRoadIncident);
+        } catch (error) {
+          // A missing visual can be diagnosed, but cannot reopen a blocked road
+          // or invalidate an otherwise valid campaign save.
+          console.warn("Road obstruction visual could not be created.", error);
+        }
+      }
+      if (!roadHistoryRefused) loadedVisits = projectSiteVisits(campaignJournal);
     } else {
       journalStatus = { saved: false, problem: loaded.problem };
     }
@@ -2634,7 +2672,7 @@ async function start() {
    * actor or an item twice. A failed commit is reported, never glossed over.
    */
   const saveSiteVisits = () => {
-    if (!journalStorage) return;
+    if (!journalStorage || roadHistoryRefused) return;
     const recorded = recordSiteVisits(campaignJournal, simulation.savedSiteVisitHistory().visits);
     if (recorded.added === 0 && !journalStatus.problem) return;
     campaignJournal = recorded.journal;
@@ -3452,6 +3490,24 @@ async function start() {
         if (point) positionActor(actor, point.x, point.z);
       }
     }
+    // #679: only travellers whose accepted journey met a world obstruction
+    // use this additional pose. Sample their verified phase directly instead
+    // of interpolating the old road, or jumping between one-second snapshots.
+    // Apply last so generic crowd separation cannot nudge them into the log.
+    if (campaignRoadIncident) {
+      const exactTick = evidenceTickPinned ?? Math.max(0, (now - clock.epoch) * TIME_SCALE / 1000) + evidenceTickShift,
+        presentationTick = Math.max(simulation.tick, Math.min(simulation.tick + TIME_SCALE, exactTick));
+      roadObstructionVisual?.update(presentationTick, ready && !globeShown && view.halfHeight < 45);
+      for (const actor of actors) {
+        const resident = actor.enabled ? actorResidents.get(actor) : undefined;
+        const pose = resident && simulation.roadObstructionPoseAt(resident.code, presentationTick);
+        if (!pose) continue;
+        const direction = residentWalkingHeadingDelta({ x: pose.previousX, z: pose.previousZ }, pose);
+        actorSources.set(actor, { x: pose.x, z: pose.z });
+        positionActor(actor, pose.x, pose.z);
+        characterVisuals.move(actor, pose.moving ? .8 : 0, direction.east, direction.south);
+      }
+    }
     // Nearby people occasionally trade a short line. This is scenery, not a
     // conversation with the Advisor and never a command or world fact. The
     // screen scan is throttled; bubbles still follow the cached anchors.
@@ -3925,6 +3981,12 @@ async function start() {
       }),
       /** Read-only: why the last stored history replay was refused, if it was. */
       journalReplayProblem: () => simulation.lastReplayProblem ?? null,
+      /** Read-only world fact for exact renderer captures. */
+      roadObstruction: () => campaignRoadIncident ? {
+        id: campaignRoadIncident.fact.id, origin: campaignRoadIncident.origin,
+        activeFrom: campaignRoadIncident.fact.activeFrom, activeUntil: campaignRoadIncident.fact.activeUntil,
+        visible: roadObstructionVisual?.visible ?? false,
+      } : null,
       /**
        * Evidence-only: reproduce device loss/restore without a real driver reset.
        * Fires the same engine events the app handles, so the recovery path under
