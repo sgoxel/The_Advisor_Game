@@ -12,6 +12,8 @@ Each issue must cover one independently verifiable outcome. Split unrelated outc
 - **Requirement:** State exactly what the game or system must do. Define where it applies and what is out of scope. Keep the requirement general when it applies to all players, NPCs, or locations; an example is not a requirement.
 - **Test:** Give the starting state, actions to take, and an observable pass and fail condition. Use a check that can be completed in one normal play session when practical. Specify the build, scene, sample count, or threshold only when it affects the outcome. Use a named NPC, fixed time, or coordinates only when needed to reproduce the problem, and label them as test setup.
 
+Record the proposed fix in the issue itself, including what will change and why. Link its pull request for the code; the pull request does not replace the issue's explanation or acceptance criteria.
+
 ### Before implementing, testing, or closing any issue
 
 1. **Check that the issue makes sense.** Read the current issue and relevant discussion. Confirm that it addresses a real player experience, a reproducible problem, or a necessary technical or release constraint. Check whether it still applies and whether another issue already covers it.
