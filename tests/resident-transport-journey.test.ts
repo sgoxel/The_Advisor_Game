@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { REAL_EPOCH_MS, TIME_SCALE, localWeekday, tickAtLocalTime } from "../src/clock.ts";
-import { greatCircleDistance, sourceToLonLat } from "../src/planet.ts";
+import { greatCircleDistance, sourceToLonLat, wrapSourceX } from "../src/planet.ts";
 import { villages } from "../src/geography.ts";
 import { siteTransportNetwork } from "../src/site-transport-network.ts";
 import { transportBridgeByCode } from "../src/transport-network.ts";
 import { createTransportWalkingIndex, transportWalkingRouteViaRequiredEdge } from "../src/transport-walking-route.ts";
 import { residentAt, residentLocalTransportApproach, residentLocalTransportSegmentLegal } from "../src/simulation.ts";
 import { planTransportRouteCorridorByLeg } from "../src/transport-route-corridor.ts";
-import { prepareResidentTransportJourney, prepareResidentTransportJourneyWithApproach, prepareResidentTransportReturnJourney, appendResidentReturnToOwnedDoor, residentTransportJourneyAt, advanceResidentTransportWindow, transportObstacleFrame, type ResidentJourneyObstructionSource, type ValidatedResidentJourney } from "../src/resident-transport-journey.ts";
+import { prepareResidentTransportJourney, prepareResidentTransportJourneyWithApproach, prepareResidentTransportReturnJourney, appendResidentReturnToOwnedDoor, residentTransportJourneyAt, advanceResidentTransportWindow, transportObstacleFrame, prepareTransportObstruction, residentBypassSegmentLegal, type ResidentJourneyObstructionSource, type ValidatedResidentJourney } from "../src/resident-transport-journey.ts";
 import { indexResidentObstacles } from "../src/resident-obstacles.ts";
 import type { FinalSurface } from "../src/final-surface.ts";
 import { finalSurfaceAt } from "../src/world-core.ts";
@@ -61,6 +61,18 @@ function surfaceAt(x: number, _z: number, deckRemoved = false) {
     deckOwnerIds: deck ? ["d"] : [],
   } as unknown as FinalSurface;
 }
+
+test("new bypass connectors reject enclosure refusal, wet decks, and excessive grade", () => {
+  const a = { x: 0, z: 0 }, b = { x: .5, z: 0 },
+    dry = { walkable: true, water: { kind: "none" }, groundHeight: 5, surfaceHeight: 5,
+      traversal: "ground", deckHeight: null } as unknown as FinalSurface,
+    wet = { ...dry, water: { ...dry.water, kind: "river" }, traversal: "bridge", deckHeight: 5 } as FinalSurface,
+    ground = { legalEnclosure: () => true, surfaceAt: () => dry, slopeAt: () => 0 };
+  assert.equal(residentBypassSegmentLegal(a, b, ground), true);
+  assert.equal(residentBypassSegmentLegal(a, b, { ...ground, legalEnclosure: () => false }), false);
+  assert.equal(residentBypassSegmentLegal(a, b, { ...ground, surfaceAt: x => x > 0 && x < .5 ? wet : dry }), false);
+  assert.equal(residentBypassSegmentLegal(a, b, { ...ground, slopeAt: () => .081 }), false);
+});
 
 test("synthetic five-road actor fixture preserves lawful shared-bank and arrival semantics", () => {
   const planned = planTransportRouteCorridorByLeg(route, roads, nodes, adjacency);
@@ -595,12 +607,64 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
     "removal resumes at the last clear coordinate without recovering lost time");
   assert.deepEqual(journey.edgeCodes, corridor.edgeCodes, "the accepted road route was not altered");
 
+  // Test the real route against each new connector's canonical settlement
+  // enclosure and final-surface geometry, not a permissive renderer flag.
+  const timedDetour = prepareTransportObstruction(journey, {
+    origin: journey.stations[0], fact: logFact, clearanceM: .25,
+  }, { legalEnclosure: (a, b) => residentLocalTransportSegmentLegal(place, a, b) });
+  assert.ok(timedDetour);
+  const walked = Array.from({ length: 23 }, (_, i) => timedDetour.at(decidedTick + 23 + i));
+  assert.ok(walked.some(sample => sample.detouring), "the actual accepted SEED road has a lawful nearby bypass");
+  assert.ok(walked.every(sample => sample.residentCode === chosenCode && sample.status !== "blocked"));
+  assert.ok(walked.every((sample, i) => i === 0 ||
+    greatCircleDistance(sourceToLonLat(sample.x, sample.z), sourceToLonLat(walked[i - 1].x, walked[i - 1].z)) <= 1.00001),
+    "the bypass and road rejoin must not teleport");
+  assert.equal(timedDetour.canPreviewOnRoad(decidedTick + 20, decidedTick + 44), false,
+    "preview cannot skip the whole bypass with a straight road chord");
+  const afterDetour = walked.at(-1)!;
+  assert.equal(afterDetour.detouring, undefined);
+  assert.ok(afterDetour.distanceM < 45 && afterDetour.distanceM > resumed.distanceM - 5,
+    "saved road station resumes beyond the obstacle without erasing elapsed travel time");
+  assert.deepEqual({ x: afterDetour.x, z: afterDetour.z }, (() => {
+    const forward = journey.cumulativeMetres.findIndex(m => m >= afterDetour.distanceM),
+      a = journey.stations[forward - 1], b = journey.stations[forward],
+      t = (afterDetour.distanceM - journey.cumulativeMetres[forward - 1]) /
+        (journey.cumulativeMetres[forward] - journey.cumulativeMetres[forward - 1]);
+    return { x: wrapSourceX(a.x + wrapSourceX(b.x - a.x) * t), z: a.z + (b.z - a.z) * t };
+  })(), "rejoin uses the exact same canonical road, not a parallel invented road");
+
+  const bypassSim = new LazySimulation(candidate => candidate.residentCode === chosenCode &&
+    candidate.departedTick === decidedTick && candidate.siteNode === siteCode ?
+    { origin: journey.stations[0], fact: logFact, clearanceM: .25 } : undefined);
+  bypassSim.advance(decidedTick);
+  assert.ok(await bypassSim.tryBeginSelfDirectedSiteVisit(chosenCode, corridor));
+  const inDetour = walked.findIndex(sample => sample.detouring),
+    detourTick = decidedTick + 23 + inDetour,
+    detouringView = bypassSim.projectedResidentByCode(chosenCode, detourTick);
+  assert.equal(detouringView?.task, "Walking around a blocked road");
+  assert.equal(detouringView?.x, walked[inDetour].x);
+  assert.equal(detouringView?.z, walked[inDetour].z);
+  assert.equal(detouringView?.walkAhead, undefined);
+
+  // Deliberately wider than either bounded flank, on the same approach.
+  const beforeMetres = project(beforeObstacle), dx = logCentre.eastM - beforeMetres.eastM,
+    dz = logCentre.northM - beforeMetres.northM, length = Math.hypot(dx, dz),
+    sideX = -dz / length * 7, sideZ = dx / length * 7,
+    wideLog = { ...logFact, footprint: {
+      a: { eastM: logCentre.eastM - sideX, northM: logCentre.northM - sideZ },
+      b: { eastM: logCentre.eastM + sideX, northM: logCentre.northM + sideZ },
+      radiusM: logFact.footprint.radiusM,
+    } };
+  const expectedBlocked = prepareTransportObstruction(journey, {
+    origin: journey.stations[0], fact: wideLog, clearanceM: .25,
+  });
+  assert.ok(expectedBlocked);
   let sourceCalls = 0;
   const acceptedFacts: ResidentJourneyObstructionSource = candidate => {
     sourceCalls++;
     return candidate.residentCode === chosenCode && candidate.departedTick === decidedTick &&
       candidate.siteNode === siteCode ?
-      { origin: journey.stations[0], fact: logFact, clearanceM: .25 } : undefined;
+      { origin: journey.stations[0], fact: wideLog, clearanceM: .25 } : undefined;
   };
   const blockedSim = new LazySimulation(acceptedFacts);
   blockedSim.advance(decidedTick);
@@ -615,7 +679,9 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
   assert.ok(blocked && blocked.route === `BLOCKED: ${siteCode}`);
   assert.equal(blocked.walkAhead, undefined, "worker/render cannot interpolate through the footprint");
   assert.equal(blocked.code, chosenCode);
-  assert.ok(Math.hypot(blocked.x - stopped.x, blocked.z - stopped.z) < 1e-6);
+  const blockedExpected = expectedBlocked.at(blockedTick);
+  assert.equal(blocked.x, blockedExpected.x);
+  assert.equal(blocked.z, blockedExpected.z);
   assert.ok(blocked.travelProgress! < 1, "blocked movement cannot fabricate arrival");
   const beforeRemoval = blockedSim.projectedResidentByCode(chosenCode, decidedTick + 39);
   const atRemoval = blockedSim.projectedResidentByCode(chosenCode, decidedTick + 40);
@@ -640,8 +706,9 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
     "the same external world facts reconstruct exactly the same stop after journal import");
   blockedSim.advance(decidedTick + 50);
   const resumedView = blockedSim.projectedResidentByCode(chosenCode);
-  assert.ok(resumedView && Math.hypot(resumedView.x - resumed.x, resumedView.z - resumed.z) < 1e-6);
-  assert.ok(Math.abs(resumedView.travelProgress! - resumed.distanceM / journey.distanceM) < 1e-9);
+  const resumeExpected = expectedBlocked.at(decidedTick + 50);
+  assert.ok(resumedView && resumedView.x === resumeExpected.x && resumedView.z === resumeExpected.z);
+  assert.equal(resumedView.travelProgress, resumeExpected.progress);
   let low = decidedTick, high = decidedTick + Math.ceil(journey.distanceM / (16 * 3600) + 2) * 86400;
   while (low < high) {
     const mid = Math.floor((low + high) / 2);
