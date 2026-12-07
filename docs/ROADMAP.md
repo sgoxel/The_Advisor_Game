@@ -82,3 +82,4 @@ Completed S002 history is listed in docs/ROADMAP_ARCHIVE.md. Remaining continuat
 - WP-S010-008-003 — Replay Simulation-approved campaign events exactly once across offline browser restart
 - WP-S010-009-001 — Research SEED-faithful fauna identity, habitats, legal behavior & 3D mobile LOD — COMPLETED and REVIEWED at 2026-11-09
 - WP-S010-009-002 — Show 13 SEED-owned living 3D fauna with lawful habitats, actions and mobile LOD
+- WP-S010-009-003 — Add domestic dogs and wild wolves on the shared fauna system
