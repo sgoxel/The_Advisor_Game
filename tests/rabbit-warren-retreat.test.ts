@@ -74,3 +74,43 @@ test("a blocked escape holds the legal current location without consuming a new 
   assert.deepEqual(frozen.position, at);
   assert.deepEqual(warrenRetreatStateAt(event, time(home.end) + 1), frozen);
 });
+
+test("the retreating member returns continuously to its own landing and uses only a free mouth slot", async () => {
+  const { planWarrenRecovery, warrenRecoveryStateAt } = await import("../src/rabbit-warren-recovery.ts");
+  const { entrance, member, home, time, world } = fixture(),
+    stock = rabbitCrossingsForDay(entrance, localDayIndex(time(home.start), entrance.mouth.lon)),
+    exit = stock.filter(s => s.rabbitCode === member.rabbitCode && s.direction === "exit" && s.end < home.start).at(-1)!,
+    tick = time(exit.end + 1), direction = member.forage!;
+  const event = planWarrenRetreat(entrance, member.rabbitCode, "controlled-outdoor-npc",
+    { tick, separationM: 4, awayEast: direction.east, awayNorth: direction.north }, world);
+  assert.ok(event?.route.path);
+  const safeAt = Math.max(time(home.end), event.applyTick + event.route.path.travelSeconds) + 20;
+  const standalone = planWarrenRecovery(event, entrance, safeAt, world.sample);
+  assert.ok(standalone);
+  const occupied = [{ start: standalone.crossing.start, end: standalone.crossing.end + 15 }];
+  const recovery = planWarrenRecovery(event, entrance, safeAt, world.sample, occupied);
+  assert.ok(recovery);
+  assert.ok(recovery.crossing.start >= occupied[0].end);
+  for (const slot of stock)
+    assert.ok(time(slot.end) <= recovery.crossing.start || time(slot.start) >= recovery.crossing.end);
+  const read = (t: number) => warrenRecoveryStateAt(event, recovery, t)!;
+  assert.deepEqual(read(recovery.walkStart).position, read(recovery.walkStart - 1).position);
+  assert.equal(read(recovery.atLanding - 1).phase, "rejoining");
+  assert.equal(read(recovery.atLanding).phase, "waiting");
+  assert.deepEqual(read(recovery.atLanding).position, member.points.at(-1));
+  assert.deepEqual(read(recovery.crossing.start).position, member.points.at(-1));
+  assert.equal(read(recovery.crossing.end - 1).phase, "returning");
+  assert.equal(read(recovery.crossing.end).phase, "inside");
+  assert.equal(read(recovery.crossing.end).position, null);
+  assert.equal(read(recovery.crossing.end + 1).phase, "inside");
+  let maxStepM = 0;
+  for (let t = recovery.walkStart + 1; t < recovery.crossing.end; t++)
+    maxStepM = Math.max(maxStepM, greatCircleDistance(read(t - 1).position!, read(t).position!));
+  assert.ok(maxStepM < .09);
+  const revisit = warrenRecoveryStateAt(JSON.parse(JSON.stringify(event)), JSON.parse(JSON.stringify(recovery)), recovery.crossing.start + 15);
+  assert.deepEqual(revisit, read(recovery.crossing.start + 15));
+  assert.equal(planWarrenRecovery(event, entrance, safeAt,
+    p => ({ ...world.sample(p), dryNaturalGround: greatCircleDistance(p, event.origin) < .1 })), null);
+  assert.equal(planWarrenRecovery(event, entrance, safeAt, world.sample,
+    [{ start: recovery.atLanding, end: recovery.atLanding + 3 * 86400 }]), null);
+});

@@ -4,7 +4,7 @@ import type { ForagePath } from "./rabbit-warren.ts";
 import { RABBIT_THROAT_STEPS, type RabbitEntrance } from "./rabbit-warren-entrance.ts";
 
 // At the same 32 Fantasy seconds per metre as the proved forage motion.
-const CROSS_SECONDS = 88;
+export const RABBIT_CROSS_SECONDS = 88;
 const OUTINGS = [5 * 3600, 16 * 3600] as const;
 type Direction = "exit" | "return";
 type CrossingRequest = Readonly<{ rabbitCode: string; direction: Direction; due: number }>;
@@ -26,7 +26,7 @@ export function reserveRabbitCrossings(requests: readonly CrossingRequest[]): re
   let free = -Infinity;
   return ordered.map(request => {
     const start = Math.max(free, request.due);
-    free = start + CROSS_SECONDS;
+    free = start + RABBIT_CROSS_SECONDS;
     return { ...request, start, end: free };
   });
 }
@@ -73,7 +73,7 @@ export type RabbitEntranceState = Readonly<{
   forageStride?: Readonly<{ elapsed: number; duration: number }>;
 }>;
 
-function along(points: readonly CanonicalPosition[], fraction: number, returning: boolean) {
+export function positionOnRabbitPassage(points: readonly CanonicalPosition[], fraction: number, returning: boolean) {
   const n = points.length - 1, step = fraction * n, i = Math.min(n - 1, Math.floor(step)), mix = step - i;
   const a = points[i], b = points[i + 1];
   const { east, north } = positionToEnu(b, a),
@@ -105,7 +105,7 @@ export function rabbitEntranceStatesAt(entrance: RabbitEntrance, fantasyTick: nu
         const exit = events[i], home = events[i + 1];
         if (second < exit.start || second >= home.end) continue;
         if (second < exit.end)
-          return { rabbitCode, phase: "exiting", ...along(route, (second - exit.start) / CROSS_SECONDS, false) };
+          return { rabbitCode, phase: "exiting", ...positionOnRabbitPassage(route, (second - exit.start) / RABBIT_CROSS_SECONDS, false) };
         if (second < home.start) {
           const landing = points[points.length - 1],
             window = exit.due >= OUTINGS[1] ? OUTINGS[1] : OUTINGS[0],
@@ -121,7 +121,7 @@ export function rabbitEntranceStatesAt(entrance: RabbitEntrance, fantasyTick: nu
               elapsed: phase === "forage-inbound" ? duration - remaining : from, duration,
             } } : {}) };
         }
-        return { rabbitCode, phase: "returning", ...along(route, (home.end - second) / CROSS_SECONDS, true) };
+        return { rabbitCode, phase: "returning", ...positionOnRabbitPassage(route, (home.end - second) / RABBIT_CROSS_SECONDS, true) };
       }
       return { rabbitCode, phase: "inside", position: null, bearing: entrance.bearing, tucked: false };
     });
