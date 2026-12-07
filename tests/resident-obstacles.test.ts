@@ -62,3 +62,40 @@ test("invalid inputs and oversize queries are rejected rather than reported as c
   assert.throws(() => index.blockingIds(p(0, 0), p(NaN, 0), 10, 0), RangeError);
   assert.throws(() => index.blockingIds(p(0, 0), p(10000, 10000), 10, 0), RangeError);
 });
+
+test("the first contact is nearest in travel order, not first by ID, and stops on the clear side", () => {
+  const facts = [obstacle("a-far", p(8, 0)), obstacle("z-near", p(3, 0))];
+  const index = indexResidentObstacles(facts);
+  const from = p(0, 0), to = p(10, 0);
+  const hit = index.firstContact(from, to, 10, 0.25);
+  assert.ok(hit?.lastClear);
+  assert.equal(hit.obstacleId, "z-near");
+  assert.ok(Math.abs(hit.contactFraction - 0.25) < 1e-8);
+  assert.ok(hit.lastClear.eastM < 2.5 && hit.lastClear.eastM > 2.499999);
+  assert.deepEqual(index.blockingIds(from, hit.lastClear, 10, 0.25), []);
+  assert.equal(index.firstContact(to, from, 10, 0.25)?.obstacleId, "a-far");
+});
+
+test("overlapping the starting point returns no invented clear point and ties use stable IDs", () => {
+  const facts = [obstacle("z-log", p(0, 0)), obstacle("a-log", p(0, 0))];
+  for (const ordered of [facts, [...facts].reverse()]) {
+    const index = indexResidentObstacles(ordered);
+    assert.deepEqual(index.firstContact(p(0, 0), p(2, 0), 10, 0), {
+      obstacleId: "a-log", contactFraction: 0, lastClear: null,
+    });
+    assert.equal(index.firstContact(p(-2, 0), p(2, 0), 10, 0)?.obstacleId, "a-log");
+  }
+});
+
+test("a bent walk window ignores shortcut collisions and stops on the correct path leg", () => {
+  const path = [p(0, 0), p(0, 5), p(5, 5)];
+  const chordOnly = obstacle("chord-only", p(2.5, 2.5));
+  const index = indexResidentObstacles([chordOnly]);
+  assert.equal(index.firstContact(path[0], path[2], 10, 0)?.obstacleId, "chord-only");
+  assert.equal(index.firstContactOnPath(path, 10, 0), null);
+  const onSecondLeg = obstacle("second-leg", p(3, 5));
+  const second = indexResidentObstacles([chordOnly, onSecondLeg]).firstContactOnPath(path, 10, 0);
+  assert.equal(second?.legIndex, 1);
+  assert.equal(second?.obstacleId, "second-leg");
+  assert.equal(second?.lastClear?.northM, 5);
+});

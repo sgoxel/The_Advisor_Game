@@ -65,6 +65,11 @@ function segmentDistanceSq(a: ObstaclePoint, b: ObstaclePoint, c: ObstaclePoint,
     pointSegmentDistanceSq(c, a, b), pointSegmentDistanceSq(d, a, b));
 }
 
+function touches(from: ObstaclePoint, to: ObstaclePoint, fact: ResidentObstacle, clearanceM: number): boolean {
+  const { a, b, radiusM } = fact.footprint;
+  return segmentDistanceSq(from, to, a, b) <= (radiusM + clearanceM) ** 2;
+}
+
 /** Construct once per supplied obstacle snapshot, then reuse for local sweeps. */
 export function indexResidentObstacles(facts: readonly ResidentObstacle[]) {
   const byId = new Map<string, ResidentObstacle>();
@@ -83,24 +88,62 @@ export function indexResidentObstacles(facts: readonly ResidentObstacle[]) {
     }
   }
 
+  function blockers(from: ObstaclePoint, to: ObstaclePoint, tick: number, clearanceM: number): ResidentObstacle[] {
+    if (!Number.isSafeInteger(tick) || tick < 0)
+      throw new RangeError("Obstacle queries require a nonnegative integer fantasy tick.");
+    const candidates = new Set<string>();
+    for (const key of cells(from, to, clearanceM)) {
+      for (const id of buckets.get(key) ?? []) candidates.add(id);
+    }
+    const hits: ResidentObstacle[] = [];
+    for (const id of [...candidates].sort()) {
+      const fact = byId.get(id)!;
+      if (tick >= fact.activeFrom && (fact.activeUntil === undefined || tick < fact.activeUntil) &&
+          touches(from, to, fact, clearanceM)) hits.push(fact);
+    }
+    return hits;
+  }
+
+  function firstContact(from: ObstaclePoint, to: ObstaclePoint, tick: number, clearanceM: number) {
+    const hits = blockers(from, to, tick, clearanceM);
+    if (!hits.length) return null;
+    const at = (t: number): ObstaclePoint => ({
+      eastM: from.eastM + (to.eastM - from.eastM) * t,
+      northM: from.northM + (to.northM - from.northM) * t,
+    });
+    const hitBy = (end: ObstaclePoint) => hits.find(fact => touches(from, end, fact, clearanceM));
+    const initial = hitBy(from);
+    // An obstacle can appear around a stationary resident. Don't invent a clear
+    // point or move the resident out of it here.
+    if (initial) return { obstacleId: initial.id, contactFraction: 0, lastClear: null };
+    let clear = 0, contact = 1, first = hits[0];
+    // "Prefix has contact" is monotonic even when the final endpoint is clear.
+    // Keep one verified-clear end and one hit end, never step past the bracket.
+    for (let i = 0; i < 30; i++) {
+      const mid = (clear + contact) / 2;
+      const hit = hitBy(at(mid));
+      if (hit) {
+        contact = mid;
+        first = hit;
+      } else clear = mid;
+    }
+    return { obstacleId: first.id, contactFraction: contact, lastClear: at(clear) };
+  }
+
   return {
     /** IDs are sorted for determinism, not ordered by time of contact. */
     blockingIds(from: ObstaclePoint, to: ObstaclePoint, tick: number, clearanceM: number): string[] {
-      if (!Number.isSafeInteger(tick) || tick < 0)
-        throw new RangeError("Obstacle queries require a nonnegative integer fantasy tick.");
-      const candidates = new Set<string>();
-      for (const key of cells(from, to, clearanceM)) {
-        for (const id of buckets.get(key) ?? []) candidates.add(id);
+      return blockers(from, to, tick, clearanceM).map(fact => fact.id);
+    },
+    /** Earliest contact bracket, with stable ID tie-breaking within its resolution. */
+    firstContact,
+    /** Sweep the actual walk window leg by leg; a shortcut chord is not movement. */
+    firstContactOnPath(path: readonly ObstaclePoint[], tick: number, clearanceM: number) {
+      for (let i = 1; i < path.length; i++) {
+        const hit = firstContact(path[i - 1], path[i], tick, clearanceM);
+        if (hit) return { ...hit, legIndex: i - 1 };
       }
-      const hits: string[] = [];
-      for (const id of candidates) {
-        const fact = byId.get(id)!;
-        if (tick < fact.activeFrom || (fact.activeUntil !== undefined && tick >= fact.activeUntil))
-          continue;
-        const { a, b, radiusM } = fact.footprint;
-        if (segmentDistanceSq(from, to, a, b) <= (radiusM + clearanceM) ** 2) hits.push(id);
-      }
-      return hits.sort();
+      return null;
     },
   };
 }
