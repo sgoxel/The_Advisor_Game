@@ -1,18 +1,8 @@
-name: Validate S005 real resident bridge and home journey
+name: Verify S005 on the isolated fixed-time test branch
 on:
-  workflow_dispatch:
   push:
-    branches: [main]
+    branches: [agent-2/issue-550-fixed-time-test]
     paths:
-      - 'src/resident-transport-events.ts'
-      - 'src/resident-transport-journey.ts'
-      - 'src/simulation.ts'
-      - 'src/main.ts'
-      - 'src/geometry.ts'
-      - 'src/npc-popup.ts'
-      - 'src/site-geometry.ts'
-      - 'src/site-visit-advice.ts'
-      - 'tests/resident-transport-journey.test.ts'
       - '.github/workflows/agent1-s005-real-journey-evidence.yml'
 permissions:
   contents: read
