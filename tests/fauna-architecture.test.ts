@@ -229,3 +229,30 @@ test("rabbit scene reads bounded canonical territory data and cancels stale queu
   assert.ok(new Set([...seam.keys()].map(id => id.split("/L")[0])).size > 1,
     "close-band territory sampling crosses the cube seam");
 });
+
+test("foraging lowers a real mesh head in both LODs while leaving the feet, rear and topology intact", async () => {
+  const [{ parseGlb }, { rabbitPoseMesh }] = await Promise.all([
+    import("../src/asset-meshes.ts"), import("../src/rabbit-pose.ts"),
+  ]);
+  for (const tier of ["hero", "close"]) {
+    const bytes = Uint8Array.from(readFileSync(new URL(`../src/models/rabbit_${tier}.glb`, import.meta.url))),
+      rest = parseGlb(bytes.buffer), forage = rabbitPoseMesh(rest, "forage");
+    assert.equal(rabbitPoseMesh(rest, "rest"), rest);
+    assert.equal(forage.triangles, rest.triangles);
+    assert.equal(forage.indices, rest.indices);
+    assert.equal(forage.colors, rest.colors);
+    let loweredNose = 0, contacts = 0;
+    const welded = new Map<string, string>();
+    for (let i = 0; i < rest.positions.length; i += 3) {
+      const start = rest.positions.subarray(i, i + 3), end = forage.positions.subarray(i, i + 3);
+      assert.ok(end.every(Number.isFinite) && end[1] >= 0, "mesh stays above its planted origin");
+      if (start[1] < .105 || start[2] < -.012) assert.deepEqual(start, end);
+      if (start[1] === 0) contacts++;
+      if (start[2] > .13 && start[1] - end[1] > .06) loweredNose++;
+      const key = start.join(), value = end.join();
+      if (welded.has(key)) assert.equal(welded.get(key), value, "no cracks at palette boundaries");
+      else welded.set(key, value);
+    }
+    assert.ok(loweredNose >= 3 && contacts >= 1, tier);
+  }
+});

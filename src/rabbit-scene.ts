@@ -1,6 +1,7 @@
 import * as pc from "playcanvas";
 import { parseGlb, type AssetMesh } from "./asset-meshes.ts";
 import { greatCircleDistance, lonLatToSource, sourceToLonLat, type LonLat } from "./planet.ts";
+import { RABBIT_POSES, rabbitPoseMesh, type RabbitPose } from "./rabbit-pose.ts";
 import { rabbitActionAt, type Rabbit } from "./rabbit-warren.ts";
 import { createRabbitSceneQuery, RABBIT_VISIBLE_LIMIT } from "./rabbit-scene-query.ts";
 import { elevationToRenderY, type LocalRenderFrame } from "./render-frame.ts";
@@ -56,42 +57,50 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
   material.specular = new pc.Color(.02, .02, .02);
   material.cull = pc.CULLFACE_BACK;
   material.update();
-  const matrices = new Float32Array(RABBIT_VISIBLE_LIMIT * 16),
-    format = pc.VertexFormat.getDefaultInstancingFormat(device),
-    buffer = new pc.VertexBuffer(device, format, RABBIT_VISIBLE_LIMIT, { usage: pc.BUFFER_DYNAMIC, data: matrices }),
-    meshFor = (tier: Tier, model: AssetMesh) => {
-      const mesh = geometryFromAsset(device, model), entity = new pc.Entity(`Rabbits · ${tier}`),
-        instance = new pc.MeshInstance(mesh, material);
-      instance.setInstancing(buffer, false);
-      entity.addComponent("render", { meshInstances: [instance], layers: [pc.LAYERID_WORLD],
-        castShadows: false, receiveShadows: true });
-      entity.enabled = false;
-      root.addChild(entity);
-      return { mesh, instance, entity, triangles: model.triangles };
-    },
-    tiers = { hero: meshFor("hero", cpu[0]), close: meshFor("close", cpu[1]) },
+  const format = pc.VertexFormat.getDefaultInstancingFormat(device),
+    poses = Object.fromEntries(RABBIT_POSES.map(pose => {
+      const matrices = new Float32Array(RABBIT_VISIBLE_LIMIT * 16),
+        buffer = new pc.VertexBuffer(device, format, RABBIT_VISIBLE_LIMIT, { usage: pc.BUFFER_DYNAMIC, data: matrices }),
+        meshFor = (level: Tier, model: AssetMesh) => {
+          const mesh = geometryFromAsset(device, rabbitPoseMesh(model, pose)),
+            entity = new pc.Entity(`Rabbits · ${level} · ${pose}`),
+            instance = new pc.MeshInstance(mesh, material);
+          instance.setInstancing(buffer, false);
+          entity.addComponent("render", { meshInstances: [instance], layers: [pc.LAYERID_WORLD],
+            castShadows: false, receiveShadows: true });
+          entity.enabled = false;
+          root.addChild(entity);
+          return { mesh, instance, entity, triangles: model.triangles };
+        };
+      return [pose, { matrices, buffer, count: 0, tiers: { hero: meshFor("hero", cpu[0]), close: meshFor("close", cpu[1]) } }] as const;
+    })) as Record<RabbitPose, {
+      matrices: Float32Array; buffer: pc.VertexBuffer; count: number;
+      tiers: Record<Tier, { mesh: pc.Mesh; instance: pc.MeshInstance; entity: pc.Entity; triangles: number }>;
+    }>,
     query = createRabbitSceneQuery(seededRabbitWarrenAt, schedule);
   root.enabled = false;
   parent.addChild(root);
   const matrix = new pc.Mat4(), position = new pc.Vec3(), rotation = new pc.Quat(),
     scale = new pc.Vec3(elevationToRenderY(1), elevationToRenderY(1), elevationToRenderY(1));
   let focus: LonLat | null = null, visible: readonly Rabbit[] = [], previousRevision = -1,
-    rebase = -1, tier: Tier = "close", tick = 0, disposed = false;
+    rebase = -1, tier: Tier = "close", tick = -1, disposed = false,
+    actions: readonly RabbitPose[] = [];
   app.once("destroy", () => {
     disposed = true;
     query.request(null);
     root.destroy();
-    for (const { mesh } of Object.values(tiers)) mesh.destroy();
-    buffer.destroy();
+    for (const batch of Object.values(poses)) {
+      for (const { mesh } of Object.values(batch.tiers)) mesh.destroy();
+      batch.buffer.destroy();
+    }
     material.destroy();
   });
   return {
     update(enabled: boolean, sourceX: number, sourceZ: number, halfHeightM: number, fantasyTick: number) {
       if (disposed) return;
-      tick = fantasyTick;
       if (!enabled || halfHeightM >= 80) {
         if (focus) query.request(null);
-        focus = null; visible = []; root.enabled = false;
+        focus = null; visible = []; actions = []; root.enabled = false;
         return;
       }
       const point = sourceToLonLat(sourceX, sourceZ), wanted: Tier = halfHeightM < 20 ? "hero" : "close",
@@ -99,11 +108,16 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
         changed = moved || wanted !== tier || previousRevision !== query.revision || rebase !== frame.stats.rebases;
       if (moved) { focus = point; query.request(point); }
       query.step();
-      if (!changed) return;
+      if (!changed && fantasyTick === tick) return;
+      tick = fantasyTick;
+      if (changed) visible = query.visible(point);
+      const next = visible.map(rabbit => rabbitActionAt(rabbit, tick));
+      if (!changed && next.every((pose, i) => pose === actions[i])) return;
+      actions = next;
       tier = wanted;
       previousRevision = query.revision;
       rebase = frame.stats.rebases;
-      visible = query.visible(point);
+      for (const pose of RABBIT_POSES) poses[pose].count = 0;
       for (const [i, rabbit] of visible.entries()) {
         const p = lonLatToSource(rabbit.position.lon, rabbit.position.lat),
           ground = frame.sourceToRender(p.x, p.z, rabbit.position.elevation);
@@ -112,20 +126,25 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
         let heading = 0;
         for (let i = 0; i < rabbit.code.length; i++) heading = (Math.imul(31, heading) + rabbit.code.charCodeAt(i)) | 0;
         rotation.setFromEulerAngles(0, (heading >>> 0) % 360, 0);
-        matrices.set(matrix.setTRS(position, rotation, scale).data, i * 16);
+        const batch = poses[actions[i]];
+        batch.matrices.set(matrix.setTRS(position, rotation, scale).data, batch.count++ * 16);
       }
-      if (visible.length) buffer.setData(matrices);
       root.enabled = visible.length > 0;
-      for (const level of ["hero", "close"] as const) {
-        tiers[level].entity.enabled = level === tier && visible.length > 0;
-        tiers[level].instance.instancingCount = level === tier ? visible.length : 0;
+      for (const batch of Object.values(poses)) {
+        if (batch.count) batch.buffer.setData(batch.matrices);
+        for (const level of ["hero", "close"] as const) {
+          batch.tiers[level].entity.enabled = level === tier && batch.count > 0;
+          batch.tiers[level].instance.instancingCount = level === tier ? batch.count : 0;
+        }
       }
     },
     evidence() {
-      return { tier, triangles: tiers[tier].triangles,
-        instances: root.enabled ? tiers[tier].instance.instancingCount : 0,
+      return { tier, triangles: poses.rest.tiers[tier].triangles,
+        instances: root.enabled ? visible.length : 0,
+        renderedPoses: { rest: root.enabled ? poses.rest.tiers[tier].instance.instancingCount : 0,
+          forage: root.enabled ? poses.forage.tiers[tier].instance.instancingCount : 0 },
         layer: pc.LAYERID_WORLD,
-        rabbits: visible.map(rabbit => ({ code: rabbit.code, position: rabbit.position, action: rabbitActionAt(rabbit, tick) })) };
+        rabbits: visible.map((rabbit, i) => ({ code: rabbit.code, position: rabbit.position, action: actions[i] })) };
     },
   };
 }
