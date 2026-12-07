@@ -451,12 +451,15 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
     surface: ReturnType<typeof finalSurfaceRenderChannelsAt>;
     tint?: RGB;
   }>();
+  let requiresWaterUnderlay = false;
   const point = (px:number,pz:number):Point => {
     const key = `${px}/${pz}`, cached = gridSamples.get(key);
     if (cached) return cached.point;
     const surface = finalSurfaceRenderChannelsAt(px,pz),
       p: Point = [px, options.terrainOnly && surface.water.kind !== 'none'
         ? surface.water.level : surface.groundHeight, pz];
+    if (surface.water.kind !== "none" || surface.groundHeight <= 0)
+      requiresWaterUnderlay = true;
     gridSamples.set(key, { point: p, surface });
     return p;
   };
@@ -557,7 +560,11 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
     return blendColor(TERRAIN_PALETTE.ocean, TERRAIN_PALETTE["sea-ice"],
       smoothstep(-0.018, 0.018, Math.abs(position.lat)/(Math.PI/2)-polarBoundaryAt(position)));
   };
-  if (!options.terrainOnly) terrain.quadGradient(
+  // Strictly positive dry top triangles already cover the whole tile. A
+  // blanket at sea level has no coverage role there and can show through
+  // low beach pixels at an ordinary/adaptive tile seam. Retain it where
+  // any sampled point needs water coverage, regardless of tile scale.
+  if (!options.terrainOnly && requiresWaterUnderlay) terrain.quadGradient(
     [t.minX, 0, t.minZ],
     [t.minX, 0, t.minZ + t.size],
     [t.minX + t.size, 0, t.minZ + t.size],
