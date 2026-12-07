@@ -22,6 +22,49 @@ import { roadFragmentsInBounds } from "../src/continuity-corridor.ts";
 import { finalSurfaceRenderChannelsAt } from "../src/world-core.ts";
 import { landformAt, nearbyLandforms } from "../src/wilderness-terrain.ts";
 
+function hasSeaLevelTileQuad(tile: ReturnType<typeof tileForPosition>) {
+  const { indices, positions } = buildTile(tile).terrain;
+  let totalArea = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
+    if (positions[a + 1] !== 0 || positions[b + 1] !== 0 || positions[c + 1] !== 0) continue;
+    totalArea += Math.abs(
+      (positions[b] - positions[a]) * (positions[c + 2] - positions[a + 2]) -
+      (positions[b + 2] - positions[a + 2]) * (positions[c] - positions[a]),
+    ) / 2;
+  }
+  return totalArea >= tile.size ** 2;
+}
+
+test("a low dry beach does not emit a blanket water quad, but nearby ocean still does", () => {
+  // Reproduced when scrolling out and back at 61°S, 30°W. The ordinary
+  // tile is next to the adaptive coast; the spot remains dry at either scale.
+  const x = -21824.790186415466, z = 44407.31380066636;
+  const dry = tileForPosition(x, z, 12), wet = tileForPosition(-21800.684796757658, z, 12);
+  assert.equal(dry.size, 64);
+  const surface = finalSurfaceAt(x, z);
+  assert.equal(surface.water.kind, "none");
+  assert.ok(surface.groundHeight > 0 && surface.groundHeight < 0.2);
+  assert.equal(finalSurfaceAt(-21800.684796757658, z).water.kind, "ocean");
+  assert.equal(hasSeaLevelTileQuad(dry), false);
+  assert.equal(hasSeaLevelTileQuad(wet), true);
+});
+
+test("a coarse meadow with a river above sea level does not emit a sea-level blanket", () => {
+  // Adjacent to the reproduced flicker at 49°S, 88°W.
+  const tile = tileForPosition(-64400, 34500, 8);
+  const divisions = detailTerrainResolution(tile.size);
+  let riverFound = false;
+  for (let ix = 0; ix <= divisions; ix++) for (let iz = 0; iz <= divisions; iz++) {
+    const surface = finalSurfaceAt(tile.minX + ix * tile.size / divisions, tile.minZ + iz * tile.size / divisions);
+    assert.ok(surface.groundHeight > 0);
+    assert.ok(surface.water.kind === "none" || surface.water.kind === "river");
+    riverFound ||= surface.water.kind === "river";
+  }
+  assert.equal(riverFound, true, "keep a real river sample in the fixture");
+  assert.equal(hasSeaLevelTileQuad(tile), false);
+});
+
 test("dry Alderwick forest keeps the four-unit detailed grid inside a 256-unit adaptive tile", () => {
   const tile = tileForPosition(-43648, 47232, 10),
     empty = { positions: new Float32Array(), normals: new Float32Array(),

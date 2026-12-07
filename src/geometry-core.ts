@@ -451,12 +451,15 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
     surface: ReturnType<typeof finalSurfaceRenderChannelsAt>;
     tint?: RGB;
   }>();
+  let requiresWaterUnderlay = false;
   const point = (px:number,pz:number):Point => {
     const key = `${px}/${pz}`, cached = gridSamples.get(key);
     if (cached) return cached.point;
     const surface = finalSurfaceRenderChannelsAt(px,pz),
       p: Point = [px, options.terrainOnly && surface.water.kind !== 'none'
         ? surface.water.level : surface.groundHeight, pz];
+    if (surface.groundHeight <= 0 || surface.water.kind === "ocean" || surface.water.kind === "lake")
+      requiresWaterUnderlay = true;
     gridSamples.set(key, { point: p, surface });
     return p;
   };
@@ -557,7 +560,11 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
     return blendColor(TERRAIN_PALETTE.ocean, TERRAIN_PALETTE["sea-ice"],
       smoothstep(-0.018, 0.018, Math.abs(position.lat)/(Math.PI/2)-polarBoundaryAt(position)));
   };
-  if (!options.terrainOnly) terrain.quadGradient(
+  // Complete positive-height top triangles already cover the whole tile.
+  // A sea-level blanket cannot draw a higher inland river; its existing
+  // surface tint and adaptive channels already represent that water. Keep
+  // the blanket for ocean/lake samples and any nonpositive ground samples.
+  if (!options.terrainOnly && requiresWaterUnderlay) terrain.quadGradient(
     [t.minX, 0, t.minZ],
     [t.minX, 0, t.minZ + t.size],
     [t.minX + t.size, 0, t.minZ + t.size],
