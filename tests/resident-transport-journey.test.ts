@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { REAL_EPOCH_MS, TIME_SCALE, localWeekday, tickAtLocalTime } from "../src/clock.ts";
+import { CAMPAIGN_STORAGE_KEY, createCampaign } from "../src/campaign.ts";
 import { greatCircleDistance, sourceToLonLat } from "../src/planet.ts";
 import { villages } from "../src/geography.ts";
 import { siteTransportNetwork } from "../src/site-transport-network.ts";
@@ -736,6 +737,8 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
         "captured browser time must project the actual canonical SEED event tick");
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, JSON.stringify({
+      campaignKey: CAMPAIGN_STORAGE_KEY,
+      campaign: createCampaign(REAL_EPOCH_MS),
       residentCode: chosenCode, ownedDoorCode: door,
       originCode, siteCode, bridgeCode,
       site: { x: arrived!.x, z: arrived!.z },
