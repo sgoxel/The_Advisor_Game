@@ -343,3 +343,48 @@ test("a flooded ring shortens the route instead of jumping to distant dry ground
     assert.ok(Math.abs(Math.hypot(path.east, path.north) - 2) < .01);
   }
 });
+
+test("Deep Sablewell has one SEED-stable shared mouth and four or five legal distinct approaches", async () => {
+  const [{ seededRabbitEntranceAt, seededRabbitWarrenAt, rabbitSiteAt }, { isRabbitHabitat }, { greatCircleDistance }] = await Promise.all([
+    import("../src/world-rabbit-warrens.ts"), import("../src/rabbit-warren.ts"), import("../src/planet.ts"),
+  ]);
+  const point = { lon: -3.036333503656097, lat: .6626764002659757 },
+    warren = seededRabbitWarrenAt(point), entrance = seededRabbitEntranceAt(point);
+  assert.ok(warren && entrance);
+  assert.equal(entrance.code, warren.code + "/ENTRANCE/0");
+  assert.ok([4, 5].includes(entrance.approaches.length));
+  assert.equal(new Set(entrance.approaches.map(p => p.rabbitCode)).size, entrance.approaches.length);
+  assert.deepEqual(entrance.approaches.slice(0, 3).map(p => p.rabbitCode), warren.rabbits.map(r => r.code));
+  assert.deepEqual(seededRabbitEntranceAt(entrance.mouth), entrance, "same territory queried in a different order");
+  for (const { points } of entrance.approaches) {
+    assert.equal(points[0], entrance.mouth);
+    assert.equal(points.length, 9);
+    for (const p of points) {
+      const site = rabbitSiteAt(p);
+      assert.ok(isRabbitHabitat(site));
+      assert.equal(p.elevation, site.elevation);
+    }
+    assert.ok(Math.abs(greatCircleDistance(points[0], points.at(-1)!) - 2) < .001);
+    for (const other of entrance.approaches) if (other.points !== points)
+      assert.ok(greatCircleDistance(points.at(-1)!, other.points.at(-1)!) >= .7);
+  }
+});
+
+test("unsafe approach interiors cannot be skipped to create a partial or disconnected warren layout", async () => {
+  const [{ proveRabbitEntrance }, { resolveRabbitWarren }, { greatCircleDistance }] = await Promise.all([
+    import("../src/rabbit-warren-entrance.ts"), import("../src/rabbit-warren.ts"), import("../src/planet.ts"),
+  ]);
+  const warren = resolveRabbitWarren({ lon: .001, lat: .001 }, "seed", "v1", () => goodRabbitSite);
+  assert.ok(warren);
+  assert.ok(proveRabbitEntrance(warren, "seed", "v1", () => goodRabbitSite));
+  for (const bad of [{ dryNaturalGround: false }, { outsideSettlement: false }, { elevation: 12.5 }]) {
+    let samples = 0;
+    const result = proveRabbitEntrance(warren, "seed", "v1", p => {
+      samples++;
+      const d = Math.min(...warren.rabbits.map(r => greatCircleDistance(p, r.position)));
+      return d > .24 && d < 1.25 ? { ...goodRabbitSite, ...bad } : goodRabbitSite;
+    });
+    assert.equal(result, null);
+    assert.ok(samples <= 12, "rejects at the first bad sample of each candidate fan");
+  }
+});

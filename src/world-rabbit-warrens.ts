@@ -5,6 +5,7 @@ import { freshwaterAccessAt } from "./hydrology.ts";
 import { macroSampleAt } from "./macro-geography.ts";
 import { CANONICAL_METRES_PER_SOURCE_UNIT, CANONICAL_PLANET_RADIUS, greatCircleDistance, lonLatToSource, type LonLat } from "./planet.ts";
 import { resolveRabbitWarren, type RabbitSite } from "./rabbit-warren.ts";
+import { proveRabbitEntrance } from "./rabbit-warren-entrance.ts";
 import { settlementExteriorFor } from "./settlement-exterior.ts";
 import { finalSurfaceAt, finalSurfaceLocalSlopeAt } from "./world-core.ts";
 
@@ -41,4 +42,11 @@ export function rabbitSiteAt(point: LonLat): RabbitSite {
 
 export function seededRabbitWarrenAt(point: LonLat) {
   return resolveRabbitWarren(point, WORLD_SEED, WORLD_FOUNDATION_VERSION, rabbitSiteAt);
+}
+
+// Independent from camera/render state. The existing visible rabbits retain
+// their anchors until authoritative entrance movement is implemented.
+export function seededRabbitEntranceAt(point: LonLat) {
+  const warren = seededRabbitWarrenAt(point);
+  return warren ? proveRabbitEntrance(warren, WORLD_SEED, WORLD_FOUNDATION_VERSION, rabbitSiteAt) : null;
 }
