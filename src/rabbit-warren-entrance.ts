@@ -1,5 +1,5 @@
-import { canonicalCell, enuToPosition, type CanonicalPosition, type LonLat } from "./planet.ts";
-import { isRabbitHabitat, RABBIT_TERRITORY_LEVEL, type RabbitSite, type RabbitWarren } from "./rabbit-warren.ts";
+import { canonicalCell, enuToPosition, positionToEnu, type CanonicalPosition, type LonLat } from "./planet.ts";
+import { isRabbitHabitat, proveForagePath, RABBIT_TERRITORY_LEVEL, type ForagePath, type Rabbit, type RabbitSite, type RabbitWarren } from "./rabbit-warren.ts";
 
 const SAMPLE_M = .25;
 const APPROACH_STEPS = 8;
@@ -14,7 +14,7 @@ export type RabbitEntrance = Readonly<{
   mouth: CanonicalPosition;
   bearing: number;
   throat: readonly CanonicalPosition[];
-  approaches: readonly Readonly<{ rabbitCode: string; points: readonly CanonicalPosition[] }>[];
+  approaches: readonly Readonly<{ rabbitCode: string; points: readonly CanonicalPosition[]; forage?: ForagePath }>[];
 }>;
 
 /** Prove a shared mouth and separate outside landing spots, before replacing
@@ -74,8 +74,23 @@ export function proveRabbitEntrance(warren: RabbitWarren, seed: string, generati
         approaches.push(Object.freeze({ rabbitCode: existing[slot], points: Object.freeze(points) }));
         landings.push(landing);
       }
-      if (approaches.length === count)
-        return Object.freeze({ code, mouth, bearing, throat: Object.freeze(throat.map((p, i) => Object.freeze({ ...p, elevation: p.elevation - THROAT_DEPTH_M[i] }))), approaches: Object.freeze(approaches) });
+      if (approaches.length === count) {
+        const members = approaches.map(({ rabbitCode, points }): Rabbit => ({ code: rabbitCode, position: points[points.length - 1] })),
+          routed: Rabbit[] = [];
+        const group = approaches.map((route, i) => {
+          const p = route.points, direction = positionToEnu(p[p.length - 1], p[p.length - 2]),
+            heading = (Math.atan2(direction.east, direction.north) * 180 / Math.PI + 360) % 360,
+            others = members.filter((_, j) => j !== i),
+            lanes = approaches.filter((_, j) => j !== i).map(path => path.points),
+            forage = proveForagePath(members[i], warren.territory, seed, generation, sample, others, routed,
+              { bearing: heading, lanes });
+          routed.push(forage ? { ...members[i], foragePath: forage } : members[i]);
+          return forage ? Object.freeze({ ...route, forage }) : route;
+        });
+        return Object.freeze({ code, mouth, bearing,
+          throat: Object.freeze(throat.map((p, i) => Object.freeze({ ...p, elevation: p.elevation - THROAT_DEPTH_M[i] }))),
+          approaches: Object.freeze(group) });
+      }
     }
   }
   return null;

@@ -153,8 +153,9 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
       }
       denStates = entrances.flatMap(({ entrance }) => rabbitEntranceStatesAt(entrance, tick));
       const grouped = denStates.flatMap((r): DisplayState[] => r.position ? [{ code: r.rabbitCode, anchor: r.position,
-        position: r.position, action: "rest", travel: r.phase === "exiting" ? "outbound" : r.phase === "returning" ? "returning" : null,
-        yaw: (540 - r.bearing) % 360, pose: r.tucked ? "tucked" : "rest", phase: r.phase }] : []);
+        position: r.position, action: r.phase === "feeding" ? "forage" : "rest",
+        travel: r.phase === "exiting" || r.phase === "forage-outbound" ? "outbound" : r.phase === "returning" || r.phase === "forage-inbound" ? "returning" : null,
+        yaw: (540 - r.bearing) % 360, pose: r.tucked ? "tucked" : r.phase === "feeding" ? "forage" : "rest", phase: r.phase }] : []);
       const next: DisplayState[] = [...grouped, ...visible.map((rabbit): DisplayState => {
         const state = rabbitStateAt(rabbit, tick);
         return { ...state, code: rabbit.code, anchor: rabbit.position, pose: state.travel ? "rest" as const : state.action };

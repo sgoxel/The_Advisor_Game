@@ -541,3 +541,49 @@ test("the first passage anchor is physically below ground so the low pose cannot
   assert.ok(rabbitSiteAt(entrance.throat[0]).elevation - entrance.throat[0].elevation > .40);
   assert.ok(entrance.mouth.elevation > entrance.throat[2].elevation);
 });
+
+test("five delayed exits with early return requests still allow the whole forage loop", async () => {
+  const { reserveRabbitOutings } = await import("../src/rabbit-warren-crossing.ts");
+  const outings = Array.from({ length: 5 }, (_, i) => ({ rabbitCode: `rabbit/${i}`, depart: 180,
+    preferredReturn: 780, outsideSeconds: 2 * 240 + 120 }));
+  const plan = reserveRabbitOutings(outings);
+  assert.deepEqual(plan, reserveRabbitOutings([...outings].reverse()));
+  const late = plan.filter(c => c.rabbitCode === "rabbit/4");
+  assert.deepEqual(late.map(c => [c.direction, c.due, c.start, c.end]), [
+    ["exit", 180, 532, 620], ["return", 1220, 1220, 1308],
+  ]);
+});
+
+test("the shared warren forages over dry ground and reaches its own landing before entering", async () => {
+  const [{ seededRabbitEntranceAt, rabbitSiteAt }, { rabbitCrossingsForDay, rabbitEntranceStatesAt }, { isRabbitHabitat },
+    { localDayIndex, tickAtLocalTime }, { greatCircleDistance }] = await Promise.all([
+    import("../src/world-rabbit-warrens.ts"), import("../src/rabbit-warren-crossing.ts"), import("../src/rabbit-warren.ts"),
+    import("../src/clock.ts"), import("../src/planet.ts"),
+  ]);
+  const entrance = seededRabbitEntranceAt({ lon: -3.036333503656097, lat: .6626764002659757 });
+  assert.ok(entrance);
+  const time = (second: number) => tickAtLocalTime(2, second, entrance.mouth.lon),
+    plan = rabbitCrossingsForDay(entrance, localDayIndex(time(0), entrance.mouth.lon));
+  assert.ok(entrance.approaches.every(p => p.forage && Math.hypot(p.forage.east, p.forage.north) >= 5));
+  for (const approach of entrance.approaches) {
+    const { rabbitCode, forage } = approach;
+    const exit = plan.find(c => c.rabbitCode === rabbitCode && c.direction === "exit");
+    if (!exit) continue;
+    const home = plan.find(c => c.rabbitCode === rabbitCode && c.direction === "return")!,
+      at = (seconds: number) => rabbitEntranceStatesAt(entrance, time(seconds)).find(s => s.rabbitCode === rabbitCode)!,
+      landing = approach.points.at(-1)!, retreat = at(home.due - forage!.travelSeconds),
+      arrives = at(home.due);
+    assert.equal(retreat.phase, "forage-inbound");
+    assert.ok(Math.abs(greatCircleDistance(landing, retreat.position!) - Math.hypot(forage!.east, forage!.north)) < .01);
+    assert.equal(greatCircleDistance(landing, arrives.position!), 0);
+    for (let t = exit.end; t < home.start; t += 8) {
+      const p = at(t).position!;
+      for (const other of rabbitEntranceStatesAt(entrance, time(t)))
+        if (other.rabbitCode !== rabbitCode && other.position) assert.ok(greatCircleDistance(other.position, p) >= .70);
+      const site = rabbitSiteAt(p);
+      assert.ok(isRabbitHabitat(site));
+      assert.ok(Math.abs(site.elevation - p.elevation) < .01);
+    }
+    assert.deepEqual(at(home.due - forage!.travelSeconds), retreat);
+  }
+});
