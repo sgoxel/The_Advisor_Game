@@ -8,7 +8,7 @@ import { transportBridgeByCode } from "../src/transport-network.ts";
 import { createTransportWalkingIndex, transportWalkingRouteViaRequiredEdge } from "../src/transport-walking-route.ts";
 import { residentAt, residentLocalTransportApproach, residentLocalTransportSegmentLegal } from "../src/simulation.ts";
 import { planTransportRouteCorridorByLeg } from "../src/transport-route-corridor.ts";
-import { prepareResidentTransportJourney, prepareResidentTransportJourneyWithApproach, prepareResidentTransportReturnJourney, appendResidentReturnToOwnedDoor, residentTransportJourneyAt, advanceResidentTransportWindow, transportObstacleFrame, type ValidatedResidentJourney } from "../src/resident-transport-journey.ts";
+import { prepareResidentTransportJourney, prepareResidentTransportJourneyWithApproach, prepareResidentTransportReturnJourney, appendResidentReturnToOwnedDoor, residentTransportJourneyAt, advanceResidentTransportWindow, transportObstacleFrame, type ResidentJourneyObstructionSource, type ValidatedResidentJourney } from "../src/resident-transport-journey.ts";
 import { indexResidentObstacles } from "../src/resident-obstacles.ts";
 import type { FinalSurface } from "../src/final-surface.ts";
 import { finalSurfaceAt } from "../src/world-core.ts";
@@ -561,14 +561,15 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
   const journey = accepted.journey, project = transportObstacleFrame(journey.stations[0]),
     beforeObstacle = residentTransportJourneyAt(journey, decidedTick + 20),
     logCentre = project(residentTransportJourneyAt(journey, decidedTick + 25)),
-    obstacle = indexResidentObstacles([{
+    logFact = {
       id: "test/fallen-log", activeFrom: decidedTick + 20, activeUntil: decidedTick + 40,
       footprint: {
         a: { eastM: logCentre.eastM - .4, northM: logCentre.northM },
         b: { eastM: logCentre.eastM + .4, northM: logCentre.northM },
         radiusM: .2,
       },
-    }]);
+    },
+    obstacle = indexResidentObstacles([logFact]);
   const step = (metres: number, start: number, end: number) =>
     advanceResidentTransportWindow(journey, metres, decidedTick + start, decidedTick + end, obstacle, project, .25);
   assert.throws(() => step(0, 0, 30), /split at obstacle events/);
@@ -593,6 +594,69 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
   assert.equal(resumed.distanceM, stopped.distanceM + 10,
     "removal resumes at the last clear coordinate without recovering lost time");
   assert.deepEqual(journey.edgeCodes, corridor.edgeCodes, "the accepted road route was not altered");
+
+  let sourceCalls = 0;
+  const acceptedFacts: ResidentJourneyObstructionSource = candidate => {
+    sourceCalls++;
+    return candidate.residentCode === chosenCode && candidate.departedTick === decidedTick &&
+      candidate.siteNode === siteCode ?
+      { origin: journey.stations[0], fact: logFact, clearanceM: .25 } : undefined;
+  };
+  const blockedSim = new LazySimulation(acceptedFacts);
+  blockedSim.advance(decidedTick);
+  const blockedVisit = await blockedSim.tryBeginSelfDirectedSiteVisit(chosenCode, corridor);
+  assert.ok(blockedVisit);
+  assert.deepEqual(blockedVisit.journey.edgeCodes, journey.edgeCodes);
+  const justBefore = blockedSim.projectedResidentByCode(chosenCode, decidedTick + 23);
+  assert.ok(justBefore?.walkAhead?.length, "the real walk retains a safe projected segment to the stop");
+  const blockedTick = decidedTick + 30;
+  blockedSim.advance(blockedTick);
+  const blocked = blockedSim.projectedResidentByCode(chosenCode);
+  assert.ok(blocked && blocked.route === `BLOCKED: ${siteCode}`);
+  assert.equal(blocked.walkAhead, undefined, "worker/render cannot interpolate through the footprint");
+  assert.equal(blocked.code, chosenCode);
+  assert.ok(Math.hypot(blocked.x - stopped.x, blocked.z - stopped.z) < 1e-6);
+  assert.ok(blocked.travelProgress! < 1, "blocked movement cannot fabricate arrival");
+  const beforeRemoval = blockedSim.projectedResidentByCode(chosenCode, decidedTick + 39);
+  const atRemoval = blockedSim.projectedResidentByCode(chosenCode, decidedTick + 40);
+  assert.equal(beforeRemoval?.x, blocked.x);
+  assert.equal(beforeRemoval?.z, blocked.z);
+  assert.equal(atRemoval?.x, blocked.x);
+  assert.equal(atRemoval?.z, blocked.z);
+  assert.doesNotMatch(atRemoval?.route ?? "", /^BLOCKED/);
+  const view = { x: blocked.x, z: blocked.z, radius: 10, limit: 16 };
+  const routine = blockedSim.residentByCode(chosenCode, decidedTick);
+  assert.ok(routine);
+  assert.deepEqual(blockedSim.projectResidentView([routine], blockedTick, view), [blocked],
+    "main projection reconciles a stale worker without spawning a second actor");
+  assert.deepEqual(blockedSim.projectResidentView([], blockedTick, view), [blocked],
+    "cold worker result projects the same stopped coordinates without camera authority");
+  assert.equal(sourceCalls, 1, "views never admit or reprocess obstacle events");
+
+  const blockedReload = new LazySimulation(acceptedFacts);
+  blockedReload.advance(blockedTick);
+  assert.equal(await blockedReload.restoreSiteVisitHistory(blockedSim.savedSiteVisitHistory()), true);
+  assert.deepEqual(blockedReload.projectedResidentByCode(chosenCode), blocked,
+    "the same external world facts reconstruct exactly the same stop after journal import");
+  blockedSim.advance(decidedTick + 50);
+  const resumedView = blockedSim.projectedResidentByCode(chosenCode);
+  assert.ok(resumedView && Math.hypot(resumedView.x - resumed.x, resumedView.z - resumed.z) < 1e-6);
+  assert.ok(Math.abs(resumedView.travelProgress! - resumed.distanceM / journey.distanceM) < 1e-9);
+  let low = decidedTick, high = decidedTick + Math.ceil(journey.distanceM / (16 * 3600) + 2) * 86400;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (residentTransportJourneyAt(journey, mid).status === "arrived") high = mid;
+    else low = mid + 1;
+  }
+  blockedSim.advance(low);
+  assert.ok(blockedSim.projectedResidentByCode(chosenCode)!.travelProgress! < 1,
+    "the former arrival tick cannot fabricate arrival after a real stop");
+  assert.equal((await blockedSim.considerAdvisorHomeReturn(chosenCode)).started, false,
+    "the same journal must refuse a return before actual arrival");
+  const delayedArrival = blockedSim.projectedResidentByCode(chosenCode, low + 86400);
+  assert.equal(delayedArrival?.route, `ARRIVED: ${siteCode}`);
+  assert.equal(delayedArrival?.travelProgress, 1);
+  assert.equal(sourceCalls, 2, "one world fact resolution per accepted journey, including verified import");
 
   const options = siteVisitCorridors(siteTransportNetwork, place!.id);
   assert.deepEqual(options[0], { from: originCode, to: siteCode, edgeCodes: [...corridor!.edgeCodes] },

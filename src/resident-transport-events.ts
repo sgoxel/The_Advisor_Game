@@ -6,6 +6,8 @@ import type { TransportBridge, TransportNode, TransportRoadEdge } from "./transp
 import {
   prepareResidentTransportJourneyWithApproach,
   residentTransportJourneyAt,
+  prepareTransportObstruction,
+  type ResidentJourneyObstructionSource,
   type ResidentTravelDecision,
   type ValidatedResidentJourney,
 } from "./resident-transport-journey.ts";
@@ -84,15 +86,18 @@ export function projectResidentSiteVisit(
   tick: number,
   elevationAt: (x: number, z: number) => number =
     (x, z) => finalSurfaceAt(x, z).surfaceHeight,
+  obstruction?: ReturnType<typeof prepareTransportObstruction>,
 ): Resident {
   if (resident.code !== event.residentCode ||
       event.journey.residentCode !== resident.code ||
       event.decidedTick !== event.journey.departedTick ||
       !Number.isSafeInteger(tick) || tick < event.decidedTick) return resident;
-  const step = residentTransportJourneyAt(event.journey, tick),
+  const step = obstruction ? obstruction.at(tick) : residentTransportJourneyAt(event.journey, tick),
     elevation = elevationAt(step.x, step.z);
   if (!Number.isFinite(elevation)) return resident;
-  const ahead = residentTransportJourneyAt(event.journey, tick + TIME_SCALE);
+  const ahead = obstruction
+    ? obstruction.at(obstruction.limitPreviewTick(tick, tick + TIME_SCALE))
+    : residentTransportJourneyAt(event.journey, tick + TIME_SCALE);
   let walkAhead: Source[] | undefined;
   if (step.status === "walking" && ahead.distanceM > step.distanceM) {
     const cumulative = event.journey.cumulativeMetres,
@@ -113,15 +118,15 @@ export function projectResidentSiteVisit(
       walkAhead = window;
     }
   }
-  const resting = step.status === "resting", arrived = step.status === "arrived";
+  const resting = step.status === "resting", arrived = step.status === "arrived", blocked = step.status === "blocked";
   return {
     ...resident, x: step.x, z: step.z,
     position: { ...sourceToLonLat(step.x, step.z), elevation },
     grounded: true, indoors: false,
-    route: arrived ? `ARRIVED: ${event.siteNode}` : `SITE VISIT: ${event.siteNode}`,
-    task: arrived ? "Arrived at verified site" :
+    route: blocked ? `BLOCKED: ${event.siteNode}` : arrived ? `ARRIVED: ${event.siteNode}` : `SITE VISIT: ${event.siteNode}`,
+    task: blocked ? "Waiting for a clear route" : arrived ? "Arrived at verified site" :
       resting ? "Resting during verified journey" : "Travelling on verified SEED roads",
-    activity: arrived ? "stroll" : resting ? "rest" : "commute",
+    activity: arrived ? "stroll" : blocked || resting ? "rest" : "commute",
     activityProgress: step.progress,
     travelProgress: step.progress, travelDistanceM: event.journey.distanceM,
     walkAhead,
@@ -141,8 +146,26 @@ export class ResidentSiteVisitJournal {
   private readonly visits = new Map<string, ResidentSiteVisitEvent>();
   private readonly returns = new Map<string, ResidentHomeReturnEvent>();
   private readonly resolveResident: (code: string, tick: number) => Resident | undefined;
-  constructor(resolveResident: (code: string, tick: number) => Resident | undefined) {
+  private readonly obstructed = new WeakMap<ValidatedResidentJourney, NonNullable<ReturnType<typeof prepareTransportObstruction>>>();
+  private readonly obstructionSource?: ResidentJourneyObstructionSource;
+  constructor(
+    resolveResident: (code: string, tick: number) => Resident | undefined,
+    obstructionSource?: ResidentJourneyObstructionSource,
+  ) {
     this.resolveResident = resolveResident;
+    this.obstructionSource = obstructionSource;
+  }
+
+  private prepareObstruction(journey: ValidatedResidentJourney) {
+    const fact = this.obstructionSource?.(journey);
+    if (fact) {
+      const resolved = prepareTransportObstruction(journey, fact);
+      if (resolved) this.obstructed.set(journey, resolved);
+    }
+  }
+
+  private step(journey: ValidatedResidentJourney, tick: number) {
+    return this.obstructed.get(journey)?.at(tick) ?? residentTransportJourneyAt(journey, tick);
   }
 
   tryStart(
@@ -174,6 +197,7 @@ export class ResidentSiteVisitJournal {
       kind: "resident-site-visit", residentCode, decidedTick: tick,
       fromNode: corridor.from, siteNode: corridor.to, journey,
     });
+    this.prepareObstruction(journey);
     this.visits.set(residentCode, event);
     return event;
   }
@@ -192,7 +216,7 @@ export class ResidentSiteVisitJournal {
         !Number.isFinite(ownedDoor.x) || !Number.isFinite(ownedDoor.z) ||
         journey.residentCode !== residentCode || journey.departedTick !== tick ||
         journey.siteNode !== original.fromNode ||
-        residentTransportJourneyAt(original.journey, tick).status !== "arrived" ||
+        this.step(original.journey, tick).status !== "arrived" ||
         !journey.stations.length ||
         Math.hypot(wrapSourceX(journey.stations[0].x -
           original.journey.stations[original.journey.stations.length - 1].x),
@@ -205,6 +229,7 @@ export class ResidentSiteVisitJournal {
     if (!actor || actor.code !== residentCode || !residentChoosesHomeReturn(actor))
       return null;
     const event = Object.freeze({ residentCode, decidedTick: tick, journey });
+    this.prepareObstruction(journey);
     this.returns.set(residentCode, event);
     return event;
   }
@@ -231,14 +256,16 @@ export class ResidentSiteVisitJournal {
       const projected = projectResidentSiteVisit(resident, {
         ...event, decidedTick: home.decidedTick, siteNode: event.fromNode,
         journey: home.journey,
-      }, tick, elevationAt);
-      const arrived = residentTransportJourneyAt(home.journey, tick).status === "arrived";
+      }, tick, elevationAt, this.obstructed.get(home.journey));
+      const status = this.step(home.journey, tick).status;
+      if (status === "blocked") return projected;
+      const arrived = status === "arrived";
       return { ...projected,
         route: arrived ? "HOME: owned doorway reached" : "HOME RETURN: verified streets",
         task: arrived ? "Returned to owned home door" : "Returning home on verified roads",
       };
     }
-    return projectResidentSiteVisit(resident, event, tick, elevationAt);
+    return projectResidentSiteVisit(resident, event, tick, elevationAt, this.obstructed.get(event.journey));
   }
 
   /**
@@ -289,8 +316,8 @@ export class ResidentSiteVisitJournal {
     const event = this.visits.get(residentCode), home = this.returns.get(residentCode);
     return Number.isSafeInteger(tick) && tick >= 0
       ? home && tick >= home.decidedTick
-        ? residentTransportJourneyAt(home.journey, tick)
-        : event ? residentTransportJourneyAt(event.journey, tick) : undefined
+        ? this.step(home.journey, tick)
+        : event ? this.step(event.journey, tick) : undefined
       : undefined;
   }
   get count() { return this.visits.size; }

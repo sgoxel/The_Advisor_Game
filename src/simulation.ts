@@ -19,6 +19,7 @@ import { transportNetwork, transportRoadsNear } from "./transport-network.ts";
 import { transportRoadArcStations } from "./transport-bridge-surface.ts";
 import { GOOD_ROAD_WALK_SPEED_MPS } from "./travel.ts";
 import type { ResidentSiteVisitJournal } from "./resident-transport-events.ts";
+import type { ResidentJourneyObstructionSource } from "./resident-transport-journey.ts";
 import {
   CANONICAL_METRES_PER_SOURCE_UNIT,
   CANONICAL_PLANET_RADIUS,
@@ -2559,8 +2560,12 @@ export class LazySimulation {
   private replaySiteVisitJournal?: ResidentSiteVisitJournal;
   private restoringSiteVisits = false;
   private inspector?: HTMLElement;
+  private readonly residentObstructionSource?: ResidentJourneyObstructionSource;
 
-  constructor() {
+  /** A world-owned source must give the same accepted obstacle events on live
+   * and historical admission. The UI/worker does not supply or modify it. */
+  constructor(residentObstructionSource?: ResidentJourneyObstructionSource) {
+    this.residentObstructionSource = residentObstructionSource;
     if (typeof document !== "undefined") this.installInspector();
   }
 
@@ -3146,7 +3151,7 @@ export class LazySimulation {
       index = createTransportWalkingIndex(siteTransportNetwork);
     const journal = this.replaySiteVisitJournal ??
       (this.siteVisitJournal ??= new ResidentSiteVisitJournal(
-        (code, atTick) => this.residentByCode(code, atTick),
+        (code, atTick) => this.residentByCode(code, atTick), this.residentObstructionSource,
       ));
     return journal.tryStart(residentCode, tick, route, roads, nodes,
       index.adjacency, siteTransportNetwork.bridges,
@@ -3310,7 +3315,7 @@ export class LazySimulation {
     try {
       const { ResidentSiteVisitJournal } = await import("./resident-transport-events.ts");
       this.replaySiteVisitJournal = new ResidentSiteVisitJournal(
-        (code, atTick) => this.residentByCode(code, atTick));
+        (code, atTick) => this.residentByCode(code, atTick), this.residentObstructionSource);
       const seen = new Set<string>();
       for (const raw of input.visits) {
         if (!raw || typeof raw !== "object") return reject("A stored journey record was malformed.");

@@ -3,7 +3,7 @@ import { CANONICAL_METRES_PER_SOURCE_UNIT, greatCircleDistance, sourceToLonLat, 
 import { GOOD_ROAD_WALK_SPEED_MPS } from "./travel.ts";
 import { finalSurfaceAt, finalSurfaceLocalSlopeAt } from "./world-core.ts";
 import type { FinalSurface } from "./final-surface.ts";
-import type { ResidentObstacleIndex } from "./resident-obstacles.ts";
+import { indexResidentObstacles, type ResidentObstacle, type ResidentObstacleIndex } from "./resident-obstacles.ts";
 import type { Resident } from "./simulation.ts";
 import { residentWalkableSurface } from "./simulation.ts";
 import type { TransportNode, TransportRoadEdge, TransportBridge } from "./transport-network.ts";
@@ -390,24 +390,36 @@ function walkingSecondsAt(tick: number, longitude: number) {
 /** A pure absolute-time projection of one already-validated Simulation event.
  * The caller retains the same SEED actor; this does not make an Advisor command
  * or a camera route preview authoritative. */
+export type ResidentTransportStep = Readonly<{
+  residentCode: string; x: number; z: number;
+  status: "not-departed" | "walking" | "resting" | "arrived" | "blocked";
+  progress: number; distanceM: number; obstacleId?: string;
+}>;
+
 export function residentTransportJourneyAt(
   journey: ValidatedResidentJourney,
   tick: number,
-): Readonly<{ residentCode: string; x: number; z: number; status: "not-departed" | "walking" | "resting" | "arrived"; progress: number; distanceM: number }> {
+): ResidentTransportStep {
   const elapsed = tick <= journey.departedTick ? 0 :
     Math.max(0, walkingSecondsAt(tick, journey.originLongitude) -
       walkingSecondsAt(journey.departedTick, journey.originLongitude)),
-    travelled = Math.min(journey.distanceM, elapsed * GOOD_ROAD_WALK_SPEED_MPS),
-    progress = travelled / journey.distanceM;
+    travelled = Math.min(journey.distanceM, elapsed * GOOD_ROAD_WALK_SPEED_MPS);
+  return transportStepAtDistance(journey, tick, travelled);
+}
+
+function transportStepAtDistance(
+  journey: ValidatedResidentJourney, tick: number, travelled: number, obstacleId?: string,
+): ResidentTransportStep {
+  const progress = travelled / journey.distanceM;
   const { x, z } = transportPositionAtDistance(journey, travelled),
-    status = tick < journey.departedTick ? "not-departed" :
+    status = obstacleId ? "blocked" : tick < journey.departedTick ? "not-departed" :
       progress >= 1 ? "arrived" :
       // The accepted departure instant itself may be inside the overnight
       // rest window. A zero-distance actor is not "walking" just because
       // this is the first Fantasy Time tick of the approved journey.
       walkingSecondsAt(tick, journey.originLongitude) ===
       walkingSecondsAt(tick - 1, journey.originLongitude) ? "resting" : "walking";
-  return { residentCode: journey.residentCode, x, z, status, progress, distanceM: travelled };
+  return { residentCode: journey.residentCode, x, z, status, progress, distanceM: travelled, ...(obstacleId ? { obstacleId } : {}) };
 }
 
 function transportPositionAtDistance(journey: ValidatedResidentJourney, travelled: number) {
@@ -484,4 +496,58 @@ export function advanceResidentTransportWindow(
     index++;
   }
   return position(targetM, null);
+}
+
+
+/** Trusted world input for this pilot: one already accepted local incident
+ * with a known removal tick, in its supplied stable local metre frame. No
+ * renderer can create one. Longer, open-ended or overlapping events require
+ * the world lifecycle journal, not extra queries over an entire route. */
+export type ResidentJourneyObstruction = Readonly<{
+  origin: Source;
+  fact: ResidentObstacle & Readonly<{ activeUntil: number }>;
+  clearanceM: number;
+}>;
+export type ResidentJourneyObstructionSource =
+  (journey: ValidatedResidentJourney) => ResidentJourneyObstruction | undefined;
+
+/** Precompute at most five short movement sweeps once for an admitted journey.
+ * The returned read model never replays the historical path from departure,
+ * and querying one viewport, worker, or tick cannot change canonical movement. */
+export function prepareTransportObstruction(
+  journey: ValidatedResidentJourney, obstruction: ResidentJourneyObstruction,
+) {
+  const index = indexResidentObstacles([obstruction.fact]),
+    { id, activeFrom, activeUntil } = obstruction.fact,
+    project = transportObstacleFrame(obstruction.origin),
+    start = Math.max(activeFrom, journey.departedTick),
+    daylight = (from: number, to: number) => GOOD_ROAD_WALK_SPEED_MPS *
+      (walkingSecondsAt(to, journey.originLongitude) - walkingSecondsAt(from, journey.originLongitude));
+  if (!Number.isSafeInteger(activeUntil) || activeUntil - activeFrom > 300 || !Number.isFinite(obstruction.clearanceM) || obstruction.clearanceM < 0)
+    throw new RangeError("Obstruction pilot requires one bounded event and a valid clearance.");
+  if (start >= activeUntil) return undefined;
+  let reached = residentTransportJourneyAt(journey, start).distanceM;
+  for (let tick = start; tick < activeUntil && reached < journey.distanceM;) {
+    const next = Math.min(tick + 60, activeUntil),
+      step = advanceResidentTransportWindow(journey, reached, tick, next, index, project, obstruction.clearanceM);
+    reached = step.distanceM;
+    if (step.obstacleId) {
+      const stopM = reached;
+      return Object.freeze({
+        at(atTick: number): ResidentTransportStep {
+          const free = residentTransportJourneyAt(journey, atTick);
+          if (atTick < start || free.distanceM <= stopM) return free;
+          if (atTick < activeUntil) return transportStepAtDistance(journey, atTick, stopM, id);
+          const distanceM = Math.min(journey.distanceM, stopM + daylight(activeUntil, atTick));
+          return transportStepAtDistance(journey, atTick, distanceM);
+        },
+        // Do not animate an actor using post-removal movement before removal.
+        limitPreviewTick(atTick: number, wantedTick: number) {
+          return atTick < activeUntil ? Math.min(wantedTick, activeUntil) : wantedTick;
+        },
+      });
+    }
+    tick = next;
+  }
+  return undefined;
 }
