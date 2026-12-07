@@ -1,6 +1,6 @@
 import { localSecondOfDay } from "./clock.ts";
 import type { TerrainClass } from "./climate.ts";
-import { canonicalCell, cubeFaceToUnit, enuToPosition, unitToLonLat,
+import { canonicalCell, cubeFaceToUnit, enuToPosition, greatCircleDistance, unitToLonLat,
   type CanonicalPosition, type LonLat } from "./planet.ts";
 
 export const GAZELLE_TERRITORY_LEVEL = 11;
@@ -9,7 +9,11 @@ const MAX_SLOPE = Math.tan(20 * Math.PI / 180);
 const MIN_HERD = 5, MAX_FIRST_HERD = 8, GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 export type GazelleSite = Readonly<{ terrain: TerrainClass; dryNaturalGround: boolean;
   outsideSettlement: boolean; freshwaterM: number; gradient: number; elevation: number }>;
-export type Gazelle = Readonly<{ code: string; position: Readonly<CanonicalPosition>; yaw: number }>;
+const WALK_KNOTS = 6, WALK_SECONDS = 4, FEED_SECONDS = 300, CYCLE_SECONDS = 420;
+const CENTRE_CLEARANCE_M = 1.6;
+type ForageWalk = Readonly<{ east: number; north: number; yaw: number; heights: readonly number[] }>;
+export type Gazelle = Readonly<{ code: string; position: Readonly<CanonicalPosition>; yaw: number;
+  forageWalk?: ForageWalk }>;
 export type GazelleHerd = Readonly<{ code: string; territory: string;
   anchor: Readonly<CanonicalPosition>; members: readonly Gazelle[] }>;
 
@@ -24,6 +28,27 @@ export function isGazelleHabitat(site: GazelleSite) {
     Number.isFinite(site.freshwaterM) && site.freshwaterM >= 0 && site.freshwaterM <= 400 &&
     Number.isFinite(site.gradient) && site.gradient >= 0 && site.gradient <= MAX_SLOPE &&
     Number.isFinite(site.elevation);
+}
+
+/** Short exclusive out-and-back lanes. Disjoint movement discs keep the
+ * same herd separated even when one member is offscreen or on its return leg. */
+function forageWalkFor(member: Gazelle, group: readonly Gazelle[], cell: ReturnType<typeof canonicalCell>,
+  seed: string, generation: string, sample: (point: LonLat) => GazelleSite): ForageWalk | undefined {
+  const closest = Math.min(...group.filter(m => m !== member).map(m => greatCircleDistance(m.position, member.position))),
+    radius = Math.min(1.5, (closest - CENTRE_CLEARANCE_M - .01) / 2);
+  if (radius < .55) return;
+  const degrees = digest(`${member.code}/FORAGE_WALK`) % 360, angle = degrees * Math.PI / 180,
+    east = radius * Math.sin(angle), north = radius * Math.cos(angle),
+    heights = [member.position.elevation];
+  for (let i = 1; i <= WALK_KNOTS; i++) {
+    const point = enuToPosition({east:east*i/WALK_KNOTS,north:north*i/WALK_KNOTS,up:0},member.position);
+    if (canonicalCell(point.lon, point.lat, cell.level, seed, generation).id !== cell.id) return;
+    const site = sample(point);
+    if (!isGazelleHabitat(site) || Math.abs(site.elevation - heights[i-1]) > MAX_SLOPE * radius / WALK_KNOTS) return;
+    heights.push(site.elevation);
+  }
+  // Render/world +Z is south. +90 degrees faces east.
+  return Object.freeze({east,north,yaw:(540-degrees)%360,heights:Object.freeze(heights)});
 }
 
 /** One bounded territory query. The lookup point selects a cell, never a spawn position.
@@ -54,16 +79,30 @@ export function resolveGazelleHerd(point: LonLat, seed: string, generation: stri
         lat: position.lat, elevation: memberSite.elevation }), yaw: digest(`${id}/YAW`) % 360 }));
     }
     if (members.length >= MIN_HERD) return Object.freeze({ code, territory: cell.id, anchor,
-      members: Object.freeze(members) });
+      members: Object.freeze(members.map(member => {
+        const forageWalk = forageWalkFor(member,members,cell,seed,generation,sample);
+        return forageWalk ? Object.freeze({...member,forageWalk}) : member;
+      })) });
   }
   return null;
 }
 
-/** Camera-independent first slice. Travel and flee still need lawful routes. */
+/** Analytic state, independent of camera, frame rate and read order. Cycle
+ * boundaries never truncate a return trip, including the end of daylight windows. */
 export function gazelleStateAt(member: Gazelle, tick: number) {
   if (!Number.isSafeInteger(tick) || tick < 0) throw new RangeError("Expected a non-negative Fantasy tick");
-  const second = localSecondOfDay(tick, member.position.lon), stagger = digest(`${member.code}/GRAZE`) % 420;
-  const active = (second >= 5 * 3600 && second < 9 * 3600) || (second >= 16 * 3600 && second < 20 * 3600);
-  return { position: member.position, yaw: member.yaw,
-    action: active && (second + stagger) % 420 < 300 ? "graze" as const : "rest" as const };
+  const second = localSecondOfDay(tick, member.position.lon), stagger = digest(`${member.code}/GRAZE`) % CYCLE_SECONDS,
+    start = second < 9 * 3600 ? 5 * 3600 : 16 * 3600, end = start + 4 * 3600, active = second >= start && second < end;
+  const atBase = {position:member.position,yaw:member.yaw,
+    action: active && (second + stagger) % CYCLE_SECONDS < FEED_SECONDS ? "graze" as const : "rest" as const};
+  const route = member.forageWalk, elapsed = second - start - stagger;
+  if (!route || !active || elapsed < 0) return atBase;
+  const phase = elapsed % CYCLE_SECONDS;
+  if (second - phase + FEED_SECONDS + WALK_SECONDS > end || phase >= FEED_SECONDS + WALK_SECONDS) return atBase;
+  const outbound = phase < WALK_SECONDS, inbound = phase >= FEED_SECONDS;
+  const portion = outbound ? phase / WALK_SECONDS : inbound ? (FEED_SECONDS + WALK_SECONDS - phase) / WALK_SECONDS : 1;
+  const point = enuToPosition({east:route.east*portion,north:route.north*portion,up:0},member.position),
+    index = Math.min(WALK_KNOTS - 1,Math.floor(portion * WALK_KNOTS)), t = portion * WALK_KNOTS - index;
+  return {position:{lon:point.lon,lat:point.lat,elevation:route.heights[index]*(1-t)+route.heights[index+1]*t},
+    yaw:inbound ? (route.yaw+180)%360 : route.yaw, action:outbound || inbound ? "walk" as const : "graze" as const};
 }
