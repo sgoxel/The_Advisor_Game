@@ -4,6 +4,7 @@ import { enuToPosition, greatCircleDistance, lonLatToSource, sourceToLonLat, typ
 import type { RabbitEntrance } from "./rabbit-warren-entrance.ts";
 import { RABBIT_POSES, rabbitPoseMesh, type RabbitPose } from "./rabbit-pose.ts";
 import { rabbitStateAt, type Rabbit, type RabbitState } from "./rabbit-warren.ts";
+import { rabbitEntranceStatesAt, type RabbitEntranceState } from "./rabbit-warren-crossing.ts";
 import { createRabbitSceneQuery, RABBIT_VISIBLE_LIMIT } from "./rabbit-scene-query.ts";
 import { elevationToRenderY, type LocalRenderFrame } from "./render-frame.ts";
 import { seededRabbitSceneWarrenAt } from "./world-rabbit-warrens.ts";
@@ -87,9 +88,10 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
   parent.addChild(root);
   const matrix = new pc.Mat4(), position = new pc.Vec3(), rotation = new pc.Quat(),
     scale = new pc.Vec3(elevationToRenderY(1), elevationToRenderY(1), elevationToRenderY(1));
+  type DisplayState = RabbitState & { code: string; anchor: Rabbit["position"]; pose: RabbitPose; phase?: RabbitEntranceState["phase"] };
   let focus: LonLat | null = null, visible: readonly Rabbit[] = [], previousRevision = -1,
     rebase = -1, tier: Tier = "close", tick = -1, disposed = false,
-    states: readonly RabbitState[] = [], entrances: readonly { entrance: RabbitEntrance; mesh: AssetMesh }[] = [];
+    states: readonly DisplayState[] = [], denStates: readonly RabbitEntranceState[] = [], entrances: readonly { entrance: RabbitEntrance; mesh: AssetMesh }[] = [];
   app.once("destroy", () => {
     disposed = true;
     query.request(null);
@@ -107,7 +109,7 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
       if (disposed) return;
       if (!enabled || halfHeightM >= 80) {
         if (focus) query.request(null);
-        focus = null; visible = []; states = []; entrances = []; root.enabled = false;
+        focus = null; visible = []; states = []; denStates = []; entrances = []; root.enabled = false;
         return;
       }
       const point = sourceToLonLat(sourceX, sourceZ), wanted: Tier = halfHeightM < 20 ? "hero" : "close",
@@ -149,10 +151,17 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
           entity.setLocalEulerAngles(0, yaw, 0);
         });
       }
-      const next = visible.map(rabbit => rabbitStateAt(rabbit, tick));
-      if (!changed && next.every(({ action, travel, position, yaw }, i) => {
+      denStates = entrances.flatMap(({ entrance }) => rabbitEntranceStatesAt(entrance, tick));
+      const grouped = denStates.flatMap((r): DisplayState[] => r.position ? [{ code: r.rabbitCode, anchor: r.position,
+        position: r.position, action: "rest", travel: r.phase === "exiting" ? "outbound" : r.phase === "returning" ? "returning" : null,
+        yaw: (540 - r.bearing) % 360, pose: r.tucked ? "tucked" : "rest", phase: r.phase }] : []);
+      const next: DisplayState[] = [...grouped, ...visible.map((rabbit): DisplayState => {
+        const state = rabbitStateAt(rabbit, tick);
+        return { ...state, code: rabbit.code, anchor: rabbit.position, pose: state.travel ? "rest" as const : state.action };
+      })].slice(0, RABBIT_VISIBLE_LIMIT);
+      if (!changed && next.length === states.length && next.every(({ code, action, travel, position, yaw, pose, phase }, i) => {
         const old = states[i];
-        return old?.action === action && old?.travel === travel && old?.yaw === yaw &&
+        return old?.code === code && old.action === action && old.travel === travel && old.yaw === yaw && old.pose === pose && old.phase === phase &&
           old.position.lon === position.lon && old.position.lat === position.lat && old.position.elevation === position.elevation;
       })) return;
       states = next;
@@ -165,10 +174,10 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
           ground = frame.sourceToRender(p.x, p.z, state.position.elevation);
         position.set(ground.x, ground.y, ground.z);
         rotation.setFromEulerAngles(0, state.yaw, 0);
-        const batch = poses[state.travel ? "rest" : state.action];
+        const batch = poses[state.pose];
         batch.matrices.set(matrix.setTRS(position, rotation, scale).data, batch.count++ * 16);
       }
-      root.enabled = visible.length > 0 || entrances.length > 0;
+      root.enabled = states.length > 0 || entrances.length > 0;
       for (const batch of Object.values(poses)) {
         if (batch.count) batch.buffer.setData(batch.matrices);
         for (const level of ["hero", "close"] as const) {
@@ -178,14 +187,15 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
       }
     },
     evidence() {
-      return { tier, triangles: poses.rest.tiers[tier].triangles,
-        instances: root.enabled ? visible.length : 0,
+      return { tier, fantasyTick: tick, triangles: poses.rest.tiers[tier].triangles,
+        instances: root.enabled ? states.length : 0,
         renderedPoses: { rest: root.enabled ? poses.rest.tiers[tier].instance.instancingCount : 0,
-          forage: root.enabled ? poses.forage.tiers[tier].instance.instancingCount : 0 },
+          forage: root.enabled ? poses.forage.tiers[tier].instance.instancingCount : 0,
+          tucked: root.enabled ? poses.tucked.tiers[tier].instance.instancingCount : 0 },
         entranceTriCount: entrances[0]?.mesh.triangles ?? 0,
         entrances: entrances.map(({ entrance: { code, mouth, bearing } }) => ({ code, mouth, bearing })),
         layer: pc.LAYERID_WORLD,
-        rabbits: visible.map((rabbit, i) => ({ code: rabbit.code, anchor: rabbit.position, ...states[i] })) };
+        rabbits: states, denStates };
     },
   };
 }

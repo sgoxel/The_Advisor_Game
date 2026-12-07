@@ -1,9 +1,9 @@
 import { localDayIndex, localSecondOfDay } from "./clock.ts";
 import { enuToPosition, positionToEnu, type CanonicalPosition } from "./planet.ts";
-import type { RabbitEntrance } from "./rabbit-warren-entrance.ts";
+import { RABBIT_THROAT_STEPS, type RabbitEntrance } from "./rabbit-warren-entrance.ts";
 
 // At the same 32 Fantasy seconds per metre as the proved forage motion.
-const CROSS_SECONDS = 64;
+const CROSS_SECONDS = 88;
 const OUTINGS = [5 * 3600, 16 * 3600] as const;
 type Direction = "exit" | "return";
 type CrossingRequest = Readonly<{ rabbitCode: string; direction: Direction; due: number }>;
@@ -15,7 +15,7 @@ function digest(value: string) {
   return h >>> 0;
 }
 
-/** Reserve the whole 2 m fan for one mover. Its rays converge close to the
+/** Reserve the throat and the whole 2 m fan for one mover. Its rays converge close to the
  * mouth even though their waiting positions are well separated. The input
  * represents due Fantasy seconds (not rendered frames). */
 export function reserveRabbitCrossings(requests: readonly CrossingRequest[]): readonly Crossing[] {
@@ -49,16 +49,19 @@ export type RabbitEntranceState = Readonly<{
   rabbitCode: string;
   phase: "inside" | "exiting" | "linger" | "waiting" | "returning";
   position: CanonicalPosition | null;
+  bearing: number;
+  tucked: boolean;
 }>;
 
-function along(points: readonly CanonicalPosition[], fraction: number): CanonicalPosition {
+function along(points: readonly CanonicalPosition[], fraction: number, returning: boolean) {
   const n = points.length - 1, step = fraction * n, i = Math.min(n - 1, Math.floor(step)), mix = step - i;
   const a = points[i], b = points[i + 1];
-  if (mix === 0) return a;
-  if (mix === 1) return b;
   const { east, north } = positionToEnu(b, a),
-    p = enuToPosition({ east: east * mix, north: north * mix, up: 0 }, a);
-  return { lon: p.lon, lat: p.lat, elevation: a.elevation + (b.elevation - a.elevation) * mix };
+    p = mix === 0 ? a : mix === 1 ? b : enuToPosition({ east: east * mix, north: north * mix, up: 0 }, a);
+  return { position: { lon: p.lon, lat: p.lat, elevation: a.elevation + (b.elevation - a.elevation) * mix },
+    bearing: (Math.atan2(east, north) * 180 / Math.PI + (returning ? 540 : 360)) % 360,
+    tucked: step <= RABBIT_THROAT_STEPS + 2 };
+
 }
 
 /** Evaluate any Fantasy tick directly. Offscreen time is not replayed from
@@ -69,16 +72,17 @@ export function rabbitEntranceStatesAt(entrance: RabbitEntrance, fantasyTick: nu
     crossings = rabbitCrossingsForDay(entrance, localDayIndex(fantasyTick, lon));
   return [...entrance.approaches].sort((a, b) => a.rabbitCode < b.rabbitCode ? -1 : a.rabbitCode > b.rabbitCode ? 1 : 0)
     .map(({ rabbitCode, points }) => {
+      const route = [...entrance.throat, ...points];
       const events = crossings.filter(c => c.rabbitCode === rabbitCode);
       for (let i = 0; i < events.length; i += 2) {
         const exit = events[i], home = events[i + 1];
         if (second < exit.start || second >= home.end) continue;
         if (second < exit.end)
-          return { rabbitCode, phase: "exiting", position: along(points, (second - exit.start) / CROSS_SECONDS) };
+          return { rabbitCode, phase: "exiting", ...along(route, (second - exit.start) / CROSS_SECONDS, false) };
         if (second < home.start)
-          return { rabbitCode, phase: second >= home.due ? "waiting" : "linger", position: points[points.length - 1] };
-        return { rabbitCode, phase: "returning", position: along(points, (home.end - second) / CROSS_SECONDS) };
+          return { rabbitCode, phase: second >= home.due ? "waiting" : "linger", position: points[points.length - 1], bearing: entrance.bearing, tucked: false };
+        return { rabbitCode, phase: "returning", ...along(route, (home.end - second) / CROSS_SECONDS, true) };
       }
-      return { rabbitCode, phase: "inside", position: null };
+      return { rabbitCode, phase: "inside", position: null, bearing: entrance.bearing, tucked: false };
     });
 }

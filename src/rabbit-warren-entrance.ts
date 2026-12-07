@@ -3,6 +3,9 @@ import { isRabbitHabitat, RABBIT_TERRITORY_LEVEL, type RabbitSite, type RabbitWa
 
 const SAMPLE_M = .25;
 const APPROACH_STEPS = 8;
+export const RABBIT_THROAT_STEPS = 3;
+export const RABBIT_STRAIGHT_EXIT_STEPS = 2;
+const THROAT_DEPTH_M = [.41, .24, .07] as const;
 const MAX_GRADE = Math.tan(25 * Math.PI / 180);
 const MIN_LANDING_SPACING_M = .7;
 
@@ -10,6 +13,7 @@ export type RabbitEntrance = Readonly<{
   code: string;
   mouth: CanonicalPosition;
   bearing: number;
+  throat: readonly CanonicalPosition[];
   approaches: readonly Readonly<{ rabbitCode: string; points: readonly CanonicalPosition[] }>[];
 }>;
 
@@ -39,15 +43,29 @@ export function proveRabbitEntrance(warren: RabbitWarren, seed: string, generati
     const mouth = Object.freeze({ lon: position.lon, lat: position.lat, elevation: site.elevation });
     for (const turn of [0, 120, 240]) {
       const bearing = (digest % 360 + turn) % 360;
+      const rad = bearing * Math.PI / 180, alongE = Math.sin(rad), alongN = Math.cos(rad);
+      const throat: CanonicalPosition[] = [];
+      for (let step = RABBIT_THROAT_STEPS; step >= 1; step--) {
+        const p = enuToPosition({ east: -alongE * step * SAMPLE_M, north: -alongN * step * SAMPLE_M, up: 0 }, mouth),
+          sampled = read(p), lastY = throat.at(-1)?.elevation;
+        if (!sampled || (lastY !== undefined && Math.abs(sampled.elevation - lastY) > MAX_GRADE * SAMPLE_M)) break;
+        throat.push(Object.freeze({ lon: p.lon, lat: p.lat, elevation: sampled.elevation }));
+      }
+      if (throat.length !== RABBIT_THROAT_STEPS || Math.abs(throat[throat.length - 1].elevation - mouth.elevation) > MAX_GRADE * SAMPLE_M) continue;
       const approaches: RabbitEntrance["approaches"][number][] = [];
       const landings: { east: number; north: number }[] = [];
       for (let slot = 0; slot < count; slot++) {
         const angle = (bearing - 80 + 160 * slot / (count - 1)) * Math.PI / 180,
           east = Math.sin(angle), north = Math.cos(angle), points: CanonicalPosition[] = [mouth];
-        const landing = { east: east * APPROACH_STEPS * SAMPLE_M, north: north * APPROACH_STEPS * SAMPLE_M };
+        const straightM = RABBIT_STRAIGHT_EXIT_STEPS * SAMPLE_M,
+          measure = (step: number) => {
+            const lead = Math.min(step * SAMPLE_M, straightM), leg = Math.max(0, step * SAMPLE_M - straightM);
+            return { east: alongE * lead + east * leg, north: alongN * lead + north * leg };
+          };
+        const landing = measure(APPROACH_STEPS);
         if (landings.some(p => Math.hypot(p.east - landing.east, p.north - landing.north) < MIN_LANDING_SPACING_M)) break;
         for (let step = 1; step <= APPROACH_STEPS; step++) {
-          const p = enuToPosition({ east: east * SAMPLE_M * step, north: north * SAMPLE_M * step, up: 0 }, mouth),
+          const p = enuToPosition({ ...measure(step), up: 0 }, mouth),
             ground = read(p);
           if (!ground || Math.abs(ground.elevation - points[step - 1].elevation) > SAMPLE_M * MAX_GRADE) break;
           points.push(Object.freeze({ lon: p.lon, lat: p.lat, elevation: ground.elevation }));
@@ -57,7 +75,7 @@ export function proveRabbitEntrance(warren: RabbitWarren, seed: string, generati
         landings.push(landing);
       }
       if (approaches.length === count)
-        return Object.freeze({ code, mouth, bearing, approaches: Object.freeze(approaches) });
+        return Object.freeze({ code, mouth, bearing, throat: Object.freeze(throat.map((p, i) => Object.freeze({ ...p, elevation: p.elevation - THROAT_DEPTH_M[i] }))), approaches: Object.freeze(approaches) });
     }
   }
   return null;

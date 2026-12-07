@@ -61,7 +61,12 @@ export function createRabbitSceneQuery(resolve: (p: LonLat) => SceneWarren | nul
       });
     },
     visible(focus: LonLat) {
-      return [...requested.keys()].flatMap(id => cache.get(id)?.rabbits ?? [])
+      return [...requested.keys()].flatMap(id => {
+        const warren = cache.get(id);
+        // Canonical membership does not switch back to the former anchors
+        // when the common entrance is outside the current view radius.
+        return warren && !(warren.entrance && warren.entranceMesh) ? warren.rabbits : [];
+      })
         .map(rabbit => ({ rabbit, distance: greatCircleDistance(focus, rabbit.position) }))
         .filter(result => result.distance <= radiusM)
         .sort((a, b) => a.distance - b.distance || (a.rabbit.code < b.rabbit.code ? -1 : 1))

@@ -364,7 +364,7 @@ test("Deep Sablewell has one SEED-stable shared mouth and four or five legal dis
       assert.ok(isRabbitHabitat(site));
       assert.equal(p.elevation, site.elevation);
     }
-    assert.ok(Math.abs(greatCircleDistance(points[0], points.at(-1)!) - 2) < .001);
+    assert.ok(Math.abs(points.slice(1).reduce((m, p, i) => m + greatCircleDistance(p, points[i]), 0) - 2) < .001);
     for (const other of entrance.approaches) if (other.points !== points)
       assert.ok(greatCircleDistance(points.at(-1)!, other.points.at(-1)!) >= .7);
   }
@@ -385,7 +385,7 @@ test("unsafe approach interiors cannot be skipped to create a partial or disconn
       return d > .24 && d < 1.25 ? { ...goodRabbitSite, ...bad } : goodRabbitSite;
     });
     assert.equal(result, null);
-    assert.ok(samples <= 12, "rejects at the first bad sample of each candidate fan");
+    assert.ok(samples <= 39, "rejects at the first bad sample of each candidate fan");
   }
 });
 
@@ -399,7 +399,7 @@ test("the shared approach arbitrates simultaneous arriving and leaving rabbits i
   const schedule = reserveRabbitCrossings(requests);
   assert.deepEqual(reserveRabbitCrossings([...requests].reverse()), schedule);
   assert.deepEqual(schedule.map(c => [c.rabbitCode, c.start, c.end]), [
-    ["a", 100, 164], ["b", 164, 228], ["c", 228, 292],
+    ["a", 100, 188], ["b", 188, 276], ["c", 276, 364],
   ]);
 });
 
@@ -497,4 +497,47 @@ test("the grounded entrance mesh binds to the same real Deep Sablewell site", as
   assert.equal(warren.entrance.code, warren.code + "/ENTRANCE/0");
   assert.equal(warren.entranceMesh.triangles, 106);
   assert.ok(warren.entranceMesh.positions.every(Number.isFinite));
+});
+
+test("both low passage poses retain their planted feet and keep the folded silhouette below 30 cm", async () => {
+  const [{ parseGlb }, { rabbitPoseMesh }] = await Promise.all([
+    import("../src/asset-meshes.ts"), import("../src/rabbit-pose.ts"),
+  ]);
+  for (const tier of ["hero", "close"]) {
+    const bytes = Uint8Array.from(readFileSync(new URL(`../src/models/rabbit_${tier}.glb`, import.meta.url)));
+    const source = parseGlb(bytes.buffer), tucked = rabbitPoseMesh(source, "tucked");
+    assert.equal(tucked.triangles, source.triangles);
+    const y = [...tucked.positions].filter((_, i) => i % 3 === 1);
+    assert.equal(Math.min(...y), 0);
+    assert.ok(Math.max(...y) < .30);
+    for (let i = 0; i < tucked.positions.length; i += 3) {
+      assert.equal(tucked.positions[i], source.positions[i]);
+      assert.equal(tucked.positions[i + 2], source.positions[i + 2]);
+      if (source.positions[i + 1] <= .08) assert.equal(tucked.positions[i + 1], source.positions[i + 1]);
+    }
+  }
+});
+
+test("a shared warren never emits the old independent anchors when the camera moves away from its mouth", async () => {
+  const [{ seededRabbitSceneWarrenAt }, { createRabbitSceneQuery }, { greatCircleDistance }] = await Promise.all([
+    import("../src/world-rabbit-warrens.ts"), import("../src/rabbit-scene-query.ts"), import("../src/planet.ts"),
+  ]);
+  const warren = seededRabbitSceneWarrenAt({ lon: -3.036333503656097, lat: .6626764002659757 });
+  assert.ok(warren && "entrance" in warren);
+  const previous = warren.rabbits.map(r => r.position).find(p => greatCircleDistance(p, warren.entrance.mouth) > 90);
+  assert.ok(previous);
+  const queue: (() => void)[] = [];
+  const query = createRabbitSceneQuery(() => warren, fn => queue.push(fn));
+  query.request(previous);
+  for (let i = 0; i < 9; i++) { query.step(); queue.shift()?.(); }
+  assert.deepEqual(query.entrances(previous), []);
+  assert.deepEqual(query.visible(previous), []);
+});
+
+test("the first passage anchor is physically below ground so the low pose cannot appear over the rear bank", async () => {
+  const { seededRabbitEntranceAt, rabbitSiteAt } = await import("../src/world-rabbit-warrens.ts");
+  const entrance = seededRabbitEntranceAt({ lon: -3.036333503656097, lat: .6626764002659757 });
+  assert.ok(entrance);
+  assert.ok(rabbitSiteAt(entrance.throat[0]).elevation - entrance.throat[0].elevation > .40);
+  assert.ok(entrance.mouth.elevation > entrance.throat[2].elevation);
 });
