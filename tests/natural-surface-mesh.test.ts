@@ -22,6 +22,29 @@ import { roadFragmentsInBounds } from "../src/continuity-corridor.ts";
 import { finalSurfaceRenderChannelsAt } from "../src/world-core.ts";
 import { landformAt, nearbyLandforms } from "../src/wilderness-terrain.ts";
 
+test("dry Alderwick forest keeps the four-unit detailed grid inside a 256-unit adaptive tile", () => {
+  const tile = tileForPosition(-43648, 47232, 10),
+    empty = { positions: new Float32Array(), normals: new Float32Array(),
+      colors: new Uint8Array(), indices: new Uint32Array() },
+    result = rebuildNaturalSurface(tile, empty);
+  assert.equal(tile.size, 256);
+  assert.equal(result.replaced, true, "use the same adaptive geometry path as the browser");
+  const dryPoint = { x: tile.minX + 124, z: tile.minZ + 124 };
+  const surface = finalSurfaceAt(dryPoint.x, dryPoint.z);
+  assert.equal(surface.water.kind, "none");
+  let vertexHeight: number | undefined;
+  for (let v = 0; v < result.surfaceVertices; v++) {
+    const i = v * 3;
+    if (result.geometry.positions[i] === -4 && result.geometry.positions[i + 2] === -4) {
+      vertexHeight = result.geometry.positions[i + 1];
+      break;
+    }
+  }
+  assert.ok(vertexHeight !== undefined && Math.abs(vertexHeight - surface.groundHeight) < 0.002,
+    "the exact four-unit dry sample must be rendered, at its canonical elevation");
+  assert.ok(result.leaves <= NATURAL_MESH_LIMITS.leaves && result.samples <= NATURAL_MESH_LIMITS.samples);
+});
+
 test("starting-village streets survive inland replacement and remain distinct from the pad", () => {
   const place= villages[0], tile=tileForPosition(place.x,place.z,10);
   const result=rebuildNaturalSurface(tile,buildTile(tile).terrain);
