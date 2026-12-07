@@ -84,7 +84,7 @@ function along(points: readonly CanonicalPosition[], fraction: number, returning
 
 }
 
-function onForage(path: ForagePath, landing: CanonicalPosition, fraction: number) {
+export function positionOnRabbitGroundPath(path: ForagePath, landing: CanonicalPosition, fraction: number) {
   if (fraction === 0) return landing;
   const step = fraction * (path.heights.length - 1), i = Math.min(path.heights.length - 2, Math.floor(step)),
     mix = step - i, p = enuToPosition({ east: path.east * fraction, north: path.north * fraction, up: 0 }, landing);
@@ -115,7 +115,7 @@ export function rabbitEntranceStatesAt(entrance: RabbitEntrance, fantasyTick: nu
           const duration = forage.travelSeconds, from = second - begin, remaining = home.due - second,
             phase = from < duration ? "forage-outbound" : remaining <= duration ? "forage-inbound" : "feeding",
             bearing = (540 - forage.yaw + (phase === "forage-inbound" ? 180 : 0)) % 360;
-          return { rabbitCode, phase, position: onForage(forage, landing, Math.min(duration, from, remaining) / duration),
+          return { rabbitCode, phase, position: positionOnRabbitGroundPath(forage, landing, Math.min(duration, from, remaining) / duration),
             bearing, tucked: false,
             ...(phase !== "feeding" ? { forageStride: {
               elapsed: phase === "forage-inbound" ? duration - remaining : from, duration,
