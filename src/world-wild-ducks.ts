@@ -1,9 +1,9 @@
 import { climateSampleAt, type TerrainClass } from "./climate.ts";
 import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
 import type { FinalSurface } from "./final-surface.ts";
-import { macroLakes, macroSampleAt } from "./macro-geography.ts";
-import { lonLatToSource, type LonLat } from "./planet.ts";
-import { resolveWildDuckRaft, type DuckShore, type DuckShoreAnchor } from "./wild-duck-raft.ts";
+import { macroLakes, macroSampleAt, type LakeRecipe } from "./macro-geography.ts";
+import { CANONICAL_PLANET_RADIUS, lonLatToSource, type LonLat } from "./planet.ts";
+import { duckOffset, resolveWildDuckRaft, type DuckShore, type DuckShoreAnchor, type WildDuckRaft } from "./wild-duck-raft.ts";
 import { finalSurfaceAt, finalSurfaceLocalSlopeAt } from "./world-core.ts";
 
 type DuckSurface = Pick<FinalSurface, "water" | "groundHeight" | "reservedUse" |
@@ -41,4 +41,57 @@ export function worldDuckShoreAt(point: LonLat): DuckShore {
 export function worldWildDuckRaftAt(anchor: DuckShoreAnchor) {
   if (!macroLakes.some(lake => lake.code === anchor.lakeId)) return null;
   return resolveWildDuckRaft(anchor, WORLD_SEED, WORLD_FOUNDATION_VERSION, worldDuckShoreAt);
+}
+
+const SHORE_DIRECTIONS = 16;
+const DRY_MARGIN_M = 4;
+const WET_MARGIN_M = 3;
+const EDGE_STEPS = 28;
+
+function bearingTo(a: LonLat, b: LonLat) {
+  const d = b.lon - a.lon;
+  return Math.atan2(Math.sin(d) * Math.cos(b.lat),
+    Math.cos(a.lat) * Math.sin(b.lat) - Math.sin(a.lat) * Math.cos(b.lat) * Math.cos(d));
+}
+
+/** At most one raft per canonical lake, with a bounded, SEED-addressed radial
+ * palette. This builds a world placement, not a query for a nearby animal.
+ * Bisection is only to pick candidate shoreline coordinates; final surface
+ * checks must still prove every bank and wet lane sample independently. */
+export function selectDuckRaftForLake(lake: Pick<LakeRecipe,"center"|"code"|"radiusRad"|"aspect"|"phase">,
+  isSameLake: (point: LonLat) => boolean, resolve: (anchor: DuckShoreAnchor) => WildDuckRaft|null) {
+  const envelope = lake.radiusRad * Math.max(1,lake.aspect) * 1.8 * CANONICAL_PLANET_RADIUS;
+  if (!Number.isFinite(envelope) || envelope <= 2 * DRY_MARGIN_M || !isSameLake(lake.center)) return null;
+  for(let i=0;i<SHORE_DIRECTIONS;i++) {
+    const outward = lake.phase + i*2*Math.PI/SHORE_DIRECTIONS;
+    let wet = 0, dry = envelope;
+    if (isSameLake(duckOffset(lake.center,outward,dry))) continue;
+    for(let step=0;step<EDGE_STEPS;step++) {
+      const m = (wet+dry)/2;
+      if(isSameLake(duckOffset(lake.center,outward,m))) wet=m;
+      else dry=m;
+    }
+    const shore=duckOffset(lake.center,outward,dry+DRY_MARGIN_M);
+    const raft=resolve({shore,inwardBearing:bearingTo(shore,lake.center),lakeId:lake.code,
+      firstWetOffsetM:DRY_MARGIN_M+WET_MARGIN_M});
+    if(raft) return raft;
+  }
+  return null;
+}
+
+/** Cached SEED placement for immutable foundation channels. Null is meaningful.
+ * The calling view may look up an existing lake's placement but cannot choose
+ * the placement, order the shore candidates, or alter the resolved membership. */
+const seededRafts = new Map<string, WildDuckRaft|null>();
+export function seededWildDuckRaftForLake(lakeCode:string) {
+  const cached=seededRafts.get(lakeCode);
+  if(cached !== undefined) return cached;
+  const lake=macroLakes.find(candidate=>candidate.code===lakeCode);
+  if(!lake) return null;
+  const result=selectDuckRaftForLake(lake,point=>{
+    const sample=macroSampleAt(point);
+    return sample.domain==="Lake" && sample.code===lake.code;
+  },worldWildDuckRaftAt);
+  seededRafts.set(lakeCode,result);
+  return result;
 }

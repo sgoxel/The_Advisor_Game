@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "../src/config.ts";
 import { composeFinalSurface, type SurfaceBase } from "../src/final-surface.ts";
-import { macroLakes } from "../src/macro-geography.ts";
+import { macroLakes, macroSampleAt } from "../src/macro-geography.ts";
 import { CANONICAL_PLANET_RADIUS as R, lonLatToSource } from "../src/planet.ts";
 import { resolveWildDuckRaft, wildDucksAt } from "../src/wild-duck-raft.ts";
 import { finalSurfaceAt } from "../src/world-core.ts";
-import { duckShoreFromSurface, worldDuckShoreAt, worldWildDuckRaftAt } from "../src/world-wild-ducks.ts";
+import { duckShoreFromSurface, seededWildDuckRaftForLake, selectDuckRaftForLake, worldDuckShoreAt, worldWildDuckRaftAt } from "../src/world-wild-ducks.ts";
 
 const lake = macroLakes[0];
 
@@ -53,4 +53,36 @@ test("the composed-surface adapter feeds lawful wet paths but refuses a reserved
   assert.ok(raft(false));
   assert.equal(raft(true),null);
   assert.ok(wildDucksAt(raft(false)!,43200).every(duck=>duck.position.elevation===wet.water.level));
+});
+
+test("fixed SEED lake 2 automatically yields repeatable legal shoreline and wet lanes", () => {
+  const recipe=macroLakes[2];
+  const resolve=()=>selectDuckRaftForLake(recipe,
+    point=>macroSampleAt(point).code===recipe.code,worldWildDuckRaftAt);
+  const raft=resolve();
+  assert.ok(raft);
+  assert.deepEqual(resolve(),raft);
+  assert.deepEqual(seededWildDuckRaftForLake(recipe.code),raft);
+  assert.equal(worldDuckShoreAt(raft.shore).water,null);
+  assert.ok(["grassland","beach"].includes(worldDuckShoreAt(raft.shore).terrain));
+  for (const s of [0,30,60,45000]) {
+    for (const duck of wildDucksAt(raft,s)) {
+      const wet=worldDuckShoreAt(duck.position);
+      assert.equal(wet.water?.id,recipe.code);
+      assert.equal(wet.water?.surfaceElevation,duck.position.elevation);
+    }
+  }
+});
+
+test("bounded selection gives no placement when every bank is refused or the lake is unknown", () => {
+  const recipe=macroLakes[2];
+  let attempts=0;
+  const absent=selectDuckRaftForLake(recipe,p=>macroSampleAt(p).code===recipe.code,()=>{
+    attempts++;
+    return null;
+  });
+  assert.equal(absent,null);
+  assert.equal(attempts,16);
+  assert.equal(seededWildDuckRaftForLake("unknown-lake"),null);
+  assert.equal(seededWildDuckRaftForLake(macroLakes[0].code),null,"fixed dryland lake stays empty");
 });
