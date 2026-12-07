@@ -70,6 +70,7 @@ export type RabbitEntranceState = Readonly<{
   position: CanonicalPosition | null;
   bearing: number;
   tucked: boolean;
+  forageStride?: Readonly<{ elapsed: number; duration: number }>;
 }>;
 
 function along(points: readonly CanonicalPosition[], fraction: number, returning: boolean) {
@@ -115,7 +116,10 @@ export function rabbitEntranceStatesAt(entrance: RabbitEntrance, fantasyTick: nu
             phase = from < duration ? "forage-outbound" : remaining <= duration ? "forage-inbound" : "feeding",
             bearing = (540 - forage.yaw + (phase === "forage-inbound" ? 180 : 0)) % 360;
           return { rabbitCode, phase, position: onForage(forage, landing, Math.min(duration, from, remaining) / duration),
-            bearing, tucked: false };
+            bearing, tucked: false,
+            ...(phase !== "feeding" ? { forageStride: {
+              elapsed: phase === "forage-inbound" ? duration - remaining : from, duration,
+            } } : {}) };
         }
         return { rabbitCode, phase: "returning", ...along(route, (home.end - second) / CROSS_SECONDS, true) };
       }

@@ -587,3 +587,48 @@ test("the shared warren forages over dry ground and reaches its own landing befo
     assert.deepEqual(at(home.due - forage!.travelSeconds), retreat);
   }
 });
+
+test("shared-warren hop is deterministic, grounded at either end and never plays in the passage", async () => {
+  const [{ rabbitForageHop, rabbitPoseMesh }, { seededRabbitEntranceAt }, { rabbitCrossingsForDay, rabbitEntranceStatesAt },
+    { localDayIndex, tickAtLocalTime }, { parseGlb }] = await Promise.all([
+    import("../src/rabbit-pose.ts"), import("../src/world-rabbit-warrens.ts"), import("../src/rabbit-warren-crossing.ts"),
+    import("../src/clock.ts"), import("../src/asset-meshes.ts"),
+  ]);
+  const entrance = seededRabbitEntranceAt({ lon: -3.036333503656097, lat: .6626764002659757 });
+  assert.ok(entrance);
+  const time = (second: number) => tickAtLocalTime(2, second, entrance.mouth.lon),
+    events = rabbitCrossingsForDay(entrance, localDayIndex(time(0), entrance.mouth.lon)),
+    exit = events.find(e => e.direction === "exit")!,
+    home = events.find(e => e.direction === "return" && e.rabbitCode === exit.rabbitCode)!,
+    at = (t: number) => rabbitEntranceStatesAt(entrance, time(t)).find(s => s.rabbitCode === exit.rabbitCode)!;
+  assert.equal(at(exit.start + 5).forageStride, undefined);
+  assert.equal(at(home.start + 5).forageStride, undefined);
+  const seen = new Set();
+  for (let t = exit.end; t < home.start; t++) {
+    const s = at(t);
+    if (!s.forageStride) continue;
+    const { elapsed, duration } = s.forageStride, hop = rabbitForageHop(elapsed, duration);
+    assert.ok(elapsed >= 0 && elapsed < duration);
+    assert.ok(hop.liftM >= 0 && hop.liftM <= .106);
+    assert.equal(hop.liftM > 0, hop.pose === "hop-flight");
+    if (elapsed === 0) assert.equal(hop.pose, "rest");
+    assert.equal(rabbitForageHop(duration, duration).liftM, 0);
+    seen.add(s.phase + "/" + hop.pose);
+    assert.deepEqual(at(t), s);
+  }
+  for (const direction of ["outbound", "inbound"]) for (const pose of ["hop-gather", "hop-flight", "hop-land"])
+    assert.ok(seen.has(`forage-${direction}/${pose}`));
+  for (const tier of ["hero", "close"]) {
+    const raw = Uint8Array.from(readFileSync(new URL(`../src/models/rabbit_${tier}.glb`, import.meta.url)));
+    const source = parseGlb(raw.buffer);
+    for (const pose of ["hop-gather", "hop-flight", "hop-land"] as const) {
+      const mesh = rabbitPoseMesh(source, pose);
+      assert.equal(mesh.triangles, source.triangles);
+      assert.notDeepEqual(mesh.positions, source.positions);
+      if (pose !== "hop-flight") {
+        for (let i = 1; i < source.positions.length; i += 3)
+          if (source.positions[i] <= .055) assert.equal(mesh.positions[i], source.positions[i]);
+      }
+    }
+  }
+});
