@@ -2,7 +2,7 @@ import * as pc from "playcanvas";
 import { parseGlb, type AssetMesh } from "./asset-meshes.ts";
 import { greatCircleDistance, lonLatToSource, sourceToLonLat, type LonLat } from "./planet.ts";
 import { RABBIT_POSES, rabbitPoseMesh, type RabbitPose } from "./rabbit-pose.ts";
-import { rabbitActionAt, type Rabbit } from "./rabbit-warren.ts";
+import { rabbitStateAt, type Rabbit, type RabbitState } from "./rabbit-warren.ts";
 import { createRabbitSceneQuery, RABBIT_VISIBLE_LIMIT } from "./rabbit-scene-query.ts";
 import { elevationToRenderY, type LocalRenderFrame } from "./render-frame.ts";
 import { seededRabbitWarrenAt } from "./world-rabbit-warrens.ts";
@@ -84,7 +84,7 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
     scale = new pc.Vec3(elevationToRenderY(1), elevationToRenderY(1), elevationToRenderY(1));
   let focus: LonLat | null = null, visible: readonly Rabbit[] = [], previousRevision = -1,
     rebase = -1, tier: Tier = "close", tick = -1, disposed = false,
-    actions: readonly RabbitPose[] = [];
+    states: readonly RabbitState[] = [];
   app.once("destroy", () => {
     disposed = true;
     query.request(null);
@@ -100,7 +100,7 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
       if (disposed) return;
       if (!enabled || halfHeightM >= 80) {
         if (focus) query.request(null);
-        focus = null; visible = []; actions = []; root.enabled = false;
+        focus = null; visible = []; states = []; root.enabled = false;
         return;
       }
       const point = sourceToLonLat(sourceX, sourceZ), wanted: Tier = halfHeightM < 20 ? "hero" : "close",
@@ -111,22 +111,23 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
       if (!changed && fantasyTick === tick) return;
       tick = fantasyTick;
       if (changed) visible = query.visible(point);
-      const next = visible.map(rabbit => rabbitActionAt(rabbit, tick));
-      if (!changed && next.every((pose, i) => pose === actions[i])) return;
-      actions = next;
+      const next = visible.map(rabbit => rabbitStateAt(rabbit, tick));
+      if (!changed && next.every(({ action, travel, position, yaw }, i) => {
+        const old = states[i];
+        return old?.action === action && old?.travel === travel && old?.yaw === yaw &&
+          old.position.lon === position.lon && old.position.lat === position.lat && old.position.elevation === position.elevation;
+      })) return;
+      states = next;
       tier = wanted;
       previousRevision = query.revision;
       rebase = frame.stats.rebases;
       for (const pose of RABBIT_POSES) poses[pose].count = 0;
-      for (const [i, rabbit] of visible.entries()) {
-        const p = lonLatToSource(rabbit.position.lon, rabbit.position.lat),
-          ground = frame.sourceToRender(p.x, p.z, rabbit.position.elevation);
+      for (const state of states) {
+        const p = lonLatToSource(state.position.lon, state.position.lat),
+          ground = frame.sourceToRender(p.x, p.z, state.position.elevation);
         position.set(ground.x, ground.y, ground.z);
-        // Fixed authored heading variation, never a direction derived from the view.
-        let heading = 0;
-        for (let i = 0; i < rabbit.code.length; i++) heading = (Math.imul(31, heading) + rabbit.code.charCodeAt(i)) | 0;
-        rotation.setFromEulerAngles(0, (heading >>> 0) % 360, 0);
-        const batch = poses[actions[i]];
+        rotation.setFromEulerAngles(0, state.yaw, 0);
+        const batch = poses[state.travel ? "rest" : state.action];
         batch.matrices.set(matrix.setTRS(position, rotation, scale).data, batch.count++ * 16);
       }
       root.enabled = visible.length > 0;
@@ -144,7 +145,7 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
         renderedPoses: { rest: root.enabled ? poses.rest.tiers[tier].instance.instancingCount : 0,
           forage: root.enabled ? poses.forage.tiers[tier].instance.instancingCount : 0 },
         layer: pc.LAYERID_WORLD,
-        rabbits: visible.map((rabbit, i) => ({ code: rabbit.code, position: rabbit.position, action: actions[i] })) };
+        rabbits: visible.map((rabbit, i) => ({ code: rabbit.code, anchor: rabbit.position, ...states[i] })) };
     },
   };
 }
