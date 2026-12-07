@@ -264,23 +264,24 @@ test("rabbit forage travel is bounded, deterministic, and returns home at the en
   const p = { lon: .001, lat: .001 }, warren = resolveRabbitWarren(p, "seed", "v1", () => goodRabbitSite);
   assert.ok(warren);
   const rabbit = warren.rabbits[0];
-  assert.equal(rabbit.foragePath?.heights.length, 5);
+  assert.equal(rabbit.foragePath?.heights.length, 31);
+  const duration = rabbit.foragePath!.travelSeconds;
   const at = (time: number) => rabbitStateAt(rabbit, tickAtLocalTime(2, time, rabbit.position.lon));
   for (const [begin, end] of [[5, 8], [16, 20]]) {
     const start = Array.from({ length: 601 }, (_, i) => begin * 3600 - 300 + i).find(t => at(t).action === "forage")!;
-    const before = at(start - 1), leave = at(start), halfway = at(start + 60), eating = at(start + 120),
-      returning = at(start + (end - begin) * 3600 - 60), back = at(start + (end - begin) * 3600);
+    const before = at(start - 1), leave = at(start), halfway = at(start + duration / 2), eating = at(start + duration),
+      returning = at(start + (end - begin) * 3600 - duration / 2), back = at(start + (end - begin) * 3600);
     assert.equal(before.position, rabbit.position);
     assert.equal(leave.travel, "outbound");
-    assert.ok(Math.abs(greatCircleDistance(rabbit.position, halfway.position) - .375) < .001);
-    assert.ok(Math.abs(greatCircleDistance(rabbit.position, eating.position) - .75) < .001);
+    assert.ok(Math.abs(greatCircleDistance(rabbit.position, halfway.position) - 3.75) < .001);
+    assert.ok(Math.abs(greatCircleDistance(rabbit.position, eating.position) - 7.5) < .001);
     assert.equal(eating.travel, null);
     assert.equal(returning.travel, "returning");
     assert.deepEqual(returning.position, halfway.position);
     assert.equal(returning.yaw, (halfway.yaw + 180) % 360);
     assert.equal(back.position, rabbit.position);
     assert.equal(back.action, "rest");
-    assert.deepEqual(at(start + 60), halfway, "replay must not depend on query order");
+    assert.deepEqual(at(start + duration / 2), halfway, "replay must not depend on query order");
   }
   for (const blocked of [
     { ...goodRabbitSite, dryNaturalGround: false },
@@ -297,7 +298,7 @@ test("rabbit forage travel is bounded, deterministic, and returns home at the en
       assert.equal(r.foragePath, undefined, "a safe endpoint cannot authorize an unsafe interior sample");
       assert.equal(rabbitStateAt(r, tickAtLocalTime(2, 6 * 3600, r.position.lon)).position, r.position);
     }
-    assert.ok(queries <= 9 + 3 * 4);
+    assert.ok(queries <= 9 + 3 * 5 * 30);
   }
 });
 
@@ -309,13 +310,36 @@ test("all three real Deep Sablewell rabbit forage routes remain on dry final ter
   assert.ok(warren);
   for (const rabbit of warren.rabbits) {
     assert.ok(rabbit.foragePath);
+    assert.ok(Math.hypot(rabbit.foragePath.east, rabbit.foragePath.north) >= 5);
     const begin = tickAtLocalTime(2, 5 * 3600 - 301, rabbit.position.lon);
     const first = Array.from({ length: 602 }, (_, i) => begin + i)
       .find(t => rabbitStateAt(rabbit, t).travel === "outbound")!;
-    for (let i = 0; i <= 120; i += 10) {
+    for (let i = 0; i <= rabbit.foragePath.travelSeconds; i += 4) {
       const p = rabbitStateAt(rabbit, first + i).position, site = rabbitSiteAt(p);
       assert.ok(isRabbitHabitat(site));
       assert.ok(Math.abs(p.elevation - site.elevation) < .01, "canonical render anchor must stay within 1 cm of sampled ground");
     }
+  }
+});
+
+test("a flooded ring shortens the route instead of jumping to distant dry ground", async () => {
+  const [{ resolveRabbitWarren }, { greatCircleDistance }] = await Promise.all([
+    import("../src/rabbit-warren.ts"), import("../src/planet.ts"),
+  ]);
+  const p = { lon: .001, lat: .001 },
+    dry = resolveRabbitWarren(p, "seed", "v1", () => goodRabbitSite);
+  assert.ok(dry);
+  const flooded = resolveRabbitWarren(p, "seed", "v1", point => {
+    const nearest = Math.min(...dry.rabbits.map(rabbit => greatCircleDistance(rabbit.position, point)));
+    return nearest > 2.01 && nearest < 4 ? { ...goodRabbitSite, dryNaturalGround: false } : goodRabbitSite;
+  });
+  assert.ok(flooded);
+  assert.deepEqual(flooded.rabbits.map(r => ({ code: r.code, position: r.position })), dry.rabbits.map(r => ({
+    code: r.code, position: r.position,
+  })));
+  for (const rabbit of flooded.rabbits) {
+    const path = rabbit.foragePath;
+    assert.ok(path);
+    assert.ok(Math.abs(Math.hypot(path.east, path.north) - 2) < .01);
   }
 });

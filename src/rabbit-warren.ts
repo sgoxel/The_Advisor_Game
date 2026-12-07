@@ -1,6 +1,6 @@
 import { localSecondOfDay } from "./clock.ts";
 import type { TerrainClass } from "./climate.ts";
-import { canonicalCell, cubeFaceToUnit, enuToPosition, greatCircleDistance, unitToLonLat, type CanonicalPosition, type LonLat } from "./planet.ts";
+import { canonicalCell, cubeFaceToUnit, enuToPosition, greatCircleDistance, positionToEnu, unitToLonLat, type CanonicalPosition, type LonLat } from "./planet.ts";
 
 export const RABBIT_TERRITORY_LEVEL = 12;
 const SLOT_FRACTIONS = [.24, .50, .76] as const;
@@ -16,10 +16,13 @@ export type RabbitSite = Readonly<{
   elevation: number;
 }>;
 const FORAGE_WINDOWS = [[5 * 3600, 8 * 3600], [16 * 3600, 20 * 3600]] as const;
-const FORAGE_TRAVEL_SECONDS = 120;
-const FORAGE_REACH_M = .75;
-const FORAGE_STEPS = 4;
-type ForagePath = Readonly<{ yaw: number; east: number; north: number; heights: readonly number[] }>;
+const FORAGE_REACH_M = 7.5;
+const FORAGE_SAMPLE_M = .25;
+const FORAGE_STEPS = FORAGE_REACH_M / FORAGE_SAMPLE_M;
+const MIN_SAFE_REACH_M = .75;
+const RABBIT_CLEARANCE_M = .7;
+const CANDIDATE_TURN_DEGREES = [0, 40, -40, 95, -95] as const;
+type ForagePath = Readonly<{ yaw: number; east: number; north: number; heights: readonly number[]; travelSeconds: number }>;
 export type Rabbit = Readonly<{ code: string; position: Readonly<CanonicalPosition>; foragePath?: ForagePath }>;
 export type RabbitWarren = Readonly<{ code: string; territory: string; rabbits: readonly Rabbit[] }>;
 
@@ -54,31 +57,59 @@ export function resolveRabbitWarren(point: LonLat, seed: string, generation: str
     const site = sample(lonLat);
     if (!isRabbitHabitat(site) || rabbits.some(rabbit => greatCircleDistance(rabbit.position, lonLat) < 2)) continue;
     rabbits.push(Object.freeze({ code: `${code}/${slot}`, position: Object.freeze({ ...lonLat, elevation: site.elevation }) }));
-    if (rabbits.length === 3) return Object.freeze({ code, territory: cell.id,
-      rabbits: Object.freeze(rabbits.map(rabbit => {
-        const foragePath = proveForagePath(rabbit, cell.id, seed, generation, sample);
-        return foragePath ? Object.freeze({ ...rabbit, foragePath }) : rabbit;
-      })) });
+    if (rabbits.length === 3) {
+      const routed: Rabbit[] = [];
+      for (const rabbit of rabbits) {
+        const others = rabbits.filter(other => other !== rabbit),
+          foragePath = proveForagePath(rabbit, cell.id, seed, generation, sample, others, routed);
+        routed.push(foragePath ? Object.freeze({ ...rabbit, foragePath }) : rabbit);
+      }
+      return Object.freeze({ code, territory: cell.id, rabbits: Object.freeze(routed) });
+    }
   }
   return null;
 }
 
-/** One bounded micro-route per animal. A rejected route has no effect on
- * the warren or its IDs. It only keeps the animal at its already legal anchor. */
+type XZ = readonly [number, number];
+function pointToSegment(x: number, z: number, [ax, az]: XZ, [bx, bz]: XZ) {
+  const dx = bx - ax, dz = bz - az, lengthSquared = dx * dx + dz * dz,
+    along = lengthSquared ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / lengthSquared)) : 0;
+  return Math.hypot(x - ax - dx * along, z - az - dz * along);
+}
+
+/** Try a bounded sequence of directions and keep the longest legal prefix.
+ * Reserve other rabbits' anchors and earlier certified paths. The clearance
+ * includes a margin for the gap between each pair of samples. */
 function proveForagePath(rabbit: Rabbit, territory: string, seed: string, generation: string,
-  sample: (point: LonLat) => RabbitSite): ForagePath | undefined {
-  const bearing = digest(`${rabbit.code}/FORAGE`) % 360, rad = bearing * Math.PI / 180,
-    east = FORAGE_REACH_M * Math.sin(rad), north = FORAGE_REACH_M * Math.cos(rad),
-    heights = [rabbit.position.elevation];
-  for (let step = 1; step <= FORAGE_STEPS; step++) {
-    const f = step / FORAGE_STEPS,
-      p = enuToPosition({ east: east * f, north: north * f, up: 0 }, rabbit.position);
-    if (canonicalCell(p.lon, p.lat, RABBIT_TERRITORY_LEVEL, seed, generation).id !== territory) return;
-    const site = sample(p);
-    if (!isRabbitHabitat(site) || Math.abs(site.elevation - heights[step - 1]) > MAX_GRADIENT * FORAGE_REACH_M / FORAGE_STEPS) return;
-    heights.push(site.elevation);
+  sample: (point: LonLat) => RabbitSite, others: readonly Rabbit[], routed: readonly Rabbit[]): ForagePath | undefined {
+  const base = digest(`${rabbit.code}/FORAGE`) % 360, at = (p: CanonicalPosition): XZ => {
+    const point = positionToEnu(p, rabbit.position);
+    return [point.east, point.north];
+  }, reserved: [XZ, XZ][] = others.map(other => {
+    const start = at(other.position), previous = routed.find(member => member.code === other.code)?.foragePath;
+    return [start, previous ? at(enuToPosition({ east: previous.east, north: previous.north, up: 0 }, other.position)) : start];
+  });
+  let best: ForagePath | undefined;
+  for (const turn of CANDIDATE_TURN_DEGREES) {
+    const bearing = (base + turn + 360) % 360, rad = bearing * Math.PI / 180,
+      eastM = Math.sin(rad), northM = Math.cos(rad), heights = [rabbit.position.elevation];
+    for (let step = 1; step <= FORAGE_STEPS; step++) {
+      const east = eastM * FORAGE_SAMPLE_M * step, north = northM * FORAGE_SAMPLE_M * step,
+        p = enuToPosition({ east, north, up: 0 }, rabbit.position);
+      if (reserved.some(([a, b]) => pointToSegment(east, north, a, b) < RABBIT_CLEARANCE_M) ||
+          canonicalCell(p.lon, p.lat, RABBIT_TERRITORY_LEVEL, seed, generation).id !== territory) break;
+      const site = sample(p);
+      if (!isRabbitHabitat(site) || Math.abs(site.elevation - heights[step - 1]) > MAX_GRADIENT * FORAGE_SAMPLE_M) break;
+      heights.push(site.elevation);
+    }
+    const distance = (heights.length - 1) * FORAGE_SAMPLE_M;
+    if (distance >= MIN_SAFE_REACH_M && (!best || heights.length > best.heights.length)) {
+      best = Object.freeze({ yaw: (540 - bearing) % 360, east: eastM * distance, north: northM * distance,
+        heights: Object.freeze(heights), travelSeconds: Math.round(32 * distance) });
+    }
+    if (heights.length === FORAGE_STEPS + 1) break;
   }
-  return Object.freeze({ yaw: (540 - bearing) % 360, east, north, heights: Object.freeze(heights) });
+  return best;
 }
 
 function rabbitSchedule(rabbit: Rabbit, fantasyTick: number) {
@@ -104,9 +135,10 @@ export function rabbitStateAt(rabbit: Rabbit, fantasyTick: number): RabbitState 
     yaw = digest(`${rabbit.code}/HEADING`) % 360;
   if (!window || !path) return { position: rabbit.position, action: window ? "forage" : "rest", travel: null, yaw };
   const outward = second - window[0], remaining = window[1] - second,
-    travel = outward < FORAGE_TRAVEL_SECONDS ? "outbound" : remaining <= FORAGE_TRAVEL_SECONDS ? "returning" : null,
-    f = Math.min(outward, remaining, FORAGE_TRAVEL_SECONDS) / FORAGE_TRAVEL_SECONDS,
-    step = f * FORAGE_STEPS, lo = Math.min(FORAGE_STEPS - 1, Math.floor(step)), part = step - lo,
+    duration = path.travelSeconds, steps = path.heights.length - 1,
+    travel = outward < duration ? "outbound" : remaining <= duration ? "returning" : null,
+    f = Math.min(outward, remaining, duration) / duration,
+    step = f * steps, lo = Math.min(steps - 1, Math.floor(step)), part = step - lo,
     p = enuToPosition({ east: path.east * f, north: path.north * f, up: 0 }, rabbit.position),
     elevation = path.heights[lo] * (1 - part) + path.heights[lo + 1] * part;
   return { position: f > 0 ? { lon: p.lon, lat: p.lat, elevation } : rabbit.position,
