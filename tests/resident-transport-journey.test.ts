@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { emptyJournal, parseJournal, projectSiteVisits, recordSiteVisits, serializeJournal } from "../src/campaign-journal.ts";
+import { commitJournal, emptyJournal, journalStorageKey, parseJournal, projectSiteVisits, recordSiteVisits, serializeJournal } from "../src/campaign-journal.ts";
 import type { RoadObstructionPlan } from "../src/road-obstruction-plan.ts";
 import { recordCampaignRoadObstruction, restoreCampaignRoadObstructionSource } from "../src/campaign-road-obstructions.ts";
 import { REAL_EPOCH_MS, TIME_SCALE, localWeekday, tickAtLocalTime } from "../src/clock.ts";
@@ -849,6 +849,61 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
   assert.deepEqual(coldSim.projectedResidentByCode(chosenCode), stalled);
   assert.equal(restoreCampaignRoadObstructionSource(cold.journal, new Map()).ok, false,
     "a missing canonical road cannot be resurrected from a saved blocker");
+  // No preloaded source: admit the actual world incident after this actor's
+  // independent departure and after its original decision has been recorded.
+  const movingSim = new LazySimulation();
+  movingSim.advance(decidedTick);
+  const alreadyWalking = await movingSim.tryBeginSelfDirectedSiteVisit(chosenCode, corridor);
+  assert.ok(alreadyWalking);
+  let liveJournal = recordSiteVisits(worldCampaign, movingSim.savedSiteVisitHistory().visits).journal;
+  const immutableDeparture = liveJournal.events[0];
+  let storageCalls = 0;
+  const storageBytes = new Map<string, string>(), storage = {
+    getItem: (key: string) => storageBytes.get(key) ?? null,
+    setItem: (key: string, value: string) => { storageBytes.set(key, value); },
+    removeItem: (key: string) => { storageBytes.delete(key); },
+  };
+  assert.ok(commitJournal(storage, liveJournal).ok);
+  const persist = () => {
+    storageCalls++;
+    const recorded = recordCampaignRoadObstruction(liveJournal, worldEvent.subject, worldEvent.tick, replayedPlan, worldRoads);
+    if (!recorded.ok || !commitJournal(storage, recorded.journal).ok) return false;
+    liveJournal = recorded.journal;
+    return true;
+  };
+  assert.equal(await movingSim.tryAdmitCampaignRoadObstruction(obstructionEntry.fact, persist), false,
+    "future proposals cannot silently change a current journey");
+  movingSim.advance(worldEvent.tick);
+  const atActivation = movingSim.projectedResidentByCode(chosenCode);
+  assert.equal(await movingSim.tryAdmitCampaignRoadObstruction({ ...obstructionEntry.fact }, persist), false,
+    "copying fields does not constitute the current canonical proof");
+  assert.equal(storageCalls, 0);
+  assert.equal(await movingSim.tryAdmitCampaignRoadObstruction(obstructionEntry.fact, () => false), false);
+  assert.equal(movingSim.roadObstructionPoseAt(chosenCode, worldEvent.tick), undefined,
+    "failed storage cannot publish a new movement timeline");
+  assert.equal(await movingSim.tryAdmitCampaignRoadObstruction(obstructionEntry.fact, persist), true);
+  assert.equal(await movingSim.tryAdmitCampaignRoadObstruction(obstructionEntry.fact, persist), false);
+  assert.equal(storageCalls, 1);
+  const afterAdmission = movingSim.projectedResidentByCode(chosenCode);
+  assert.ok(atActivation && afterAdmission);
+  assert.deepEqual([afterAdmission.code, afterAdmission.x, afterAdmission.z, afterAdmission.travelProgress],
+    [atActivation.code, atActivation.x, atActivation.z, atActivation.travelProgress],
+    "the new active fact cannot rewrite movement up to the current tick");
+  assert.notDeepEqual(afterAdmission.walkAhead, atActivation.walkAhead,
+    "a newly admitted obstacle must invalidate the old future walk preview");
+  assert.strictEqual(movingSim.preparedSiteVisitFor(chosenCode), alreadyWalking);
+  movingSim.advance(encounterTick);
+  assert.deepEqual(movingSim.projectedResidentByCode(chosenCode), stalled,
+    "an already-walking resident stops at exactly the same site as verified cold replay");
+  const again = recordSiteVisits(liveJournal, movingSim.savedSiteVisitHistory().visits);
+  assert.equal(again.added, 0, "the world event cannot generate a new identity for the original departure");
+  assert.ok(again.journal.events.some(event => event === immutableDeparture));
+  const liveBytes = serializeJournal(again.journal);
+  assert.ok(liveBytes.ok && liveBytes.payload === wire.payload,
+    "preloaded and late-admitted world events converge to identical campaign bytes");
+  assert.equal(storageBytes.get(journalStorageKey(worldCampaign.campaignId)), liveBytes.payload,
+    "the real journal writer promoted the verified world event without rewriting the departure");
+
   const incidentEnds = obstructionEntry.fact.fact.activeUntil;
   assert.equal(coldSim.projectedResidentByCode(chosenCode, incidentEnds)?.x, stalled.x);
   assert.equal(coldSim.projectedResidentByCode(chosenCode, incidentEnds)?.z, stalled.z);

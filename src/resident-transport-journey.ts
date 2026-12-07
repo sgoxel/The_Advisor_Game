@@ -517,6 +517,8 @@ export type ResidentJourneyObstruction = Readonly<{
   clearanceM: number;
   /** Only a world-authorized physical incident identifies its occupied road. */
   roadCode?: string;
+  /** The canonical campaign event, not a trip admission, owns this fact. */
+  persistedSeparately?: true;
 }>;
 export type ResidentJourneyObstructionSource =
   (journey: ValidatedResidentJourney) => ResidentJourneyObstruction | undefined;

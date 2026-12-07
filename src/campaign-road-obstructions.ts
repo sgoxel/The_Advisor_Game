@@ -11,6 +11,14 @@ import { finalSurfaceAt } from "./world-core.ts";
 
 type Road = Pick<TransportRoadEdge, "code" | "centerline">;
 type Sample = (x: number, z: number) => FinalSurface;
+const verifiedIncidents = new WeakSet<ResidentJourneyObstruction>();
+
+/** Runtime proof that the current campaign verifier, not a raw caller or
+ * saved position, resolved this exact world fact against SEED. */
+export function isVerifiedCampaignRoadObstruction(value: ResidentJourneyObstruction) {
+  return verifiedIncidents.has(value);
+}
+
 const LOG_LENGTH_M = 2.4, LOG_RADIUS_M = .2, RESIDENT_CLEARANCE_M = .28;
 
 function verifyRoadObstruction(
@@ -42,13 +50,16 @@ function verifyRoadObstruction(
     if (!surface.walkable || surface.water.kind !== "none" ||
         !Number.isFinite(surface.surfaceHeight) || surface.traversal === "blocked") return null;
   }
-  return Object.freeze({ origin: Object.freeze(origin), clearanceM: RESIDENT_CLEARANCE_M, roadCode: road.code,
+  const verified = Object.freeze({ origin: Object.freeze(origin), clearanceM: RESIDENT_CLEARANCE_M, roadCode: road.code,
+    persistedSeparately: true as const,
     fact: Object.freeze({ id: event.id, activeFrom: event.tick, activeUntil: event.tick + plan.durationSeconds,
       footprint: Object.freeze({
         a: Object.freeze({ eastM: -halfE, northM: -halfN }),
         b: Object.freeze({ eastM: halfE, northM: halfN }), radiusM: LOG_RADIUS_M,
       }) }),
   });
+  verifiedIncidents.add(verified);
+  return verified;
 }
 
 /** Called only for an accepted world incident. Adds the verified fact to

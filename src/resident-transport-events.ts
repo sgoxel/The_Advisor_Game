@@ -9,6 +9,7 @@ import {
   residentTransportJourneyAt,
   prepareTransportObstruction,
   type ResidentJourneyObstructionSource,
+  type ResidentJourneyObstruction,
   type ResidentBypassGround,
   type ResidentTravelDecision,
   type ValidatedResidentJourney,
@@ -155,6 +156,9 @@ export class ResidentSiteVisitJournal {
   private readonly returns = new Map<string, ResidentHomeReturnEvent>();
   private readonly resolveResident: (code: string, tick: number) => Resident | undefined;
   private readonly obstructed = new WeakMap<ValidatedResidentJourney, NonNullable<ReturnType<typeof prepareTransportObstruction>>>();
+  private readonly campaignOwned = new WeakSet<ValidatedResidentJourney>();
+  private readonly obstructionContext = new WeakMap<ValidatedResidentJourney,
+    { ground?: Omit<ResidentBypassGround, "routeEndM">; alternate?: ResidentAlternateRoadContext }>();
   private readonly obstructionSource?: ResidentJourneyObstructionSource;
   constructor(
     resolveResident: (code: string, tick: number) => Resident | undefined,
@@ -164,21 +168,57 @@ export class ResidentSiteVisitJournal {
     this.obstructionSource = obstructionSource;
   }
 
-  private prepareObstruction(journey: ValidatedResidentJourney,
-    ground?: Omit<ResidentBypassGround, "routeEndM">, alternate?: ResidentAlternateRoadContext) {
-    const fact = this.obstructionSource?.(journey);
-    if (fact) {
-      // The settlement owns only its accepted local approach up to the
-      // original macro gate, never off-road land alongside distant links.
-      const gateIndex = ground && journey.macroStart ? journey.stations.indexOf(journey.macroStart) : -1;
-      const resolved = prepareTransportObstruction(journey, fact, ground && gateIndex > 0
-        ? { ...ground, routeEndM: journey.cumulativeMetres[gateIndex] } : undefined, alternate);
-      if (resolved) this.obstructed.set(journey, resolved);
-    }
+  private buildObstruction(journey: ValidatedResidentJourney, fact: ResidentJourneyObstruction) {
+    const { ground, alternate } = this.obstructionContext.get(journey) ?? {};
+    // The settlement owns only its accepted local approach before the gate.
+    const gateIndex = ground && journey.macroStart ? journey.stations.indexOf(journey.macroStart) : -1;
+    return prepareTransportObstruction(journey, fact, ground && gateIndex > 0
+      ? { ...ground, routeEndM: journey.cumulativeMetres[gateIndex] } : undefined, alternate);
   }
 
-  obstructionKeyFor(journey: ValidatedResidentJourney | undefined) {
-    return journey && this.obstructed.get(journey)?.worldObstructionKey;
+  private prepareObstruction(journey: ValidatedResidentJourney,
+    ground?: Omit<ResidentBypassGround, "routeEndM">, alternate?: ResidentAlternateRoadContext) {
+    this.obstructionContext.set(journey, { ground, alternate });
+    const fact = this.obstructionSource?.(journey);
+    if (!fact) return;
+    const resolved = this.buildObstruction(journey, fact);
+    if (!resolved) return;
+    this.obstructed.set(journey, resolved);
+    if (fact.persistedSeparately) this.campaignOwned.add(journey);
+  }
+
+  /** Preflight current canonical journeys without replacing any journey,
+   * advancing time or publishing partially recalculated positions. The
+   * Simulation must commit the verified campaign event before applying it. */
+  stageLiveObstruction(fact: ResidentJourneyObstruction, tick: number) {
+    const pending: [ValidatedResidentJourney, NonNullable<ReturnType<typeof prepareTransportObstruction>>][] = [];
+    for (const visit of this.visits.values()) {
+      const returnEvent = this.returns.get(visit.residentCode),
+        journey = returnEvent && tick >= returnEvent.decidedTick ? returnEvent.journey : visit.journey;
+      if (!fact.roadCode || !journey.edgeCodes.includes(fact.roadCode) ||
+          this.step(journey, tick).status === "arrived") continue;
+      if (this.obstructed.has(journey)) return null;
+      const resolved = this.buildObstruction(journey, fact);
+      if (resolved) {
+        const before = this.step(journey, tick), after = resolved.at(tick);
+        if (before.x !== after.x || before.z !== after.z) return null;
+        pending.push([journey, resolved]);
+      }
+    }
+    return () => {
+      for (const [journey, resolved] of pending) {
+        this.obstructed.set(journey, resolved);
+        this.campaignOwned.add(journey);
+      }
+    };
+  }
+
+  /** A separate world event may occur after a trip was already committed.
+   * Do not generate a second content id for the original departure/return.
+   * Legacy pilot keys still compare against the resolved world fact. */
+  obstructionKeyFor(journey: ValidatedResidentJourney | undefined, legacy = false) {
+    if (!journey || (!legacy && this.campaignOwned.has(journey))) return undefined;
+    return this.obstructed.get(journey)?.worldObstructionKey;
   }
 
   private step(journey: ValidatedResidentJourney, tick: number) {
