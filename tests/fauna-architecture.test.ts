@@ -459,3 +459,18 @@ test("a returning rabbit delayed by an occupied approach waits on its own legal 
   }
   assert.fail("expected a deterministic busy-mouth case on the reference SEED");
 });
+
+test("the exterior entrance remains a small 3D recess with earthen lip and dark end wall", async () => {
+  const { rabbitEntranceMesh } = await import("../src/rabbit-entrance-mesh.ts");
+  const mesh = rabbitEntranceMesh();
+  assert.ok(mesh.triangles < 100);
+  assert.equal(mesh.colors.length, mesh.triangles * 3);
+  for (let i = 0; i < mesh.triangles; i++) {
+    const p = mesh.positions.subarray(i * 9, i * 9 + 9);
+    const x = [p[0], p[3], p[6]], y = [p[1], p[4], p[7]], z = [p[2], p[5], p[8]];
+    assert.ok(p.every(Number.isFinite) && x.every(v => Math.abs(v) < .8) &&
+      y.every(v => v >= -.25 && v < .65) && z.every(v => v >= -1 && v < .4));
+    if (mesh.colors[i * 3] === 3) assert.ok(z.every(v => Math.abs(v + .40) < 1e-6));
+  }
+  assert.equal(mesh.colors.filter((v, i) => i % 3 === 0 && v === 3).length, 10);
+});

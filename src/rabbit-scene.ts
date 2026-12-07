@@ -1,11 +1,13 @@
 import * as pc from "playcanvas";
 import { parseGlb, type AssetMesh } from "./asset-meshes.ts";
-import { greatCircleDistance, lonLatToSource, sourceToLonLat, type LonLat } from "./planet.ts";
+import { enuToPosition, greatCircleDistance, lonLatToSource, sourceToLonLat, type LonLat } from "./planet.ts";
+import { rabbitEntranceMesh } from "./rabbit-entrance-mesh.ts";
+import type { RabbitEntrance } from "./rabbit-warren-entrance.ts";
 import { RABBIT_POSES, rabbitPoseMesh, type RabbitPose } from "./rabbit-pose.ts";
 import { rabbitStateAt, type Rabbit, type RabbitState } from "./rabbit-warren.ts";
 import { createRabbitSceneQuery, RABBIT_VISIBLE_LIMIT } from "./rabbit-scene-query.ts";
 import { elevationToRenderY, type LocalRenderFrame } from "./render-frame.ts";
-import { seededRabbitWarrenAt } from "./world-rabbit-warrens.ts";
+import { seededRabbitSceneWarrenAt } from "./world-rabbit-warrens.ts";
 
 const urls = {
   hero: new URL("./models/rabbit_hero.glb", import.meta.url).href,
@@ -77,14 +79,19 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
       matrices: Float32Array; buffer: pc.VertexBuffer; count: number;
       tiers: Record<Tier, { mesh: pc.Mesh; instance: pc.MeshInstance; entity: pc.Entity; triangles: number }>;
     }>,
-    query = createRabbitSceneQuery(seededRabbitWarrenAt, schedule);
+    query = createRabbitSceneQuery(seededRabbitSceneWarrenAt, schedule);
+  const mouthCpu = rabbitEntranceMesh(), mouthMesh = geometryFromAsset(device, mouthCpu),
+    mouthMaterial = material.clone();
+  mouthMaterial.cull = pc.CULLFACE_NONE;
+  mouthMaterial.update();
+  const mouths: pc.Entity[] = [];
   root.enabled = false;
   parent.addChild(root);
   const matrix = new pc.Mat4(), position = new pc.Vec3(), rotation = new pc.Quat(),
     scale = new pc.Vec3(elevationToRenderY(1), elevationToRenderY(1), elevationToRenderY(1));
   let focus: LonLat | null = null, visible: readonly Rabbit[] = [], previousRevision = -1,
     rebase = -1, tier: Tier = "close", tick = -1, disposed = false,
-    states: readonly RabbitState[] = [];
+    states: readonly RabbitState[] = [], entrances: readonly RabbitEntrance[] = [];
   app.once("destroy", () => {
     disposed = true;
     query.request(null);
@@ -93,6 +100,8 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
       for (const { mesh } of Object.values(batch.tiers)) mesh.destroy();
       batch.buffer.destroy();
     }
+    mouthMesh.destroy();
+    mouthMaterial.destroy();
     material.destroy();
   });
   return {
@@ -100,7 +109,7 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
       if (disposed) return;
       if (!enabled || halfHeightM >= 80) {
         if (focus) query.request(null);
-        focus = null; visible = []; states = []; root.enabled = false;
+        focus = null; visible = []; states = []; entrances = []; root.enabled = false;
         return;
       }
       const point = sourceToLonLat(sourceX, sourceZ), wanted: Tier = halfHeightM < 20 ? "hero" : "close",
@@ -110,7 +119,30 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
       query.step();
       if (!changed && fantasyTick === tick) return;
       tick = fantasyTick;
-      if (changed) visible = query.visible(point);
+      if (changed) {
+        visible = query.visible(point);
+        entrances = query.entrances(point);
+        while (mouths.length < entrances.length) {
+          const mouth = new pc.Entity("Rabbit warren exterior");
+          mouth.addComponent("render", { meshInstances: [new pc.MeshInstance(mouthMesh, mouthMaterial)],
+            layers: [pc.LAYERID_WORLD], castShadows: false, receiveShadows: true });
+          mouth.setLocalScale(scale);
+          root.addChild(mouth);
+          mouths.push(mouth);
+        }
+        mouths.forEach((entity, i) => {
+          const entrance = entrances[i];
+          entity.enabled = Boolean(entrance);
+          if (!entrance) return;
+          const p = entrance.mouth, bearing = entrance.bearing * Math.PI / 180,
+            face = enuToPosition({ east: Math.sin(bearing), north: Math.cos(bearing), up: 0 }, p),
+            a = lonLatToSource(p.lon, p.lat), b = lonLatToSource(face.lon, face.lat),
+            ground = frame.sourceToRender(a.x, a.z, p.elevation), forward = frame.sourceToRender(b.x, b.z, p.elevation),
+            yaw = Math.atan2(forward.x - ground.x, forward.z - ground.z) * 180 / Math.PI;
+          entity.setLocalPosition(ground.x, ground.y, ground.z);
+          entity.setLocalEulerAngles(0, yaw, 0);
+        });
+      }
       const next = visible.map(rabbit => rabbitStateAt(rabbit, tick));
       if (!changed && next.every(({ action, travel, position, yaw }, i) => {
         const old = states[i];
@@ -130,7 +162,7 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
         const batch = poses[state.travel ? "rest" : state.action];
         batch.matrices.set(matrix.setTRS(position, rotation, scale).data, batch.count++ * 16);
       }
-      root.enabled = visible.length > 0;
+      root.enabled = visible.length > 0 || entrances.length > 0;
       for (const batch of Object.values(poses)) {
         if (batch.count) batch.buffer.setData(batch.matrices);
         for (const level of ["hero", "close"] as const) {
@@ -144,6 +176,8 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
         instances: root.enabled ? visible.length : 0,
         renderedPoses: { rest: root.enabled ? poses.rest.tiers[tier].instance.instancingCount : 0,
           forage: root.enabled ? poses.forage.tiers[tier].instance.instancingCount : 0 },
+        entranceTriCount: mouthCpu.triangles,
+        entrances: entrances.map(({ code, mouth, bearing }) => ({ code, mouth, bearing })),
         layer: pc.LAYERID_WORLD,
         rabbits: visible.map((rabbit, i) => ({ code: rabbit.code, anchor: rabbit.position, ...states[i] })) };
     },

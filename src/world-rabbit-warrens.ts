@@ -50,3 +50,10 @@ export function seededRabbitEntranceAt(point: LonLat) {
   const warren = seededRabbitWarrenAt(point);
   return warren ? proveRabbitEntrance(warren, WORLD_SEED, WORLD_FOUNDATION_VERSION, rabbitSiteAt) : null;
 }
+
+export function seededRabbitSceneWarrenAt(point: LonLat) {
+  const warren = seededRabbitWarrenAt(point);
+  if (!warren) return null;
+  const entrance = proveRabbitEntrance(warren, WORLD_SEED, WORLD_FOUNDATION_VERSION, rabbitSiteAt);
+  return entrance ? { ...warren, entrance } : warren;
+}
