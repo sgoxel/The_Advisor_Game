@@ -1,0 +1,55 @@
+name: Verify the original S003 cliff for issue 550
+on:
+  push:
+    branches: [agent-2/issue-550-cliff-view]
+    paths: ['.github/workflows/agent2-s003-cliff-evidence.yml']
+permissions:
+  contents: read
+concurrency:
+  group: agent2-s003-cliff-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  capture:
+    runs-on: macos-26
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        renderer: [webgpu, webgl2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: python -m pip install playwright==1.63.0 mss==10.1.0 pillow==11.3.0
+      - name: Inspect the original cliff point and capture real Close gameplay
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run preview -- --port 4174 > "$RUNNER_TEMP/agent2-cliff-preview.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4174/ >/dev/null; then break; fi
+            sleep 1
+          done
+          mkdir -p test-results
+          failed=0
+          for profile in fullhd-landscape fullhd-portrait; do
+            python tools/screenshot_tool.py http://127.0.0.1:4174/ \
+              --initial-ready-only --headed --browser-channel chrome \
+              --scenario s003-hero-close-cliff-context \
+              --profile "$profile" --renderer "${{ matrix.renderer }}" \
+              --fixed-time-ms 1792874335750 --timeout 180 \
+              --out "test-results/s003-cliff/$profile" || failed=1
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: s003-cliff-${{ matrix.renderer }}
+          path: test-results/s003-cliff/
+          if-no-files-found: warn
