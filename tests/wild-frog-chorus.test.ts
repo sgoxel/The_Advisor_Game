@@ -7,8 +7,8 @@ import {resolveWildFrogChorus,wildFrogsAt,type FrogBankSample} from "../src/wild
 import {wildFrogModel} from "../src/wild-frog-model.ts";
 
 const anchor={shore:{lon:.3,lat:0},waterCode:"controlled-bank",towardWater:0};
-const dry:FrogBankSample={terrain:"grassland",grade:.03,elevation:3.1,unreserved:true,water:null};
-const wet:FrogBankSample={terrain:"lake",grade:0,elevation:2.9,unreserved:true,
+const dry:FrogBankSample={terrain:"grassland",grade:.03,elevation:3.1,unreserved:true,walkable:true,water:null};
+const wet:FrogBankSample={terrain:"lake",grade:0,elevation:2.9,unreserved:true,walkable:false,
   water:{kind:"lake",code:anchor.waterCode,depthM:.3}};
 const known=(p:LonLat)=>p.lat*R>1?wet:dry;
 const resolve=(sample=known,seed=WORLD_SEED)=>resolveWildFrogChorus(anchor,seed,WORLD_FOUNDATION_VERSION,sample);

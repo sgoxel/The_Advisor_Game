@@ -11,9 +11,10 @@ export type FrogBankSample = Readonly<{
   grade: number;
   elevation: number;
   unreserved: boolean;
+  walkable: boolean;
   water: Readonly<{ kind: "lake" | "river" | "ocean"; code: string; depthM: number }> | null;
 }>;
-export type FrogBank = Readonly<{ shore: LonLat; waterCode: string; towardWater: number }>;
+export type FrogBank = Readonly<{ shore: LonLat; waterCode: string; towardWater: number; edgeProbeM?: number }>;
 type Frog = Readonly<{code:string;bank:CanonicalPosition;heights:readonly number[]}>;
 export type WildFrogChorus = Readonly<{code:string;shore:LonLat;towardWater:number;members:readonly Frog[]}>;
 
@@ -23,13 +24,13 @@ function digest(text:string) {
   return h>>>0;
 }
 
-function move(p:LonLat,bearing:number,metres:number):LonLat {
+export function frogOffset(p:LonLat,bearing:number,metres:number):LonLat {
   const q=enuToPosition({east:Math.sin(bearing)*metres,north:Math.cos(bearing)*metres,up:0},{...p,elevation:0});
   return {lon:q.lon,lat:q.lat};
 }
 
 function bankLegal(s:FrogBankSample) {
-  return s.unreserved && s.water===null && BANK_CLASSES.has(s.terrain) &&
+  return s.unreserved && s.walkable && s.water===null && BANK_CLASSES.has(s.terrain) &&
     Number.isFinite(s.elevation) && Number.isFinite(s.grade) && s.grade>=0 && s.grade<=BANK_GRADE;
 }
 
@@ -37,22 +38,33 @@ function bankLegal(s:FrogBankSample) {
  * water at every member's lane, but the first hop cycle stays on dry ground. */
 export function resolveWildFrogChorus(bank:FrogBank,seed:string,generation:string,
   sample:(p:LonLat)=>FrogBankSample):WildFrogChorus|null {
-  const {shore,waterCode,towardWater}=bank;
+  const {shore,waterCode,towardWater,edgeProbeM=1.6}=bank;
   if(!waterCode || !Number.isFinite(shore.lon) || Math.abs(shore.lon)>Math.PI ||
     !Number.isFinite(shore.lat) || Math.abs(shore.lat)>=Math.PI/2 || !Number.isFinite(towardWater) ||
-    !bankLegal(sample(shore))) return null;
+    !Number.isFinite(edgeProbeM) || edgeProbeM<=0 || edgeProbeM>8 || !bankLegal(sample(shore))) return null;
   const cell=canonicalCell(shore.lon,shore.lat,12,seed,generation),
     code=`${cell.id}/WILD/frogs/WATER/${encodeURIComponent(waterCode)}/HERD/0`,
     count=2+digest(code+"/COUNT")%3,members:Frog[]=[];
   for(let i=0;i<count;i++) {
     const moveSide=(i-(count-1)/2)*laneGapM,
-      p=move(shore,towardWater+Math.PI/2,moveSide),
-      edge=sample(move(p,towardWater,1.6));
+      p=frogOffset(shore,towardWater+Math.PI/2,moveSide),
+      edge=sample(frogOffset(p,towardWater,edgeProbeM));
     if(!edge.unreserved || !edge.water || edge.water.kind==="ocean" || edge.water.code!==waterCode ||
       !Number.isFinite(edge.water.depthM) || edge.water.depthM<.02) return null;
+    // Habitat proximity only, not a route to the water. Reject man-made
+    // barriers and other waters; the frogs never traverse this strip.
+    const bankSteps=Math.ceil(edgeProbeM/.5);
+    let enteredWater=false;
+    for(let step=1;step<bankSteps;step++){
+      const strip=sample(frogOffset(p,towardWater,edgeProbeM*step/bankSteps));
+      if(!strip.unreserved || (strip.water
+        ? strip.water.code!==waterCode || strip.water.kind!==edge.water.kind
+        : enteredWater)) return null;
+      enteredWater ||= strip.water!==null;
+    }
     const heights:number[]=[];
     for(let k=0;k<=hopSteps;k++) {
-      const ground=sample(move(p,towardWater+Math.PI,HOP_M*k/hopSteps));
+      const ground=sample(frogOffset(p,towardWater+Math.PI,HOP_M*k/hopSteps));
       if(!bankLegal(ground) || (k>0 && Math.abs(ground.elevation-heights[k-1])>BANK_GRADE*(HOP_M/hopSteps))) return null;
       heights.push(ground.elevation);
     }
@@ -74,6 +86,6 @@ export function wildFrogsAt(chorus:WildFrogChorus,tick:number) {
     const k=Math.min(hopSteps-1,Math.floor(fraction*hopSteps)),
       t=fraction*hopSteps-k,elevation=frog.heights[k]*(1-t)+frog.heights[k+1]*t;
     const bearing=chorus.towardWater+(phase>=23&&phase<56?Math.PI:0);
-    return {code:frog.code,action,liftM,bearing,position:{...move(frog.bank,chorus.towardWater+Math.PI,HOP_M*fraction),elevation}};
+    return {code:frog.code,action,liftM,bearing,position:{...frogOffset(frog.bank,chorus.towardWater+Math.PI,HOP_M*fraction),elevation}};
   });
 }
