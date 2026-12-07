@@ -1,6 +1,9 @@
+import type { AssetMesh } from "./asset-meshes.ts";
 import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
 import { canonicalCell, cubeFaceToUnit, greatCircleDistance, unitToLonLat, type LonLat } from "./planet.ts";
 import { RABBIT_TERRITORY_LEVEL, type RabbitWarren } from "./rabbit-warren.ts";
+
+import type { RabbitEntrance } from "./rabbit-warren-entrance.ts";
 
 const radiusM = 90;
 export const RABBIT_VISIBLE_LIMIT = 24;
@@ -24,9 +27,11 @@ export function rabbitTerritoriesNear(point: LonLat): ReadonlyMap<string, LonLat
   return result;
 }
 
-export function createRabbitSceneQuery(resolve: (p: LonLat) => RabbitWarren | null,
+type SceneWarren = RabbitWarren & { entrance?: RabbitEntrance; entranceMesh?: AssetMesh };
+
+export function createRabbitSceneQuery(resolve: (p: LonLat) => SceneWarren | null,
   schedule: (run: () => void) => void) {
-  const cache = new Map<string, RabbitWarren | null>();
+  const cache = new Map<string, SceneWarren | null>();
   let pending = false, requested: ReadonlyMap<string, LonLat> = new Map(), version = 0;
   function step() {
     if (pending || [...requested.keys()].every(id => cache.has(id))) return;
@@ -48,8 +53,20 @@ export function createRabbitSceneQuery(resolve: (p: LonLat) => RabbitWarren | nu
     get revision() { return version; },
     request(focus: LonLat | null) { requested = focus ? rabbitTerritoriesNear(focus) : new Map(); },
     step,
+    entrances(focus: LonLat) {
+      return [...requested.keys()].flatMap(id => {
+        const entry = cache.get(id);
+        const entrance = entry?.entrance, mesh = entry?.entranceMesh;
+        return entrance && mesh && greatCircleDistance(focus, entrance.mouth) <= radiusM ? [{ entrance, mesh }] : [];
+      });
+    },
     visible(focus: LonLat) {
-      return [...requested.keys()].flatMap(id => cache.get(id)?.rabbits ?? [])
+      return [...requested.keys()].flatMap(id => {
+        const warren = cache.get(id);
+        // Canonical membership does not switch back to the former anchors
+        // when the common entrance is outside the current view radius.
+        return warren && !(warren.entrance && warren.entranceMesh) ? warren.rabbits : [];
+      })
         .map(rabbit => ({ rabbit, distance: greatCircleDistance(focus, rabbit.position) }))
         .filter(result => result.distance <= radiusM)
         .sort((a, b) => a.distance - b.distance || (a.rabbit.code < b.rabbit.code ? -1 : 1))

@@ -3,8 +3,10 @@ import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
 import { places } from "./geography.ts";
 import { freshwaterAccessAt } from "./hydrology.ts";
 import { macroSampleAt } from "./macro-geography.ts";
-import { CANONICAL_METRES_PER_SOURCE_UNIT, CANONICAL_PLANET_RADIUS, greatCircleDistance, lonLatToSource, type LonLat } from "./planet.ts";
+import { CANONICAL_METRES_PER_SOURCE_UNIT, CANONICAL_PLANET_RADIUS, enuToPosition, greatCircleDistance, lonLatToSource, type LonLat } from "./planet.ts";
 import { resolveRabbitWarren, type RabbitSite } from "./rabbit-warren.ts";
+import { rabbitEntranceMesh } from "./rabbit-entrance-mesh.ts";
+import { proveRabbitEntrance } from "./rabbit-warren-entrance.ts";
 import { settlementExteriorFor } from "./settlement-exterior.ts";
 import { finalSurfaceAt, finalSurfaceLocalSlopeAt } from "./world-core.ts";
 
@@ -41,4 +43,30 @@ export function rabbitSiteAt(point: LonLat): RabbitSite {
 
 export function seededRabbitWarrenAt(point: LonLat) {
   return resolveRabbitWarren(point, WORLD_SEED, WORLD_FOUNDATION_VERSION, rabbitSiteAt);
+}
+
+// Independent from camera/render state. The existing visible rabbits retain
+// their anchors until authoritative entrance movement is implemented.
+export function seededRabbitEntranceAt(point: LonLat) {
+  const warren = seededRabbitWarrenAt(point);
+  return warren ? proveRabbitEntrance(warren, WORLD_SEED, WORLD_FOUNDATION_VERSION, rabbitSiteAt) : null;
+}
+
+export function seededRabbitSceneWarrenAt(point: LonLat) {
+  const warren = seededRabbitWarrenAt(point);
+  if (!warren) return null;
+  const entrance = proveRabbitEntrance(warren, WORLD_SEED, WORLD_FOUNDATION_VERSION, rabbitSiteAt);
+  if (!entrance) return warren;
+  const rad = entrance.bearing * Math.PI / 180, sin = Math.sin(rad), cos = Math.cos(rad);
+  let grounded = true;
+  const entranceMesh = rabbitEntranceMesh((x, z) => {
+    // The right-handed render frame is east/up/south. Local +X is
+    // therefore to the left of the ENU bearing when local +Z faces out.
+    const position = enuToPosition({ east: -x * cos + z * sin, north: x * sin + z * cos, up: 0 }, entrance.mouth),
+      source = lonLatToSource(position.lon, position.lat), surface = finalSurfaceAt(source.x, source.z);
+    if (!surface.walkable || surface.water.kind !== "none" || surface.deckHeight !== null ||
+        surface.reservedUse !== null || surface.groundMaterialOwnerId !== null) grounded = false;
+    return surface.surfaceHeight - entrance.mouth.elevation;
+  });
+  return grounded ? { ...warren, entrance, entranceMesh } : warren;
 }
