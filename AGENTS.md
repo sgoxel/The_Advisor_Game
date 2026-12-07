@@ -4,7 +4,15 @@
 
 This rule applies to every agent working in this repository. Agents must not remove, weaken, bypass, or reinterpret it. Only the repository owner may explicitly authorize a change to this rule.
 
-Before implementing, testing, or closing any issue:
+### Required issue format
+
+Each issue must cover one independently verifiable outcome. Split unrelated outcomes into separate issues.
+
+- **Facts:** State what was actually observed, with a build or version, context, and a link to evidence when available. Separate confirmed observations from suspected causes. For planned features, say they are proposals; do not invent a current defect.
+- **Requirement:** State exactly what the game or system must do. Define where it applies and what is out of scope. Keep the requirement general when it applies to all players, NPCs, or locations; an example is not a requirement.
+- **Test:** Give the starting state, actions to take, and an observable pass and fail condition. Use a check that can be completed in one normal play session when practical. Specify the build, scene, sample count, or threshold only when it affects the outcome. Use a named NPC, fixed time, or coordinates only when needed to reproduce the problem, and label them as test setup.
+
+### Before implementing, testing, or closing any issue
 
 1. **Check that the issue makes sense.** Read the current issue and relevant discussion. Confirm that it addresses a real player experience, a reproducible problem, or a necessary technical or release constraint. Check whether it still applies and whether another issue already covers it.
 2. **Check every acceptance criterion.** Each criterion must test the outcome the issue is meant to deliver. Prefer normal play for player-facing behavior. Test setups such as a fixed clock may help reproduce a bug, but they are not acceptance requirements in their own right. Do not require unrelated behavior, redundant proof, or an action a player should not be able to perform (for example, clicking a villager through a solid doorway).
