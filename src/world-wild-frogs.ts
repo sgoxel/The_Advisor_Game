@@ -2,7 +2,7 @@ import {climateSampleAt,type TerrainClass} from "./climate.ts";
 import {WORLD_FOUNDATION_VERSION,WORLD_SEED} from "./config.ts";
 import type {FinalSurface} from "./final-surface.ts";
 import {macroLakes,macroSampleAt,type LakeRecipe} from "./macro-geography.ts";
-import {CANONICAL_PLANET_RADIUS,lonLatToSource,type LonLat} from "./planet.ts";
+import {CANONICAL_PLANET_RADIUS,greatCircleDistance,lonLatToSource,type LonLat} from "./planet.ts";
 import {finalSurfaceAt,finalSurfaceLocalSlopeAt} from "./world-core.ts";
 import {frogOffset,resolveWildFrogChorus,type FrogBank,type FrogBankSample,type WildFrogChorus} from "./wild-frog-chorus.ts";
 
@@ -26,12 +26,15 @@ export function worldFrogBankAt(p:LonLat):FrogBankSample {
 }
 
 const spokes=16, bisections=28, dryMargin=4, wetMargin=3;
+export const FROG_DETAIL_LIMIT_M=24;
+const envelopeM=(lake:Pick<LakeRecipe,"radiusRad"|"aspect">)=>
+  lake.radiusRad*Math.max(1,lake.aspect)*1.8*CANONICAL_PLANET_RADIUS;
 
 /** The macro footprint produces candidates only. Final ground and water channels
  * independently validate each lane. Bounded work, one chorus at most per lake. */
 export function selectFrogChorusForLake(lake:Pick<LakeRecipe,"code"|"center"|"radiusRad"|"aspect"|"phase">,
   sameLake:(p:LonLat)=>boolean, resolve:(bank:FrogBank)=>WildFrogChorus|null):WildFrogChorus|null {
-  const bound=lake.radiusRad*Math.max(1,lake.aspect)*1.8*CANONICAL_PLANET_RADIUS;
+  const bound=envelopeM(lake);
   if(!Number.isFinite(bound) || bound<=2*dryMargin || !sameLake(lake.center)) return null;
   for(let i=0;i<spokes;i++){
     const outward=lake.phase+2*Math.PI*i/spokes;
@@ -64,4 +67,21 @@ export function seededWildFrogChorusForLake(lakeCode:string):WildFrogChorus|null
   },bank=>resolveWildFrogChorus(bank,WORLD_SEED,WORLD_FOUNDATION_VERSION,worldFrogBankAt));
   choruses.set(lakeCode,chorus);
   return chorus;
+}
+
+/** Viewport culling cannot generate a new location or change the chorus schedule. */
+export function wildFrogChorusNearFocus(focus:LonLat,halfHeightM:number):WildFrogChorus|null {
+  if(!Number.isFinite(halfHeightM) || halfHeightM<=0 || halfHeightM>=FROG_DETAIL_LIMIT_M ||
+    !Number.isFinite(focus.lon) || !Number.isFinite(focus.lat)) return null;
+  let distance=halfHeightM*1.8+2,best:WildFrogChorus|null=null;
+  for(const lake of macroLakes){
+    if(greatCircleDistance(focus,lake.center)>envelopeM(lake)+dryMargin+distance) continue;
+    const chorus=seededWildFrogChorusForLake(lake.code);
+    if(!chorus) continue;
+    const d=greatCircleDistance(focus,chorus.shore);
+    if(d<distance || (d===distance && best!==null && chorus.code<best.code)){
+      best=chorus;distance=d;
+    }
+  }
+  return best;
 }

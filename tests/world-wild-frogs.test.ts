@@ -4,7 +4,7 @@ import {WORLD_FOUNDATION_VERSION,WORLD_SEED} from "../src/config.ts";
 import {composeFinalSurface,type SurfaceBase} from "../src/final-surface.ts";
 import {macroLakes,macroSampleAt} from "../src/macro-geography.ts";
 import {frogOffset,resolveWildFrogChorus,wildFrogsAt} from "../src/wild-frog-chorus.ts";
-import {frogBankFromSurface,seededWildFrogChorusForLake,selectFrogChorusForLake,worldFrogBankAt} from "../src/world-wild-frogs.ts";
+import {frogBankFromSurface,seededWildFrogChorusForLake,selectFrogChorusForLake,wildFrogChorusNearFocus,worldFrogBankAt} from "../src/world-wild-frogs.ts";
 
 const active=macroLakes[2], dryland=macroLakes[0];
 const fresh:SurfaceBase={groundHeight:2,material:"Lake",water:{kind:"lake",level:3,flowX:0,flowZ:0},
@@ -59,4 +59,15 @@ test("fixed dryland lake remains empty and failed candidate work is bounded",()=
     return null;
   }),null);
   assert.equal(count,16);
+});
+
+test("focus and detail cull without changing the resolved chorus",()=>{
+  const chorus=seededWildFrogChorusForLake(active.code)!;
+  assert.ok(chorus);
+  assert.equal(wildFrogChorusNearFocus(chorus.shore,2.5),chorus);
+  assert.equal(wildFrogChorusNearFocus(chorus.shore,12),chorus);
+  assert.equal(wildFrogChorusNearFocus(chorus.shore,24),null);
+  assert.equal(wildFrogChorusNearFocus(frogOffset(chorus.shore,0,200),4),null);
+  assert.equal(wildFrogChorusNearFocus(dryland.center,4),null);
+  assert.equal(wildFrogChorusNearFocus(chorus.shore,2.5),chorus);
 });
