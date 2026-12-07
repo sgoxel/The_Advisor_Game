@@ -851,7 +851,7 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
     "a missing canonical road cannot be resurrected from a saved blocker");
   // No preloaded source: admit the actual world incident after this actor's
   // independent departure and after its original decision has been recorded.
-  const movingSim = new LazySimulation();
+  const movingSim = new LazySimulation(undefined, () => worldCampaign.campaignId);
   movingSim.advance(decidedTick);
   const alreadyWalking = await movingSim.tryBeginSelfDirectedSiteVisit(chosenCode, corridor);
   assert.ok(alreadyWalking);
@@ -877,7 +877,13 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
   const atActivation = movingSim.projectedResidentByCode(chosenCode);
   assert.equal(await movingSim.tryAdmitCampaignRoadObstruction({ ...obstructionEntry.fact }, persist), false,
     "copying fields does not constitute the current canonical proof");
-  assert.equal(storageCalls, 0);
+  const otherCampaign = recordCampaignRoadObstruction(emptyJournal("other-campaign-same-seed"),
+    worldEvent.subject, worldEvent.tick, replayedPlan, worldRoads);
+  assert.ok(otherCampaign.ok);
+  assert.notEqual(otherCampaign.fact.fact.id, obstructionEntry.fact.fact.id);
+  assert.equal(await movingSim.tryAdmitCampaignRoadObstruction(otherCampaign.fact, persist), false,
+    "a valid exact proof for another campaign on the same SEED and tick must be refused");
+  assert.equal(storageCalls, 0, "foreign campaign must not reach the journal writer");
   assert.equal(await movingSim.tryAdmitCampaignRoadObstruction(obstructionEntry.fact, () => false), false);
   assert.equal(movingSim.roadObstructionPoseAt(chosenCode, worldEvent.tick), undefined,
     "failed storage cannot publish a new movement timeline");

@@ -561,7 +561,10 @@ let forestBodiesVisible = forestBodiesVisibleAtScale(scaleValueForHalfHeight(vie
 let closeLightingVisible = closeLightingEnabled(scaleValueForHalfHeight(view.halfHeight));
 const pressed = new Set<string>();
 let campaignRoadObstructionSource: ResidentJourneyObstructionSource | undefined;
-const simulation = new LazySimulation(journey => campaignRoadObstructionSource?.(journey));
+const simulation = new LazySimulation(
+  journey => campaignRoadObstructionSource?.(journey),
+  () => campaignJournal.campaignId === "no-campaign" ? undefined : campaignJournal.campaignId,
+);
 const clock = new FantasyClock();
 const actorSources = new Map<pc.Entity, { x: number; z: number }>();
 /** Resident drawn by each actor, for click picking. */

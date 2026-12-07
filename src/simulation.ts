@@ -2561,6 +2561,7 @@ export class LazySimulation {
   private restoringSiteVisits = false;
   private inspector?: HTMLElement;
   private readonly residentObstructionSource?: ResidentJourneyObstructionSource;
+  private readonly activeRoadObstructionCampaign?: () => string | undefined;
   private liveRoadObstruction?: ResidentJourneyObstruction;
   private admittingRoadObstruction = false;
 
@@ -2577,13 +2578,15 @@ export class LazySimulation {
   async tryAdmitCampaignRoadObstruction(
     fact: ResidentJourneyObstruction, persist: () => boolean,
   ): Promise<boolean> {
-    if (this.liveRoadObstruction || this.restoringSiteVisits || this.admittingRoadObstruction ||
+    const campaignId = this.activeRoadObstructionCampaign?.();
+    if (!campaignId || this.liveRoadObstruction || this.restoringSiteVisits || this.admittingRoadObstruction ||
         fact.fact.activeFrom !== this.tick) return false;
     this.admittingRoadObstruction = true;
     try {
       const { isVerifiedCampaignRoadObstruction } = await import("./campaign-road-obstructions.ts");
       if (fact.fact.activeFrom !== this.tick || this.restoringSiteVisits || this.liveRoadObstruction ||
-          !isVerifiedCampaignRoadObstruction(fact)) return false;
+          campaignId !== this.activeRoadObstructionCampaign?.() ||
+          !isVerifiedCampaignRoadObstruction(fact, campaignId)) return false;
       const stage = this.siteVisitJournal?.stageLiveObstruction(fact, this.tick);
       if (stage === null || persist() !== true) return false;
       this.liveRoadObstruction = fact;
@@ -2599,8 +2602,12 @@ export class LazySimulation {
 
   /** A world-owned source must give the same accepted obstacle events on live
    * and historical admission. The UI/worker does not supply or modify it. */
-  constructor(residentObstructionSource?: ResidentJourneyObstructionSource) {
+  constructor(
+    residentObstructionSource?: ResidentJourneyObstructionSource,
+    activeRoadObstructionCampaign?: () => string | undefined,
+  ) {
     this.residentObstructionSource = residentObstructionSource;
+    this.activeRoadObstructionCampaign = activeRoadObstructionCampaign;
     if (typeof document !== "undefined") this.installInspector();
   }
 

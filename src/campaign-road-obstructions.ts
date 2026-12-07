@@ -11,12 +11,12 @@ import { finalSurfaceAt } from "./world-core.ts";
 
 type Road = Pick<TransportRoadEdge, "code" | "centerline">;
 type Sample = (x: number, z: number) => FinalSurface;
-const verifiedIncidents = new WeakSet<ResidentJourneyObstruction>();
+const verifiedIncidents = new WeakMap<ResidentJourneyObstruction, string>();
 
 /** Runtime proof that the current campaign verifier, not a raw caller or
  * saved position, resolved this exact world fact against SEED. */
-export function isVerifiedCampaignRoadObstruction(value: ResidentJourneyObstruction) {
-  return verifiedIncidents.has(value);
+export function isVerifiedCampaignRoadObstruction(value: ResidentJourneyObstruction, campaignId: string) {
+  return verifiedIncidents.get(value) === campaignId;
 }
 
 const LOG_LENGTH_M = 2.4, LOG_RADIUS_M = .2, RESIDENT_CLEARANCE_M = .28;
@@ -58,7 +58,7 @@ function verifyRoadObstruction(
         b: Object.freeze({ eastM: halfE, northM: halfN }), radiusM: LOG_RADIUS_M,
       }) }),
   });
-  verifiedIncidents.add(verified);
+  verifiedIncidents.set(verified, event.campaignId);
   return verified;
 }
 
