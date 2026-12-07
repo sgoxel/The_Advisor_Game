@@ -576,6 +576,11 @@ export function rebuildNaturalSurface(
     for (let x = 0; x < 16; x++)
       visit(tile.minX + x * base, tile.minZ + z * base, base);
 
+  if ((tile.size === 128 || tile.size === 256) && leaves === 16 ** 2 &&
+      !segments.length && !waterProbeWet && !cuts.size && !roadCuts.size) {
+    return { ...unchanged, waterBoundary4 };
+  }
+
   // Surface vertices are uniquely indexed before skirts append their separately
   // normalled edge vertices. Tests can validate canonical top heights directly.
   const surfaceVertices = positions.length / 3;

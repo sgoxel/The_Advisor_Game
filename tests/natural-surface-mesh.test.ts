@@ -15,7 +15,7 @@ import { CANONICAL_METRES_PER_SOURCE_UNIT } from "../src/planet.ts";
 import { closeDryReliefMidpointNeeded, detailTerrainResolution } from "../src/geometry-core.ts";
 import { drainageRecipes, naturalWaterKindAt } from "../src/hydrology.ts";
 import { tileForPosition, finalSurfaceAt, finalSurfaceEvidenceAnchors } from "../src/world.ts";
-import { SOURCE_PRESENTATION_WIDTH, wrapSourceX } from "../src/planet.ts";
+import { SOURCE_PRESENTATION_WIDTH, lonLatToSource, wrapSourceX } from "../src/planet.ts";
 import { villages, cities, places, nearbyPlaces, roads, roadDistanceAt } from "../src/geography.ts";
 import { siteAccessRoads } from "../src/sites.ts";
 import { roadFragmentsInBounds } from "../src/continuity-corridor.ts";
@@ -99,6 +99,17 @@ test("natural replacement is bounded and its visible vertices use composed water
         );
       }
     }
+  }
+});
+
+test("the Alderwick forest keeps its detailed pigment grid across 128 and 256 unit tiles", () => {
+  const position = lonLatToSource(-Math.PI / 3, -65 * Math.PI / 180);
+  for (const level of [10, 11]) {
+    const tile = tileForPosition(position.x, position.z, level);
+    const base = buildTile(tile).terrain;
+    const result = rebuildNaturalSurface(tile, base);
+    assert.equal(result.replaced, false, `dry forest tile ${tile.size} lost its detailed terrain`);
+    assert.equal(result.geometry, base);
   }
 });
 
