@@ -398,16 +398,22 @@ export function settlementFrontDoorWalkway(
     yawRad: Math.atan2(ux, uz), length: metresToSource(lengthM) };
 }
 
-/** Real paddock footprint, not an owner or a stable assignment. A planned
- * field without a selected legal anchor does not become a usable paddock. */
+/** Legal paddock footprint and its unambiguous resolved farm association.
+ * Neither an unplaced farm nor the association itself grants a stable. */
 export function resolvedHorsePaddocksFor(place: Place) {
   if (place.kind !== "village") return [];
   const plan = settlementExteriorFor(place), resolved = resolveStaticPlan(place, plan);
+  const farms = plan.plots.filter(p => p.service === "farmstead" && p.ownerId && resolved.staticAnchors.has(p.id));
   return plan.plots.flatMap(plot => {
     if (plot.kind !== "field" || plot.fieldForm !== "paddock" || plot.widthM === undefined || plot.depthM === undefined) return [];
     const centre = resolved.staticAnchors.get(plot.id);
-    if (!centre) return [];
+    // An explicit field owner must match; an unassigned paddock is usable
+    // only if there is exactly one resolved local farm, as for pasture.
+    const candidates = plot.ownerId ? farms.filter(f => f.ownerId === plot.ownerId) : farms;
+    const farm = candidates.length === 1 ? candidates[0] : undefined;
+    if (!centre || !farm?.ownerId) return [];
     return [{ id:plot.id, placeCode:place.code, form:"paddock" as const,
+      farmsteadId:farm.id, ownerId:farm.ownerId,
       centre:{x:centre.x,z:centre.z}, yawRad:plot.yawRad, widthM:plot.widthM, depthM:plot.depthM }];
   });
 }

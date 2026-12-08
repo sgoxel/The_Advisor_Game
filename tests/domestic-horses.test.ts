@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { tickAtLocalTime } from "../src/clock.ts";
-import { horseHerdsFor, horseSiteAt, horseStateAt, horsesForPaddock, type HorseStable } from "../src/domestic-horses.ts";
+import { horseHerdsFor, horseSiteAt, horseStateAt, horsesForPaddock, registeredHorsePaddocks, type HorseStable } from "../src/domestic-horses.ts";
 import { villages } from "../src/geography.ts";
 import { greatCircleDistance, lonLatToSource } from "../src/planet.ts";
 import { sourceUnitsPerMetreAt } from "../src/physical-scale.ts";
@@ -16,8 +16,9 @@ function fixture() {
   assert.equal(paddock.widthM,field.widthM);
   assert.equal(paddock.depthM,field.depthM);
   assert.ok(paddock.widthM > 20 && paddock.depthM > 18 && farm?.ownerId);
+  assert.deepEqual([paddock.farmsteadId,paddock.ownerId],[farm.id,farm.ownerId]);
   const stable:HorseStable = {id:`${place.code}/CONTROLLED-TEST/STABLE`,placeCode:place.code,
-    ownerId:farm.ownerId,paddockId:paddock.id,stalls:4,horses:3};
+    ownerId:farm.ownerId,farmsteadId:farm.id,paddockId:paddock.id,stalls:4,horses:3};
   const groundWithWater = (x:number,z:number)=>({...horseSiteAt(paddock,x,z),waterM:64});
   return {place,paddock,stable,groundWithWater};
 }
@@ -54,6 +55,25 @@ test("no stable, an unrelated registration or an overbooked stable admits no hor
     {horses:0},{horses:5},{horses:6,stalls:6},{stalls:2}]){
     assert.equal(horsesForPaddock(p,{...stable,...change},groundWithWater),null);
   }
+});
+
+test("borrowed stable registrations fail before access queries and duplicate stable IDs cannot create stock",()=>{
+  const {place,paddock:p,stable}=fixture();
+  const mustNotQuery=()=>{throw new Error("ownership must be checked before land or water");};
+  for(const mismatched of [
+    {...stable,ownerId:stable.ownerId.replace(/\/3$/,"/4")},
+    {...stable,farmsteadId:stable.farmsteadId+"/BORROWED"},
+    {...stable,paddockId:stable.paddockId+"/OTHER"},
+  ]) assert.equal(horsesForPaddock(p,mismatched,mustNotQuery),null);
+  assert.equal(horsesForPaddock({...p,farmsteadId:""},stable,mustNotQuery),null);
+  const pads=resolvedHorsePaddocksFor(place).filter(pad=>pad.farmsteadId===p.farmsteadId);
+  assert.ok(pads.length>1,"use more than one real paddock at the same fixed farm");
+  assert.equal(registeredHorsePaddocks(pads,id=>id===p.id?stable:null).length,1);
+  const duplicate=(id:string)=>({...stable,paddockId:id});
+  assert.deepEqual(registeredHorsePaddocks(pads,duplicate),[]);
+  assert.deepEqual(registeredHorsePaddocks([...pads].reverse(),duplicate),[]);
+  // A forged association cannot poison the uniquely lawful registration.
+  assert.equal(registeredHorsePaddocks(pads,id=>id===p.id?stable:{...duplicate(id),farmsteadId:"false"}).length,1);
 });
 
 test("the genuine dry space, wet ground, reserved surface or steep ground does not stand in for a legal paddock",()=>{

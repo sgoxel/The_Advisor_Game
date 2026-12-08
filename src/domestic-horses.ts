@@ -10,7 +10,7 @@ type Paddock = ReturnType<typeof resolvedHorsePaddocksFor>[number];
 /** From a resolved owned stable and an explicit stable–paddock association.
  * A farmstead, trough, or field by itself is not stable authority. */
 export type HorseStable = Readonly<{
-  id: string; placeCode: string; ownerId: string; paddockId: string;
+  id: string; placeCode: string; ownerId: string; farmsteadId: string; paddockId: string;
   stalls: number; horses: number;
 }>;
 type Horse = Readonly<{ code: string; position: Readonly<CanonicalPosition>; yaw: number }>;
@@ -30,12 +30,17 @@ export function horseSiteAt(p: Paddock, x: number, z: number): HorseSite {
     gradient:clear?finalSurfaceLocalSlopeAt(x,z):Infinity,waterM:clear?freshwaterAccessAt(point).distanceM:Infinity };
 }
 
+function matchesPaddock(p:Paddock, stable:HorseStable|null):stable is HorseStable {
+  return !!stable?.ownerId && !!stable.id && !!p.farmsteadId && stable.paddockId===p.id &&
+    stable.placeCode===p.placeCode && stable.ownerId===p.ownerId && stable.farmsteadId===p.farmsteadId;
+}
+
 /** Read a bounded paddock at its canonical placement; fail closed on missing
  * stable, bad occupancy, unsuitable land or lack of water. Never spawn a
  * partial herd if the assigned horses do not all have safe standing space. */
 export function horsesForPaddock(p: Paddock, stable: HorseStable | null,
   siteAt: (x: number,z: number)=>HorseSite = (x,z)=>horseSiteAt(p,x,z)): HorseHerd | null {
-  if (!stable?.ownerId || !stable.id || stable.paddockId!==p.id || stable.placeCode!==p.placeCode ||
+  if (!matchesPaddock(p,stable) ||
       !Number.isInteger(stable.stalls) || !Number.isInteger(stable.horses) ||
       stable.horses<1 || stable.horses>5 || stable.horses>stable.stalls ||
       ![p.widthM,p.depthM,p.yawRad,p.centre.x,p.centre.z].every(Number.isFinite) ||
@@ -63,9 +68,21 @@ export function horsesForPaddock(p: Paddock, stable: HorseStable | null,
   return null;
 }
 
+/** No renderer state involved. An ID duplicated on two valid assignments
+ * is rejected for both, irrespective of the source or query order. */
+export function registeredHorsePaddocks(paddocks:readonly Paddock[], stableFor:(id:string)=>HorseStable|null) {
+  const assignments=paddocks.flatMap(p=>{
+    const stable=stableFor(p.id);
+    return matchesPaddock(p,stable)?[{p,stable}]:[];
+  });
+  const counts=new Map<string,number>();
+  for(const {stable} of assignments) counts.set(stable.id,(counts.get(stable.id)??0)+1);
+  return assignments.filter(({stable})=>counts.get(stable.id)===1);
+}
+
 export function horseHerdsFor(place: Place, stableFor: (paddockId: string)=>HorseStable | null = ()=>null): readonly HorseHerd[] {
-  return resolvedHorsePaddocksFor(place).flatMap(p=>{
-    const herd=horsesForPaddock(p,stableFor(p.id));
+  return registeredHorsePaddocks(resolvedHorsePaddocksFor(place),stableFor).flatMap(({p,stable})=>{
+    const herd=horsesForPaddock(p,stable);
     return herd?[herd]:[];
   });
 }
