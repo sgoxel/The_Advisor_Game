@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {caprineFlockForPasture,caprinesAt,type CaprineStock} from "../src/domestic-caprines.ts";
+import {caprineFlockForPasture,caprineSiteAt,caprinesAt,type CaprineStock} from "../src/domestic-caprines.ts";
 import {cities,villages} from "../src/geography.ts";
-import {greatCircleDistance,sourceToLonLat} from "../src/planet.ts";
+import {enuToPosition,positionToEnu,greatCircleDistance,sourceToLonLat,type CanonicalPosition} from "../src/planet.ts";
+import {resolveLivestockWaterAccess} from "../src/livestock-water-access.ts";
 import {uniqueResolvedFarm} from "../src/resolved-farm-association.ts";
 import {settlementExteriorFor} from "../src/settlement-exterior.ts";
 import {resolvedFarmPastureCandidatesFor} from "../src/world.ts";
@@ -74,6 +75,42 @@ test("production does not invent water in the fixed canonical pasture or a city"
   assert.deepEqual(absent,[]);
   assert.equal(seededCaprinePlacementsFor(dryVillage),absent);
   assert.deepEqual(seededCaprinePlacementsFor(cities[0]),[]);
+});
+
+test("a fixed cached SEED pasture rechecks service opened, closed and reopened without rerolling stock",()=>{
+  const ground=caprineSiteAt(p,p.centre.x,p.centre.z);
+  const centre={...sourceToLonLat(p.centre.x,p.centre.z),elevation:ground.elevation};
+  // Explicit test service/corridor. This is NOT a new world well or a known walking route.
+  const approach=enuToPosition({east:42,north:0,up:0},centre);
+  const source={id:"controlled-only/east-water-service",kind:"well" as const,approach};
+  let open=false, queries=0;
+  const supply=(species:CaprineStock["species"],origin:CanonicalPosition)=>{
+    queries++;
+    if(!open)return null;
+    const d=positionToEnu(approach,origin),local=(i:number)=>enuToPosition({
+      east:d.east*i/4,north:d.north*i/4,up:d.up*i/4,
+    },origin);
+    return resolveLivestockWaterAccess(species,origin,[{source,path:[origin,local(1),local(2),local(3),approach]}],()=>true);
+  };
+  assert.deepEqual(seededCaprinePlacementsFor(dryVillage,supply),[],"a closed first lookup is not cached as an admission");
+  open=true;
+  const first=seededCaprinePlacementsFor(dryVillage,supply);
+  assert.ok(first.length>0 && queries>1);
+  const tick=15080, state=first.map(a=>caprinesAt(a.flock,tick));
+  open=false;
+  assert.deepEqual(seededCaprinePlacementsFor(dryVillage,supply),[],"an admitted herd cannot bypass closure from cache");
+  open=true;
+  const reopened=seededCaprinePlacementsFor(dryVillage,supply);
+  assert.deepEqual(reopened,first);
+  assert.deepEqual(reopened.map(a=>caprinesAt(a.flock,tick)),state);
+  assert.deepEqual(seededCaprinePlacementsFor(dryVillage),[],"there is still no production source proof for this site");
+});
+
+test("a known water distance at the centre does not waive access at lane ends",()=>{
+  const centre=sourceToLonLat(p.centre.x,p.centre.z);
+  const stock:CaprineStock={...p,species:"goat",count:3};
+  const result=caprineFlockForPasture(p,stock,undefined,origin=>greatCircleDistance(origin,centre)<1e-5?42:Infinity);
+  assert.equal(result,null);
 });
 
 test("bounded registry tries at most eight admitted-field candidates",()=>{

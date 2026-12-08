@@ -56,7 +56,7 @@ test("unassigned, foreign, overcrowded and naturally dry pastures fail closed",(
   assert.equal(caprineFlockForPasture(p,goat),null,"fixed SEED pasture has no proven water in range");
   let samples=0;
   const absent=caprineFlockForPasture(p,goat,()=>{samples++;return {terrain:"grassland",elevation:4,grade:0,clear:false};},controlledWater);
-  assert.equal(absent,null);assert.equal(samples,9);
+  assert.equal(absent,null);assert.equal(samples,1,"blocked centre is rejected before checking lanes");
 });
 
 test("goat slope profile is broader than sheep; discontinuous slopes never gain an interpolated path",()=>{
@@ -67,7 +67,7 @@ test("goat slope profile is broader than sheep; discontinuous slopes never gain 
   assert.equal(caprineFlockForPasture(p,stock("goat"),()=>({
     ...stable(),elevation:++visited%2?10:11
   }),controlledWater),null);
-  assert.equal(visited,18);
+  assert.equal(visited,19,"one centre and two samples on each of nine discontinuous lanes");
 });
 
 test("query order and focus gaps cannot change positions, and the flock does not snap at dawn or dusk",()=>{

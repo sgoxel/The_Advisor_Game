@@ -1,9 +1,9 @@
 import {climateSampleAt,type TerrainClass} from "./climate.ts";
 import {localSecondOfDay} from "./clock.ts";
 import type {FinalSurface} from "./final-surface.ts";
-import {freshwaterAccessAt} from "./hydrology.ts";
+import {LIVESTOCK_WATER_LIMIT_M} from "./livestock-water-access.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
-import {greatCircleDistance,sourceToLonLat,wrapSourceX} from "./planet.ts";
+import {sourceToLonLat,wrapSourceX,type CanonicalPosition} from "./planet.ts";
 import {finalSurfaceAt,finalSurfaceLocalSlopeAt,resolvedFarmPastureCandidatesFor} from "./world.ts";
 
 type Pasture=ReturnType<typeof resolvedFarmPastureCandidatesFor>[number];
@@ -15,8 +15,8 @@ type Point=Readonly<{x:number;z:number;elevation:number}>;
 type Member=Readonly<{code:string;lane:readonly Point[];bearing:number;stagger:number}>;
 export type CaprineFlock=Readonly<CaprineStock & {code:string;members:readonly Member[]}>;
 const PROFILE={
-  goat:{waterM:180,maxGrade:Math.tan(24*Math.PI/180),terrains:new Set<TerrainClass>(["grassland","meadow","dryland"])},
-  sheep:{waterM:160,maxGrade:Math.tan(14*Math.PI/180),terrains:new Set<TerrainClass>(["grassland","meadow"])},
+  goat:{waterM:LIVESTOCK_WATER_LIMIT_M.goat,maxGrade:Math.tan(24*Math.PI/180),terrains:new Set<TerrainClass>(["grassland","meadow","dryland"])},
+  sheep:{waterM:LIVESTOCK_WATER_LIMIT_M.sheep,maxGrade:Math.tan(14*Math.PI/180),terrains:new Set<TerrainClass>(["grassland","meadow"])},
 } as const;
 const TRACK_M=4, SPACING_M=3.6, ROW_GAP_M=7, EDGE_M=1.25, STEPS=8;
 const digest=(s:string)=>{
@@ -41,25 +41,23 @@ export function caprineSiteAt(p:Pasture,x:number,z:number):Site {
     elevation:surface.surfaceHeight,grade:clear?finalSurfaceLocalSlopeAt(x,z):Infinity};
 }
 
-function farmWaterDistance(p:Pasture) {
-  const centre=sourceToLonLat(p.centre.x,p.centre.z);
-  return Math.min(freshwaterAccessAt(centre).distanceM,
-    p.well?greatCircleDistance(centre,sourceToLonLat(p.well.x,p.well.z)):Infinity);
-}
-
 /** Bounded stock admission, not an automatic grant or a rendering lookup.
  * Every member must fit on its own continuous dry lane; no partial stock. */
 export function caprineFlockForPasture(p:Pasture,stock:CaprineStock|null,
   site:(x:number,z:number)=>Site=(x,z)=>caprineSiteAt(p,x,z),
-  nearbyWater:()=>number=()=>farmWaterDistance(p)):CaprineFlock|null {
+  waterAt:(origin:CanonicalPosition)=>number=()=>Infinity):CaprineFlock|null {
   if(!stock || (stock.species!=="goat" && stock.species!=="sheep") || !p.ownerId || !p.farmsteadId || !p.pastureId ||
     stock.ownerId!==p.ownerId || stock.pastureId!==p.pastureId || stock.farmsteadId!==p.farmsteadId ||
     !Number.isInteger(stock.count) || stock.count<2 || stock.count>6 ||
     ![p.centre.x,p.centre.z,p.widthM,p.depthM,p.yawRad].every(Number.isFinite) ||
     p.widthM<2*EDGE_M || p.depthM<TRACK_M+2*EDGE_M) return null;
-  const profile=PROFILE[stock.species],water=nearbyWater();
-  // Proximity only; this slice does not route stock to the well.
-  if(!Number.isFinite(water) || water<0 || water+Math.hypot(p.widthM,p.depthM)/2>profile.waterM) return null;
+  const profile=PROFILE[stock.species], centre=site(p.centre.x,p.centre.z);
+  if(!centre.clear || !Number.isFinite(centre.elevation))return null;
+  const origin={...sourceToLonLat(p.centre.x,p.centre.z),elevation:centre.elevation};
+  const water=waterAt(origin), inRange=(m:number)=>Number.isFinite(m)&&m>=0&&m<=profile.waterM;
+  // Retain the earlier conservative pasture allowance, and require actual
+  // certified access at the active ends of each grazing lane as well.
+  if(!inRange(water)||!inRange(water+Math.hypot(p.widthM,p.depthM)/2))return null;
   const scale=sourceUnitsPerMetreAt(p.centre.z), c=Math.cos(p.yawRad),s=Math.sin(p.yawRad),
     code=`${p.pastureId}/STOCK/${stock.species.toUpperCase()}/0`, members:Member[]=[];
   const slots=[0,-1,1].flatMap(j=>[0,-1,1].map(i=>({i,j,key:`${i+1}/${j+1}`})))
@@ -78,6 +76,7 @@ export function caprineFlockForPasture(p:Pasture,stock:CaprineStock|null,
       lane.push(Object.freeze({x,z,elevation:q.elevation}));
     }
     if(lane.length!==STEPS+1) continue;
+    if(![lane[0],lane[STEPS]].every(n=>inRange(waterAt({...sourceToLonLat(n.x,n.z),elevation:n.elevation}))))continue;
     const id=`${code}/LANE/${key}`;
     members.push(Object.freeze({code:id,lane:Object.freeze(lane),bearing:Math.atan2(s,-c),
       stagger:digest(`${id}/SCHEDULE`)%180}));
