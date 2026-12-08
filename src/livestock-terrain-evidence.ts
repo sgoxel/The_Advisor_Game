@@ -8,7 +8,7 @@ import type { Tile } from "./world.ts";
 type Vertex = { x: number; y: number; z: number };
 type CellGrid = Pick<LivestockGroundSurvey, "minX" | "minZ" | "width" | "depth">;
 type SourcePoint = Readonly<{ x: number; z: number }>;
-type GradePiece = { vertices: Vertex[]; grade: number };
+type GradePiece = { vertices: Vertex[]; grade: number; tile: number };
 type Terrain = { positions: Float32Array; indices: Uint32Array; surfaceVertices: number };
 export type TerrainWitness = Readonly<{tile: Pick<Tile,"minX"|"minZ"|"size">; terrain: Terrain}>;
 const maxTiles=4;
@@ -42,6 +42,25 @@ function sharedArea(a: readonly Vertex[], b: readonly Vertex[]) {
     p = clip(p, v => cross(start, end, v));
   }
   return area(p);
+}
+
+// Float32 heights and clipping can introduce tiny differences, even at the
+// same physical point. This is a witness-agreement tolerance, not a step limit.
+const seamHorizontalEpsilon=1e-6, seamHeightEpsilon=.005;
+function mismatchedSeam(a: GradePiece,b: GradePiece) {
+  if(a.tile===b.tile)return false;
+  const pointDisagrees=(p:Vertex,poly:readonly Vertex[])=>poly.some((s,i)=>{
+    const e=poly[(i+1)%poly.length],dx=e.x-s.x,dz=e.z-s.z,len=Math.hypot(dx,dz);
+    if(len<=seamHorizontalEpsilon)return false;
+    const along=((p.x-s.x)*dx+(p.z-s.z)*dz)/len;
+    if(along < -seamHorizontalEpsilon || along > len+seamHorizontalEpsilon ||
+      Math.abs(cross(s,e,p))>len*seamHorizontalEpsilon)return false;
+    const t=Math.min(1,Math.max(0,along/len));
+    return Math.abs(p.y-(s.y+(e.y-s.y)*t))>seamHeightEpsilon;
+  });
+  // The difference along a shared straight edge is linear: its maximum
+  // absolute value is at an overlap endpoint, a vertex from either fragment.
+  return a.vertices.some(p=>pointDisagrees(p,b.vertices)) || b.vertices.some(p=>pointDisagrees(p,a.vertices));
 }
 
 /** A conservative upper grade bound for each wholly covered 1 m cell.
@@ -97,20 +116,34 @@ export function emittedTerrainGradeCells(origin: SourcePoint, grid: CellGrid,
         const poly = clip(clip(clip(clip(tri, p => p.x - left), p => left + 1 - p.x), p => p.z - top), p => top + 1 - p.z);
         if (area(poly) <= 0) continue;
         if (q.length >= maxFragmentsPerCell || !Number.isFinite(grade)) pieces[k] = null;
-        else q.push({ vertices: poly, grade });
+        else q.push({ vertices: poly, grade, tile:seen.size });
       }
     }
   }
-  return pieces.map(q => {
+  const grades=pieces.map(q => {
     if (!q || !q.length) return null;
     let covered = 0, maxGrade = 0;
     for (let i = 0; i < q.length; i++) {
       covered += area(q[i].vertices);
       maxGrade = Math.max(maxGrade, q[i].grade);
-      for (let j = 0; j < i; j++) if (sharedArea(q[i].vertices, q[j].vertices) > areaEpsilon) return null;
+      for (let j = 0; j < i; j++) if (sharedArea(q[i].vertices, q[j].vertices) > areaEpsilon || mismatchedSeam(q[i],q[j])) return null;
     }
     return Math.abs(covered - 1) <= areaEpsilon ? maxGrade : null;
   });
+  if(witnesses.length===1)return grades;
+  // A tile seam can also lie exactly on a survey-cell boundary, including a
+  // shared corner. Invalidate both covered cells regardless of witness order.
+  const covered=grades.map(g=>g!==null);
+  for(let z=0;z<depth;z++)for(let x=0;x<width;x++){
+    const i=z*width+x;
+    if(!covered[i])continue;
+    for(const [dx,dz] of [[1,0],[-1,1],[0,1],[1,1]]){
+      const j=(z+dz)*width+x+dx;
+      if(x+dx<0||x+dx>=width||z+dz>=depth||!covered[j])continue;
+      if(pieces[i]!.some(a=>pieces[j]!.some(b=>mismatchedSeam(a,b)))) grades[i]=grades[j]=null;
+    }
+  }
+  return grades;
 }
 
 /** Intersect independent access/dry/solid assertions with continuous

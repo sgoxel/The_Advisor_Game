@@ -173,6 +173,16 @@ test("a swept corridor crossing a detail seam needs both ground halves and indep
     livestockCorridorCertificate("fixture-owner",.26,withLivestockTerrainWitnesses(snapshot,parts))?.(a,b,.45) ?? false;
   assert.ok(verified([left,right]));
   assert.ok(verified([right,left]));
+  const raised={...right,terrain:{...right.terrain,positions:right.terrain.positions.map((v,i)=>i%3===1?v+1:v)}};
+  assert.equal(verified([left,raised]),false);
+  assert.equal(verified([raised,left]),false);
+  // Put exactly the same tile seam on the border between two grid cells.
+  const edgeLeft=tileMesh(-size),edgeRight=tileMesh(0);
+  const edgeRaised={...edgeRight,terrain:{...edgeRight.terrain,positions:raised.terrain.positions}};
+  assert.ok(verified([edgeLeft,edgeRight]));
+  assert.ok(verified([edgeRight,edgeLeft]));
+  assert.equal(verified([edgeLeft,edgeRaised]),false);
+  assert.equal(verified([edgeRaised,edgeLeft]),false);
   assert.equal(verified([left]),false);
   assert.equal(verified([right]),false);
   assert.equal(verified([left,right,left]),false);
