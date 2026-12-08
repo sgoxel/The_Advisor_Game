@@ -57,7 +57,7 @@ light.setEulerAngles(54,29,0);app.root.addChild(camera);app.root.addChild(light)
 
 const mat=new pc.StandardMaterial();mat.diffuseVertexColor=true;
 (mat as pc.StandardMaterial & {vertexColorGamma:boolean}).vertexColorGamma=true;mat.update();
-const terrain: {g:Geometry;patch:pc.Entity}[]=[];
+const terrain: {g:Geometry;patch:pc.Entity;kind:string}[]=[];
 for(const {tile, geometry:g} of surveyed){
   const patch=new pc.Entity(tile.key), transform=frame.patchTransform(tile);
   patch.setLocalPosition(transform.x,0,transform.z);patch.setLocalEulerAngles(0,transform.yawDegrees,0);
@@ -70,26 +70,32 @@ for(const {tile, geometry:g} of surveyed){
     const element=new pc.Entity(key);
     element.addComponent("render",{meshInstances:[new pc.MeshInstance(mesh,mat)],castShadows:false});
     patch.addChild(element);
-    if(key==="terrain")terrain.push({g:data,patch});
+    if(key==="terrain"||key==="structures"||key==="detail"||key==="closeDetail")terrain.push({g:data,patch,kind:key});
   }
 }
 const presented=createDomesticDogScene(app,app.root,frame);
-// Fixture-only physical check against the same displayed mesh buffer. Clip to
-// likely tile extents first; use all triangle heights at the exact paw spot.
-function surfaceAt(x:number,z:number){
+// Precompute native triangles close to the one controlled exterior route.
+// Independent of rendering, includes decorative raised geometry.
+const nearbySurfaces=new Map<string,number[][]>();
+const routeOrigin=frame.sourceToRender(home.home.x,home.home.z,0), range=8/SCALE;
+for(const {g,patch,kind} of terrain){
+  const m=patch.getWorldTransform(),p=g.positions,v=new pc.Vec3(),
+    at=(id:number)=>m.transformPoint(v.set(p[id*3],p[id*3+1],p[id*3+2]));
+  let triangles=nearbySurfaces.get(kind);
+  if(!triangles)nearbySurfaces.set(kind,triangles=[]);
+  for(let i=0;i<g.indices.length;i+=3){
+    const a=at(g.indices[i]),b=at(g.indices[i+1]),c=at(g.indices[i+2]);
+    if(Math.min(a.x,b.x,c.x)>routeOrigin.x+range||Math.max(a.x,b.x,c.x)<routeOrigin.x-range
+      ||Math.min(a.z,b.z,c.z)>routeOrigin.z+range||Math.max(a.z,b.z,c.z)<routeOrigin.z-range)continue;
+    const u=b.x-a.x,w=b.z-a.z,s=c.x-a.x,t=c.z-a.z,det=u*t-w*s;
+    if(Math.abs(det)>=1e-13)triangles.push([a.x,a.y,a.z,u,w,s,t,det,b.y-a.y,c.y-a.y]);
+  }
+}
+function surfaceAt(x:number,z:number,kind="terrain"){
   let floor=-Infinity;
-  const v=new pc.Vec3();
-  for(const {g,patch} of terrain){
-    const m=patch.getWorldTransform(), p=g.positions;
-    if(Math.abs(x-patch.getPosition().x)>25||Math.abs(z-patch.getPosition().z)>25)continue;
-    const at=(id:number)=>m.transformPoint(v.set(p[id*3],p[id*3+1],p[id*3+2]));
-    for(let i=0;i<g.indices.length;i+=3){
-      const a=at(g.indices[i]),b=at(g.indices[i+1]),c=at(g.indices[i+2]),
-        u=b.x-a.x,w=b.z-a.z,s=c.x-a.x,t=c.z-a.z,det=u*t-w*s;
-      if(Math.abs(det)<1e-13)continue;
-      const f=((x-a.x)*t-(z-a.z)*s)/det,h=(u*(z-a.z)-w*(x-a.x))/det;
-      if(f>=-1e-7&&h>=-1e-7&&f+h<=1+1e-7)floor=Math.max(floor,a.y+f*(b.y-a.y)+h*(c.y-a.y));
-    }
+  for(const [ax,ay,az,u,w,s,t,det,dy,ey] of nearbySurfaces.get(kind)??[]){
+    const f=((x-ax)*t-(z-az)*s)/det,h=(u*(z-az)-w*(x-ax))/det;
+    if(f>=-1e-7&&h>=-1e-7&&f+h<=1+1e-7)floor=Math.max(floor,ay+f*dy+h*ey);
   }
   return floor;
 }
@@ -111,7 +117,15 @@ function show(name:keyof typeof offsets="out",band:"hero"|"close"|"wide"|"far"="
   const contact=r?domesticDogModel(review.tier,r.pose).paws.map(([x,y,z])=>{
     const px=focus.x+(x*cosine+z*sine)/SCALE,pz=focus.z+(z*cosine-x*sine)/SCALE,
       floor=surfaceAt(px,pz);
-    return {modelLiftM:y,actualGapM:Number.isFinite(floor)?(focus.y-floor)*SCALE+y:null};
+    const sole=[[0,0],[-.029,-.034],[.029,-.034],[-.029,.034],[.029,.034]].map(([dx,dz])=>{
+      const sx=px+(dx*cosine+dz*sine)/SCALE,sz=pz+(dz*cosine-dx*sine)/SCALE,
+        base=surfaceAt(sx,sz), structure=surfaceAt(sx,sz,"structures"),
+        detail=surfaceAt(sx,sz,"detail"), closeDetail=surfaceAt(sx,sz,"closeDetail"),
+        relative=(surface:number)=>Number.isFinite(surface)&&Number.isFinite(base)?(surface-base)*SCALE:null;
+      return {baseGapM:Number.isFinite(base)?(focus.y-base)*SCALE+y:null,
+        structureAboveBaseM:relative(structure),detailAboveBaseM:relative(detail),closeDetailAboveBaseM:relative(closeDetail)};
+    });
+    return {modelLiftM:y,actualGapM:Number.isFinite(floor)?(focus.y-floor)*SCALE+y:null,sole};
   }):[];
   return { device:device.deviceType,tick,nativeTiles:surveyed.length,laneM:dog!.lane.at(-1)!.distance,
     state,...review,contact };

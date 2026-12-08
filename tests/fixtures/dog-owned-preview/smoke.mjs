@@ -36,9 +36,30 @@ try{
   const yawGap=Math.abs(a.visible[0].yaw-d.visible[0].yaw); assert.ok(Math.abs(180-yawGap)<.08,yawGap);
   assert.equal(wide.visible.length,0);assert.equal(wide.drawBatches,0);assert.equal(far.visible.length,0);
   assert.deepEqual(wide.state,a.state);assert.deepEqual(close.state,a.state);assert.deepEqual(revisit,a);
-  for(const frame of [a,b,c,d,h,close]) for(const paw of frame.contact){
-    assert.notEqual(paw.actualGapM,null);assert.ok(Math.abs(paw.actualGapM-paw.modelLiftM)<.006,JSON.stringify(paw));
+  const contactFrames=[a,b,c,d,h,close];
+  let soleSamples=0,maxSupportErrorM=0,maxBaseErrorM=0,raisedSamples=0;
+  for(const frame of contactFrames){
+    assert.equal(frame.contact.length,4);
+    for(const paw of frame.contact){
+      assert.equal(paw.sole.length,5);
+      for(const sole of paw.sole){
+        assert.notEqual(sole.baseGapM,null,JSON.stringify(sole));
+        const rise=Math.max(0,sole.structureAboveBaseM??0,sole.detailAboveBaseM??0,sole.closeDetailAboveBaseM??0);
+        if(rise>0)raisedSamples++;
+        const error=Math.abs(sole.baseGapM-rise-paw.modelLiftM);
+        maxSupportErrorM=Math.max(maxSupportErrorM,error);
+        maxBaseErrorM=Math.max(maxBaseErrorM,Math.abs(sole.baseGapM-paw.modelLiftM));
+        soleSamples++;
+      }
+    }
   }
+  assert.equal(soleSamples,120);
+  assert.ok(maxBaseErrorM<.006, `Base terrain support error ${maxBaseErrorM} m`);
+  console.log(JSON.stringify({soleSamples,maxSupportErrorM,maxBaseErrorM,raisedSamples}));
+  // Operational art gate: base-only contact is not proof. Report the
+  // structural path discrepancy without changing the general route smoke test.
+  if(process.env.DOG_PREVIEW_REQUIRE_GROUNDED==="1")
+    assert.ok(maxSupportErrorM<.006, `Visible support error ${maxSupportErrorM} m`);
   await p.reload({waitUntil:"domcontentloaded"});
   await p.waitForFunction(()=>typeof window.showOwnedDog==="function",{},{timeout:120000});
   assert.deepEqual(await evalDog("out","hero"),a);
