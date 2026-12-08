@@ -8,6 +8,8 @@ import { freshwaterAccessAt } from "../src/hydrology.ts";
 import { livestockWaterDistance, resolveLivestockWaterAccess } from "../src/livestock-water-access.ts";
 import { seededLakeDrinkingPoint, suppliedVillageWellPoint } from "../src/world-livestock-water.ts";
 import { livestockCorridorCertificate, type LivestockGroundSurvey } from "../src/livestock-route-corridor.ts";
+import { emittedTerrainGradeCells, withLivestockTerrainGrades } from "../src/livestock-terrain-evidence.ts";
+import { sourceUnitsPerMetreAt } from "../src/physical-scale.ts";
 import { horseSiteAt } from "../src/domestic-horses.ts";
 
 const term=(centre:CanonicalPosition,east:number,north=0)=>enuToPosition({east,north,up:0},centre);
@@ -41,6 +43,23 @@ test("fixed emitted well authorizes a point only with matching explicit potable 
     origin:start,minX:-8,minZ:-3,width:10,depth:6,solids:[],
     cells:Array.from({length:60},()=>clear),
   };
+  const at=lonLatToSource(start.lon,start.lat), tile=tileForPosition(at.x,at.z,13);
+  const grounded=withLivestockTerrainGrades(survey,tile);
+  assert.ok(grounded);
+  assert.equal(grounded.cells.filter(c=>c!==null).length,52);
+  const worldCorridor=livestockCorridorCertificate("fixture-owner",.26,grounded)!;
+  // The emitted ground has actual incomplete coverage near the fixed start.
+  // Do not invent supporting surface from point samples or ease the tolerances.
+  assert.equal(resolveLivestockWaterAccess("horse",start,[route],worldCorridor),null);
+  const shortened={source,path:[mid,source.approach]};
+  assert.ok(resolveLivestockWaterAccess("horse",mid,[shortened],worldCorridor));
+  const noRight=[...survey.cells];
+  noRight[3*survey.width+3]=null;
+  const denied=withLivestockTerrainGrades({...survey,cells:noRight},tile)!;
+  assert.equal(denied.cells[3*survey.width+3],null);
+  assert.equal(resolveLivestockWaterAccess("horse",mid,[shortened],
+    livestockCorridorCertificate("fixture-owner",.26,denied)),null);
+  // The full positive remains only a controlled whole-cell fixture.
   const corridor=livestockCorridorCertificate("fixture-owner",.26,survey)!;
   const access=resolveLivestockWaterAccess("horse",start,[route],corridor);
   assert.ok(access && access.sourceId===well.code && access.distanceM>6.7 && access.distanceM<6.9);
@@ -118,4 +137,19 @@ test("diagonal swept-cell test rejects touching corners, not the whole bounding 
   assert.equal(livestockCorridorCertificate("other",.26,frame)!(a,b,.45),false);
   cells[3*8+4]=null; // x=[0,1], z=[-1,0]: touches near the origin
   assert.equal(livestockCorridorCertificate("owner",.26,frame)!(a,b,.45),false);
+});
+
+test("only continuously covered top triangles authorize actual terrain grades",()=>{
+  const origin={x:0,z:0}, u=sourceUnitsPerMetreAt(0);
+  const tile={minX:-1,minZ:-1,size:2}, grid={minX:-1,minZ:-1,width:2,depth:2};
+  const positions=new Float32Array([-2,2].flatMap(z=>[-2,2].flatMap(x=>[u.x*x,8+.4*x,u.z*z])).concat([0,0,0]));
+  const grade=(tri:number[])=>emittedTerrainGradeCells(origin,grid,tile,{
+    positions,indices:Uint32Array.from(tri),surfaceVertices:4,
+  });
+  const full=grade([0,1,2,1,3,2])!;
+  assert.ok(full.every(g=>g!==null && Math.abs(g-.4)<1e-5));
+  assert.equal(grade([0,1,2])![3],null);
+  assert.equal(grade([0,1,2,1,3,2,0,1,2])![0],null);
+  assert.deepEqual(grade([0,1,2,1,3,2,4,1,2]),full); // skirt does not count
+  assert.equal(grade([0,1,9]),null);
 });
