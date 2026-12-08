@@ -1,0 +1,135 @@
+import type {Place} from "./geography.ts";
+import {metresToSource,sourceUnitsPerMetreAt} from "./physical-scale.ts";
+import {CANONICAL_METRES_PER_SOURCE_UNIT as M,lonLatToSource,sourceToLonLat,wrapSourceX,type CanonicalPosition} from "./planet.ts";
+import {settlementExteriorFor} from "./settlement-exterior.ts";
+import {resolvePigeonFlock,type PigeonFlock,type PigeonRoost} from "./settlement-pigeons.ts";
+import {featuresFor,finalSurfaceAt,tileAt,tileForPosition} from "./world.ts";
+
+type Feature=ReturnType<typeof featuresFor>[number];
+type Footprint=Readonly<{halfWidthM:number;halfDepthM:number;heightM:number}>;
+const wellWidth=3,wellTop=3.25,margin=.55,featureReachM=125,flightReachM=7.5;
+const STATIC_LEVEL=15,MAX_TILES=25,MAX_FEATURES=320,CACHE_LIMIT=24;
+type Column=Footprint & Readonly<{x:number;z:number;base:number;yaw:number}>;
+
+function boundsFor(f:Feature):Footprint|null {
+  const w=f.widthM??(f.footprintWidth===undefined?0:f.footprintWidth*M),
+    d=f.depthM??(f.footprintDepth===undefined?0:f.footprintDepth*M);
+  const box=(width:number,depth:number,heightM:number,pad=0):Footprint=>
+    ({halfWidthM:width/2+pad,halfDepthM:depth/2+pad,heightM});
+  switch(f.kind){
+    case "street":case "street-joint":case "path":return null;
+    case "well":return box(wellWidth,wellWidth,wellTop);
+    case "residence":return box(w||10,d||12,(f.house?.wallHeightM??2.8)+1.5,1);
+    case "house":return box(11,12,9);
+    case "keep":return box(w||34,d||28,19,4);
+    case "service":return box(w||18,d||19,12,7);
+    case "guard-post":return box((w||4.5)*1.12,(d||4.5)*1.12,6.2,.3);
+    case "gate":return box(w||11,d||11,7.5,1);
+    case "border":return box(Math.max(w,2.6),Math.max(d,10),3.4,.3);
+    case "tree":return box(8.5,8.5,12);
+    case "roadside-tree":return box(10,10,15);
+    case "rock":return box(4,3,2);
+    case "park":return box(w||40,d||40,12,2);
+    case "field":return box(w||18,d||18,f.fieldForm==="orchard"?4:2,2);
+    case "garden":return box(w||6,d||6,1,1);
+    case "street-lamp":return box(1,1,3.4);
+    case "bench":case "planter":case "trough":return box(w||2,d||2,1.8,.5);
+    case "notice-board":return box(w||2,d||2,2.7,.5);
+    case "yard-prop":return box(w||4,d||4,4,1);
+    default:return box(Math.max(w,16),Math.max(d,16),30,4);
+  }
+}
+
+function matchColumn(c:Column,x:number,z:number,pad:number){
+  const scale=sourceUnitsPerMetreAt(c.z),east=wrapSourceX(x-c.x)/scale.x,south=(z-c.z)/scale.z,
+    sin=Math.sin(c.yaw),cos=Math.cos(c.yaw);
+  return Math.abs(east*cos-south*sin)<=c.halfWidthM+pad &&
+    Math.abs(east*sin+south*cos)<=c.halfDepthM+pad;
+}
+
+/** Deterministic broad-phase envelopes, never the camera's loaded geometry.
+ * Terrain sampled separately. Conservative false rejections are intentional. */
+export function compilePigeonObstacleColumns(features:readonly Feature[],wellCode:string) {
+  const seen=new Set<string>(),columns:Column[]=[];
+  for(const f of features){
+    if(f.code===wellCode||seen.has(f.code))continue;
+    seen.add(f.code);
+    if(seen.size>MAX_FEATURES)return null;
+    const bounds=boundsFor(f);
+    if(!bounds)continue;
+    const yaw=f.yawRad??0;
+    if(![f.x,f.z,f.y,yaw,bounds.halfDepthM,bounds.halfWidthM,bounds.heightM].every(Number.isFinite))return null;
+    columns.push({...bounds,x:f.x,z:f.z,base:f.y,yaw});
+  }
+  return (x:number,z:number)=>{
+    let highest=-Infinity;
+    for(const c of columns)if(matchColumn(c,x,z,margin))highest=Math.max(highest,c.base+c.heightM);
+    return highest;
+  };
+}
+
+function collectFootprint(centre:Feature){
+  const tile=tileForPosition(centre.x,centre.z,STATIC_LEVEL),span=2**STATIC_LEVEL,
+    scale=sourceUnitsPerMetreAt(centre.z),
+    nx=Math.ceil(featureReachM*scale.x/tile.size),nz=Math.ceil(metresToSource(featureReachM)/tile.size);
+  if((2*nx+1)*(2*nz+1)>MAX_TILES)return null;
+  const features=new Map<string,Feature>();
+  for(let j=-nz;j<=nz;j++)for(let i=-nx;i<=nx;i++){
+    const z=tile.z+j;
+    if(z<0||z>=span)return null;
+    for(const feature of featuresFor(tileAt(STATIC_LEVEL,(tile.x+i+span)%span,z))){
+      if(Math.hypot(wrapSourceX(feature.x-centre.x)/scale.x,(feature.z-centre.z)/scale.z)>featureReachM)continue;
+      if(feature.kind==="street"||feature.kind==="street-joint"||feature.kind==="path")continue;
+      const footprint=boundsFor(feature);
+      if(footprint && Math.hypot(wrapSourceX(feature.x-centre.x)/scale.x,(feature.z-centre.z)/scale.z)>
+        flightReachM+margin+Math.hypot(footprint.halfWidthM,footprint.halfDepthM))continue;
+      features.set(feature.code,feature);
+      if(features.size>MAX_FEATURES)return null;
+    }
+  }
+  return [...features.values()];
+}
+
+export function worldPigeonFlockForVillage(place:Place):PigeonFlock|null {
+  // Village wells only in this first registry. No streetside or city placeholder.
+  if(place.kind!=="village") return null;
+  const plan=settlementExteriorFor(place),plot=plan.plots.find(p=>p.kind==="well");
+  if(!plot)return null;
+  const seenTiles=new Set<string>();
+  let well:Feature|undefined;
+  for(const p of plot.candidates){
+    const tile=tileForPosition(p.x,p.z,STATIC_LEVEL);
+    if(seenTiles.has(tile.key))continue;
+    seenTiles.add(tile.key);
+    well=featuresFor(tile).find(f=>f.kind==="well"&&f.code.endsWith("/"+plot.id));
+    if(well)break;
+  }
+  if(!well)return null;
+  const footprint=collectFootprint(well);
+  if(!footprint)return null;
+  const sample=compilePigeonObstacleColumns(footprint,well.code);
+  if(!sample)return null;
+  const origin={...sourceToLonLat(well.x,well.z),elevation:well.y+wellTop},
+    yawRad=well.yawRad??0,roof:Column={x:well.x,z:well.z,base:well.y,yaw:yawRad,
+      halfWidthM:wellWidth/2,halfDepthM:wellWidth/2,heightM:wellTop},
+    roost:PigeonRoost={origin,yawRad,placeCode:place.code,featureCode:well.code,widthM:wellWidth,depthM:wellWidth};
+  const obstacleAt=(p:CanonicalPosition)=>{
+    const {x,z}=lonLatToSource(p.lon,p.lat),s=finalSurfaceAt(x,z);
+    // Do not certify unknown free-standing canopy outside the cleared village.
+    if(s.water.kind!=="none" || s.deckHeight!==null || s.vegetationDensityScale>0 ||
+        (s.reservedUse!==place.code && s.traversal!=="road"))return null;
+    const ground=matchColumn(roof,x,z,0)?origin.elevation:s.surfaceHeight;
+    return Math.max(ground,sample(x,z));
+  };
+  return resolvePigeonFlock(roost,obstacleAt);
+}
+
+const cache=new Map<string,PigeonFlock|null>();
+export function seededPigeonFlockForVillage(place:Place):PigeonFlock|null{
+  if(place.kind!=="village")return null;
+  if(cache.has(place.code))return cache.get(place.code)!;
+  const flock=worldPigeonFlockForVillage(place);
+  cache.set(place.code,flock);
+  while(cache.size>CACHE_LIMIT)cache.delete(cache.keys().next().value!);
+  return flock;
+}
