@@ -93,3 +93,14 @@ export function horseStateAt(horse: Horse, tick: number) {
   return {position:horse.position,yaw:horse.yaw,
     action:second>=6*3600&&second<18*3600&&(second+stagger)%600<420?"graze" as const:"rest" as const};
 }
+
+/** A physical stable has capacity but no animals until an authoritative stock
+ * record explicitly names it. Water is still checked by horsesForPaddock. */
+export function registerHorseStable(
+  infrastructure: import("./world.ts").FarmHorseInfrastructure,
+  stock: Readonly<{ stableId: string; ownerId: string; horses: number }> | null,
+): HorseStable | null {
+  if (!stock || stock.stableId !== infrastructure.id || stock.ownerId !== infrastructure.ownerId
+    || !Number.isInteger(stock.horses) || stock.horses < 1 || stock.horses > infrastructure.stalls) return null;
+  return Object.freeze({ ...infrastructure, horses: stock.horses });
+}

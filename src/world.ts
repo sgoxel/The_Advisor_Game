@@ -1,3 +1,5 @@
+import { horseStableLayout } from "./horse-stable-layout.ts";
+import { tileForPosition } from "./world-core.ts";
 import { mainStreetLampAnchors } from "./street-lighting.ts";
 import { roadWidthM } from "./road-dimensions.ts";
 export * from "./world-core.ts";
@@ -31,6 +33,7 @@ type MorphologyFeature = {
   variant: number;
   service?: string;
   ownerId?: string;
+  horseStable?: FarmHorseInfrastructure;
   /** Street and street-joint only: pavement width on each side (source units). */
   pavementWidth?: number;
   /** Café or restaurant run from a resident home (residence features only). */
@@ -418,6 +421,34 @@ export function resolvedHorsePaddocksFor(place: Place) {
   });
 }
 
+export type FarmHorseInfrastructure = Readonly<{
+  id: string; placeCode: string; farmsteadId: string; ownerId: string; paddockId: string; stalls: number;
+}>;
+
+function horseInfrastructureAtFarm(place: Place, plot: SettlementPlotPlan): FarmHorseInfrastructure | undefined {
+  if (place.kind !== "village" || plot.service !== "farmstead" || !plot.ownerId) return;
+  const layout = horseStableLayout(plot.widthM ?? 0, plot.depthM ?? 0);
+  if (!layout) return;
+  // Select one actual assigned paddock in the canonical authored plot order.
+  const pad = resolvedHorsePaddocksFor(place).find(p => p.farmsteadId === plot.id && p.ownerId === plot.ownerId);
+  if (!pad) return;
+  return Object.freeze({ id: `${plot.id}/HORSE-STABLE`, placeCode: place.code, farmsteadId: plot.id,
+    ownerId: plot.ownerId, paddockId: pad.id, stalls: layout.stalls });
+}
+
+/** Only an emitted farm feature grants physical stall capacity, not a plan
+ * candidate, yard prop, test stock or a visual texture of water. */
+export function resolvedFarmHorseInfrastructureFor(place: Place): readonly FarmHorseInfrastructure[] {
+  if (place.kind !== "village") return [];
+  const plan = settlementExteriorFor(place), resolved = resolveStaticPlan(place,plan);
+  return plan.plots.flatMap(plot => {
+    const at = plot.service === "farmstead" ? resolved.staticAnchors.get(plot.id) : null;
+    if (!at) return [];
+    const feature = featuresFor(tileForPosition(at.x,at.z)).find(f => f.horseStable?.farmsteadId === plot.id);
+    return feature?.horseStable ? [feature.horseStable] : [];
+  });
+}
+
 /** Resolve one canonical home against the same legal lot and street frontage as
  * the rendered building. Unlike candidate[0], this may be absent or shifted. */
 export function resolvedSettlementHomeDoorFor(place: Place, index: number): { x: number; z: number } | undefined {
@@ -481,7 +512,7 @@ export function featuresFor(tile: Tile): MorphologyFeature[] {
       buildingKind = (plot.kind === "service" ? plot.service : plot.kind === "park" ? plot.park : plot.kind) as BuildingKind,
       name = buildingName(shop ?? buildingKind, plot.id, place.name, place.continent, owner, place.kind === "city"),
       label = shop ? (shop === "cafe" ? "Café" : "Restaurant") : plot.service || plot.park || plot.house?.houseType || plot.kind;
-    add(kind, point.x, point.z, digest(`${plot.id}/FEATURE`), `${place.id}/${plot.id}`, { name, shop, service: plot.service, ownerId: plot.ownerId, capacity: plot.capacity, residents: plot.residents, label, entranceX: door.x, entranceZ: door.z, yawRad: plot.yawRad, footprintWidth: plot.width, footprintDepth: plot.depth, widthM: plot.widthM, depthM: plot.depthM, parkShape: plot.parkShape, house: plot.house, fieldForm: plot.fieldForm, urban: place.kind === "city" && kind === "residence" });
+    add(kind, point.x, point.z, digest(`${plot.id}/FEATURE`), `${place.id}/${plot.id}`, { name, shop, service: plot.service, ownerId: plot.ownerId, capacity: plot.capacity, residents: plot.residents, label, entranceX: door.x, entranceZ: door.z, yawRad: plot.yawRad, footprintWidth: plot.width, footprintDepth: plot.depth, widthM: plot.widthM, depthM: plot.depthM, parkShape: plot.parkShape, house: plot.house, fieldForm: plot.fieldForm, horseStable: horseInfrastructureAtFarm(place,plot), urban: place.kind === "city" && kind === "residence" });
     // The home path starts at the real front-wall door, not a nearest-road
     // ray from the house centre. Reject perpendicular/rear streets at junctions.
     const houseApproach = kind === "residence"

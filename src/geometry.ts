@@ -1,3 +1,4 @@
+import { horseStableLayout } from "./horse-stable-layout.ts";
 import { facadeWindows } from "./street-lighting.ts";
 export * from "./geometry-core.ts";
 
@@ -186,7 +187,7 @@ function pyramidRoofYaw(builder: Builder, x: number, y: number, z: number, width
   }
 }
 
-function addServiceGeometry(structures: Builder, detail: Builder, service: string | undefined, x: number, y: number, z: number, width: number, depth: number, yaw: number, close = false) {
+function addServiceGeometry(structures: Builder, detail: Builder, service: string | undefined, x: number, y: number, z: number, width: number, depth: number, yaw: number, close = false, stableStalls?: number) {
   const timber = color(82, 60, 40), plaster = color(201, 183, 143), stone = color(154, 153, 136), roof = color(103, 67, 49), dark = color(75, 72, 64);
   if (service === "market" || service === "merchant") {
     structures.boxYaw(x, y + .02, z, width, .16, depth, yaw, color(154, 132, 83));
@@ -209,6 +210,23 @@ function addServiceGeometry(structures: Builder, detail: Builder, service: strin
     return;
   }
   if (service === "farmstead") {
+    const layout = stableStalls !== undefined ? horseStableLayout(width, depth) : null;
+    if (layout && layout.stalls === stableStalls) {
+      const at = (dx: number, dz: number, level: number, w: number, h: number, d: number, tint: RGB) => {
+        const p = offsetLocal(x,z,yaw,dx,dz);
+        structures.boxYaw(p.x,y+level,p.z,w,h,d,yaw,tint);
+      };
+      const {storeWidthM,bayStartM,bayWidthM,partitionM,stalls,openingHeightM} = layout;
+      at(-width*.5+storeWidthM*.5,0,-.05,storeWidthM,4.8,depth,color(137,105,70));
+      at((bayStartM+width*.5)*.5,-(depth-partitionM)*.5,-.05,width-storeWidthM,4.8,partitionM,timber);
+      for(let i=0;i<=stalls;i++){
+        const x=i===0?bayStartM+partitionM*.5:i===stalls?width*.5-partitionM*.5:bayStartM+i*bayWidthM;
+        at(x,0,-.05,partitionM,openingHeightM+.05,depth,timber);
+      }
+      at((bayStartM+width*.5)*.5,(depth-partitionM)*.5,openingHeightM,width-storeWidthM,1.10,partitionM,color(137,105,70));
+      at(0,0,4.55,width*1.04,.72,depth*1.04,roof);
+      return;
+    }
     structures.boxYaw(x, y - .05, z, width, 4.8, depth, yaw, color(137, 105, 70));
     structures.boxYaw(x, y + 4.55, z, width * 1.04, .72, depth * 1.04, yaw, roof);
     const loft = offsetLocal(x, z, yaw, 0, depth * .505);
@@ -1421,7 +1439,7 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       gradedCap(roadWidth / 2, .093, roadTint);
     }
   } else if (feature.kind === "service") {
-    addServiceGeometry(structures, detail, feature.service, x, y, z, width, depth, yaw, close);
+    addServiceGeometry(structures, detail, feature.service, x, y, z, width, depth, yaw, close, feature.horseStable?.stalls);
     if (close && feature.service === "market") addBazaar(frameOf(closeDetail, yaw), width, depth, variant);
     else if (close && feature.service === "inn") addInnTerrace(frameOf(closeDetail, yaw), width, depth, variant);
   } else if (feature.kind === "bench") {
