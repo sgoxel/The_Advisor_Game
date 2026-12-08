@@ -23,7 +23,8 @@ export type DomesticDog = Readonly<{
 
 const morning = 7 * 3600, afternoon = 15 * 3600;
 const speedMps = 1.25, watchSeconds = 18;
-const radiusM = .45, maxRouteM = 45, maxGrade = Math.tan(18 * Math.PI / 180);
+const radiusM = .45, maxRouteM = 45;
+export const DOG_MAX_GRADE = Math.tan(18 * Math.PI / 180);
 const validPoint = (p: DogPoint) => p.x >= -SOURCE_PRESENTATION_WIDTH / 2 && p.x < SOURCE_PRESENTATION_WIDTH / 2
   && Math.abs(p.z) < SOURCE_PRESENTATION_POLE_DISTANCE;
 const samePoint = (a: DogPoint, b: DogPoint) => a.x === b.x && a.z === b.z;
@@ -56,8 +57,8 @@ export function resolveDomesticDog(home: DogHousehold, record: RegisteredDog | n
     for (let s = i === 1 ? 0 : 1; s <= samples; s++) {
       const q = interpolate(a, b, s / samples), facts = ground.at(q), prev = lane.at(-1);
       const offset = s / samples * length, d = travelled + offset;
-      if (!facts || !Number.isFinite(facts.elevation) || !(facts.grade >= 0 && facts.grade <= maxGrade)
-        || (prev && (Math.abs(prev.elevation - facts.elevation) > maxGrade * (d - prev.distance)
+      if (!facts || !Number.isFinite(facts.elevation) || !(facts.grade >= 0 && facts.grade <= DOG_MAX_GRADE)
+        || (prev && (Math.abs(prev.elevation - facts.elevation) > DOG_MAX_GRADE * (d - prev.distance)
           || !ground.certifies(prev, q, radiusM)))) return null;
       lane.push(Object.freeze({ ...q, distance: d, elevation: facts.elevation }));
     }
