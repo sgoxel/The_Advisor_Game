@@ -2,6 +2,7 @@ import { climateSampleAt } from "./climate.ts";
 import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
 import type { FinalSurface } from "./final-surface.ts";
 import { forestCoverForTile, TREE_TEXTURE_MIN, type ForestCover } from "./forest-cover.ts";
+import { forestPerchLimb } from "./forest-perch-limb.ts";
 import { forestTextureFor } from "./forest-texture.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { SOURCE_PRESENTATION_POLE_DISTANCE, SOURCE_PRESENTATION_WIDTH, sourceToLonLat, wrapSourceX } from "./planet.ts";
@@ -70,7 +71,11 @@ export function seededCrowWoodlandForCell(cellX: number, cellZ: number): CrowWoo
     .map(tree => ({ tree, distance: Math.hypot(wrapSourceX(tree.x - x) / metric.x, (tree.z - z) / metric.z) }))
     .filter(({ tree, distance }) => distance <= TREE_RADIUS_M &&
       (landTexture(tree.x, tree.z, finalSurfaceAt(tree.x, tree.z)) ?? -1) >= TREE_TEXTURE_MIN)
-    .sort((a, b) => a.distance - b.distance || (a.tree.code < b.tree.code ? -1 : a.tree.code > b.tree.code ? 1 : 0))
+    // Rank real rendered timber before distance truncates the bounded list.
+    // Bare crowns may accompany the shortlist; they never become contacts.
+    .map(candidate => ({ ...candidate, hasLimb: forestPerchLimb(candidate.tree) !== null }))
+    .sort((a, b) => Number(b.hasLimb) - Number(a.hasLimb) || a.distance - b.distance ||
+      (a.tree.code < b.tree.code ? -1 : a.tree.code > b.tree.code ? 1 : 0))
     .slice(0, TREE_LIMIT).map(({ tree }) => Object.freeze({ ...tree }));
   if (trees.length < 2) return null;
   const origin = Object.freeze({ ...sourceToLonLat(x, z), elevation: surface.groundHeight });

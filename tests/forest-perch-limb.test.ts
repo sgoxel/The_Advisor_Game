@@ -10,14 +10,14 @@ import { seededCrowWoodlandForCell } from "../src/world-crow-woodland.ts";
 
 const tile = { x:-6112,z:1451,minX:-6112*8,minZ:1451*8,size:8,level:0,key:"crow-limb-fixture" };
 
-test("two real Alderwick edge candidates offer a reproducible timber top below the canopy", () => {
+test("five real Alderwick edge candidates offer a reproducible timber top below the canopy", () => {
   const area = seededCrowWoodlandForCell(tile.x,tile.z);
   assert.ok(area);
   const limbs = area.trees.flatMap(tree => {
     const limb = forestPerchLimb(tree);
     return limb ? [{tree,limb}] : [];
   });
-  assert.equal(limbs.length,2);
+  assert.equal(limbs.length,5);
   for (const {tree,limb} of limbs) {
     assert.deepEqual(forestPerchLimb({...tree}),limb);
     assert.equal(limb.support.treeCode,tree.code);
@@ -36,7 +36,7 @@ test("two real Alderwick edge candidates offer a reproducible timber top below t
   }
 });
 
-test("the real tree renderer emits both exact support faces in its normal vegetation batch", () => {
+test("the real tree renderer emits the exact support faces in its normal vegetation batch", () => {
   const patches = forestCoverForTile(tile).patches;
   const {geometry,telemetry} = buildVegetationGeometry(tile);
   const exactTriangles = new Set<string>();

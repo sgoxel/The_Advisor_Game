@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { forestPerchLimb } from "../src/forest-perch-limb.ts";
 import { forestCoverForTile } from "../src/forest-cover.ts";
 import { forestTextureAt } from "../src/forest-texture.ts";
 import { sourceUnitsPerMetreAt } from "../src/physical-scale.ts";
@@ -24,6 +25,8 @@ test("the fixed SEED woodland edge returns the same bounded candidate trees draw
     x: forestX, z: forestZ, minX: forestX * 8, minZ: forestZ * 8, size: 8, level: 0, key: "controlled-woodland",
   }).patches;
   assert.equal(result.trees.length, 8);
+  assert.equal(result.trees.filter(tree=>forestPerchLimb(tree)).length,5);
+  assert.ok(result.trees.slice(0,5).every(tree=>forestPerchLimb(tree)));
   assert.equal(new Set(result.trees.map(tree => tree.code)).size, 8);
   for (const tree of result.trees) assert.deepEqual(tree,renderedTrees.find(t => t.code === tree.code));
   assert.deepEqual(seededCrowWoodlandForCell(forestX + SOURCE_PRESENTATION_WIDTH / 8, forestZ),result);
