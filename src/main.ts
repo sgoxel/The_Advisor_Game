@@ -1,3 +1,4 @@
+import { createNatureWindMaterial, natureWindStrength, padNatureWindBounds, uploadNatureWind } from "./nature-wind.ts";
 import { residentFootRingGeometry } from "./resident-foot-ring.ts";
 import { separateVisibleActors } from "./actor-separation.ts";
 import { createAmbientChatter, type ChatterActor } from "./ambient-chatter.ts";
@@ -249,6 +250,9 @@ let projectionTransition = 0,
   detailedMaxHorizontalM = 0,
   detailedMaxFloat32ErrorM = 0;
 let worldMaterial: pc.StandardMaterial | undefined;
+let natureWindMaterial: pc.StandardMaterial | undefined;
+const natureWindUniform=new Float32Array(2);
+let evidenceWindTime:number|undefined;
 let nightGlowMaterial: pc.StandardMaterial | undefined, lampPoolMaterial: pc.StandardMaterial | undefined;
 const GLOW_VISIBILITY_EPSILON = 1e-4;
 let eveningGlow = 0;
@@ -985,7 +989,7 @@ function applyPresentation() {
     camera.camera!.nearClip = 0.1;
     if (sunLight) sunLight.shadowDistance = Math.min(420, distance + below);
   }
-  for (const material of [worldMaterial, terrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) if (material) {
+  for (const material of [worldMaterial, natureWindMaterial, terrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) if (material) {
     // Replace terrain pixels rather than stacking translucent skirts over the
     // globe. One retained surface owns each pixel throughout the handoff.
     material.setParameter("flatCoverage", material === terrainMaterial || material === coarseTerrainMaterial ? 1 : 1 - projectionTransition);
@@ -1133,10 +1137,13 @@ function uploadGeometry(
   mesh.setColors32(g.colors);
   if (g.uvs) mesh.setUvs(0, g.uvs);
   mesh.setIndices(g.indices);
+  const windy=name==="nature" && natureWindMaterial && g.wind?.length===g.positions.length/3*4;
+  if(windy)uploadNatureWind(mesh,g.wind!,pc);
   mesh.update(pc.PRIMITIVE_TRIANGLES);
+  if(windy)padNatureWindBounds(mesh);
   const entity = new pc.Entity(name);
   entity.addComponent("render", {
-    meshInstances: [new pc.MeshInstance(mesh, material)],
+    meshInstances: [new pc.MeshInstance(mesh, windy ? natureWindMaterial! : material)],
     layers: coverage ? [coverageTerrainLayer.id] : material === coarseTerrainMaterial ? [coarseTerrainLayer.id] : [pc.LAYERID_WORLD],
     // Close-up props (yard objects, Blender models, furniture) cast shadows too: they only exist at
     // Hero/Close zoom, where the shadow range is fitted tightly around the view (updateCamera).
@@ -1726,7 +1733,7 @@ function rebuildRendererResources(): RebuildTarget[] {
     rebuilt.push("globe-surface");
   } catch { /* report truthfully by omission */ }
   try {
-    for (const material of [worldMaterial, terrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) {
+    for (const material of [worldMaterial, natureWindMaterial, terrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) {
       material?.update();
     }
     rebuilt.push("materials");
@@ -2446,7 +2453,12 @@ async function start() {
     }
     // Moving water ripples (presentation time, wrapped to keep shader precision).
     const rippleTime=(performance.now()/1000)%600;
-    for(const material of [worldMaterial,terrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
+    for(const material of [worldMaterial,natureWindMaterial,terrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
+    if(natureWindMaterial){
+      natureWindUniform[0]=evidenceWindTime??rippleTime;
+      natureWindUniform[1]=natureWindStrength(view.halfHeight);
+      natureWindMaterial.setParameter("natureWind",natureWindUniform);
+    }
     app.scene.ambientLight.set(...light.ambient);
     flatBackdrop.set(...light.sky,1);
     daylightTintUniform.set(light.terrainTint);
@@ -2462,6 +2474,11 @@ async function start() {
   material.cull = pc.CULLFACE_NONE;
   installLitSurfaceDetail(material);
   material.update();
+  natureWindMaterial=createNatureWindMaterial(material,pc,device.deviceType);
+  if(natureWindMaterial){
+    installLitSurfaceDetail(natureWindMaterial);
+    natureWindMaterial.update();
+  }
   const makeGlowMaterial = (pool:boolean) => {
     const glow = new pc.StandardMaterial();
     glow.diffuse = new pc.Color(0, 0, 0);
@@ -3960,6 +3977,9 @@ async function start() {
             return token;
           },
           get paintedToken() { return paintedToken; },
+          setNatureWindTime(seconds:number|undefined){
+            evidenceWindTime=seconds===undefined?undefined:Number.isFinite(seconds)?((seconds%12)+12)%12:undefined;
+          },
           resumeStreaming() {
             // Invalidate a delayed one-shot callback before restoring normal
             // streaming and real-time rendering, including after capture errors.

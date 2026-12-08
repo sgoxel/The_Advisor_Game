@@ -58,6 +58,7 @@ export async function renderTileJob(job: TileJob, started: number) {
       if (!isGeometryLayer(g)) continue;
       transfer.push(g.positions.buffer,g.normals.buffer,g.colors.buffer,g.indices.buffer);
       if (g.uvs) transfer.push(g.uvs.buffer);
+      if (g.wind) transfer.push(g.wind.buffer);
     }
     for (const glow of data.nightGlowByBuilding ?? []) {
       const g = glow.geometry;

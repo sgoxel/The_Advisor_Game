@@ -53,7 +53,7 @@ test("the fixed Alderwick countryside tile actually emits both forms in the exis
   assert.ok(view.telemetry.triangles<=8192);
   assert.ok(view.geometry.positions.every(Number.isFinite));
   assert.equal(view.telemetry.estimatedBytes,view.geometry.positions.byteLength+view.geometry.normals.byteLength
-    +view.geometry.colors.byteLength+view.geometry.indices.byteLength);
+    +view.geometry.colors.byteLength+view.geometry.indices.byteLength+(view.geometry.wind?.byteLength??0));
   assert.ok(view.geometry.positions.length/3 < view.geometry.indices.length*.7,
     "smooth grass shares vertices without removing either visible face");
   assert.ok(view.geometry.indices.every(i=>i<view.geometry.positions.length/3));
