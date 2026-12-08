@@ -196,12 +196,12 @@ function variantAngle(variant: number) {
  * positions and exclusion remain in vegetation.ts / forest-cover.ts; this
  * layer only changes silhouette using the stable per-feature variant.
  */
-export function buildVegetationGeometry(tile: Tile): {
+export function buildVegetationGeometry(tile: Tile, natureWind = false): {
   geometry: Geometry;
   telemetry: VegetationTelemetry & { grassTufts: number; shrubs: number };
 } {
   const { features, telemetry } = vegetationForTile(tile),
-    builder = new Builder(tile.size<=HERO_GROUND_COVER_LIMITS.tileSize),
+    builder = new Builder(natureWind && tile.size<=HERO_GROUND_COVER_LIMITS.tileSize),
     originX = tile.minX + tile.size / 2,
     originZ = tile.minZ + tile.size / 2,
     timber: RGB = [78, 59, 42],

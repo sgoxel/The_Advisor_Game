@@ -21,7 +21,7 @@ test("wind gains are quantized at stable plant phases and fade only within neare
 
 test("wind data matches every existing vertex, preserves static base and uses counted cache bytes",()=>{
   const tile=tileForPosition(-48893,11661);
-  const a=buildVegetationGeometry(tile),b=buildVegetationGeometry(tile),wind=a.geometry.wind;
+  const a=buildVegetationGeometry(tile,true),b=buildVegetationGeometry(tile,true),wind=a.geometry.wind;
   assert.ok(wind);
   assert.equal(wind.length,a.geometry.positions.length/3*4);
   assert.deepEqual(a,b);
@@ -30,7 +30,7 @@ test("wind data matches every existing vertex, preserves static base and uses co
   assert.ok(wind.every((n,i)=>i%4===0?n<=204:i%4===1||n===0));
   assert.equal(estimateGeometryBytes({nature:a.geometry}),a.telemetry.estimatedBytes);
   assert.equal(a.telemetry.drawCalls,1);
-  assert.equal(buildVegetationGeometry(tileForPosition(-48893,11661,16)).geometry.wind,undefined);
+  assert.equal(buildVegetationGeometry(tileForPosition(-48893,11661,16),true).geometry.wind,undefined);
 });
 
 
@@ -39,4 +39,35 @@ test("an unverified backend keeps the shared static material, with no shader var
   const staticMaterial=untouched as pc.StandardMaterial;
   assert.equal(createNatureWindMaterial(staticMaterial,{} as typeof pc,"webgpu"),undefined);
   assert.equal(createNatureWindMaterial(staticMaterial,{} as typeof pc,"null"),undefined);
+});
+
+test("detail worker builds and transfers wind only when the renderer requests it",async t=>{
+  const messages: { payload: { data?: { nature: ReturnType<typeof buildVegetationGeometry>["geometry"] };
+    vegetation?: { estimatedBytes: number }; error?: string }; transfer: Transferable[] }[]=[];
+  const descriptor=Object.getOwnPropertyDescriptor(globalThis,"self");
+  Object.defineProperty(globalThis,"self",{configurable:true,value:{
+    postMessage(payload:typeof messages[number]["payload"],options?:{transfer:Transferable[]}){
+      messages.push({payload,transfer:options?.transfer??[]});
+    },
+  }});
+  t.after(()=>{
+    if(descriptor)Object.defineProperty(globalThis,"self",descriptor);
+    else Reflect.deleteProperty(globalThis,"self");
+  });
+  const {renderTileJob}=await import("../src/tile-render-worker.ts");
+  const tile=tileForPosition(-48893,11661),job={tile,kind:"detail"} as const;
+  await renderTileJob(job,performance.now());
+  await renderTileJob({...job,natureWind:true},performance.now());
+  assert.equal(messages.length,2);
+  const [fixed,moving]=messages;
+  assert.equal(fixed.payload.error,undefined);
+  assert.equal(moving.payload.error,undefined);
+  assert.ok(fixed.payload.data&&moving.payload.data);
+  const {wind,...unchanged}=moving.payload.data.nature;
+  assert.ok(wind?.byteLength);
+  assert.equal(Object.hasOwn(fixed.payload.data.nature,"wind"),false);
+  assert.deepEqual(fixed.payload.data.nature,unchanged);
+  assert.equal(moving.transfer.length,fixed.transfer.length+1);
+  assert.ok(moving.transfer.includes(wind.buffer));
+  assert.equal(moving.payload.vegetation!.estimatedBytes-fixed.payload.vegetation!.estimatedBytes,wind.byteLength);
 });

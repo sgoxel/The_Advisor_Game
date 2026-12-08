@@ -1275,7 +1275,11 @@ function request(tile: Tile, kind: TileJobKind = "detail") {
   if(kind === "detail")detailGenerationJobs++;else coverageGenerationJobs++;
   const workerIndex = terrainWorkerIndexAvoidingWarmResident(
     idleWorkers.map(worker => workers.indexOf(worker)), warmedResidentWorkers);
-  idleWorkers.splice(workerIndex, 1)[0].postMessage(job);
+  // The shader is chosen before the tile workers start. Do not request a wind
+  // stream for coverage tiles or a renderer that cannot use the attribute.
+  idleWorkers.splice(workerIndex, 1)[0].postMessage(
+    kind === "detail" && natureWindMaterial ? { ...job, natureWind:true } : job,
+  );
 }
 function refreshSelection() {
   // Reserve bounded capacity for old and incoming coverage during the 240 ms blend.

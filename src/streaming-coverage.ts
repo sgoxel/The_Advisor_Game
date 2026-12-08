@@ -1,7 +1,7 @@
 import type { Tile } from './world.ts';
 
 export type TileJobKind = 'coverage' | 'detail';
-export type TileJob = { tile: Tile; kind: TileJobKind };
+export type TileJob = { tile: Tile; kind: TileJobKind; natureWind?: true };
 export const coverageKey = (tile: Tile) => `coverage/${tile.key}`;
 export const tileJobKey = ({tile,kind}: TileJob) => kind === 'coverage' ? coverageKey(tile) : tile.key;
 

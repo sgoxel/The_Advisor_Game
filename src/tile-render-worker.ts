@@ -51,7 +51,10 @@ export async function renderTileJob(job: TileJob, started: number) {
     if (job.kind === 'detail') surfaceRefinementMs = performance.now() - refinementStarted;
     const groundDone = performance.now();
     let vegetation;
-    if(job.kind==='detail'){vegetation=buildVegetationGeometry(tile);data.nature=vegetation.geometry;}
+    if(job.kind==='detail'){
+      vegetation=buildVegetationGeometry(tile,job.natureWind===true);
+      data.nature=vegetation.geometry;
+    }
     if(job.kind==='detail'){ appendCriticalSiteGeometry(tile,data); appendWildernessGeometry(tile,data); }
     const precision = convertTileGeometryToEnu(tile, data), transfer: Transferable[] = [];
     for (const g of Object.values(data)) {
