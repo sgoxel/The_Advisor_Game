@@ -33,6 +33,7 @@ const MAX_SUBJECT = 256;
 export const CAMPAIGN_EVENT_TYPES = Object.freeze([
   "site-visit-decided",
   "site-visit-returned",
+  "horse-stock-registered",
 ] as const);
 export type CampaignEventType = (typeof CAMPAIGN_EVENT_TYPES)[number];
 
@@ -120,6 +121,12 @@ function validDetail(type: CampaignEventType, detail: string): boolean {
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
   const record = parsed as Record<string, unknown>;
+  if (type === "horse-stock-registered") {
+    return Object.keys(record).length === 5 &&
+      Number.isInteger(record.horses) && (record.horses as number) >= 1 && (record.horses as number) <= 5 &&
+      boundedText(record.placeCode, MAX_SUBJECT) && boundedText(record.ownerId, MAX_SUBJECT) &&
+      boundedText(record.farmsteadId, MAX_SUBJECT) && boundedText(record.paddockId, MAX_SUBJECT);
+  }
   if (type === "site-visit-decided") {
     const edges = record.edgeCodes;
     return Number.isSafeInteger(record.decidedTick) && (record.decidedTick as number) >= 0 &&
@@ -417,6 +424,7 @@ export type ReplayedSiteVisit = {
 export function projectSiteVisits(journal: CampaignJournal): ReplayedSiteVisit[] {
   const bySubject = new Map<string, { decided?: ReplayedSiteVisit; returned?: number }>();
   for (const event of journal.events) {
+    if (event.type !== "site-visit-decided" && event.type !== "site-visit-returned") continue;
     const slot = bySubject.get(event.subject) ?? {};
     if (event.type === "site-visit-decided") {
       if (slot.decided) continue;
