@@ -65,15 +65,30 @@ export function terrainSurfaceKind(rgb: readonly [number, number, number], ny: n
   return K.dirt;
 }
 
+/** Both renderers use identical ripple and reflection maths. The low-frequency
+ * phase warp and soft envelopes break long periodic crests into short wavelets. */
+const waterWavelets = (wgsl: boolean) => {
+  const v = wgsl ? "vec2f" : "vec2", d = wgsl ? "let" : "float";
+  return `
+    ${d} swell = sdNoise(uv * 0.31 + ${v}(t * 0.064, -t * 0.044));
+    ${d} drift = sdNoise(uv * 0.74 + ${v}(-t * 0.13, t * 0.085));
+    ${d} a = sin(dot(uv, ${v}(3.15, 1.32)) + 7.3 * swell - t * 1.53) * (0.22 + 0.68 * drift);
+    ${d} b = sin(dot(uv, ${v}(-3.91, 4.76)) - 8.6 * drift - t * 2.10) * (0.18 + 0.52 * swell);
+    ${d} w = a * sdVis(1.55, fp) + b * sdVis(1.0, fp);
+    ${d} mottling = (drift - 0.5) * 0.031 * sdVis(1.3, fp) + w * 0.018;`;
+};
+
 const GLSL_DECLARATION = `
 uniform vec3 sdSunDir;
 uniform float sdStrength;
 uniform float sdTime;
+uniform float sdSunDaylight;
 uniform float sdShadowStrength;
 vec3 sdMul = vec3(1.0);
 vec3 sdGrad = vec3(0.0);
 float sdShade = 1.0;
 vec3 sdGlint = vec3(0.0);
+vec3 sdMoonSparkle = vec3(0.0);
 float sdGloss = 0.04;
 float sdSpec = 0.04;
 vec3 sdOutColor = vec3(0.0);
@@ -178,10 +193,8 @@ vec4 sdPattern(float kind, vec2 uv, float fp) {
     float grain = sdNoise(uv * 6.0);
     return vec4(stones.rgb * (1.0 + (grain - 0.5) * 0.1 * sdVis(0.15, fp)), stones.a + grain * 0.004);
   } else if (kind < 14.5) {
-    float t = sdTime;
-    float w = sin(dot(uv, vec2(1.3, 0.7)) * 3.0 + t * 1.6) + 0.6 * sin(dot(uv, vec2(-0.6, 1.1)) * 4.3 + t * 2.1) + (sdNoise(uv * 1.5 + vec2(t * 0.25, t * 0.1)) - 0.5) * 1.6;
-    float vis = sdVis(0.8, fp);
-    return vec4(vec3(1.0 + w * 0.025 * vis), w * 0.012 * vis);
+    float t = sdTime;${waterWavelets(false)}
+    return vec4(vec3(1.0 + mottling), w * 0.018);
   } else if (kind < 15.5) {
     float dune = sin((dot(uv, vec2(0.6, 0.8)) + sdNoise(uv * 0.04) * 14.0) * 0.35);
     float ripple = sin((dot(uv, vec2(0.8, 0.6)) + sdNoise(uv * 0.7)) * 9.0) * sdVis(0.35, fp);
@@ -309,10 +322,27 @@ const glslMainStart = (mode: SurfaceDetailMode) => `
   vec3 sdV = normalize(view_position - vPositionW);
   float sdSpecDot = max(dot(reflect(-sdL, sdNb), sdV), 0.0);
   float sdSnow = step(5.5, sdKind) * step(sdKind, 6.5);
-  float sdGlintAmt = step(13.5, sdKind) * step(sdKind, 14.5) * (pow(sdSpecDot, 40.0) * 1.1 + pow(sdSpecDot, 6.0) * 0.12)
-    + step(16.5, sdKind) * step(sdKind, 17.5) * smoothstep(0.58, 0.68, sdNoise(sdUv * 0.5)) * pow(sdSpecDot, 60.0) * 0.6
+  float sdGlintAmt = step(16.5, sdKind) * step(sdKind, 17.5) * smoothstep(0.58, 0.68, sdNoise(sdUv * 0.5)) * pow(sdSpecDot, 60.0) * 0.6
     + sdSnow * (pow(sdSpecDot, 20.0) * 0.18 + step(0.996, sdHash(floor(sdUv * 25.0))) * 0.5);
-  sdGlint = vec3(1.0, 0.96, 0.88) * sdGlintAmt * sdDay * sdFade;` : ""}
+  sdGlint = vec3(1.0, 0.96, 0.88) * sdGlintAmt * sdDay * sdFade;
+  if (sdKind > 13.5 && sdKind < 14.5 && sdFade > 0.0) {
+    // Use the actual day/night blend, not the light elevation: the moon is also above the horizon.
+    float day = sdSunDaylight;
+    float mirror = max(dot(reflect(-sdL, sdN), sdV), 0.0);
+    float daylightGlint = pow(sdSpecDot, 55.0) * 0.30 + pow(sdSpecDot, 16.0) * 0.035;
+    // A narrow directional sheen, broken into irregular sparkles by moving wavelets.
+    float crosswind = dot(sdUv, vec2(1.84, 1.23));
+    float downwind = dot(sdUv, vec2(-1.26, 1.89));
+    float blink = sdNoise(vec2(crosswind * 0.72 + sdTime * 0.53, downwind * 2.5 - sdTime * 0.48));
+    float facet = smoothstep(0.81, 0.99, sdSpecDot);
+    float pin = smoothstep(0.80, 0.965, blink) * facet * sdVis(0.56, sdFp);
+    float facing = pow(mirror, 24.0);
+    // Treat almost-white glints as reflected light, not blue-tinted water pigment.
+    sdMoonSparkle = vec3(0.78, 0.87, 1.0) * (0.0009 + pin * pin * 0.46) * facing * (1.0 - day) * sdFade;
+    sdGlint = vec3(1.0, 0.97, 0.91) * daylightGlint * day * sdFade;
+    sdMul = sdMul * mix(0.84, 1.0, day);
+    sdShade = mix(1.0, sdShade, mix(0.1, 0.48, day));
+  }` : ""}
 }
 #endif
 `;
@@ -321,11 +351,13 @@ const WGSL_DECLARATION = `
 uniform sdSunDir: vec3f;
 uniform sdStrength: f32;
 uniform sdTime: f32;
+uniform sdSunDaylight: f32;
 uniform sdShadowStrength: f32;
 var<private> sdMul: vec3f = vec3f(1.0);
 var<private> sdGrad: vec3f = vec3f(0.0);
 var<private> sdShade: f32 = 1.0;
 var<private> sdGlint: vec3f = vec3f(0.0);
+var<private> sdMoonSparkle: vec3f = vec3f(0.0);
 var<private> sdGloss: f32 = 0.04;
 var<private> sdSpec: f32 = 0.04;
 var<private> sdOutColor: vec3f = vec3f(0.0);
@@ -428,10 +460,8 @@ fn sdPattern(kind: f32, uv: vec2f, fp: f32) -> vec4f {
     let grain = sdNoise(uv * 6.0);
     return vec4f(stones.rgb * (1.0 + (grain - 0.5) * 0.1 * sdVis(0.15, fp)), stones.a + grain * 0.004);
   } else if (kind < 14.5) {
-    let t = uniform.sdTime;
-    let w = sin(dot(uv, vec2f(1.3, 0.7)) * 3.0 + t * 1.6) + 0.6 * sin(dot(uv, vec2f(-0.6, 1.1)) * 4.3 + t * 2.1) + (sdNoise(uv * 1.5 + vec2f(t * 0.25, t * 0.1)) - 0.5) * 1.6;
-    let vis = sdVis(0.8, fp);
-    return vec4f(vec3f(1.0 + w * 0.025 * vis), w * 0.012 * vis);
+    let t = uniform.sdTime;${waterWavelets(true)}
+    return vec4f(vec3f(1.0 + mottling), w * 0.018);
   } else if (kind < 15.5) {
     let dune = sin((dot(uv, vec2f(0.6, 0.8)) + sdNoise(uv * 0.04) * 14.0) * 0.35);
     let ripple = sin((dot(uv, vec2f(0.8, 0.6)) + sdNoise(uv * 0.7)) * 9.0) * sdVis(0.35, fp);
@@ -552,10 +582,27 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
   let sdV = normalize(uniform.view_position - vPositionW);
   let sdSpecDot = max(dot(reflect(-sdL, sdNb), sdV), 0.0);
   let sdSnow = step(5.5, sdKind) * step(sdKind, 6.5);
-  let sdGlintAmt = step(13.5, sdKind) * step(sdKind, 14.5) * (pow(sdSpecDot, 40.0) * 1.1 + pow(sdSpecDot, 6.0) * 0.12)
-    + step(16.5, sdKind) * step(sdKind, 17.5) * smoothstep(0.58, 0.68, sdNoise(sdUv * 0.5)) * pow(sdSpecDot, 60.0) * 0.6
+  let sdGlintAmt = step(16.5, sdKind) * step(sdKind, 17.5) * smoothstep(0.58, 0.68, sdNoise(sdUv * 0.5)) * pow(sdSpecDot, 60.0) * 0.6
     + sdSnow * (pow(sdSpecDot, 20.0) * 0.18 + step(0.996, sdHash(floor(sdUv * 25.0))) * 0.5);
-  sdGlint = vec3f(1.0, 0.96, 0.88) * sdGlintAmt * sdDay * sdFade;` : ""}
+  sdGlint = vec3f(1.0, 0.96, 0.88) * sdGlintAmt * sdDay * sdFade;
+  if (sdKind > 13.5 && sdKind < 14.5 && sdFade > 0.0) {
+    // Use the actual day/night blend, not the light elevation: the moon is also above the horizon.
+    let day = uniform.sdSunDaylight;
+    let mirror = max(dot(reflect(-sdL, sdN), sdV), 0.0);
+    let daylightGlint = pow(sdSpecDot, 55.0) * 0.30 + pow(sdSpecDot, 16.0) * 0.035;
+    // A narrow directional sheen, broken into irregular sparkles by moving wavelets.
+    let crosswind = dot(sdUv, vec2f(1.84, 1.23));
+    let downwind = dot(sdUv, vec2f(-1.26, 1.89));
+    let blink = sdNoise(vec2f(crosswind * 0.72 + uniform.sdTime * 0.53, downwind * 2.5 - uniform.sdTime * 0.48));
+    let facet = smoothstep(0.81, 0.99, sdSpecDot);
+    let pin = smoothstep(0.80, 0.965, blink) * facet * sdVis(0.56, sdFp);
+    let facing = pow(mirror, 24.0);
+    // Treat almost-white glints as reflected light, not blue-tinted water pigment.
+    sdMoonSparkle = vec3f(0.78, 0.87, 1.0) * (0.0009 + pin * pin * 0.46) * facing * (1.0 - day) * sdFade;
+    sdGlint = vec3f(1.0, 0.97, 0.91) * daylightGlint * day * sdFade;
+    sdMul = sdMul * mix(0.84, 1.0, day);
+    sdShade = mix(1.0, sdShade, mix(0.1, 0.48, day));
+  }` : ""}
 }
 #endif
 `;

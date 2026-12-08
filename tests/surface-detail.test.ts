@@ -111,3 +111,21 @@ test("both shader languages carry the same detail pipeline, and only materials t
   assert.ok(LIT_SPECULAR_GLSL.includes("sdSpec") && LIT_SPECULAR_WGSL.includes("sdSpec"));
   assert.ok(TERRAIN_APPLY_SHADOW_GLSL.includes("LIT_SHADOW_CATCHER") && TERRAIN_APPLY_SHADOW_WGSL.includes("sdShadowStrength"));
 });
+
+test("water wavelets are warped the same way on both renderers and moonlight is directional", () => {
+  const terrain = surfaceDetailChunks("terrain");
+  const lit = surfaceDetailChunks("lit");
+  for (const declaration of [terrain.glslDeclaration, terrain.wgslDeclaration]) {
+    assert.ok(declaration.includes("+ 7.3 * swell") && declaration.includes("- 8.6 * drift"));
+    assert.ok(declaration.includes("a * sdVis(1.55, fp) + b * sdVis(1.0, fp)"),
+      "the two wavelet scales should fade independently rather than alias into a grid");
+  }
+  for (const main of [terrain.glslMainStart, terrain.wgslMainStart]) {
+    assert.ok(main.includes("sdSunDaylight") && main.includes("facing * (1.0 - day)"),
+      "an elevated moon is not daylight");
+    assert.ok(main.includes("pow(mirror, 24.0)") && main.includes("smoothstep(0.80, 0.965, blink)"),
+      "moonlight needs a facing reflection and localized moving glints");
+  }
+  assert.ok(!lit.glslMainStart.includes("sdMoonSparkle") && !lit.wgslMainStart.includes("sdMoonSparkle"),
+    "do not change lighting on buildings or props");
+});
