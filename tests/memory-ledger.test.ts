@@ -167,3 +167,16 @@ test("terrain buffers are not counted twice when the device reports buffer VRAM"
   // Total GPU cannot exceed device buffers by the old estimate as well.
   assert.ok(withDevice.gpuBytes < estimateOnly.gpuBytes + 3_993_848 + 1);
 });
+
+test("GPU texture accounting does not hide the retained CPU globe pixels", () => {
+  const fallback = buildLedger(input());
+  const device = buildLedger(input({
+    deviceVramTextures: 17_175_788,
+    deviceVramBuffers: 3_993_848,
+  }));
+  assert.equal(device.categories["surface-texture-cpu"], 4_000_000);
+  assert.equal(device.cpuBytes, fallback.cpuBytes);
+  assert.equal(device.categories["surface-texture-gpu"], 0);
+  assert.equal(device.categories["device-vram-textures"], 17_175_788);
+  assert.equal(device.combinedBytes, fallback.cpuBytes + device.gpuBytes);
+});
