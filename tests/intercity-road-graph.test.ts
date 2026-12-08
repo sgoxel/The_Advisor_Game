@@ -125,3 +125,17 @@ test("Ashcrest keeps its existing gates connected and its affected home in place
   assert.ok(Math.abs(door.x-(-49732.01280662774))<1e-5&&Math.abs(door.z-11582.566715995374)<1e-5,
     "a rendered home next to an original city approach must not be moved");
 });
+
+
+test("preserved city spurs remain connected physical roads, not three-way junctions", () => {
+  const terminals = transportNetwork.nodes.filter(node => node.kind === "local-road-end");
+  assert.ok(terminals.length > 0);
+  for (const node of terminals) {
+    assert.ok(!roadJunctions.some(junction => junction.id === node.sourceId));
+    const edges = transportNetwork.roadEdges.filter(edge => edge.from === node.code || edge.to === node.code);
+    assert.equal(edges.length, 1);
+    const edge = edges[0], other = transportNetwork.nodes.find(n => n.code === (edge.from === node.code ? edge.to : edge.from));
+    assert.ok(other && ["city", "capital"].includes(other.kind));
+    assert.ok(edge.code.includes("/CITY-ACCESS/"));
+  }
+});
