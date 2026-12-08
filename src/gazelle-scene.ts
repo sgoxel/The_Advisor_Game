@@ -1,21 +1,19 @@
 import * as pc from "playcanvas";
-import { WORLD_FOUNDATION_VERSION, WORLD_SEED, workerNameForSeed } from "./config.ts";
-import { GAZELLE_TERRITORY_LEVEL, gazelleStateAt, type GazelleHerd, type Gazelle } from "./gazelle-herd.ts";
+import { WORLD_SEED, workerNameForSeed } from "./config.ts";
+import { createGazelleSceneQuery, gazelleCellAt, GAZELLE_VISIBLE_LIMIT } from "./gazelle-scene-query.ts";
 import { gazelleModel, type GazellePose, type GazelleTier } from "./gazelle-model.ts";
-import { canonicalCell, greatCircleDistance, lonLatToSource, sourceToLonLat, type LonLat } from "./planet.ts";
+import { greatCircleDistance, lonLatToSource, sourceToLonLat, type LonLat } from "./planet.ts";
 import { elevationToRenderY, type LocalRenderFrame } from "./render-frame.ts";
 import type { GazelleLookup, GazelleLookupResult } from "./gazelle-worker.ts";
 
-const LIMIT = 8;
-const cacheLimit = 12;
+const LIMIT = GAZELLE_VISIBLE_LIMIT;
 const modelKeys = (["hero","close"] as const).flatMap(tier => (["upright","graze"] as const).map(pose => ({tier,pose})));
-const cellId = (point: LonLat) => canonicalCell(point.lon,point.lat,GAZELLE_TERRITORY_LEVEL,WORLD_SEED,WORLD_FOUNDATION_VERSION).id;
 
 /** Camera schedules a bounded read of territory state, never owns it. Only
  * resolved animals within the detail band draw or allocate model buffers. */
 export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: LocalRenderFrame) {
   const device = app.graphicsDevice, root = new pc.Entity("Wild fauna: gazelles"), material = new pc.StandardMaterial(),
-    cache = new Map<string, GazelleHerd | null>(),
+    selection = createGazelleSceneQuery(),
     size = elevationToRenderY(1), scale = new pc.Vec3(size,size,size), pos = new pc.Vec3(), rot = new pc.Quat(), mat = new pc.Mat4();
   material.diffuseVertexColor = true;
   (material as pc.StandardMaterial & { vertexColorGamma: boolean }).vertexColorGamma = true;
@@ -38,17 +36,19 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
     return {tier,pose,mesh,buffer,matrix,instance,entity,triangles:data.triangles,count:0};
   }
 
-  let desired: {id:string; focus:LonLat} | null = null, worker: Worker | undefined,
+  let desired: string | null = null, worker: Worker | undefined,
     pending: string | null = null, workerFailed = false, dirty = false, completedSeed: string | null = null,
     x0 = NaN, z0 = NaN, lookup: LonLat | null = null,
     focusBefore: LonLat | null = null, loaded = false, tick = -1, revision = -1, tier: GazelleTier = "close",
-    parts: ReturnType<typeof part>[] = [], animals: ReturnType<typeof describe>[] = [];
-  const describe = (member: Gazelle) => ({code:member.code,...gazelleStateAt(member,tick)});
+    parts: ReturnType<typeof part>[] = [], animals: ReturnType<typeof selection.visible> = [];
   function stop() {
     workerFailed = true; pending = null; worker?.terminate(); worker = undefined;
   }
-  function request(id: string, point: LonLat) {
-    if (pending !== null || workerFailed || cache.has(id)) return;
+  function request() {
+    if (pending !== null || workerFailed) return;
+    const next=selection.next();
+    if (!next) return;
+    const [id,point]=next;
     try {
       if (!worker) {
         worker = new Worker(new URL("./gazelle-worker.ts",import.meta.url),{type:"module",name:workerNameForSeed(WORLD_SEED)});
@@ -57,8 +57,7 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
           if (data.id !== pending) return;
           if (data.seed !== WORLD_SEED) { stop(); return; }
           completedSeed = data.seed; pending = null; dirty = true;
-          cache.set(data.id,!data.rejected && data.herd?.territory === data.id ? data.herd : null);
-          while (cache.size > cacheLimit) cache.delete(cache.keys().next().value!);
+          selection.remember(data.id,!data.rejected ? data.herd : null);
         };
       }
       pending = id;
@@ -67,7 +66,7 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
     } catch { stop(); }
   }
   app.once("destroy",()=>{
-    stop(); cache.clear();
+    stop(); selection.clear();
     root.destroy();
     for(const p of parts){p.mesh.destroy();p.buffer.destroy();}
     material.destroy();
@@ -75,23 +74,21 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
   return {
     update(enabled: boolean,x: number,z: number,halfHeightM: number,fantasyTick: number) {
       if(!enabled || halfHeightM >= 70){
+        if (desired!==null) selection.request(null);
         desired=null; focusBefore=null; root.enabled=false; animals=[];
         return;
       }
       if (!desired || !lookup || x!==x0 || z!==z0) {
         x0=x;z0=z;lookup=sourceToLonLat(x,z);
-        const id=cellId(lookup);
-        if (desired?.id!==id) { desired={id,focus:lookup}; focusBefore=null; }
+        const id=gazelleCellAt(lookup).id;
+        if (desired!==id) focusBefore=null;
+        desired=id; selection.request(lookup);
       }
-      const focus=lookup!, id=desired!.id, wanted:GazelleTier=halfHeightM<20?"hero":"close";
-      if(!cache.has(id)){
-        root.enabled=false; animals=[];
-        request(id,desired!.focus);
-        return;
-      }
+      const focus=lookup!, wanted:GazelleTier=halfHeightM<20?"hero":"close";
+      request();
       if(!dirty&&focusBefore&&greatCircleDistance(focusBefore,focus)<.5&&tick===fantasyTick&&revision===frame.stats.rebases&&tier===wanted)return;
       dirty=false; focusBefore=focus; tick=fantasyTick; tier=wanted; revision=frame.stats.rebases;
-      animals=(cache.get(id)?.members??[]).filter(m=>greatCircleDistance(m.position,focus)<=55).slice(0,LIMIT).map(describe);
+      animals=selection.visible(focus,tick);
       if(animals.length&&!loaded){parts=modelKeys.map(k=>part(k.tier,k.pose));loaded=true;}
       for(const p of parts)p.count=0;
       for(const animal of animals){
@@ -110,8 +107,8 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
         if(p.count)p.buffer.setData(p.matrix);
       }
     },
-    evidence:()=>({tier,fantasyTick:tick,territory:desired?.id??null,seed:completedSeed,pending,
-      registryKnown:desired!==null&&cache.has(desired.id),workerFailed,animals,batches:parts.filter(p=>p.tier===tier)
+    evidence:()=>({tier,fantasyTick:tick,territory:desired,seed:completedSeed,pending,
+      registryKnown:desired!==null&&selection.known(desired),workerFailed,animals,batches:parts.filter(p=>p.tier===tier)
       .map(p=>({pose:p.pose,triangles:p.triangles,count:root.enabled?p.count:0}))}),
   };
 }
