@@ -1,3 +1,4 @@
+import { uniqueResolvedFarm } from "./resolved-farm-association.ts";
 import { mainStreetLampAnchors } from "./street-lighting.ts";
 import { roadWidthM } from "./road-dimensions.ts";
 export * from "./world-core.ts";
@@ -293,12 +294,10 @@ export function resolvedFarmPastureCandidatesFor(place: Place) {
   const plan=settlementExteriorFor(place), resolved=resolveStaticPlan(place,plan);
   const farms=plan.plots.filter(plot=>plot.service==="farmstead" && plot.ownerId &&
     resolved.staticAnchors.get(plot.id));
-  // Do not guess between multiple unrelated farms for an unassigned field.
   const well=plan.plots.find(plot=>plot.kind==="well" && resolved.staticAnchors.get(plot.id));
   return plan.plots.flatMap(plot=>{
     if (plot.kind!=="field" || plot.fieldForm!=="pasture") return [];
-    const farm=plot.ownerId?farms.find(candidate=>candidate.ownerId===plot.ownerId):
-      farms.length===1?farms[0]:undefined;
+    const farm=uniqueResolvedFarm(farms,plot.ownerId);
     const centre=resolved.staticAnchors.get(plot.id);
     if (!farm?.ownerId || !centre || !plot.widthM || !plot.depthM) return [];
     return [{placeCode:place.code,pastureId:plot.id,farmsteadId:farm.id,ownerId:farm.ownerId,

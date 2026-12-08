@@ -3,11 +3,37 @@ import {test} from "node:test";
 import {caprineFlockForPasture,caprinesAt,type CaprineStock} from "../src/domestic-caprines.ts";
 import {cities,villages} from "../src/geography.ts";
 import {greatCircleDistance,sourceToLonLat} from "../src/planet.ts";
+import {uniqueResolvedFarm} from "../src/resolved-farm-association.ts";
+import {settlementExteriorFor} from "../src/settlement-exterior.ts";
 import {resolvedFarmPastureCandidatesFor} from "../src/world.ts";
 import {resolveSeedCaprinePlacements,seededCaprinePlacementsFor} from "../src/world-domestic-caprines.ts";
 
 const dryVillage=villages.find(x=>x.name==="Deep Sablewell")!, p=resolvedFarmPastureCandidatesFor(dryVillage)[0];
 const admit=(a:typeof p,s:CaprineStock)=>caprineFlockForPasture(a,s,undefined,()=>45);
+
+test("only one resolved matching farm may own a field, independent of candidate ordering",()=>{
+  const farm={id:"A",ownerId:"owner"}, other={id:"B",ownerId:"different"}, duplicate={id:"C",ownerId:"owner"};
+  assert.equal(uniqueResolvedFarm([other,farm],"owner"),farm);
+  assert.equal(uniqueResolvedFarm([farm,other],"owner"),farm);
+  assert.equal(uniqueResolvedFarm([farm,duplicate],"owner"),undefined);
+  assert.equal(uniqueResolvedFarm([duplicate,farm],"owner"),undefined);
+  assert.equal(uniqueResolvedFarm([farm,other],undefined),undefined);
+  assert.equal(uniqueResolvedFarm([farm],undefined),farm);
+  assert.equal(uniqueResolvedFarm([farm],"foreign"),undefined);
+  assert.equal(uniqueResolvedFarm([{id:"D",ownerId:undefined}],undefined),undefined);
+});
+
+test("the fixed SEED field uses its real farm and does not also declare a horse paddock as pasture",()=>{
+  const plan=settlementExteriorFor(dryVillage);
+  const farm=plan.plots.find(x=>x.id===p.farmsteadId);
+  const field=plan.plots.find(x=>x.id===p.pastureId);
+  assert.ok(farm?.ownerId && field);
+  assert.equal(p.ownerId,farm.ownerId);
+  assert.equal(farm.service,"farmstead");
+  assert.equal(field.fieldForm,"pasture");
+  assert.ok(plan.plots.some(x=>x.fieldForm==="paddock" && x.id!==p.pastureId));
+  assert.ok(resolvedFarmPastureCandidatesFor(dryVillage).every(r=>plan.plots.find(x=>x.id===r.pastureId)?.fieldForm==="pasture"));
+});
 
 test("initial SEED registry preserves exactly the same admitted stock with fixed ground and controlled supply",()=>{
   assert.ok(p);
