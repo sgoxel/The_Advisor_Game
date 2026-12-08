@@ -6,7 +6,7 @@ import { coordinateValue, finalSurfaceAt, type Tile } from "./world.ts";
 type GroundSurface = Pick<FinalSurface, "water" | "walkable" | "traversal" | "deckHeight" |
   "reservedUse" | "vegetationDensityScale" | "groundMaterial" | "groundHeight">;
 type SurfaceAt = (x: number, z: number) => GroundSurface;
-export const HERO_GROUND_COVER_LIMITS = Object.freeze({ tileSize: 2, spacingM: 3.8, candidateCount: 100 });
+export const HERO_GROUND_COVER_LIMITS = Object.freeze({ tileSize: 2, spacingM: 1.72, candidateCount: 400 });
 const eligible = new Set<FinalSurface["groundMaterial"]>(["Meadow", "Island meadow", "Woodland", "Riverbank"]);
 
 export type HeroGroundCover = Readonly<{
@@ -39,16 +39,16 @@ export function heroGroundCoverForTile(tile: Pick<Tile,"size"|"minX"|"minZ">,
       const key = ((col % columns) + columns) % columns;
       const hash = (salt: number) => coordinateValue(key, row, salt);
       const fraction = (salt: number) => hash(salt) / 4294967296;
-      const x = (col + .18 + .64 * fraction(1071)) * colSpacing;
-      const z = (row + .18 + .64 * fraction(1072)) * rowSpacing;
+      const x = (col + .27 + .46 * fraction(1071)) * colSpacing;
+      const z = (row + .27 + .46 * fraction(1072)) * rowSpacing;
       if (x < tile.minX || x >= maxX || z < tile.minZ || z >= maxZ) continue;
       if (candidateCount === limits.candidateCount) return {plants,candidateCount};
       candidateCount++;
       const centre = surfaceAt(wrapSourceX(x),z);
-      if (!permitsCover(centre) || fraction(1073) >= Math.min(1,centre.vegetationDensityScale) * .82) continue;
-      const kind = fraction(1074) < (centre.groundMaterial === "Woodland" ? .24 : .12) ? "shrub" : "grass";
-      const radiusM = kind === "shrub" ? .40 + .20*fraction(1075) : .22 + .10*fraction(1075);
-      const heightM = kind === "shrub" ? .48 + .36*fraction(1076) : .20 + .18*fraction(1076);
+      if (!permitsCover(centre) || fraction(1073) >= Math.min(1,centre.vegetationDensityScale) * .96) continue;
+      const kind = fraction(1074) < (centre.groundMaterial === "Woodland" ? .09 : .045) ? "shrub" : "grass";
+      const radiusM = kind === "shrub" ? .81 + .29*fraction(1075) : .95 + .29*fraction(1075);
+      const heightM = kind === "shrub" ? .48 + .36*fraction(1076) : .18 + .16*fraction(1076);
       // Check corners outside the whole silhouette and cap height differences
       // so roots do not bridge an exposed drop, shoulder, bank or parcel edge.
       const local = sourceUnitsPerMetreAt(z), pad = radiusM + .18;

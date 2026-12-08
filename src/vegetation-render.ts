@@ -118,19 +118,21 @@ class Builder {
     // alternating black strips at an overhead camera.
     const up: Point = [0,1,0];
     for (let i = 0; i < 6; i++) {
-      const radial = angle+i*2.399963, dx=Math.cos(radial), dz=Math.sin(radial),
-        width=radius*(.075+(i%3)*.017), h=height*(.70+(i%4)*.1),
-        x=dx*radius*.13, z=dz*radius*.13, wx=-dz*width,wz=dx*width;
-      const a:Point=[x-wx,.018,z-wz], b:Point=[x+wx,.018,z+wz],
-        c:Point=[x+dx*radius*.24+wx*.65,h*.58,z+dz*radius*.24+wz*.65],
-        d:Point=[x+dx*radius*.24-wx*.65,h*.58,z+dz*radius*.24-wz*.65],
-        tip:Point=[x+dx*radius*.80-dz*radius*.12,h,z+dz*radius*.80+dx*radius*.12];
-      this.foliage([a,b,c,d,tip],[0,1,2, 2,1,0, 0,2,3, 3,2,0, 3,2,4, 4,2,3],tint,up);
+      const radial=angle+i*Math.PI/3+.09*Math.sin(angle+i*4.1), dx=Math.cos(radial), dz=Math.sin(radial),
+        width=radius*(.30+(i%3)*.036), h=height*(.70+(i%4)*.1),
+        mid=radius*(.55+(i%3)*.031), reach=radius*(.88+(i%4)*.038),
+        gain=.88+(i%4)*.08;
+      const root:Point=[dx*radius*.045,.025,dz*radius*.045],
+        left:Point=[dx*mid+dz*width,h*.74,dz*mid-dx*width],
+        right:Point=[dx*mid-dz*width,h*.85,dz*mid+dx*width],
+        tip:Point=[dx*reach-dz*radius*.12,h,dz*reach+dx*radius*.12];
+      const blade:RGB=[Math.min(255,Math.round(tint[0]*gain)),Math.min(255,Math.round(tint[1]*gain)),Math.min(255,Math.round(tint[2]*gain))];
+      this.foliage([root,left,tip,right],[0,3,1,1,3,2],blade,up);
     }
   }
 
   shrubLobe(x:number,z:number,radius:number,height:number,angle:number,tint:RGB) {
-    const sides=7,up:Point=[0,1,0];
+    const sides=6,up:Point=[0,1,0];
     const leafTint=(gain:number):RGB=>tint.map(v=>Math.min(255,Math.round(v*gain))) as unknown as RGB;
     const point=(i:number,radial:number,y:number):Point=>{
       const a=angle+i*Math.PI*2/sides, uneven=1+.16*Math.sin(a*3)+.07*Math.cos(a*5);
@@ -259,9 +261,11 @@ export function buildVegetationGeometry(tile: Tile): {
     return clearings.some(site=>Math.hypot(wrapSourceX(site.x-x)/metric.x,(site.z-z)/metric.z)<site.radiusM+radiusM);
   });
   let grassTufts = 0, shrubs = 0;
+  const baseInstances=features.filter(f=>!f.family).length+cover.patches.length;
+  const maxInstances=Math.max(telemetry.maxInstances,320);
   for (const plant of ground.plants) {
-    const cost = plant.kind === "grass" ? 36 : 123;
-    if (builder.triangles + cost > 8192) break;
+    const cost = plant.kind === "grass" ? 12 : 36;
+    if (builder.triangles + cost > 8192 || baseInstances+grassTufts+shrubs >= maxInstances) break;
     builder.placeAt(plant.x-originX,elevationToRenderY(plant.y),plant.z-originZ,plant.z);
     const { radiusM:r, heightM:h } = plant, angle=variantAngle(plant.variant);
     if (plant.kind === "grass") {
@@ -270,10 +274,7 @@ export function buildVegetationGeometry(tile: Tile): {
     } else {
       shrubs++;
       const tint=vegetationTint("shrub",colorsAt(),plant.variant);
-      for(let i=0;i<3;i++){
-        const a=angle+i*Math.PI*2/3;
-        builder.shrubLobe(Math.cos(a)*r*(.28+i*.026),Math.sin(a)*r*(.28+i*.03),r*(.58+i*.02),h*(1-i*.16),a,tint);
-      }
+      builder.shrubLobe(0,0,r*.8,h,angle,tint);
     }
   }
   const geometry = builder.finish(),
@@ -289,9 +290,9 @@ export function buildVegetationGeometry(tile: Tile): {
       estimatedBytes,
       trees: features.filter(f=>f.kind==="tree"&&!f.family).length + cover.patches.length,
       candidateCount:telemetry.candidateCount + ground.candidateCount,
-      visibleInstances: features.filter(f=>!f.family).length + cover.patches.length + grassTufts + shrubs,
+      visibleInstances: baseInstances + grassTufts + shrubs,
       grassTufts, shrubs,
-      maxInstances: Math.max(telemetry.maxInstances, 320),
+      maxInstances,
       maxTriangles: Math.max(telemetry.maxTriangles, 8192),
       drawCalls: triangles ? 1 : 0, materialCount: triangles ? 1 : 0,
     },

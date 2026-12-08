@@ -3,7 +3,8 @@ import test from "node:test";
 import { heroGroundCoverForTile, HERO_GROUND_COVER_LIMITS } from "../src/hero-ground-cover.ts";
 import { buildVegetationGeometry } from "../src/vegetation-render.ts";
 import { tileForPosition } from "../src/world.ts";
-import { SOURCE_PRESENTATION_WIDTH } from "../src/planet.ts";
+import { SOURCE_PRESENTATION_WIDTH, lonLatToSource } from "../src/planet.ts";
+import { sourceUnitsPerMetreAt } from "../src/physical-scale.ts";
 
 type Surface = NonNullable<Parameters<typeof heroGroundCoverForTile>[1]> extends (...args: any[]) => infer V ? V : never;
 const meadow: Surface = {
@@ -54,11 +55,33 @@ test("the fixed Alderwick countryside tile actually emits both forms in the exis
   assert.ok(view.geometry.positions.every(Number.isFinite));
   assert.equal(view.telemetry.estimatedBytes,view.geometry.positions.byteLength+view.geometry.normals.byteLength
     +view.geometry.colors.byteLength+view.geometry.indices.byteLength);
-  assert.ok(view.geometry.positions.length/3 < view.geometry.indices.length*.7,
-    "smooth grass shares vertices without removing either visible face");
+  assert.ok(view.geometry.positions.length/3 < view.geometry.indices.length*.82,
+    "paired upward blade triangles still share vertices; shrub facets keep their color and normal");
   assert.ok(view.geometry.indices.every(i=>i<view.geometry.positions.length/3));
   assert.deepEqual(view,buildVegetationGeometry(t));
   const nextDetail=buildVegetationGeometry(tileForPosition(-48893,11661,16));
   assert.equal(nextDetail.telemetry.grassTufts,0);
   assert.equal(nextDetail.telemetry.shrubs,0);
+});
+
+test("the reported phone meadow has substantial raised cover without exceeding the tile budget",()=>{
+  const pos=lonLatToSource(73.96864*Math.PI/180,11.11688*Math.PI/180), tile=tileForPosition(pos.x,pos.z);
+  const {geometry:g,telemetry:t}=buildVegetationGeometry(tile), units=sourceUnitsPerMetreAt(pos.z);
+  assert.ok(t.grassTufts>100 && t.shrubs>0 && t.drawCalls===1);
+  assert.ok(t.visibleInstances<=t.maxInstances && t.triangles<=t.maxTriangles);
+  const n=100, pixels=new Uint8Array(n*n), span=6;
+  const ax=pos.x-tile.minX-tile.size/2-span*units.x/2,az=pos.z-tile.minZ-tile.size/2-span*units.z/2;
+  const point=(i:number)=>[(g.positions[i*3]-ax)*n/(span*units.x),(g.positions[i*3+2]-az)*n/(span*units.z)];
+  const side=(a:number[],b:number[],x:number,z:number)=>(b[0]-a[0])*(z-a[1])-(b[1]-a[1])*(x-a[0]);
+  const start=g.indices.length-3*(12*t.grassTufts+36*t.shrubs);
+  for(let i=start;i<g.indices.length;i+=3){
+    const [a,b,c]=[g.indices[i],g.indices[i+1],g.indices[i+2]].map(point);
+    if(side(a,b,c[0],c[1])>=0)continue; // camera-visible, upward-facing geometry only
+    const loX=Math.max(0,Math.floor(Math.min(a[0],b[0],c[0]))),hiX=Math.min(n-1,Math.floor(Math.max(a[0],b[0],c[0])));
+    const loZ=Math.max(0,Math.floor(Math.min(a[1],b[1],c[1]))),hiZ=Math.min(n-1,Math.floor(Math.max(a[1],b[1],c[1])));
+    for(let z=loZ;z<=hiZ;z++)for(let x=loX;x<=hiX;x++)
+      if(side(a,b,x+.5,z+.5)<=0&&side(b,c,x+.5,z+.5)<=0&&side(c,a,x+.5,z+.5)<=0)pixels[z*n+x]=1;
+  }
+  const occupied=pixels.reduce((a,b)=>a+b,0)/(n*n);
+  assert.ok(occupied>=.53 && occupied<=.70,`actual cover in the pinned 6 m meadow: ${occupied}`);
 });
