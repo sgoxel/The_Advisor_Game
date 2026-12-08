@@ -6,6 +6,7 @@ export const RABBIT_TERRITORY_LEVEL = 12;
 const SLOT_FRACTIONS = [.24, .50, .76] as const;
 const MAX_GRADIENT = Math.tan(25 * Math.PI / 180);
 const HABITATS = new Set<TerrainClass>(["meadow", "temperate-forest", "grassland"]);
+const FALLBACK_HABITAT: TerrainClass = "dry-woodland";
 
 export type RabbitSite = Readonly<{
   terrain: TerrainClass;
@@ -25,7 +26,8 @@ function digest(text: string) {
 }
 
 export function isRabbitHabitat(site: RabbitSite): boolean {
-  return HABITATS.has(site.terrain) && site.dryNaturalGround && site.outsideSettlement &&
+  return (HABITATS.has(site.terrain) || site.terrain === FALLBACK_HABITAT) &&
+    site.dryNaturalGround && site.outsideSettlement &&
     !Number.isNaN(site.waterClearanceM) && site.waterClearanceM > 40 &&
     Number.isFinite(site.gradient) && site.gradient >= 0 && site.gradient <= MAX_GRADIENT &&
     Number.isFinite(site.elevation);
@@ -44,12 +46,30 @@ export function resolveRabbitWarren(point: LonLat, seed: string, generation: str
     lonLat: unitToLonLat(cubeFaceToUnit(cell.face, 2 * ((cell.u + u) / size) - 1, 2 * ((cell.v + v) / size) - 1)),
   }))).map(candidate => ({ ...candidate, order: digest(`${code}/${candidate.slot}/HABITAT`) }))
     .sort((a, b) => a.order - b.order || a.slot - b.slot);
-  const rabbits: Rabbit[] = [];
+  const rabbits: Rabbit[] = [], fallback: Rabbit[] = [];
+  const admit = (rabbit: Rabbit) => {
+    if (rabbits.some(other => greatCircleDistance(other.position, rabbit.position) < 2)) return null;
+    rabbits.push(rabbit);
+    return rabbits.length === 3
+      ? Object.freeze({ code, territory: cell.id, rabbits: Object.freeze(rabbits) })
+      : null;
+  };
   for (const { slot, lonLat } of candidates) {
     const site = sample(lonLat);
-    if (!isRabbitHabitat(site) || rabbits.some(rabbit => greatCircleDistance(rabbit.position, lonLat) < 2)) continue;
-    rabbits.push(Object.freeze({ code: `${code}/${slot}`, position: Object.freeze({ ...lonLat, elevation: site.elevation }) }));
-    if (rabbits.length === 3) return Object.freeze({ code, territory: cell.id, rabbits: Object.freeze(rabbits) });
+    if (!isRabbitHabitat(site)) continue;
+    const rabbit = Object.freeze({ code: `${code}/${slot}`, position: Object.freeze({ ...lonLat, elevation: site.elevation }) });
+    if (site.terrain === FALLBACK_HABITAT) {
+      fallback.push(rabbit);
+      continue;
+    }
+    const warren = admit(rabbit);
+    if (warren) return warren;
+  }
+  // New suitable dry-woodland slots can fill an empty territory, but must
+  // never displace a member of any previously complete territory.
+  for (const rabbit of fallback) {
+    const warren = admit(rabbit);
+    if (warren) return warren;
   }
   return null;
 }
