@@ -1983,7 +1983,20 @@ function setupControls() {
   let startX = 0,
     startY = 0,
     moved = false,
+    panStarted = false,
     lastPinch = 0;
+  const endPointer = (pointerId: number) => {
+    const ended = pointers.delete(pointerId);
+    lastPinch = 0;
+    if (ended && pointers.size === 1) {
+      // A pinch is not a tap, but a pan still needs intentional movement.
+      const [remaining] = pointers.values();
+      startX = remaining.x;
+      startY = remaining.y;
+      panStarted = false;
+      moved = true;
+    }
+  };
   canvas.addEventListener("pointerdown", measureInput<PointerEvent>((event) => {
     // A newer tap or drag invalidates an outstanding GPU selection readback.
     residentPickGeneration++;
@@ -1997,6 +2010,7 @@ function setupControls() {
     startX = event.clientX;
     startY = event.clientY;
     moved = false;
+    panStarted = false;
     if (pointers.size === 2) {
       const [a, b] = [...pointers.values()];
       lastPinch = Math.hypot(a.x - b.x, a.y - b.y);
@@ -2016,10 +2030,11 @@ function setupControls() {
       moved = true;
       return;
     }
-    if (!moved) {
+    if (!panStarted) {
       if (Math.hypot(event.clientX - startX, event.clientY - startY) <= 5)
         return;
       moved = true;
+      panStarted = true;
       panScreen(startX, startY, event.clientX, event.clientY);
     } else panScreen(previous.x, previous.y, event.clientX, event.clientY);
   }));
@@ -2040,12 +2055,10 @@ function setupControls() {
         });
       } else { hideNpcPopup(); inspectCell(event.clientX - canvas.getBoundingClientRect().left, event.clientY - canvas.getBoundingClientRect().top); }
     }
-    pointers.delete(event.pointerId);
-    lastPinch = 0;
+    endPointer(event.pointerId);
   }));
   canvas.addEventListener("pointercancel", measureInput<PointerEvent>((event) => {
-    pointers.delete(event.pointerId);
-    lastPinch = 0;
+    endPointer(event.pointerId);
   }));
   canvas.addEventListener(
     "wheel",

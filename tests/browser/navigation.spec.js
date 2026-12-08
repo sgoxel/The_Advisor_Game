@@ -187,7 +187,7 @@ test("pointer touch keyboard and canonical wrapping", async ({ page }) => {
   const touchBefore = await page.evaluate(() => ({
     ...window.advisorWorld.state.view,
   }));
-  await page.evaluate(() => {
+  const pinchRelease = await page.evaluate(() => {
     const c = document.getElementById("world"),
       fire = (type, id, x) =>
         c.dispatchEvent(
@@ -205,8 +205,14 @@ test("pointer touch keyboard and canonical wrapping", async ({ page }) => {
     fire("pointermove", 31, 580);
     fire("pointermove", 32, 700);
     fire("pointerup", 31, 580);
-    fire("pointerup", 32, 700);
+    const released = { ...window.advisorWorld.state.view };
+    fire("pointermove", 32, 702);
+    const drift = { ...window.advisorWorld.state.view };
+    fire("pointerup", 32, 702);
+    return { released, drift, inspectorOpen: !document.getElementById("cell-panel").hidden };
   });
+  expect(pinchRelease.drift).toEqual(pinchRelease.released);
+  expect(pinchRelease.inspectorOpen).toBe(false);
   const pinched = await page.evaluate(() => window.advisorWorld.state.view);
   expect(pinched.x).toBe(touchBefore.x);
   expect(pinched.z).toBe(touchBefore.z);
