@@ -7,6 +7,7 @@ import { featuresFor, finalSurfaceAt, resolvedHorsePaddocksFor, tileForPosition 
 import { freshwaterAccessAt } from "../src/hydrology.ts";
 import { livestockWaterDistance, resolveLivestockWaterAccess } from "../src/livestock-water-access.ts";
 import { seededLakeDrinkingPoint, suppliedVillageWellPoint } from "../src/world-livestock-water.ts";
+import { livestockCorridorCertificate, type LivestockGroundSurvey } from "../src/livestock-route-corridor.ts";
 import { horseSiteAt } from "../src/domestic-horses.ts";
 
 const term=(centre:CanonicalPosition,east:number,north=0)=>enuToPosition({east,north,up:0},centre);
@@ -33,16 +34,44 @@ test("fixed emitted well authorizes a point only with matching explicit potable 
   assert.ok(source);
   const start=dryPosition(term(centre,10)), mid=dryPosition(term(centre,7));
   const route={source,path:[start,mid,source.approach]};
-  // Deliberately controlled corridor evidence, not a world path search or an automatic service grant.
-  const eastOf=(p:CanonicalPosition)=>positionToEnu(p,centre).east;
-  const corridor=(a:CanonicalPosition,b:CanonicalPosition,r:number)=>[a,b].every(p=>eastOf(p)-r>=2.35&&eastOf(p)+r<=11);
+  // Independent controlled whole-cell assertions, not an inferred world route
+  // or a service grant. Ground coordinates remain the real pinned well fixture.
+  const clear = { access:"public" as const, dry:true, clear:true, maxGrade:.10 };
+  const survey: LivestockGroundSurvey = {
+    origin:start,minX:-8,minZ:-3,width:10,depth:6,solids:[],
+    cells:Array.from({length:60},()=>clear),
+  };
+  const corridor=livestockCorridorCertificate("fixture-owner",.26,survey)!;
   const access=resolveLivestockWaterAccess("horse",start,[route],corridor);
   assert.ok(access && access.sourceId===well.code && access.distanceM>6.7 && access.distanceM<6.9);
   assert.equal(livestockWaterDistance(start,access),access.distanceM);
   assert.equal(livestockWaterDistance(mid,access),Infinity);
   assert.equal(resolveLivestockWaterAccess("horse",start,[route],null),null);
-  const fence=(a:CanonicalPosition,b:CanonicalPosition,r:number)=>corridor(a,b,r)&&!(eastOf(a)>5&&eastOf(b)<5);
+  const eastOf=(p:CanonicalPosition)=>positionToEnu(p,start).east;
+  assert.ok(eastOf(mid)>-4.9 && eastOf(source.approach)<-5.1);
+  const fence=livestockCorridorCertificate("fixture-owner",.26,{...survey,solids:[
+    {minX:-5.1,maxX:-4.9,minZ:-1,maxZ:1},
+  ]})!;
+  assert.ok(fence(start,mid,.8));
   assert.equal(resolveLivestockWaterAccess("horse",start,[route],fence),null);
+  // A sub-cell post outside the centreline clears the goat/sheep radius only.
+  const post=livestockCorridorCertificate("fixture-owner",.26,{...survey,solids:[
+    {minX:-5.1,maxX:-4.9,minZ:.6,maxZ:.65},
+  ]})!;
+  assert.equal(resolveLivestockWaterAccess("horse",start,[route],post),null);
+  assert.ok(resolveLivestockWaterAccess("goat",start,[route],post));
+  assert.ok(resolveLivestockWaterAccess("sheep",start,[route],post));
+  for(const unsafe of [null,{...clear,dry:false},{...clear,clear:false},
+    {...clear,maxGrade:.30},{...clear,access:"owned" as const,ownerId:"other"}]){
+    const cells=[...survey.cells];
+    cells[3*survey.width+3]=unsafe; // swept interior, not an endpoint
+    const restricted=livestockCorridorCertificate("fixture-owner",.26,{...survey,cells})!;
+    assert.equal(resolveLivestockWaterAccess("horse",start,[route],restricted),null);
+    cells[3*survey.width+3]=clear; // cannot retroactively mutate a certificate
+    assert.equal(resolveLivestockWaterAccess("horse",start,[route],restricted),null);
+  }
+  assert.equal(corridor(start,term(start,-7.5),.8),false); // footprint leaves surveyed frame
+  assert.equal(livestockCorridorCertificate("fixture-owner",.26,{...survey,cells:[]}),null);
   assert.equal(resolveLivestockWaterAccess("horse",start,[route,route],corridor),null);
   assert.equal(resolveLivestockWaterAccess("horse",start,[{source,path:[mid,source.approach]}],corridor),null);
 });
@@ -73,4 +102,20 @@ test("the fixed lake 2 steep edge is not drinkable and the original Deep Sablewe
   const p=resolvedHorsePaddocksFor(place).find(p=>p.id.endsWith("/PLOT/FIELD/0"))!;
   assert.ok(freshwaterAccessAt(sourceToLonLat(p.centre.x,p.centre.z)).distanceM>200);
   assert.equal(horseSiteAt(p,p.centre.x,p.centre.z).waterM,Infinity);
+});
+
+test("diagonal swept-cell test rejects touching corners, not the whole bounding box",()=>{
+  const origin={lon:0,lat:0,elevation:0};
+  const valid={access:"owned" as const,ownerId:"owner",dry:true,clear:true,maxGrade:0};
+  const cells=Array.from({length:64},()=>valid as typeof valid | null);
+  const frame: LivestockGroundSurvey={origin,minX:-4,minZ:-4,width:8,depth:8,cells,solids:[]};
+  const a=term(origin,-2,2), b=term(origin,2,-2);
+  // From (-2,-2) to (2,2) in south-increasing source coordinates.
+  cells[2*8+5]=null; // x=[1,2], z=[-2,-1]: never swept
+  const open=livestockCorridorCertificate("owner",.26,frame)!;
+  assert.equal(open(a,b,.45),true);
+  assert.equal(open(a,b,NaN),false);
+  assert.equal(livestockCorridorCertificate("other",.26,frame)!(a,b,.45),false);
+  cells[3*8+4]=null; // x=[0,1], z=[-1,0]: touches near the origin
+  assert.equal(livestockCorridorCertificate("owner",.26,frame)!(a,b,.45),false);
 });
