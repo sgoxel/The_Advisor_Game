@@ -2389,6 +2389,8 @@ async function start() {
   let duckSceneRequested = false;
   let pigeonScene: ReturnType<typeof createPigeonScene> | undefined;
   let pigeonSceneRequested = false;
+  let gazelleScene: ReturnType<typeof import("./gazelle-scene.ts").createGazelleScene> | undefined;
+  let gazelleSceneRequested = false;
   let frogScene: ReturnType<typeof createWildFrogScene> | undefined;
   let frogSceneRequested = false;
   globe = new GlobeView(app);
@@ -3211,6 +3213,14 @@ async function start() {
         .catch(error => console.warn("Wild rabbits could not be displayed", error));
     }
     rabbitScene?.update(rabbitDetail, view.x, view.z, rabbitHalfHeightM, simulationTick);
+    const gazelleDetail = rabbitDetail && rabbitHalfHeightM < 70;
+    if (gazelleDetail && !gazelleSceneRequested) {
+      gazelleSceneRequested = true;
+      void import("./gazelle-scene.ts").then(({ createGazelleScene }) => {
+        gazelleScene = createGazelleScene(app,flatRoot,renderFrame);
+      }).catch(error => console.warn("Wild gazelles could not be displayed",error));
+    }
+    gazelleScene?.update(gazelleDetail,view.x,view.z,rabbitHalfHeightM,simulationTick);
     const duckHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       duckDetail = ready && layers.nature && projectionTransition <= 0.001 && duckHalfHeightM < 80;
     if (duckDetail && !duckSceneRequested) {
@@ -3978,6 +3988,7 @@ async function start() {
       rabbitScene: () => rabbitScene?.evidence() ?? null,
       duckScene: () => duckScene?.evidence() ?? null,
       pigeonScene: () => pigeonScene?.evidence() ?? null,
+      gazelleScene: () => gazelleScene?.evidence() ?? null,
       frogScene: () => frogScene?.evidence() ?? null,
       campaign: () => campaignIdentity ? { id: campaignIdentity.id, seed: campaignIdentity.seed, createdAtMs: campaignIdentity.createdAtMs } : null,
       /**
