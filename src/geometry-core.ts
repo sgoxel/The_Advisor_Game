@@ -437,11 +437,19 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
   // Original WebGL2 forest evidence also shows a visible 128→256 LOD
   // albedo block pop. Keep 64/128/256 vertices on the same canonical
   // 4-source-unit pigment grid instead of abruptly quadrupling their stride.
-  // The cheap coverage preview, larger-scale mesh budgets and all
-  // SEED/Simulation surface truth remain unchanged.
-  const resolution = options.terrainOnly
-      ? Math.min(8, t.size / 2)
-      : detailTerrainResolution(t.size),
+  // At the 1024→2048 handoff, an ordinary forest tile otherwise changes
+  // from 64-unit detail sampling to a 128-unit grid. Retain the finer grid
+  // on this one larger detail tier when its centre belongs to dry woodland.
+  // This caps the detail grid at 32 × 32 cells and leaves coverage unchanged.
+  const retainsForestGrid = () => {
+    if (t.size !== 2048) return false;
+    const x = t.minX + t.size / 2, z = t.minZ + t.size / 2,
+      surface = finalSurfaceRenderChannelsAt(x, z);
+    return surface.water.kind === "none" && surface.vegetationDensityScale > 0.35 &&
+      !!climateSampleAt(sourceToLonLat(x, z)).forestFamily;
+  };
+  const resolution = options.terrainOnly ? Math.min(8, t.size / 2)
+      : retainsForestGrid() ? 32 : detailTerrainResolution(t.size),
     step = t.size / resolution;
   // Each emitted grid coordinate has one exact SEED surface and one pigment.
   // The cache lives only for this tile build, with at most the bounded grid's
