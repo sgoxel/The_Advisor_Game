@@ -40,7 +40,8 @@ function position(roost:PigeonRoost,offset:Offset):CanonicalPosition {
   return {...point,elevation:roost.origin.elevation+offset.up};
 }
 
-export function resolvePigeonFlock(roost:PigeonRoost,obstacleAt:ObstacleAt):PigeonFlock|null {
+export function resolvePigeonFlock(roost:PigeonRoost,obstacleAt:ObstacleAt,
+  certifies?:(a:CanonicalPosition,b:CanonicalPosition)=>boolean):PigeonFlock|null {
   const {origin,placeCode,featureCode,widthM,depthM,yawRad}=roost;
   if(!placeCode || !featureCode || ![origin.lon,origin.lat,origin.elevation,widthM,depthM,yawRad].every(Number.isFinite) ||
     Math.abs(origin.lon)>Math.PI || Math.abs(origin.lat)>=Math.PI/2 ||
@@ -50,13 +51,14 @@ export function resolvePigeonFlock(roost:PigeonRoost,obstacleAt:ObstacleAt):Pige
   for(const [a,b] of SLOTS){
     const id=`${code}/${a+1}/${b+1}`,h=digest(id);
     const member:Pigeon={code:id,across:a,along:b,rangeM:4.8+(h%9)*.1,liftM:2.6+((h>>>9)%8)*.1};
-    let clear=true;
+    let clear=true,previous:CanonicalPosition|undefined;
     for(let j=0;j<=AIR_SAMPLES;j++){
       const q=position(roost,trajectory(roost,member,j/AIR_SAMPLES)),obstacle=obstacleAt(q);
-      if(obstacle===null || !Number.isFinite(obstacle) ||
+      if((previous && certifies && !certifies(previous,q)) || obstacle===null || !Number.isFinite(obstacle) ||
         (j===0||j===AIR_SAMPLES ? Math.abs(q.elevation-obstacle)>EPS : obstacle+EPS>=q.elevation)){
         clear=false;break;
       }
+      previous=q;
     }
     if(!clear)continue;
     members.push(Object.freeze(member));
