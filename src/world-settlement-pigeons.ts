@@ -1,3 +1,4 @@
+import {INN_ROOF} from "./inn-roof-layout.ts";
 import type {Place} from "./geography.ts";
 import {metresToSource,sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M,lonLatToSource,sourceToLonLat,wrapSourceX,type CanonicalPosition} from "./planet.ts";
@@ -90,45 +91,64 @@ function collectFootprint(centre:Feature){
   return [...features.values()];
 }
 
-export function worldPigeonFlockForVillage(place:Place):PigeonFlock|null {
-  // Village wells only in this first registry. No streetside or city placeholder.
-  if(place.kind!=="village") return null;
-  const plan=settlementExteriorFor(place),plot=plan.plots.find(p=>p.kind==="well");
+function resolvedRoostFeature(place:Place,kind:"well"|"inn") {
+  const plot=settlementExteriorFor(place).plots.find(p=>kind==="well"?p.kind==="well":p.service==="inn");
   if(!plot)return null;
   const seenTiles=new Set<string>();
-  let well:Feature|undefined;
   for(const p of plot.candidates){
     const tile=tileForPosition(p.x,p.z,STATIC_LEVEL);
     if(seenTiles.has(tile.key))continue;
     seenTiles.add(tile.key);
-    well=featuresFor(tile).find(f=>f.kind==="well"&&f.code.endsWith("/"+plot.id));
-    if(well)break;
+    const prop=featuresFor(tile).find(f=>f.code.endsWith("/"+plot.id)
+      && (kind==="well"?f.kind==="well":f.kind==="service"&&f.service==="inn"));
+    if(prop)return prop;
   }
-  if(!well)return null;
-  const footprint=collectFootprint(well);
+  return null;
+}
+
+export function worldPigeonFlockForSettlement(place:Place):PigeonFlock|null {
+  if(place.kind!=="village" && place.kind!=="city") return null;
+  const roostFeature=resolvedRoostFeature(place,"well")
+    ?? (place.kind==="city"?resolvedRoostFeature(place,"inn"):null);
+  if(!roostFeature)return null;
+  const inn=roostFeature.kind==="service",width=inn?(roostFeature.widthM??0)*INN_ROOF.footprintScale:wellWidth,
+    depth=inn?(roostFeature.depthM??0)*INN_ROOF.footprintScale:wellWidth,
+    height=inn?INN_ROOF.bottomM+INN_ROOF.thicknessM:wellTop;
+  if(!(width>0&&depth>0))return null;
+  const footprint=collectFootprint(roostFeature);
   if(!footprint)return null;
-  const sample=compilePigeonObstacleColumns(footprint,well.code);
+  const sample=compilePigeonObstacleColumns(footprint,roostFeature.code);
   if(!sample)return null;
-  const origin={...sourceToLonLat(well.x,well.z),elevation:well.y+wellTop},
-    yawRad=well.yawRad??0,roof:Column={x:well.x,z:well.z,base:well.y,yaw:yawRad,
-      halfWidthM:wellWidth/2,halfDepthM:wellWidth/2,heightM:wellTop},
-    roost:PigeonRoost={origin,yawRad,placeCode:place.code,featureCode:well.code,widthM:wellWidth,depthM:wellWidth};
+  const {x,z,y,code}=roostFeature, yawRad=roostFeature.yawRad??0,
+    origin={...sourceToLonLat(x,z),elevation:y+height},
+    roof:Column={x,z,base:y,yaw:yawRad,halfWidthM:width/2,halfDepthM:depth/2,heightM:height},
+    roost:PigeonRoost={origin,yawRad,placeCode:place.code,featureCode:code,widthM:width,depthM:depth};
+  let chimney:Column|undefined;
+  if(inn){
+    const east=roostFeature.widthM!*INN_ROOF.chimneyXFraction,south=roostFeature.depthM!*INN_ROOF.chimneyZFraction,
+      units=sourceUnitsPerMetreAt(z),c=Math.cos(yawRad),s=Math.sin(yawRad);
+    chimney={x:wrapSourceX(x+(east*c+south*s)*units.x),z:z+(-east*s+south*c)*units.z,
+      base:y,yaw:yawRad,halfWidthM:INN_ROOF.chimneyWidthM/2,halfDepthM:INN_ROOF.chimneyWidthM/2,
+      heightM:INN_ROOF.chimneyBottomM+INN_ROOF.chimneyHeightM};
+  }
   const obstacleAt=(p:CanonicalPosition)=>{
-    const {x,z}=lonLatToSource(p.lon,p.lat),s=finalSurfaceAt(x,z);
-    // Do not certify unknown free-standing canopy outside the cleared village.
-    if(s.water.kind!=="none" || s.deckHeight!==null || s.vegetationDensityScale>0 ||
-        (s.reservedUse!==place.code && s.traversal!=="road"))return null;
-    const ground=matchColumn(roof,x,z,0)?origin.elevation:s.surfaceHeight;
-    return Math.max(ground,sample(x,z));
+    const q=lonLatToSource(p.lon,p.lat),s=finalSurfaceAt(q.x,q.z);
+    // Outside an emitted roof, unknown ground/canopy in a flight column fails closed.
+    const onRoof=matchColumn(roof,q.x,q.z,0);
+    if((!inn || !onRoof) && (s.water.kind!=="none" || s.deckHeight!==null || s.vegetationDensityScale>0 ||
+        (s.reservedUse!==place.code && s.traversal!=="road")))return null;
+    const ground=onRoof?origin.elevation:s.surfaceHeight;
+    const flue=chimney && matchColumn(chimney,q.x,q.z,margin)?chimney.base+chimney.heightM:-Infinity;
+    return Math.max(ground,flue,sample(q.x,q.z));
   };
   return resolvePigeonFlock(roost,obstacleAt);
 }
 
 const cache=new Map<string,PigeonFlock|null>();
-export function seededPigeonFlockForVillage(place:Place):PigeonFlock|null{
-  if(place.kind!=="village")return null;
+export function seededPigeonFlockForSettlement(place:Place):PigeonFlock|null{
+  if(place.kind!=="village" && place.kind!=="city")return null;
   if(cache.has(place.code))return cache.get(place.code)!;
-  const flock=worldPigeonFlockForVillage(place);
+  const flock=worldPigeonFlockForSettlement(place);
   cache.set(place.code,flock);
   while(cache.size>CACHE_LIMIT)cache.delete(cache.keys().next().value!);
   return flock;
