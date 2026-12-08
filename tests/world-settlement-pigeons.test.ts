@@ -51,3 +51,17 @@ test("columns include building height and tree crown margins and exclude the cho
   assert.equal(compilePigeonObstacleColumns([{...tree,y:NaN}],roof.code),null);
   assert.equal(compilePigeonObstacleColumns(Array.from({length:321},(_,i)=>({...tree,code:String(i)})),roof.code),null);
 });
+
+test("the presentation's focus only looks up nearby stock and does not reroll a flock",async()=>{
+  const {pigeonFlockInView,pigeonVillageNear}=await import("../src/pigeon-focus.ts");
+  const {lonLatToSource,enuToPosition}=await import("../src/planet.ts");
+  const f=seededPigeonFlockForVillage(place)!;
+  const {x,z}=lonLatToSource(f.roost.origin.lon,f.roost.origin.lat);
+  const away=enuToPosition({east:200,north:0,up:0},f.roost.origin),a=lonLatToSource(away.lon,away.lat);
+  assert.equal(pigeonVillageNear(x,z),place.code);
+  assert.equal(pigeonFlockInView(f,x,z,4),f);
+  assert.equal(pigeonFlockInView(f,x,z,20),f);
+  assert.equal(pigeonFlockInView(f,x,z,38),null);
+  assert.equal(pigeonFlockInView(f,a.x,a.z,4),null);
+  assert.equal(pigeonFlockInView(f,x,z,4),f);
+});
