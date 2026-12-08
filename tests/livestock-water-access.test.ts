@@ -8,7 +8,7 @@ import { freshwaterAccessAt } from "../src/hydrology.ts";
 import { livestockWaterDistance, resolveLivestockWaterAccess } from "../src/livestock-water-access.ts";
 import { seededLakeDrinkingPoint, suppliedVillageWellPoint } from "../src/world-livestock-water.ts";
 import { livestockCorridorCertificate, type LivestockGroundSurvey } from "../src/livestock-route-corridor.ts";
-import { emittedTerrainGradeCells, withLivestockTerrainGrades } from "../src/livestock-terrain-evidence.ts";
+import { emittedTerrainGradeCells, withLivestockTerrainGrades, withLivestockTerrainWitnesses } from "../src/livestock-terrain-evidence.ts";
 import { sourceUnitsPerMetreAt } from "../src/physical-scale.ts";
 import { horseSiteAt } from "../src/domestic-horses.ts";
 
@@ -44,7 +44,7 @@ test("fixed emitted well authorizes a point only with matching explicit potable 
     cells:Array.from({length:60},()=>clear),
   };
   const at=lonLatToSource(start.lon,start.lat), tile=tileForPosition(at.x,at.z,13);
-  const grounded=withLivestockTerrainGrades(survey,tile);
+  const grounded=withLivestockTerrainGrades(survey,[tile]);
   assert.ok(grounded);
   assert.equal(grounded.cells.filter(c=>c!==null).length,52);
   const worldCorridor=livestockCorridorCertificate("fixture-owner",.26,grounded)!;
@@ -55,7 +55,7 @@ test("fixed emitted well authorizes a point only with matching explicit potable 
   assert.ok(resolveLivestockWaterAccess("horse",mid,[shortened],worldCorridor));
   const noRight=[...survey.cells];
   noRight[3*survey.width+3]=null;
-  const denied=withLivestockTerrainGrades({...survey,cells:noRight},tile)!;
+  const denied=withLivestockTerrainGrades({...survey,cells:noRight},[tile])!;
   assert.equal(denied.cells[3*survey.width+3],null);
   assert.equal(resolveLivestockWaterAccess("horse",mid,[shortened],
     livestockCorridorCertificate("fixture-owner",.26,denied)),null);
@@ -143,13 +143,41 @@ test("only continuously covered top triangles authorize actual terrain grades",(
   const origin={x:0,z:0}, u=sourceUnitsPerMetreAt(0);
   const tile={minX:-1,minZ:-1,size:2}, grid={minX:-1,minZ:-1,width:2,depth:2};
   const positions=new Float32Array([-2,2].flatMap(z=>[-2,2].flatMap(x=>[u.x*x,8+.4*x,u.z*z])).concat([0,0,0]));
-  const grade=(tri:number[])=>emittedTerrainGradeCells(origin,grid,tile,{
+  const grade=(tri:number[])=>emittedTerrainGradeCells(origin,grid,[{tile,terrain:{
     positions,indices:Uint32Array.from(tri),surfaceVertices:4,
-  });
+  }}]);
   const full=grade([0,1,2,1,3,2])!;
   assert.ok(full.every(g=>g!==null && Math.abs(g-.4)<1e-5));
   assert.equal(grade([0,1,2])![3],null);
   assert.equal(grade([0,1,2,1,3,2,0,1,2])![0],null);
   assert.deepEqual(grade([0,1,2,1,3,2,4,1,2]),full); // skirt does not count
   assert.equal(grade([0,1,9]),null);
+});
+
+test("a swept corridor crossing a detail seam needs both ground halves and independent access",()=>{
+  const origin={lon:0,lat:0,elevation:0}, u=sourceUnitsPerMetreAt(0);
+  // The emitted tile uses a dyadic source size, exactly represented by its Float32 vertices.
+  const size=2**Math.ceil(Math.log2(4*u.z));
+  const leftEdge=.5*u.x;
+  const tileAtX=(minX:number)=>({minX,minZ:-size/2,size});
+  const tileMesh=(minX:number)=>({tile:tileAtX(minX),terrain:{
+    positions:new Float32Array([-size/2,size/2].flatMap(z=>[-size/2,size/2].flatMap(x=>[x,8,z]))),
+    indices:Uint32Array.from([0,1,2,1,3,2]),surfaceVertices:4,
+  }});
+  const left=tileMesh(leftEdge-size),right=tileMesh(leftEdge);
+  const a=term(origin,-.5),b=term(origin,1.35);
+  const clear={access:"public" as const,dry:true,clear:true,maxGrade:0};
+  const cells:(typeof clear|null)[]=Array.from({length:8},()=>clear);
+  const survey:LivestockGroundSurvey={origin,minX:-2,minZ:-1,width:4,depth:2,cells,solids:[]};
+  const verified=(parts:Parameters<typeof withLivestockTerrainWitnesses>[1],snapshot=survey)=>
+    livestockCorridorCertificate("fixture-owner",.26,withLivestockTerrainWitnesses(snapshot,parts))?.(a,b,.45) ?? false;
+  assert.ok(verified([left,right]));
+  assert.ok(verified([right,left]));
+  assert.equal(verified([left]),false);
+  assert.equal(verified([right]),false);
+  assert.equal(verified([left,right,left]),false);
+  const overlapping=tileMesh(leftEdge-.2*u.x);
+  assert.equal(verified([left,overlapping]),false);
+  cells[2]=null; // lawful access removed on a cell split by the seam
+  assert.equal(verified([left,right]),false);
 });
