@@ -1,10 +1,10 @@
 import type { DogRouteSnapshot } from "./dog-route-certificate.ts";
-import { DOG_MAX_GRADE, type DogHousehold, type DogPoint } from "./domestic-dog.ts";
+import { DOG_MAX_GRADE, type DogGround, type DogHousehold, type DogPoint } from "./domestic-dog.ts";
 import { buildTile } from "./geometry.ts";
 import { rebuildNaturalSurface } from "./natural-surface-mesh.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { wrapSourceX } from "./planet.ts";
-import type { Tile } from "./world.ts";
+import { tileForPosition, type Tile } from "./world.ts";
 
 type Vertex = { x: number; y: number; z: number };
 type CellGrid = Pick<DogRouteSnapshot, "minX" | "minZ" | "width" | "depth">;
@@ -119,4 +119,31 @@ export function withEmittedDogTerrainGrades(home: DogHousehold, snapshot: DogRou
     const grade = grades[i];
     return c && grade !== null && grade <= DOG_MAX_GRADE ? { ...c, maxGrade: Math.max(c.maxGrade, grade) } : null;
   }) };
+}
+
+/** Only a whole-cell grade proof from the single canonical source tile.
+ * Ownership, dryness and actual emitted blockers are validated separately on
+ * the swept segment. A route crossing unsupplied grade terrain is rejected. */
+export function dogEmittedGradeGuard(home: DogHousehold): DogGround["certifies"] | null {
+  const origin=home.home, tile=tileForPosition(origin.x,origin.z,13);
+  const grid={minX:-10,minZ:-10,width:20,depth:20};
+  const t=rebuildNaturalSurface(tile,buildTile(tile,{terrainOnly:true}).terrain);
+  if(!t.replaced)return null;
+  const grades=dogTerrainGradeCells(origin,grid,tile,{positions:t.geometry.positions,
+    indices:t.geometry.indices,surfaceVertices:t.surfaceVertices});
+  if(!grades)return null;
+  const units=sourceUnitsPerMetreAt(origin.z);
+  return (a,b,radius)=>{
+    if(![a.x,a.z,b.x,b.z,radius].every(Number.isFinite)||!(radius>0&&radius<=.6))return false;
+    const x=wrapSourceX(a.x-origin.x)/units.x, u=wrapSourceX(b.x-origin.x)/units.x,
+      z=(a.z-origin.z)/units.z,v=(b.z-origin.z)/units.z,pad=radius+.005;
+    const lx=Math.ceil(Math.min(x,u)-pad)-1-grid.minX,hx=Math.floor(Math.max(x,u)+pad)-grid.minX,
+      lz=Math.ceil(Math.min(z,v)-pad)-1-grid.minZ,hz=Math.floor(Math.max(z,v)+pad)-grid.minZ;
+    if(lx<0||lz<0||hx>=grid.width||hz>=grid.depth)return false;
+    for(let j=lz;j<=hz;j++)for(let i=lx;i<=hx;i++){
+      const grade=grades[j*grid.width+i];
+      if(grade===null||!Number.isFinite(grade)||grade>DOG_MAX_GRADE)return false;
+    }
+    return true;
+  };
 }

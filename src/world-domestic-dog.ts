@@ -64,8 +64,8 @@ export function certifiedDomesticDogForSettlementHome(place: Place, index: numbe
 /** Authorize only the narrow approach emitted for this owner's actual front door.
  * Ground/occupancy and the pet registration are separate gates. A frontage
  * strip is not authority to enter a neighbour's yard or the adjoining road. */
-export function ownedDogFrontageCertificate(place: Place, index: number,
-  emitted: ReturnType<typeof featuresFor>): DogGround["certifies"] | null {
+function ownedDogFrontage(place: Place, index: number,
+  emitted: ReturnType<typeof featuresFor>) {
   const home = seededDogHousehold(place, index);
   const door = home && resolvedSettlementHomeDoorFor(place, index);
   if (!home || !door || !ownedDogHomeObstacle(place, index, emitted)) return null;
@@ -89,11 +89,31 @@ export function ownedDogFrontageCertificate(place: Place, index: number,
     || Math.sin(home.facingRad) * axisX + Math.cos(home.facingRad) * axisZ < .65) return null;
   // A capsule fits inside the rectangular path iff both endpoint disks do.
   // Apply a small inward guard; do not clamp or reroute a submitted segment.
-  return (from, to, radius) => radius > 0 && radius <= 1 && [from,to].every(point => {
+  const fits: DogGround["certifies"] = (from, to, radius) => radius > 0 && radius <= 1 && [from,to].every(point => {
     if (!Number.isFinite(point.x) || !Number.isFinite(point.z)) return false;
     const { across, along } = local(point), pad = radius + .005;
     return Math.abs(across) + pad <= halfWidth && Math.abs(along) + pad <= halfLength;
   });
+  const atAlong = (along: number): DogPoint => ({
+    x: wrapSourceX(x + along * axisX * metric.x), z: z + along * axisZ * metric.z,
+  });
+  return {home, fits, atAlong, halfLength, local};
+}
+
+export function ownedDogFrontageCertificate(place: Place, index: number,
+  emitted: ReturnType<typeof featuresFor>): DogGround["certifies"] | null {
+  return ownedDogFrontage(place,index,emitted)?.fits ?? null;
+}
+
+/** Single authored-by-SEED lane; don't hunt clip-free points or move the dog. */
+export function ownedDogFrontageLane(place: Place, index: number, emitted: ReturnType<typeof featuresFor>) {
+  const strip=ownedDogFrontage(place,index,emitted);
+  if(!strip)return null;
+  const start=strip.home.home, along=strip.local(start).along,
+    endAlong=Math.min(along+8,strip.halfLength-.465);
+  if(endAlong-along<3)return null;
+  const end=strip.atAlong(endAlong);
+  return strip.fits(start,end,.45)?{home:strip.home,route:[start,end] as const,fits:strip.fits}:null;
 }
 
 export function certifiedDomesticDogOnOwnedFrontage(place: Place, index: number, record: RegisteredDog | null,
