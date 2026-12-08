@@ -1,13 +1,15 @@
+import {climateSampleAt} from "./climate.ts";
+import {treeCrownTints,vegetationTint} from "./vegetation-palette.ts";
 import { HERO_GROUND_COVER_LIMITS, heroGroundCoverForTile } from "./hero-ground-cover.ts";
 import { forestCoverForTile } from "./forest-cover.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import {elevationToRenderY} from "./render-frame.ts";
-import type { ForestFamily, RGB } from "./climate.ts";
+import type { RGB } from "./climate.ts";
 import {
   vegetationForTile,
   type VegetationTelemetry,
 } from "./vegetation.ts";
-import { wrapSourceX } from "./planet.ts";
+import { sourceToLonLat, wrapSourceX } from "./planet.ts";
 import { nearbyWilderness } from "./wilderness.ts";
 import type { Tile } from "./world.ts";
 
@@ -17,21 +19,6 @@ type Geometry = {
   normals: Float32Array;
   colors: Uint8Array;
   indices: Uint32Array;
-};
-
-const TREE_COLORS: Readonly<Record<ForestFamily, readonly [RGB, RGB]>> = {
-  "conifer-boreal": [
-    [43, 79, 58],
-    [58, 96, 65],
-  ],
-  "temperate-deciduous-mixed": [
-    [69, 116, 63],
-    [88, 132, 72],
-  ],
-  "warm-dry-woodland": [
-    [104, 117, 69],
-    [124, 132, 76],
-  ],
 };
 
 class Builder {
@@ -144,7 +131,7 @@ class Builder {
 
   shrubLobe(x:number,z:number,radius:number,height:number,angle:number,tint:RGB) {
     const sides=7,up:Point=[0,1,0];
-    const leafTint=(gain:number):RGB=>[Math.round(tint[0]*gain),Math.round(tint[1]*gain),Math.round(tint[2]*gain)];
+    const leafTint=(gain:number):RGB=>tint.map(v=>Math.min(255,Math.round(v*gain))) as unknown as RGB;
     const point=(i:number,radial:number,y:number):Point=>{
       const a=angle+i*Math.PI*2/sides, uneven=1+.16*Math.sin(a*3)+.07*Math.cos(a*5);
       return [x+Math.cos(a)*radius*radial*uneven,y*(1+.06*Math.sin(a*2)),z+Math.sin(a)*radius*radial*uneven];
@@ -201,6 +188,9 @@ export function buildVegetationGeometry(tile: Tile): {
     timber: RGB = [78, 59, 42],
     rock: RGB = [126, 132, 116];
 
+  let localClimate:ReturnType<typeof climateSampleAt>|undefined;
+  const colorsAt=()=>localClimate??=climateSampleAt(sourceToLonLat(originX,originZ));
+
   for (const feature of features) {
     if (feature.family) continue; // Forests use dense, physically scaled crowns below.
     builder.placeAt(feature.x-originX,elevationToRenderY(feature.y),feature.z-originZ,feature.z);
@@ -238,7 +228,7 @@ export function buildVegetationGeometry(tile: Tile): {
       continue;
     }
 
-    const colors=TREE_COLORS["temperate-deciduous-mixed"],h=(7.2+(feature.variant%5))*size,r=2.6*size;
+    const colors=treeCrownTints(colorsAt(),feature.variant),h=(7.2+(feature.variant%5))*size,r=2.6*size;
     builder.box(x,y-.05,z,.6*size,h*.5,.6*size,timber);
     builder.cone(x,y+h*.35,z,r,h*.55,colors[0],8,angle);
     builder.cone(x+r*.4,y+h*.5,z,r*.7,h*.45,colors[1],7,angle+.3);
@@ -247,7 +237,7 @@ export function buildVegetationGeometry(tile: Tile): {
   const cover = forestCoverForTile(tile);
   for (const patch of cover.patches) {
     builder.placeAt(patch.x-originX,elevationToRenderY(patch.y),patch.z-originZ,patch.z);
-    const colors = TREE_COLORS[patch.family], r = patch.radiusM, h = patch.heightM, angle = variantAngle(patch.variant);
+    const colors = treeCrownTints(colorsAt(),patch.variant), r = patch.radiusM, h = patch.heightM, angle = variantAngle(patch.variant);
     builder.box(0,-.05,0,.48,h*.55,.48,timber);
     if (patch.family === "conifer-boreal") {
       builder.cone(0,h*.18,0,r,h*.7,colors[0],6,angle);
@@ -273,13 +263,13 @@ export function buildVegetationGeometry(tile: Tile): {
     const cost = plant.kind === "grass" ? 36 : 123;
     if (builder.triangles + cost > 8192) break;
     builder.placeAt(plant.x-originX,elevationToRenderY(plant.y),plant.z-originZ,plant.z);
-    const { radiusM:r, heightM:h } = plant, angle=variantAngle(plant.variant), light=plant.variant%2===0;
+    const { radiusM:r, heightM:h } = plant, angle=variantAngle(plant.variant);
     if (plant.kind === "grass") {
-      builder.grass(r,h,angle,light ? [121,149,63] : [96,130,51]);
+      builder.grass(r,h,angle,vegetationTint("grass",colorsAt(),plant.variant));
       grassTufts++;
     } else {
       shrubs++;
-      const tint:RGB=light ? [101,145,65] : [86,126,56];
+      const tint=vegetationTint("shrub",colorsAt(),plant.variant);
       for(let i=0;i<3;i++){
         const a=angle+i*Math.PI*2/3;
         builder.shrubLobe(Math.cos(a)*r*(.28+i*.026),Math.sin(a)*r*(.28+i*.03),r*(.58+i*.02),h*(1-i*.16),a,tint);
