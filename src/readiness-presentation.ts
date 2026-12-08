@@ -26,6 +26,12 @@ export function terrainDetailLabel(coherent: boolean, currentDetailSettled: bool
   return currentDetailSettled ? "ready" : "refining detail";
 }
 
+/** A retained old view is usable, but not the map scale just requested. */
+export function zoomPreparationLabel(currentBlend: number, requestedBlend: number, destinationReady: boolean): string | undefined {
+  if (destinationReady || Math.abs(requestedBlend - currentBlend) <= 0.001) return undefined;
+  return requestedBlend < currentBlend ? "Preparing local map…" : "Preparing globe view…";
+}
+
 /** The initial 100% milestone is the first genuinely usable current view,
  * not merely an available coarse terrain preview. Keep player access open
  * while authoritative resident facts and required fine geometry settle. */

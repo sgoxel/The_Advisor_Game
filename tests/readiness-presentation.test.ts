@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { terrainProgressText, terrainLoadingMessage, residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus } from "../src/readiness-presentation.ts";
+import { terrainProgressText, terrainLoadingMessage, residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus, zoomPreparationLabel } from "../src/readiness-presentation.ts";
 
 test("terrain percentage never asserts resident or full interaction readiness", () => {
   assert.equal(terrainProgressText(0), "Terrain 0%");
@@ -64,4 +64,12 @@ test("the startup timeout names only outstanding work and never marks unfinished
     terrainPercent: 100,
     message: "Opening the map while resident information loads…",
   });
+});
+
+test("a zoom handoff reports which requested terrain is still being prepared", () => {
+  assert.equal(zoomPreparationLabel(1, 0, false), "Preparing local map…");
+  assert.equal(zoomPreparationLabel(0, 1, false), "Preparing globe view…");
+  assert.equal(zoomPreparationLabel(0.6, 0, true), undefined);
+  assert.equal(zoomPreparationLabel(1, 1, false), undefined, "no false handoff after reversing");
+  assert.equal(zoomPreparationLabel(0.8, 0.8005, false), undefined);
 });
