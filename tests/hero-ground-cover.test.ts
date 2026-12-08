@@ -52,6 +52,11 @@ test("the fixed Alderwick countryside tile actually emits both forms in the exis
   assert.equal(view.telemetry.triangles,view.geometry.indices.length/3);
   assert.ok(view.telemetry.triangles<=8192);
   assert.ok(view.geometry.positions.every(Number.isFinite));
+  assert.equal(view.telemetry.estimatedBytes,view.geometry.positions.byteLength+view.geometry.normals.byteLength
+    +view.geometry.colors.byteLength+view.geometry.indices.byteLength);
+  assert.ok(view.geometry.positions.length/3 < view.geometry.indices.length*.7,
+    "smooth grass shares vertices without removing either visible face");
+  assert.ok(view.geometry.indices.every(i=>i<view.geometry.positions.length/3));
   assert.deepEqual(view,buildVegetationGeometry(t));
   const nextDetail=buildVegetationGeometry(tileForPosition(-48893,11661,16));
   assert.equal(nextDetail.telemetry.grassTufts,0);

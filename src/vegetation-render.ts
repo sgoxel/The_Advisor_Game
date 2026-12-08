@@ -112,6 +112,19 @@ class Builder {
     }
   }
 
+  /** Restrict indexed sharing to smooth foliage, where all the reused
+   * vertices deliberately share the same color and normal. Flat-shaded
+   * tree/rock/crown facets keep their original independent vertices. */
+  private foliage(points:readonly Point[],faces:readonly number[],tint:RGB,normal:Point){
+    const o=this.origin,start=this.positions.length/3;
+    for(const p of points){
+      this.positions.push(o.x+p[0]*o.sx,o.y+p[1]*o.sy,o.z+p[2]*o.sz);
+      this.normals.push(normal[0],normal[1],normal[2]);
+      this.colors.push(tint[0],tint[1],tint[2],255);
+    }
+    for(const i of faces)this.indices.push(start+i);
+  }
+
   grass(radius: number, height: number, angle: number, tint: RGB) {
     // Tapered leaves curve away from a shared, tightly spaced root crown.
     // Upward-biased foliage normals also light the reverse faces, avoiding
@@ -125,10 +138,7 @@ class Builder {
         c:Point=[x+dx*radius*.24+wx*.65,h*.58,z+dz*radius*.24+wz*.65],
         d:Point=[x+dx*radius*.24-wx*.65,h*.58,z+dz*radius*.24-wz*.65],
         tip:Point=[x+dx*radius*.80-dz*radius*.12,h,z+dz*radius*.80+dx*radius*.12];
-      for(const [p,q,r] of [[a,b,c],[a,c,d],[d,c,tip]]) {
-        this.triangle(p,q,r,tint,up);
-        this.triangle(r,q,p,tint,up);
-      }
+      this.foliage([a,b,c,d,tip],[0,1,2, 2,1,0, 0,2,3, 3,2,0, 3,2,4, 4,2,3],tint,up);
     }
   }
 
@@ -155,8 +165,7 @@ class Builder {
         right:Point=[bx+dx*span*.46+dz*width,height*1.022,bz+dz*span*.46-dx*width],
         end:Point=[bx+dx*span,height*.875,bz+dz*span];
       const leaf=leafTint(1.32+i*.08);
-      this.triangle(start,left,end,leaf,up);
-      this.triangle(start,end,right,leaf,up);
+      this.foliage([start,left,end,right],[0,1,2,0,2,3],leaf,up);
     }
   }
 
@@ -279,7 +288,7 @@ export function buildVegetationGeometry(tile: Tile): {
   }
   const geometry = builder.finish(),
     triangles = geometry.indices.length / 3,
-    estimatedVertices = triangles * 3,
+    estimatedVertices = geometry.positions.length / 3,
     estimatedBytes =
       estimatedVertices * (3 * 4 + 3 * 4 + 4) + triangles * 3 * 4;
   return {
