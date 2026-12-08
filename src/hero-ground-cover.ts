@@ -21,6 +21,23 @@ function permitsCover(surface: GroundSurface) {
     Number.isFinite(surface.groundHeight);
 }
 
+// A low-frequency field lets adjacent plants share growing conditions. The
+// horizontal lattice repeats across the planet seam, independent of tile order.
+const coverPatchSpacingM = 7.5;
+const coverPatchColumns = Math.max(1,Math.round(SOURCE_PRESENTATION_WIDTH / (sourceUnitsPerMetreAt(0).x * coverPatchSpacingM)));
+const coverPatchDepth = metresToSource(coverPatchSpacingM);
+function coverPatchAt(x: number, z: number) {
+  const columns = coverPatchColumns;
+  const gx = wrapSourceX(x) * columns / SOURCE_PRESENTATION_WIDTH;
+  const gz = z / coverPatchDepth;
+  const ix = Math.floor(gx), iz = Math.floor(gz);
+  const smooth = (t: number) => t * t * (3 - 2 * t);
+  const u = smooth(gx - ix), v = smooth(gz - iz);
+  const c = (dx: number, dz: number) =>
+    coordinateValue(((ix + dx) % columns + columns) % columns, iz + dz, 1081) / 4294967296;
+  return ((1-u)*c(0,0) + u*c(1,0))*(1-v) + ((1-u)*c(0,1) + u*c(1,1))*v;
+}
+
 /** Presentation-only micro-scatter at the finest terrain detail. Each row's
  * wrapped grid keeps approximately the same spacing in metres across latitudes. */
 export function heroGroundCoverForTile(tile: Pick<Tile,"size"|"minX"|"minZ">,
@@ -39,16 +56,21 @@ export function heroGroundCoverForTile(tile: Pick<Tile,"size"|"minX"|"minZ">,
       const key = ((col % columns) + columns) % columns;
       const hash = (salt: number) => coordinateValue(key, row, salt);
       const fraction = (salt: number) => hash(salt) / 4294967296;
-      const x = (col + .27 + .46 * fraction(1071)) * colSpacing;
-      const z = (row + .27 + .46 * fraction(1072)) * rowSpacing;
+      const x = (col + .085 + .83 * fraction(1071)) * colSpacing;
+      const z = (row + .045 + .91 * fraction(1072)) * rowSpacing;
       if (x < tile.minX || x >= maxX || z < tile.minZ || z >= maxZ) continue;
       if (candidateCount === limits.candidateCount) return {plants,candidateCount};
       candidateCount++;
       const centre = surfaceAt(wrapSourceX(x),z);
-      if (!permitsCover(centre) || fraction(1073) >= Math.min(1,centre.vegetationDensityScale) * .96) continue;
+      if (!permitsCover(centre)) continue;
+      const patch = coverPatchAt(x,z);
+      // Partial patches blend into fuller growth, without lowering hard caps
+      // or letting changes in camera/time reseed either the plants or field.
+      const occupancy = .99 - .52 * Math.max(0,.44-patch);
+      if (fraction(1073) >= Math.min(1,centre.vegetationDensityScale) * occupancy) continue;
       const kind = fraction(1074) < (centre.groundMaterial === "Woodland" ? .09 : .045) ? "shrub" : "grass";
-      const radiusM = kind === "shrub" ? .81 + .29*fraction(1075) : .95 + .29*fraction(1075);
-      const heightM = kind === "shrub" ? .48 + .36*fraction(1076) : .18 + .16*fraction(1076);
+      const radiusM = kind === "shrub" ? .81 + .29*fraction(1075) : .983 + .28*fraction(1075) + .148*patch;
+      const heightM = kind === "shrub" ? .48 + .36*fraction(1076) : .13 + .18*fraction(1076) + .14*patch;
       // Check corners outside the whole silhouette and cap height differences
       // so roots do not bridge an exposed drop, shoulder, bank or parcel edge.
       const local = sourceUnitsPerMetreAt(z), pad = radiusM * 1.16 + .18;

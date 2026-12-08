@@ -24,7 +24,15 @@ test("Hero terrain gets bounded, deterministic grass and shrubs rather than a di
   assert.deepEqual(a,heroGroundCoverForTile(tile,()=>meadow));
   const alias=heroGroundCoverForTile({...tile,minX:SOURCE_PRESENTATION_WIDTH},()=>meadow);
   assert.equal(alias.plants.length,a.plants.length);
-  assert.ok(alias.plants.every((p,i)=>p.variant===a.plants[i].variant && Math.abs(p.x-SOURCE_PRESENTATION_WIDTH-a.plants[i].x)<1e-9));
+  for(const [i,{x,...shape}] of alias.plants.entries()){
+    const {x:originalX,...originalShape}=a.plants[i];
+    assert.ok(Math.abs(x-SOURCE_PRESENTATION_WIDTH-originalX)<1e-9);
+    assert.equal(shape.variant,originalShape.variant);
+    assert.equal(shape.kind,originalShape.kind);
+    assert.equal(shape.z,originalShape.z);
+    assert.ok(Math.abs(shape.radiusM-originalShape.radiusM)<1e-7);
+    assert.ok(Math.abs(shape.heightM-originalShape.heightM)<1e-7);
+  }
   assert.deepEqual(heroGroundCoverForTile({...tile,size:4},()=>{throw Error("not a Hero tile");}),
     {plants:[],candidateCount:0});
 });
@@ -96,5 +104,7 @@ test("the reported phone meadow has substantial raised cover without exceeding t
     }
   }
   const occupied=pixels.reduce((a,b)=>a+b,0)/(n*n);
+  assert.ok(t.triangles<=2178 && t.estimatedBytes<=194832,
+    "more varied spacing should not increase the previous draft's pinned tile geometry");
   assert.ok(occupied>=.53 && occupied<=.70,`actual cover in the pinned 6 m meadow: ${occupied}`);
 });
