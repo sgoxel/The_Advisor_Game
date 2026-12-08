@@ -46,6 +46,7 @@ export function installLodCoverage(material: pc.StandardMaterial, detail?: Surfa
   material.setParameter("flatCoverage", 1);
   if (sd) {
     material.setParameter("sdSunDir", [0.4, 0.8, 0.45]);
+    material.setParameter("sdSunDaylight", 1);
     material.setParameter("sdStrength", 1);
   }
   material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("litUserDeclarationPS", "uniform float lodCoverage; uniform float flatCoverage;" + (sd?.glslDeclaration ?? ""));
