@@ -25,6 +25,7 @@ export type HighlandEagle = Readonly<{
   code: string;
   eyrie: EagleCliff;
   route: readonly Readonly<Enu>[];
+  routeDistances: readonly number[];
 }>;
 const axes = ["east", "north", "up"] as const;
 const land = new Set<TerrainClass>(["highland", "cliff", "snowy-mountain", "conifer-forest"]);
@@ -35,6 +36,7 @@ export const EAGLE_HORIZONTAL_CLEARANCE_M = 1.25;
 export const EAGLE_UPPER_CLEARANCE_M = .8;
 const envelope: Readonly<Enu> = { east: EAGLE_HORIZONTAL_CLEARANCE_M, north: EAGLE_HORIZONTAL_CLEARANCE_M, up: EAGLE_UPPER_CLEARANCE_M };
 const soarSeconds = 48, period = 150;
+const launchSeconds = 6, approachSeconds = 8, approachStart = soarSeconds - approachSeconds;
 const datum: Readonly<Enu> = Object.freeze({ east: 0, north: 0, up: 0 });
 const validBox = (b: Box) => axes.every(k => Number.isFinite(b.min[k]) && Number.isFinite(b.max[k]) && b.min[k] <= b.max[k]);
 const equalOrigin = (a: CanonicalPosition, b: CanonicalPosition) =>
@@ -93,9 +95,14 @@ export function resolveHighlandEagle(cliff: EagleCliff, air: EagleAirspace | nul
       if (sweeps(a, b, rock)) return null;
     }
   }
+  const routeDistances = [0];
+  for (let i = 1; i < route.length; i++) {
+    const a = route[i - 1], b = route[i];
+    routeDistances.push(routeDistances[i - 1] + Math.hypot(b.east - a.east, b.north - a.north, b.up - a.up));
+  }
   const cell = canonicalCell(cliff.contact.lon, cliff.contact.lat, 12, seed, generation);
   return Object.freeze({ code: `${cell.id}/WILD/EAGLE/${encodeURIComponent(cliff.id)}/0`,
-    eyrie: Object.freeze({ ...cliff, contact: Object.freeze({ ...cliff.contact }) }), route });
+    eyrie: Object.freeze({ ...cliff, contact: Object.freeze({ ...cliff.contact }) }), route, routeDistances: Object.freeze(routeDistances) });
 }
 
 function digest(key: string) {
@@ -121,9 +128,30 @@ export function highlandEagleAt(eagle: HighlandEagle, tick: number) {
   const origin = eagle.eyrie.contact, second = localSecondOfDay(tick, origin.lon);
   const start = eagleSoaringStart(eagle, localDayIndex(tick, origin.lon));
   const phase = eagleFlightPhase(second, start);
-  const last = eagle.route.length - 1;
-  const f = (phase ?? 0) * last / soarSeconds, i = Math.floor(f), t = f - i;
-  const a = eagle.route[i], b = eagle.route[i + 1];
+  const { route, routeDistances: distances } = eagle, last = route.length - 1;
+  const time = phase ?? 0;
+  let i: number, t: number;
+  if (time < launchSeconds) {
+    i = 0;
+    t = (time / launchSeconds) ** 2;
+  } else if (time >= approachStart) {
+    i = last - 1;
+    t = 1 - ((soarSeconds - time) / approachSeconds) ** 2;
+  } else {
+    // Traverse the certified straight segments by distance, not by knot
+    // count. Retime only: do not spline outside the swept corridor.
+    const d = distances[1] + (distances[last - 1] - distances[1])
+      * (time - launchSeconds) / (approachStart - launchSeconds);
+    let lo = 1, hi = last - 1;
+    while (hi - lo > 1) {
+      const mid = (hi + lo) >>> 1;
+      if (distances[mid] <= d) lo = mid;
+      else hi = mid;
+    }
+    i = lo;
+    t = (d - distances[i]) / (distances[i + 1] - distances[i]);
+  }
+  const a = route[i], b = route[i + 1];
   const q = { east: a.east + (b.east - a.east) * t, north: a.north + (b.north - a.north) * t, up: a.up + (b.up - a.up) * t };
   const action = phase === null ? "perch" : i === 0 ? "takeoff" : i === last - 1 ? "land" : "soar";
   return { code: eagle.code, action, position: action === "perch" ? origin : enuToPosition(q, origin),
