@@ -9,6 +9,10 @@ import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, resi
 import { TIME_SCALE } from "./clock.ts";
 import { createWildernessOverlay } from "./wilderness-overlay.ts";
 import type { createWildDuckScene } from "./wild-duck-scene.ts";
+import type { createPigeonScene } from "./pigeon-scene.ts";
+import { PIGEON_DETAIL_LIMIT_M } from "./pigeon-focus.ts";
+import type { createWildFrogScene } from "./wild-frog-scene.ts";
+import { FROG_DETAIL_LIMIT_M } from "./world-wild-frogs.ts";
 import type { createRabbitScene } from "./rabbit-scene.ts";
 import { nearbyWilderness } from "./wilderness.ts";
 import { compareText } from "./compare-text.ts";
@@ -2380,6 +2384,10 @@ async function start() {
   let rabbitSceneRequested = false;
   let duckScene: ReturnType<typeof createWildDuckScene> | undefined;
   let duckSceneRequested = false;
+  let pigeonScene: ReturnType<typeof createPigeonScene> | undefined;
+  let pigeonSceneRequested = false;
+  let frogScene: ReturnType<typeof createWildFrogScene> | undefined;
+  let frogSceneRequested = false;
   globe = new GlobeView(app);
   // Allocate after the engine reserves World/Depth/Skybox/UI layer IDs.
   coarseTerrainLayer = new pc.Layer({name:"Coarse terrain background"});
@@ -3208,6 +3216,24 @@ async function start() {
       }).catch(error => console.warn("Wild ducks could not be displayed", error));
     }
     duckScene?.update(duckDetail, view.x, view.z, duckHalfHeightM, simulationTick);
+    const pigeonHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
+      pigeonDetail = ready && layers.nature && layers.structures && projectionTransition <= 0.001 && pigeonHalfHeightM < PIGEON_DETAIL_LIMIT_M;
+    if (pigeonDetail && !pigeonSceneRequested) {
+      pigeonSceneRequested = true;
+      void import("./pigeon-scene.ts").then(({ createPigeonScene }) => {
+        pigeonScene = createPigeonScene(app, flatRoot, renderFrame);
+      }).catch(error => console.warn("Settlement pigeons could not be displayed", error));
+    }
+    pigeonScene?.update(pigeonDetail, view.x, view.z, pigeonHalfHeightM, simulationTick);
+    const frogHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
+      frogDetail = ready && layers.nature && projectionTransition <= 0.001 && frogHalfHeightM < FROG_DETAIL_LIMIT_M;
+    if (frogDetail && !frogSceneRequested) {
+      frogSceneRequested = true;
+      void import("./wild-frog-scene.ts").then(({ createWildFrogScene }) => {
+        frogScene = createWildFrogScene(app, flatRoot, renderFrame);
+      }).catch(error => console.warn("Wild frogs could not be displayed", error));
+    }
+    frogScene?.update(frogDetail, view.x, view.z, frogHalfHeightM, simulationTick);
     const npcListOpen = npcListIsOpen();
     const residentInspectorOpen = residentInspectorIsOpen();
     if (!npcListOpen) nearestResidentPending = false;
@@ -3947,6 +3973,8 @@ async function start() {
       workerSeeds: () => Object.fromEntries(workerSeeds),
       rabbitScene: () => rabbitScene?.evidence() ?? null,
       duckScene: () => duckScene?.evidence() ?? null,
+      pigeonScene: () => pigeonScene?.evidence() ?? null,
+      frogScene: () => frogScene?.evidence() ?? null,
       campaign: () => campaignIdentity ? { id: campaignIdentity.id, seed: campaignIdentity.seed, createdAtMs: campaignIdentity.createdAtMs } : null,
       /**
        * Read-only view of the durable campaign history (WP-S010-008-003). Reports
