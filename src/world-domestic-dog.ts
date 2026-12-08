@@ -1,3 +1,4 @@
+import { dogVerifiedDryFrontage } from "./dog-dry-frontage.ts";
 import { dogEmittedObstacleGuard, type DogSceneTile } from "./dog-scene-occupancy.ts";
 import { dogRouteCertificate, type DogRouteObstacle, type DogRouteSnapshot } from "./dog-route-certificate.ts";
 import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
@@ -117,5 +118,5 @@ export function certifiedDomesticDogWithEmittedClearance(place: Place,index: num
     rendered=dogEmittedObstacleGuard(home,surveyedTiles);
   if(!frontage||!independent||!rendered)return null;
   return domesticDogForSettlementHome(place,index,record,route,(a,b,radius)=>
-    frontage(a,b,radius)&&independent(a,b,radius)&&rendered(a,b,radius));
+    frontage(a,b,radius)&&dogVerifiedDryFrontage(a,b,radius)&&independent(a,b,radius)&&rendered(a,b,radius));
 }

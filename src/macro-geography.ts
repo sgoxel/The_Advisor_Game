@@ -636,6 +636,40 @@ export const macroIslands = MACRO_PLAN.islands;
 export const macroLakes = MACRO_PLAN.lakes;
 export const mountainSystems = MACRO_PLAN.mountainSystems;
 
+/** Certify a small spherical cap as dry mainland, without point sampling.
+ * Delta bounds the change of every orthonormal projection across the cap.
+ * Each score's derivative bound is the Frobenius norm of the normalized
+ * warp Jacobian (cosines bounded by one); max/min preserve the bound.
+ * Uncertain support boundaries and island-only land fail closed. */
+export function macroDryMainlandCap(position: LonLat, delta: number): boolean {
+  if (![position.lon, position.lat, delta].every(Number.isFinite) || !(delta > 0 && delta <= 1e-4)) return false;
+  const point = lonLatToUnit(position.lon, position.lat), reach = delta + 1e-12;
+  const mainland = MACRO_PLAN.continents.some(continent => {
+    const { east, north, up } = project(continent.basis, point);
+    if (up - reach <= SUPPORT_COS) return false;
+    const bound = (shape: Shape) => reach * Math.hypot(
+      Math.hypot(1, .065 * 4.3) / shape.radiusEast,
+      Math.hypot(1, .07 * 5.2) / shape.radiusNorth,
+    );
+    const lower = Math.max(...continent.lobes.map(shape => shapeScore(shape, east, north) - bound(shape)));
+    // A bay cannot cut a point if the uncut score is at least .32 there.
+    return lower > 0 && (lower >= .32 || continent.bays.every(shape =>
+      shapeScore(shape, east, north) + bound(shape) < 0));
+  });
+  if (!mainland) return false;
+  // Check every lake, not just the centre's continent: the winning continent
+  // can change across the cap even though the whole cap remains mainland.
+  const support = Math.cos(.14);
+  return MACRO_PLAN.lakes.every(lake => {
+    const { up } = project(lake.basis, point);
+    if (up + reach < support) return true;
+    if (up - reach <= support) return false;
+    const east = Math.sin(lake.radiusRad), north = east * lake.aspect;
+    const bound = reach * Math.hypot(Math.hypot(1, .055 * 3) / east, Math.hypot(1, .065 * 4) / north);
+    return smallFeatureScore(lake, point) + bound < 0;
+  });
+}
+
 export function macroSampleAt(position: LonLat, plan = MACRO_PLAN): MacroSample {
   const point = lonLatToUnit(position.lon, position.lat),
     scores = plan.continents.map((continent) => continentScore(continent, point));
