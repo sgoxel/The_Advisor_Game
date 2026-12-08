@@ -265,8 +265,21 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
 
   // The early 8x8 shoreline probe and unused adaptive samples never emit
   // vertices; defer their identical SEED-derived tint until vertex emission.
-  const tint = (point: Sample): readonly number[] =>
-    point.tint ?? (point.tint = terrainTint(point.x, point.z,32,undefined,0,false,point.surface));
+  const tint = (point: Sample): readonly number[] => {
+    if (point.tint) return point.tint;
+    const natural = terrainTint(point.x, point.z,32,undefined,0,false,point.surface);
+    if (point.wet !== "lake" || tile.size>16) return point.tint=natural;
+    const depth = Math.abs(shoreDistance(point));
+    const broad = Math.sin(point.x * 1.27 + point.z * 0.53),
+      small = Math.sin(point.x * 3.8 - point.z * 2.1 + broad * 0.8);
+    // Varied, short curves in the shallow band's outer edge, not a straight
+    // artificial border. Coverage stays on the already canonical wet side.
+    const width = .43 + .14 * broad + .06 * small;
+    const t = Math.min(1,Math.max(0,depth/width));
+    const seabedVisibility = .70 * (1 - t*t*(3 - 2*t));
+    const bedsilt = [94, 132, 127];
+    return point.tint=natural.map((value,i)=>value + (bedsilt[i]-value)*seabedVisibility);
+  };
 
   // For <=512-unit detail tiles, nearbyLandforms uses the original
   // conservative tile-radius + 80 reach. An empty set proves no local
@@ -407,6 +420,7 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
     cuts.set(key, result);
     return result;
   };
+  const bankFaces: Array<[{wet:Sample;dry:Sample},{wet:Sample;dry:Sample}]> = [];
   const roadCuts = new Map<string, { road: Sample; ground: Sample }>();
   const onRoad = (p: Sample) => p.wet === "none" && p.material === "Road";
   const roadCut = (a: Sample, b: Sample) => {
@@ -461,6 +475,15 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
     if(group==="skirt")return emitTriangle(a,b,c,group);
     if (wet(a) === wet(b) && wet(b) === wet(c)) return roadTriangle(a,b,c);
     const corners = [a,b,c];
+    if (tile.size <= 32 && corners.some(p=>p.wet==="lake") && corners.every(p=>p.wet==="none" || p.wet==="lake")) {
+      const ends: Array<{wet:Sample;dry:Sample}> = [];
+      for(let i=0;i<3;i++) {
+        const p=corners[i],q=corners[(i+1)%3];
+        if(wet(p)!==wet(q)) ends.push(cut(p,q));
+      }
+      if(ends.length===2 && ends.every(q=>q.wet.wet==="lake" && !wet(q.dry)))
+        bankFaces.push([ends[0],ends[1]]);
+    }
     for (const water of [false,true]) {
       const polygon: Sample[] = [];
       for (let i=0;i<3;i++) {
@@ -559,7 +582,9 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
         c.material !== middle.material || d.material !== middle.material,
       prepared = road || (preparedPlace && materialBoundary),
       formation = formationAt(middle, size),
-      target = formation ? Math.max(tile.size/128,formation.kind==='waterfall'?.125:formation.kind==='hill'?1:.5) : bridgeBank ? Math.max(0.25, tile.size / 256) : river
+      lakeLip = tile.size<=16 && (a.wet==="lake" || b.wet==="lake" || c.wet==="lake" || d.wet==="lake" || middle.wet==="lake") &&
+        (major || (middle.wet==="lake" && Math.abs(shoreDistance(middle))<size*.78+.32)),
+      target = lakeLip && !formation && !river && !prepared ? .25 : formation ? Math.max(tile.size/128,formation.kind==='waterfall'?.125:formation.kind==='hill'?1:.5) : bridgeBank ? Math.max(0.25, tile.size / 256) : river
         ? Math.max(tile.size / 128, Math.min(
             tile.size >= 256 ? 2 : tile.size >= 128 ? 1 : 0.5,
             tile.size / 32,
@@ -574,7 +599,7 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
       middle.surface.vegetationDensityScale > 0.35 &&
       a.wet === "none" && b.wet === "none" && c.wet === "none" && d.wet === "none" && middle.wet === "none" &&
       !!climateSampleAt(sourceToLonLat(middle.x, middle.z)).forestFamily;
-    if ((size > target && (formation || river || major || nearCoast || prepared)) || dryForestPigment) {
+    if ((size > target && (formation || river || major || nearCoast || prepared || lakeLip)) || dryForestPigment) {
       visit(x, z, half);
       visit(x, z + half, half);
       visit(x + half, z + half, half);
@@ -602,8 +627,21 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
   // Surface vertices are uniquely indexed before skirts append their separately
   // normalled edge vertices. Tests can validate canonical top heights directly.
   const surfaceVertices = positions.length / 3;
+  // The two clipped tops can differ in elevation by many metres. Connect
+  // their exact boundary points, without shifting either authoritative top.
+  for (const [a,b] of bankFaces) {
+    const base = (q:{wet:Sample;dry:Sample}):Sample => ({
+      ...q.dry, x:q.wet.x,z:q.wet.z,y:q.wet.y,
+      tint:tint(q.dry).map((component,i)=>component*(i===2?.70:.58)),
+    });
+    const ta=base(a), tb=base(b);
+    emitTriangle(a.dry,b.dry,tb,"skirt");
+    emitTriangle(a.dry,tb,ta,"skirt");
+  }
 
-  const borderStep = formations.length ? Math.max(tile.size/128,.125) : segments.length
+  // A close lake bank already has its own connecting face. Use the same
+  // fine edge samples for skirts so a long border chord cannot emerge through it.
+  const borderStep = bankFaces.length && tile.size <= 16 ? .25 : formations.length ? Math.max(tile.size/128,.125) : segments.length
     ? Math.max(tile.size / 128, Math.min(tile.size >= 256 ? 2 : tile.size >= 128 ? 1 : 0.5, tile.size / 32))
     : Math.max(4, tile.size / 128);
   for (let edge = 0; edge < 4; edge++)
@@ -656,6 +694,6 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
       (positions.length + normals.length + colors.length + indices.length + uvs.length) *
         8 +
       sampleCount * 200 + sampleRows.size * 128 +
-      skirtVertexIndices.size * 96 + (cuts.size + roadCuts.size) * 256,
+      skirtVertexIndices.size * 96 + (cuts.size + roadCuts.size) * 256 + bankFaces.length * 64,
   };
 }
