@@ -1,3 +1,4 @@
+import { dogEmittedObstacleGuard, type DogSceneTile } from "./dog-scene-occupancy.ts";
 import { dogRouteCertificate, type DogRouteObstacle, type DogRouteSnapshot } from "./dog-route-certificate.ts";
 import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
 import { type DogGround, type DogPoint, type RegisteredDog, resolveDomesticDog } from "./domestic-dog.ts";
@@ -103,4 +104,18 @@ export function certifiedDomesticDogOnOwnedFrontage(place: Place, index: number,
   const independentGround = dogRouteCertificate(home, snapshot, [house]);
   return independentGround ? domesticDogForSettlementHome(place,index,record,route,
     (from,to,radius) => frontage(from,to,radius) && independentGround(from,to,radius)) : null;
+}
+
+
+export function certifiedDomesticDogWithEmittedClearance(place: Place,index: number,record: RegisteredDog|null,
+  route: readonly DogPoint[],snapshot: DogRouteSnapshot|null,features: ReturnType<typeof featuresFor>,
+  surveyedTiles: readonly DogSceneTile[]) {
+  if(!record||!snapshot)return null;
+  const home=seededDogHousehold(place,index), house=ownedDogHomeObstacle(place,index,features);
+  if(!home||!house)return null;
+  const frontage=ownedDogFrontageCertificate(place,index,features), independent=dogRouteCertificate(home,snapshot,[house]),
+    rendered=dogEmittedObstacleGuard(home,surveyedTiles);
+  if(!frontage||!independent||!rendered)return null;
+  return domesticDogForSettlementHome(place,index,record,route,(a,b,radius)=>
+    frontage(a,b,radius)&&independent(a,b,radius)&&rendered(a,b,radius));
 }
