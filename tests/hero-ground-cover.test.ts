@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { heroGroundCoverForTile, HERO_GROUND_COVER_LIMITS } from "../src/hero-ground-cover.ts";
+import { buildVegetationGeometry } from "../src/vegetation-render.ts";
+import { tileForPosition } from "../src/world.ts";
+import { SOURCE_PRESENTATION_WIDTH } from "../src/planet.ts";
+
+type Surface = NonNullable<Parameters<typeof heroGroundCoverForTile>[1]> extends (...args: any[]) => infer V ? V : never;
+const meadow: Surface = {
+  water:{kind:"none",level:0,flowX:0,flowZ:0},
+  walkable:true,traversal:"open",deckHeight:null,reservedUse:null,
+  vegetationDensityScale:1,groundMaterial:"Meadow",groundHeight:27
+};
+const tile = {size:2,minX:0,minZ:0};
+
+test("Hero terrain gets bounded, deterministic grass and shrubs rather than a different tree scatter", () => {
+  const a = heroGroundCoverForTile(tile,()=>meadow);
+  assert.ok(a.plants.some(p=>p.kind==="shrub"));
+  assert.ok(a.plants.some(p=>p.kind==="grass"));
+  assert.ok(a.plants.length <= a.candidateCount && a.candidateCount <= HERO_GROUND_COVER_LIMITS.candidateCount);
+  assert.ok(a.plants.every(p=>p.x>=0 && p.x<2 && p.z>=0 && p.z<2 && p.y===27 && p.heightM<1));
+  assert.deepEqual(a,heroGroundCoverForTile(tile,()=>meadow));
+  const alias=heroGroundCoverForTile({...tile,minX:SOURCE_PRESENTATION_WIDTH},()=>meadow);
+  assert.equal(alias.plants.length,a.plants.length);
+  assert.ok(alias.plants.every((p,i)=>p.variant===a.plants[i].variant && Math.abs(p.x-SOURCE_PRESENTATION_WIDTH-a.plants[i].x)<1e-9));
+  assert.deepEqual(heroGroundCoverForTile({...tile,size:4},()=>{throw Error("not a Hero tile");}),
+    {plants:[],candidateCount:0});
+});
+
+test("roads, wet ground, decks, reservations and non-walkable surfaces reject ground plants",()=>{
+  const fields: Partial<Surface>[] = [
+    {groundMaterial:"Road"}, {traversal:"road"}, {deckHeight:1}, {reservedUse:"plot"},
+    {groundMaterial:"Settlement"}, {walkable:false}, {vegetationDensityScale:0},
+    {water:{...meadow.water,kind:"lake"}},
+  ];
+  for(const patch of fields)
+    assert.equal(heroGroundCoverForTile(tile,()=>({...meadow,...patch})).plants.length,0);
+  // A plant centred on a dry patch must also stay within it.
+  const full=heroGroundCoverForTile(tile,()=>meadow).plants;
+  const selected=full[Math.floor(full.length/2)];
+  const partial = heroGroundCoverForTile(tile,(x,z)=>Math.hypot(x-selected.x,z-selected.z)<.015
+    ? meadow : {...meadow,walkable:false});
+  assert.deepEqual(partial.plants,[]);
+});
+
+
+test("the fixed Alderwick countryside tile actually emits both forms in the existing nature mesh",()=>{
+  const t=tileForPosition(-48893,11661), view=buildVegetationGeometry(t);
+  assert.equal(t.size,2);
+  assert.ok(view.telemetry.grassTufts>0 && view.telemetry.shrubs>0);
+  assert.equal(view.telemetry.drawCalls,1);
+  assert.equal(view.telemetry.triangles,view.geometry.indices.length/3);
+  assert.ok(view.telemetry.triangles<=8192);
+  assert.ok(view.geometry.positions.every(Number.isFinite));
+  assert.deepEqual(view,buildVegetationGeometry(t));
+  const nextDetail=buildVegetationGeometry(tileForPosition(-48893,11661,16));
+  assert.equal(nextDetail.telemetry.grassTufts,0);
+  assert.equal(nextDetail.telemetry.shrubs,0);
+});
