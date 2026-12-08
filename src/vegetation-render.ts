@@ -1,4 +1,5 @@
 import { forestCoverForTile } from "./forest-cover.ts";
+import { forestPerchLimb } from "./forest-perch-limb.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import {elevationToRenderY} from "./render-frame.ts";
 import type { ForestFamily, RGB } from "./climate.ts";
@@ -64,6 +65,11 @@ class Builder {
     this.colors.push(tint[0], tint[1], tint[2], 255,
       tint[0], tint[1], tint[2], 255, tint[0], tint[1], tint[2], 255);
     this.indices.push(start, start + 1, start + 2);
+  }
+
+  timberLimb(triangles: ReturnType<typeof forestPerchLimb>, tint: RGB) {
+    if (!triangles) return;
+    for (const [a,b,c] of triangles.triangles) this.triangle(a,b,c,tint);
   }
 
   private quad(a: Point, b: Point, c: Point, d: Point, tint: RGB) {
@@ -186,6 +192,7 @@ export function buildVegetationGeometry(tile: Tile): {
     builder.placeAt(patch.x-originX,elevationToRenderY(patch.y),patch.z-originZ,patch.z);
     const colors = TREE_COLORS[patch.family], r = patch.radiusM, h = patch.heightM, angle = variantAngle(patch.variant);
     builder.box(0,-.05,0,.48,h*.55,.48,timber);
+    builder.timberLimb(forestPerchLimb(patch),timber);
     if (patch.family === "conifer-boreal") {
       builder.cone(0,h*.18,0,r,h*.7,colors[0],6,angle);
       builder.cone(0,h*.46,0,r*.74,h*.54,colors[1],6,angle+.25);
