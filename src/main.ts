@@ -19,7 +19,7 @@ import { compareText } from "./compare-text.ts";
 import {SETTLEMENT_ICON_FROM_SCALE, settlementSmallDetailsVisible} from "./political-presentation.ts";
 import {closeLightingEnabled, closeLightingWeight, eveningLightWeight} from "./street-lighting.ts";
 import {coverageKey, tileJobKey, nextStreamingJob, progressiveDetailKeys, visibleCoverageKeys, type TileJobKind} from "./streaming-coverage.ts";
-import { terrainProgressText, terrainLoadingMessage, residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus } from "./readiness-presentation.ts";
+import { terrainProgressText, terrainLoadingMessage, residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus, zoomPreparationLabel } from "./readiness-presentation.ts";
 import {elevationToRenderY, visibleSurfaceElevation, tiltedGroundPickDistance, firstComposedSurfaceRayHitDistance} from "./render-frame.ts";
 import * as pc from "playcanvas";
 import { loadDefaultCharacter, DEFAULT_CHARACTER_HEIGHT_M } from "./default-character.ts";
@@ -1566,12 +1566,15 @@ function processStreaming(material: pc.StandardMaterial) {
   // Compose first, then write only on change. A settled, unchanged frame must do
   // zero DOM writes (WP-S009-002-001); previously this text node was rewritten on
   // every rendered frame even though its content was identical.
+  const preparingZoom = zoomPreparationLabel(
+    projectionTransition, desiredProjectionTransition, !handoffWaitingForDestination,
+  );
   const tileStatusText =
-    (projectionTransition >= 0.999
+    (preparingZoom ?? (projectionTransition >= 0.999
       ? `Globe · ${globePass < GLOBE_PASSES.length ? "refining" : "ready"}`
       : projectionTransition > 0.001
         ? `Handoff · ${Math.round(projectionTransition * 100)}% · ${detailLabel}`
-        : `${activeKeys.length || 1} tiles · ${detailLabel}`) +
+        : `${activeKeys.length || 1} tiles · ${detailLabel}`)) +
     residentStatus + poleFeedback;
   if (tileStatusText !== lastTileStatusText) {
     lastTileStatusText = tileStatusText;
