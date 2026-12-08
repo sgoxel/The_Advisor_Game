@@ -38,3 +38,15 @@ export function initialWorldReady(
   return coherentTerrain && requiredDetailSettled &&
     (!residentFactRequested || residentFactReady);
 }
+
+/** Opening the map after a bounded wait is not the same as finishing it. */
+export function initialLoadingTimeoutStatus(terrainReady: boolean, residentFactPending: boolean) {
+  return {
+    terrainPercent: terrainReady ? 100 : 99,
+    message: terrainReady
+      ? "Opening the map while resident information loads…"
+      : residentFactPending
+        ? "Opening the map while terrain detail and resident information load…"
+        : "Opening the map while terrain detail loads…",
+  };
+}

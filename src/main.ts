@@ -15,7 +15,7 @@ import { compareText } from "./compare-text.ts";
 import {SETTLEMENT_ICON_FROM_SCALE, settlementSmallDetailsVisible} from "./political-presentation.ts";
 import {closeLightingEnabled, closeLightingWeight, eveningLightWeight} from "./street-lighting.ts";
 import {coverageKey, tileJobKey, nextStreamingJob, progressiveDetailKeys, visibleCoverageKeys, type TileJobKind} from "./streaming-coverage.ts";
-import { terrainProgressText, terrainLoadingMessage, residentFactSuffix, terrainDetailLabel, initialWorldReady } from "./readiness-presentation.ts";
+import { terrainProgressText, terrainLoadingMessage, residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus } from "./readiness-presentation.ts";
 import {elevationToRenderY, visibleSurfaceElevation, tiltedGroundPickDistance, firstComposedSurfaceRayHitDistance} from "./render-frame.ts";
 import * as pc from "playcanvas";
 import { loadDefaultCharacter, DEFAULT_CHARACTER_HEIGHT_M } from "./default-character.ts";
@@ -1536,11 +1536,10 @@ function processStreaming(material: pc.StandardMaterial) {
     wanted.every(tile => activeKeys.includes(tile.key)) &&
     Math.abs(surfaceDetail - (globeCoverageReady() ? localDetailWeight(view.halfHeight) : 1)) < 0.002 &&
     Math.abs(projectionTransition - desiredProjectionTransition) <= 0.001;
+  const residentFactPending = Boolean(residentRequest &&
+    !residentQueries.readyFor(residentRequest.key, residentRequest.tick));
   if (!initialWorldComplete && ready && initialWorldReady(
-    coverageComplete,
-    currentDetailSettled,
-    Boolean(residentRequest),
-    Boolean(residentRequest && residentQueries.readyFor(residentRequest.key, residentRequest.tick)),
+    coverageComplete, currentDetailSettled, Boolean(residentRequest), !residentFactPending,
   )) {
     initialWorldComplete = true;
     setLoadingProgress(100);
@@ -1551,12 +1550,12 @@ function processStreaming(material: pc.StandardMaterial) {
     setTimeout(() => $("loading").classList.add("done"), 350);
   } else if (!initialWorldComplete && readinessHeldSince !== null &&
       performance.now() - readinessHeldSince > LOADING_READINESS_TIMEOUT_MS) {
-    // Bounded honesty: if resident facts cannot arrive at all (an unrecoverable
-    // worker fault), show the world and its true status rather than a hung overlay.
-    // The status line will still read "residents pending".
+    // Bound the wait without claiming that outstanding terrain or resident
+    // work is already complete. Both continue after the overlay fades.
     initialWorldComplete = true;
-    setLoadingProgress(100);
-    $("loading-text").textContent = "Continuing without resident information…";
+    const fallback = initialLoadingTimeoutStatus(coverageComplete && currentDetailSettled, residentFactPending);
+    setLoadingProgress(fallback.terrainPercent);
+    $("loading-text").textContent = fallback.message;
     setTimeout(() => $("loading").classList.add("done"), 350);
   }
   const detailLabel = terrainDetailLabel(coverageComplete, currentDetailSettled);
