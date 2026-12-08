@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { localDayIndex, tickAtLocalTime } from "../src/clock.ts";
-import { greatCircleDistance, SOURCE_PRESENTATION_WIDTH } from "../src/planet.ts";
+import { greatCircleDistance, sourceToLonLat, SOURCE_PRESENTATION_WIDTH } from "../src/planet.ts";
 import { sourceUnitsPerMetreAt } from "../src/physical-scale.ts";
-import { resolveWildWolfPack, wildWolfPackAt, wolfPatrolLegSeconds, wolfPatrolStart, type WolfGround } from "../src/wild-wolf-pack.ts";
+import { resolveWildWolfPack, wildWolfPackAt, wolfLanePointAt, wolfPatrolLegSeconds, wolfPatrolStart, type WolfGround } from "../src/wild-wolf-pack.ts";
+import { resolveWolfChase, wildWolfPackWithChaseAt, type WolfPreySample } from "../src/wolf-chase.ts";
 import { seededWolfHabitatForCell, wildWolfPackForCell } from "../src/world-wild-wolf.ts";
 
 const cell = { x: -6112, z: 1451 };
@@ -82,4 +83,78 @@ test("illegal registration, too-large packs, wet or unverified ground never crea
   assert.equal(build(territory, { ...plain, at: () => ({ ...plain.at(), terrain: "lake" }) }), null);
   assert.equal(build(territory, { ...plain, at: () => ({ ...plain.at(), grade: .5 }) }), null);
   assert.equal(build(territory, { ...plain, at: () => ({ ...plain.at(), openCountry: false }) }), null);
+});
+
+test("fixed preview times show staggered pack members and opposite headings", () => {
+  const { territory, coverage } = fixedWildSite();
+  const pack = wildWolfPackForCell(cell.x, cell.z, territory, coverage)!;
+  const tick = (s: number) => tickAtLocalTime(3, s, pack.lon);
+  const start = wolfPatrolStart(pack, localDayIndex(tick(43200), pack.lon), "dawn");
+  const a = wildWolfPackAt(pack, tick(start + 16)), b = wildWolfPackAt(pack, tick(start + 28));
+  assert.deepEqual(a.map(w => w.action), ["watch", "roam", "roam"]);
+  assert.deepEqual(b.map(w => w.action), ["return", "watch", "watch"]);
+  assert.deepEqual(a.map(w => w.code), b.map(w => w.code));
+  assert.ok(Math.abs(Math.abs(b[0].bearing - b[1].bearing) - Math.PI) < 1e-9);
+  assert.deepEqual(wildWolfPackAt(pack, tick(start + 16)), a);
+});
+
+function fixedChase() {
+  const { territory, coverage, site, u } = fixedWildSite();
+  const pack = wildWolfPackForCell(cell.x, cell.z, territory, coverage)!;
+  const tick = (s: number) => tickAtLocalTime(3, s, pack.lon);
+  const start = wolfPatrolStart(pack, localDayIndex(tick(43200), pack.lon), "dawn");
+  const slot = tick(start + wolfPatrolLegSeconds(pack) + 1 + start % 3);
+  // An intentionally scheduled isolated smaller animal, not a normal-game
+  // spawn or a search for a naturally occurring overlap.
+  const prey = (at: number): WolfPreySample => {
+    const laneMetres = 19 - (at - slot) * 1.75;
+    const p = wolfLanePointAt(pack.members[0].lane, laneMetres / pack.distanceM);
+    return { laneMetres, position: { ...sourceToLonLat(p.x, p.z), elevation: p.elevation },
+      code: "controlled-small-wildlife", alive: true, eligible: true, territoryId: territory.id };
+  };
+  return { pack, slot, prey, coverage, site, u };
+}
+
+test("only the lead pursues across a scheduled eight-second window, then resumes the exact original patrol", () => {
+  const { pack, slot, prey, coverage } = fixedChase();
+  const event = resolveWolfChase(pack, slot, prey, coverage);
+  assert.ok(event);
+  assert.equal(event.preyCode, prey(slot).code);
+  const read = (t: number) => wildWolfPackWithChaseAt(pack, t, event);
+  const baseline = (t: number) => wildWolfPackAt(pack, t);
+  assert.deepEqual(read(slot - 1), baseline(slot - 1));
+  assert.deepEqual(read(slot)[0].position, baseline(slot)[0].position);
+  for (let dt = 0; dt < 8; dt++) {
+    const w = read(slot + dt);
+    assert.equal(w[0].action, dt < 4 ? "pursue" : "recover");
+    assert.deepEqual(w.slice(1), baseline(slot + dt).slice(1));
+    if (dt <= 4) assert.ok(greatCircleDistance(w[0].position, prey(slot + dt).position) > 2.99);
+  }
+  assert.ok(greatCircleDistance(read(slot)[0].position, read(slot + 4)[0].position) > 8.99);
+  assert.deepEqual(read(slot + 8), baseline(slot + 8));
+  assert.equal(resolveWolfChase(pack, slot, t => ({ ...prey(t), code: "other-small-wildlife" }), coverage)?.id, event.id);
+  assert.deepEqual(wildWolfPackWithChaseAt(pack, slot + 2, { ...event, startTick: slot + 1 }), baseline(slot + 2));
+  assert.deepEqual(wildWolfPackWithChaseAt(pack, slot + 2, { ...event, id: "incorrect-slot" }), baseline(slot + 2));
+  const copy = fixedChase();
+  assert.deepEqual(resolveWolfChase(copy.pack, copy.slot, copy.prey, copy.coverage), event);
+  const rehydrated = JSON.parse(JSON.stringify(event));
+  for (const dt of [7, 0, 6, 2, 8, 2])
+    assert.deepEqual(wildWolfPackWithChaseAt(copy.pack, slot + dt, rehydrated), read(slot + dt));
+});
+
+test("unscheduled, absent, late, substituted, stationary, out-of-lane or blocked prey cannot cause a chase", () => {
+  const { pack, slot, prey, coverage, site, u } = fixedChase();
+  assert.equal(resolveWolfChase(pack, slot - 1, prey, coverage), null);
+  assert.equal(resolveWolfChase(pack, slot + 1, prey, coverage), null);
+  assert.equal(resolveWolfChase(pack, slot, () => null, coverage), null);
+  assert.equal(resolveWolfChase(pack, slot, t => t === slot ? null : prey(t), coverage), null);
+  assert.equal(resolveWolfChase(pack, slot, t => ({ ...prey(t), code: String(t) }), coverage), null);
+  assert.equal(resolveWolfChase(pack, slot, () => prey(slot), coverage), null);
+  assert.equal(resolveWolfChase(pack, slot, t => ({ ...prey(t), alive: false }), coverage), null);
+  assert.equal(resolveWolfChase(pack, slot, t => ({ ...prey(t), territoryId: "foreign" }), coverage), null);
+  assert.equal(resolveWolfChase(pack, slot, t => ({ ...prey(t), laneMetres: prey(t).laneMetres - 1 }), coverage), null);
+  const fence = site.centre.x + 20.18 * u.x;
+  assert.equal(resolveWolfChase(pack, slot, prey,
+    (a, b, r) => coverage(a, b, r) && !(a.x < fence && b.x > fence)), null);
+  assert.deepEqual(wildWolfPackWithChaseAt(pack, slot + 2, null), wildWolfPackAt(pack, slot + 2));
 });

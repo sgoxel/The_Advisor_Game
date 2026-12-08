@@ -82,6 +82,16 @@ export function wolfPatrolStart(pack: WildWolfPack, day: number, window: keyof t
 }
 export const wolfPatrolLegSeconds = (pack: Pick<WildWolfPack, "distanceM">) => Math.ceil(pack.distanceM / speedMps);
 
+/** Interpolate within the same certified polyline used by patrol and pursuit. */
+export function wolfLanePointAt(lane: readonly Node[], fraction: number): Node {
+  const index = fraction * (lane.length - 1), i = Math.min(Math.floor(index), lane.length - 2), mix = index - i;
+  const a = lane[i], b = lane[i + 1];
+  return mix === 0 ? a : mix === 1 ? b : {
+    x: wrapSourceX(a.x + wrapSourceX(b.x - a.x) * mix), z: a.z + (b.z - a.z) * mix,
+    elevation: a.elevation + (b.elevation - a.elevation) * mix,
+  };
+}
+
 /** Order-independent analytical Simulation state. A caller can omit all meshes
  * offscreen without changing a single wildlife fact. */
 export function wildWolfPackAt(pack: WildWolfPack, tick: number) {
@@ -97,11 +107,7 @@ export function wildWolfPackAt(pack: WildWolfPack, tick: number) {
     else if (t >= leg + standSeconds && t < 2 * leg + standSeconds) {
       action = "return"; f = (2 * leg + standSeconds - t) / leg;
     }
-    const index = f * (wolf.lane.length - 1), i = Math.min(Math.floor(index), wolf.lane.length - 2), mix = index - i;
-    const a = wolf.lane[i], b = wolf.lane[i + 1], p = mix === 0 ? a : mix === 1 ? b : {
-      x: wrapSourceX(a.x + wrapSourceX(b.x - a.x) * mix), z: a.z + (b.z - a.z) * mix,
-      elevation: a.elevation + (b.elevation - a.elevation) * mix,
-    };
+    const p = wolfLanePointAt(wolf.lane, f);
     const angle = pack.bearing + (action === "return" ? Math.PI : 0);
     return { code: wolf.code, territoryId: pack.territoryId, action, position: { ...sourceToLonLat(p.x, p.z), elevation: p.elevation },
       bearing: Math.atan2(Math.sin(angle), Math.cos(angle)) };
