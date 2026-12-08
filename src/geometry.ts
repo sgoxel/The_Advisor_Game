@@ -1,4 +1,5 @@
 import {BUTCHER_ROOF,INN_ROOF} from "./inn-roof-layout.ts";
+import {residentialChimney,residentialChimneyMouth,type ChimneyMouth} from "./chimney-smoke.ts";
 import { facadeWindows } from "./street-lighting.ts";
 export * from "./geometry-core.ts";
 
@@ -1339,13 +1340,13 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
     }
     structures.boxYaw(x, y + bodyHeight - .06, z, width + roofOverhang, roofHeight, depth + roofOverhang, yaw, roof);
     if (tileSize <= 32) {
-      const chimney = offsetLocal(x, z, yaw, width * .26, -depth * .18);
+      const chimney = residentialChimney(width,depth,yaw,bodyHeight,urban);
       if (!close) {
         // Distant LOD retains the cheap opaque house and a readable door.
         const front = offsetLocal(x, z, yaw, 0, depth * .5 + .06);
         detail.boxYaw(front.x, y + .03, front.z, .9, 2.05, .09, yaw, color(78, 56, 40));
       }
-      detail.boxYaw(chimney.x, y + bodyHeight, chimney.z, .34, urban ? 1.05 : .78, .34, yaw, color(108, 102, 91));
+      detail.boxYaw(x+chimney.east, y+chimney.bottomM, z+chimney.south, .34, chimney.heightM, .34, yaw, color(108, 102, 91));
     }
     if (close && (feature.shop === "cafe" || feature.shop === "restaurant")) addShopFront(frameOf(closeDetail, yaw), width, depth, bodyHeight, feature.shop, variant);
   } else if (feature.kind === "keep") {
@@ -1564,6 +1565,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     all = Object.values(layers), originX = tile.minX + tile.size / 2, originZ = tile.minZ + tile.size / 2,
     // Close LOD glows each building's windows separately so Simulation-backed
     // occupancy can gate them; street lamps keep the shared tile-level glow.
+    chimneyMouths:ChimneyMouth[]=[],
     windowGlows = new Map<string, { builder: Builder; building: Omit<NightGlowBuilding, "geometry"> }>();
   if (tile.size <= 512) for (const feature of featuresFor(tile) as any[]) {
     const physical = feature.widthM !== undefined || feature.kind === "roadside-tree";
@@ -1583,6 +1585,8 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
         },
       });
     }
+    const chimney=residentialChimneyMouth(feature,tile.size);
+    if(chimney)chimneyMouths.push(chimney);
     drawFeature(feature, tile.size, layers, windowGlow);
   }
   return {
@@ -1595,6 +1599,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       closeDetail:layers.closeDetail.finish(),
       nightGlow:layers.nightGlow.finish(),
       lampPools:layers.lampPools.finish(),
+      chimneyMouths,
       nightGlowByBuilding: [...windowGlows.values()]
         .map(({ builder, building }) => ({ ...building, geometry: builder.finish() }))
         .filter((entry) => entry.geometry.positions.length > 0),

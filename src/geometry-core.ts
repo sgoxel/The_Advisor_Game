@@ -1,3 +1,4 @@
+import type {ChimneyMouth} from "./chimney-smoke.ts";
 import { roadWidthM, roadNormalSource } from "./road-dimensions.ts";
 import { landformAt } from './wilderness-terrain.ts';
 import {elevationToRenderY} from "./render-frame.ts";
@@ -38,6 +39,7 @@ export type TileGeometry = {
   lampPools?: Geometry;
   /** Per-building window glow (close LOD only), so occupancy can gate it. */
   nightGlowByBuilding?: NightGlowBuilding[];
+  chimneyMouths?: ChimneyMouth[];
 };
 /** One rendered building's own window glow plus the facts needed to decide occupancy. */
 export type NightGlowBuilding = {

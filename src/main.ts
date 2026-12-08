@@ -1,3 +1,5 @@
+import {CHIMNEY_SMOKE_LIMITS,chimneyMouthsInView,type ChimneyMouth} from "./chimney-smoke.ts";
+import type {createChimneySmokeScene} from "./chimney-smoke-scene.ts";
 import { residentFootRingGeometry } from "./resident-foot-ring.ts";
 import { separateVisibleActors } from "./actor-separation.ts";
 import { createAmbientChatter, type ChatterActor } from "./ambient-chatter.ts";
@@ -326,6 +328,7 @@ type CachedTile = {
   used: number;
   bytes: number;
   serial: number;
+  chimneyMouths?:readonly ChimneyMouth[];
 };
 const tileCache = new Map<string, CachedTile>();
 /**
@@ -1370,6 +1373,7 @@ function processStreaming(material: pc.StandardMaterial) {
       used: revision,
       bytes,
       serial: ++meshGroupUploads,
+      chimneyMouths: next.data.chimneyMouths,
     });
     cachedGeometryBytes += bytes;
     uploadsThisFrame++;
@@ -2383,6 +2387,8 @@ async function start() {
   app.root.addChild(camera);
   flatRoot = new pc.Entity("Flat world");
   app.root.addChild(flatRoot);
+  let smokeScene: ReturnType<typeof createChimneySmokeScene>|undefined, smokeRequested=false,
+    smokeMouths:readonly ChimneyMouth[]=[],lastSmokeSelection=-1;
   let rabbitScene: Awaited<ReturnType<typeof createRabbitScene>> | undefined;
   let rabbitSceneRequested = false;
   let duckScene: ReturnType<typeof createWildDuckScene> | undefined;
@@ -3202,6 +3208,24 @@ async function start() {
     // and lighting evidence cannot be captured at an unreadable hour.
     const simulationTick = effectiveTick(now);
     if(ready)updateWilderness(view.x,view.z,view.halfHeight,scaleValueForHalfHeight(view.halfHeight),projectionTransition,projectTransportGround);
+    const smokeHalfHeightM=view.halfHeight*CANONICAL_METRES_PER_SOURCE_UNIT;
+    const smokeSeconds=performance.now()/1000,smokePhase=Math.floor(smokeSeconds*15);
+    if(ready && projectionTransition<=.001 && tileLayerVisible("detail") && smokeHalfHeightM<=CHIMNEY_SMOKE_LIMITS.halfHeightM){
+      if(lastSmokeSelection!==smokePhase){
+        lastSmokeSelection=smokePhase;
+        smokeMouths=chimneyMouthsInView(activeKeys.flatMap(key=>{
+          const tile=tileCache.get(key);
+          return tile?.entity.enabled?tile.chimneyMouths??[]:[];
+        }),view.x,view.z,smokeHalfHeightM);
+      }
+      if(smokeMouths.length&&!smokeRequested){
+        smokeRequested=true;
+        void import("./chimney-smoke-scene.ts").then(({createChimneySmokeScene})=>{
+          smokeScene=createChimneySmokeScene(app,flatRoot,camera,renderFrame);
+        }).catch(error=>console.warn("Chimney smoke could not be displayed",error));
+      }
+    }else if(smokeMouths.length){smokeMouths=[];lastSmokeSelection=-1;}
+    smokeScene?.update(smokeMouths,smokeSeconds);
     const rabbitHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       rabbitDetail = ready && layers.nature && projectionTransition <= 0.001 && rabbitHalfHeightM < 80;
     if (rabbitDetail && !rabbitSceneRequested) {
@@ -3975,6 +3999,7 @@ async function start() {
     value: {
       seed: WORLD_SEED,
       workerSeeds: () => Object.fromEntries(workerSeeds),
+      chimneySmoke:()=>({visible:!!smokeScene&&smokeMouths.length>0,mouths:smokeMouths,...smokeScene?.evidence()}),
       rabbitScene: () => rabbitScene?.evidence() ?? null,
       duckScene: () => duckScene?.evidence() ?? null,
       pigeonScene: () => pigeonScene?.evidence() ?? null,
