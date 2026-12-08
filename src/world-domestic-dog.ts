@@ -2,7 +2,7 @@ import { dogRouteCertificate, type DogRouteObstacle, type DogRouteSnapshot } fro
 import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
 import { type DogGround, type DogPoint, type RegisteredDog, resolveDomesticDog } from "./domestic-dog.ts";
 import type { Place } from "./geography.ts";
-import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
+import { metresToSource, sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { wrapSourceX } from "./planet.ts";
 import { canonicalSettlementPopulation, settlementHomeFor } from "./settlement-exterior.ts";
 import { type featuresFor, finalSurfaceAt, finalSurfaceLocalSlopeAt, resolvedSettlementHomeDoorFor, resolvedSettlementHomeFacingFor } from "./world.ts";
@@ -56,4 +56,51 @@ export function certifiedDomesticDogForSettlementHome(place: Place, index: numbe
   const home = seededDogHousehold(place, index), house = ownedDogHomeObstacle(place, index, emitted);
   if (!home || !house) return null;
   return domesticDogForSettlementHome(place, index, record, route, dogRouteCertificate(home, snapshot, [house]));
+}
+
+
+/** Authorize only the narrow approach emitted for this owner's actual front door.
+ * Ground/occupancy and the pet registration are separate gates. A frontage
+ * strip is not authority to enter a neighbour's yard or the adjoining road. */
+export function ownedDogFrontageCertificate(place: Place, index: number,
+  emitted: ReturnType<typeof featuresFor>): DogGround["certifies"] | null {
+  const home = seededDogHousehold(place, index);
+  const door = home && resolvedSettlementHomeDoorFor(place, index);
+  if (!home || !door || !ownedDogHomeObstacle(place, index, emitted)) return null;
+  const pathCode = `${WORLD_SEED}/${WORLD_FOUNDATION_VERSION}/F/${place.id}/path/${home.homeId}`;
+  const matches = emitted.filter(f => f.kind === "path" && f.code === pathCode);
+  if (matches.length !== 1) return null;
+  const { x, z, ownerId, yawRad, length, footprintWidth, footprintDepth } = matches[0];
+  if (ownerId !== home.ownerId || yawRad === undefined || !Number.isFinite(yawRad)
+    || !Number.isFinite(x) || !Number.isFinite(z) || length === undefined
+    || !(length > metresToSource(1.2) && length < metresToSource(40))
+    || footprintWidth !== metresToSource(1.2) || footprintDepth !== length) return null;
+  const halfWidth = .6, halfLength = length / metresToSource(2);
+  const axisX = Math.sin(yawRad), axisZ = Math.cos(yawRad);
+  const metric = sourceUnitsPerMetreAt(z);
+  const local = (point: DogPoint) => {
+    const dx = wrapSourceX(point.x - x) / metric.x, dz = (point.z - z) / metric.z;
+    return { across: dx * axisZ - dz * axisX, along: dx * axisX + dz * axisZ };
+  };
+  const threshold = local(door);
+  if (Math.abs(threshold.across) > .005 || Math.abs(threshold.along + halfLength) > .005
+    || Math.sin(home.facingRad) * axisX + Math.cos(home.facingRad) * axisZ < .65) return null;
+  // A capsule fits inside the rectangular path iff both endpoint disks do.
+  // Apply a small inward guard; do not clamp or reroute a submitted segment.
+  return (from, to, radius) => radius > 0 && radius <= 1 && [from,to].every(point => {
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.z)) return false;
+    const { across, along } = local(point), pad = radius + .005;
+    return Math.abs(across) + pad <= halfWidth && Math.abs(along) + pad <= halfLength;
+  });
+}
+
+export function certifiedDomesticDogOnOwnedFrontage(place: Place, index: number, record: RegisteredDog | null,
+  route: readonly DogPoint[], snapshot: DogRouteSnapshot | null, emitted: ReturnType<typeof featuresFor>) {
+  if (!record || !snapshot) return null;
+  const home = seededDogHousehold(place, index), house = ownedDogHomeObstacle(place, index, emitted);
+  const frontage = ownedDogFrontageCertificate(place, index, emitted);
+  if (!home || !house || !frontage) return null;
+  const independentGround = dogRouteCertificate(home, snapshot, [house]);
+  return independentGround ? domesticDogForSettlementHome(place,index,record,route,
+    (from,to,radius) => frontage(from,to,radius) && independentGround(from,to,radius)) : null;
 }
