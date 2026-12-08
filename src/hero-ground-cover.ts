@@ -51,7 +51,7 @@ export function heroGroundCoverForTile(tile: Pick<Tile,"size"|"minX"|"minZ">,
       const heightM = kind === "shrub" ? .48 + .36*fraction(1076) : .18 + .16*fraction(1076);
       // Check corners outside the whole silhouette and cap height differences
       // so roots do not bridge an exposed drop, shoulder, bank or parcel edge.
-      const local = sourceUnitsPerMetreAt(z), pad = radiusM + .18;
+      const local = sourceUnitsPerMetreAt(z), pad = radiusM * 1.16 + .18;
       if (reservedAt(x,z,pad) || [-1,1].some(dx => [-1,1].some(dz => {
         const p = surfaceAt(wrapSourceX(x + dx*pad*local.x),z + dz*pad*local.z);
         return !permitsCover(p) || Math.abs(p.groundHeight-centre.groundHeight) > .24;

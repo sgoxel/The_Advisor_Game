@@ -1,3 +1,4 @@
+import {GRASS_ATLAS, makeGrassBladeAtlas} from "./grass-blade-atlas.ts";
 import { residentFootRingGeometry } from "./resident-foot-ring.ts";
 import { separateVisibleActors } from "./actor-separation.ts";
 import { createAmbientChatter, type ChatterActor } from "./ambient-chatter.ts";
@@ -249,6 +250,7 @@ let projectionTransition = 0,
   detailedMaxHorizontalM = 0,
   detailedMaxFloat32ErrorM = 0;
 let worldMaterial: pc.StandardMaterial | undefined;
+let grassMaterial: pc.StandardMaterial | undefined;
 let nightGlowMaterial: pc.StandardMaterial | undefined, lampPoolMaterial: pc.StandardMaterial | undefined;
 const GLOW_VISIBILITY_EPSILON = 1e-4;
 let eveningGlow = 0;
@@ -985,7 +987,7 @@ function applyPresentation() {
     camera.camera!.nearClip = 0.1;
     if (sunLight) sunLight.shadowDistance = Math.min(420, distance + below);
   }
-  for (const material of [worldMaterial, terrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) if (material) {
+  for (const material of [worldMaterial, grassMaterial, terrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) if (material) {
     // Replace terrain pixels rather than stacking translucent skirts over the
     // globe. One retained surface owns each pixel throughout the handoff.
     material.setParameter("flatCoverage", material === terrainMaterial || material === coarseTerrainMaterial ? 1 : 1 - projectionTransition);
@@ -1339,7 +1341,7 @@ function processStreaming(material: pc.StandardMaterial) {
     for (const [name, g] of Object.entries(next.data)) {
       if (!isGeometryLayer(g)) continue;
       const mesh = uploadGeometry(g, entity, name, name === "terrain" ?
-        (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! : material, next.kind === "coverage");
+        (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! : name==="nature" && g.uvs ? grassMaterial! : material, next.kind === "coverage");
       if (mesh) meshes.push(mesh);
     }
     entity.enabled = false;
@@ -1726,7 +1728,7 @@ function rebuildRendererResources(): RebuildTarget[] {
     rebuilt.push("globe-surface");
   } catch { /* report truthfully by omission */ }
   try {
-    for (const material of [worldMaterial, terrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) {
+    for (const material of [worldMaterial, grassMaterial, terrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) {
       material?.update();
     }
     rebuilt.push("materials");
@@ -2446,7 +2448,7 @@ async function start() {
     }
     // Moving water ripples (presentation time, wrapped to keep shader precision).
     const rippleTime=(performance.now()/1000)%600;
-    for(const material of [worldMaterial,terrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
+    for(const material of [worldMaterial,grassMaterial,terrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
     app.scene.ambientLight.set(...light.ambient);
     flatBackdrop.set(...light.sky,1);
     daylightTintUniform.set(light.terrainTint);
@@ -2462,6 +2464,19 @@ async function start() {
   material.cull = pc.CULLFACE_NONE;
   installLitSurfaceDetail(material);
   material.update();
+  const blades = new pc.Texture(app.graphicsDevice,{
+    name:"Shared grass cutout",width:GRASS_ATLAS.width,height:GRASS_ATLAS.height,format:pc.PIXELFORMAT_RGBA8,
+    mipmaps:false,minFilter:pc.FILTER_LINEAR,magFilter:pc.FILTER_LINEAR,addressU:pc.ADDRESS_CLAMP_TO_EDGE,addressV:pc.ADDRESS_CLAMP_TO_EDGE,
+  });
+  (blades.lock() as Uint8Array).set(makeGrassBladeAtlas());
+  blades.unlock();
+  grassMaterial=material.clone();
+  grassMaterial.opacityMap=blades;
+  grassMaterial.opacityMapChannel="a";
+  grassMaterial.alphaTest=.5;
+  // Standard alpha clipping keeps depth and opaque sorting; no translucent grass pass.
+  installLitSurfaceDetail(grassMaterial);
+  grassMaterial.update();
   const makeGlowMaterial = (pool:boolean) => {
     const glow = new pc.StandardMaterial();
     glow.diffuse = new pc.Color(0, 0, 0);

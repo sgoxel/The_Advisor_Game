@@ -1,3 +1,4 @@
+import {grassAtlasUv,grassWhiteUv} from "./grass-blade-atlas.ts";
 import {climateSampleAt} from "./climate.ts";
 import {treeCrownTints,vegetationTint} from "./vegetation-palette.ts";
 import { HERO_GROUND_COVER_LIMITS, heroGroundCoverForTile } from "./hero-ground-cover.ts";
@@ -19,6 +20,7 @@ type Geometry = {
   normals: Float32Array;
   colors: Uint8Array;
   indices: Uint32Array;
+  uvs?: Float32Array;
 };
 
 class Builder {
@@ -31,6 +33,8 @@ class Builder {
   private normals: number[] = [];
   private colors: number[] = [];
   private indices: number[] = [];
+  private uvs?:number[];
+  private addWhiteUv(count:number){ if(this.uvs)for(let i=0;i<count;i++)this.uvs.push(...grassWhiteUv); }
 
   private triangle(a: Point, b: Point, c: Point, tint: RGB, foliageNormal?: Point) {
     // Dense Hero/Close forests emit thousands of triangles. Retain the exact
@@ -55,6 +59,7 @@ class Builder {
     this.colors.push(tint[0], tint[1], tint[2], 255,
       tint[0], tint[1], tint[2], 255, tint[0], tint[1], tint[2], 255);
     this.indices.push(start, start + 1, start + 2);
+    this.addWhiteUv(3);
   }
 
   private quad(a: Point, b: Point, c: Point, d: Point, tint: RGB) {
@@ -110,24 +115,25 @@ class Builder {
       this.colors.push(tint[0],tint[1],tint[2],255);
     }
     for(const i of faces)this.indices.push(start+i);
+    this.addWhiteUv(points.length);
   }
 
-  grass(radius: number, height: number, angle: number, tint: RGB) {
-    // Tapered leaves curve away from a shared, tightly spaced root crown.
-    // Upward-biased foliage normals also light the reverse faces, avoiding
-    // alternating black strips at an overhead camera.
-    const up: Point = [0,1,0];
-    for (let i = 0; i < 6; i++) {
-      const radial=angle+i*Math.PI/3+.09*Math.sin(angle+i*4.1), dx=Math.cos(radial), dz=Math.sin(radial),
-        width=radius*(.30+(i%3)*.036), h=height*(.70+(i%4)*.1),
-        mid=radius*(.55+(i%3)*.031), reach=radius*(.88+(i%4)*.038),
-        gain=.88+(i%4)*.08;
-      const root:Point=[dx*radius*.045,.025,dz*radius*.045],
-        left:Point=[dx*mid+dz*width,h*.74,dz*mid-dx*width],
-        right:Point=[dx*mid-dz*width,h*.85,dz*mid+dx*width],
-        tip:Point=[dx*reach-dz*radius*.12,h,dz*reach+dx*radius*.12];
-      const blade:RGB=[Math.min(255,Math.round(tint[0]*gain)),Math.min(255,Math.round(tint[1]*gain)),Math.min(255,Math.round(tint[2]*gain))];
-      this.foliage([root,left,tip,right],[0,3,1,1,3,2],blade,up);
+  grass(radius:number,height:number,angle:number,tint:RGB,variant:number){
+    if(!this.uvs){
+      this.uvs=[];
+      this.addWhiteUv(this.positions.length/3);
+    }
+    for(let i=0;i<3;i++){
+      const a=angle+i*Math.PI/3+.14*Math.sin(angle*2+i*4.7),dx=Math.cos(a),dz=Math.sin(a),
+        back=radius*(.83+(i%2)*.06),front=radius*(.88+i*.044),w=radius*(.50+i*.027),
+        h=height*(.72+i*.15),shift=radius*.09*Math.sin(angle+i);
+      const p=(u:number,v:number,y:number):Point=>[dx*u-dz*(v+shift),y,dz*u+dx*(v+shift)];
+      const gain=.90+i*.10, c=tint.map(n=>Math.min(255,Math.round(n*gain))) as unknown as RGB;
+      this.foliage([p(-back,-w,.028+i*.025),p(-back,w,.045+i*.03),
+        p(front,w,h),p(front,-w,h*.76)],[0,1,2,0,2,3],c,[0,1,0]);
+      const uv=[grassAtlasUv(variant+i,0,0),grassAtlasUv(variant+i,0,1),
+        grassAtlasUv(variant+i,1,1),grassAtlasUv(variant+i,1,0)].flat();
+      for(let j=0;j<8;j++)this.uvs[this.uvs.length-8+j]=uv[j];
     }
   }
 
@@ -166,6 +172,7 @@ class Builder {
       normals: new Float32Array(this.normals),
       colors: new Uint8Array(this.colors),
       indices: new Uint32Array(this.indices),
+      ...(this.uvs?{uvs:new Float32Array(this.uvs)}:{}),
     };
   }
 }
@@ -264,12 +271,12 @@ export function buildVegetationGeometry(tile: Tile): {
   const baseInstances=features.filter(f=>!f.family).length+cover.patches.length;
   const maxInstances=Math.max(telemetry.maxInstances,320);
   for (const plant of ground.plants) {
-    const cost = plant.kind === "grass" ? 12 : 36;
+    const cost = plant.kind === "grass" ? 6 : 36;
     if (builder.triangles + cost > 8192 || baseInstances+grassTufts+shrubs >= maxInstances) break;
     builder.placeAt(plant.x-originX,elevationToRenderY(plant.y),plant.z-originZ,plant.z);
     const { radiusM:r, heightM:h } = plant, angle=variantAngle(plant.variant);
     if (plant.kind === "grass") {
-      builder.grass(r,h,angle,vegetationTint("grass",colorsAt(),plant.variant));
+      builder.grass(r,h,angle,vegetationTint("grass",colorsAt(),plant.variant),plant.variant);
       grassTufts++;
     } else {
       shrubs++;
@@ -281,7 +288,7 @@ export function buildVegetationGeometry(tile: Tile): {
     triangles = geometry.indices.length / 3,
     estimatedVertices = geometry.positions.length / 3,
     estimatedBytes =
-      estimatedVertices * (3 * 4 + 3 * 4 + 4) + triangles * 3 * 4;
+      estimatedVertices * (3 * 4 + 3 * 4 + 4) + triangles * 3 * 4 + (geometry.uvs?.byteLength??0);
   return {
     geometry,
     telemetry: {
