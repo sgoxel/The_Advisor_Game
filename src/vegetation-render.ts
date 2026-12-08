@@ -1,3 +1,4 @@
+import { natureWindPhase, natureWindWeight } from "./nature-wind.ts";
 import {climateSampleAt} from "./climate.ts";
 import {treeCrownTints,vegetationTint} from "./vegetation-palette.ts";
 import { HERO_GROUND_COVER_LIMITS, heroGroundCoverForTile } from "./hero-ground-cover.ts";
@@ -19,11 +20,26 @@ type Geometry = {
   normals: Float32Array;
   colors: Uint8Array;
   indices: Uint32Array;
+  wind?: Uint8Array;
 };
 
 class Builder {
+  private wind: number[] | undefined;
+  private bend: { phase:number; base:number; height:number; maxM:number } | undefined;
+  private hasBend = false;
+  constructor(windy: boolean) { if(windy)this.wind=[]; }
+  bendLeaves(variant:number,base:number,height:number,maxM:number){
+    if(this.wind)this.bend={phase:natureWindPhase(variant),base,height,maxM};
+  }
+  private windAt(y:number){
+    if(!this.wind)return;
+    const b=this.bend,w=b?natureWindWeight(y,b.base,b.height,b.maxM):0;
+    this.hasBend ||= w>0;
+    this.wind.push(w,w?b!.phase:0,0,0);
+  }
   private origin = { x: 0, y: 0, z: 0, sx: 1, sy: 1, sz: 1 };
   placeAt(x: number, y: number, z: number, sourceZ: number) {
+    this.bend=undefined;
     const metric = sourceUnitsPerMetreAt(sourceZ);
     this.origin = { x, y, z, sx: metric.x, sy: metric.z, sz: metric.z };
   }
@@ -50,6 +66,7 @@ class Builder {
       normalZ = foliageNormal?.[2] ?? nz / length,
       start = this.positions.length / 3;
     this.positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    if(this.wind){this.windAt(a[1]);this.windAt(b[1]);this.windAt(c[1]);}
     this.normals.push(normalX, normalY, normalZ,
       normalX, normalY, normalZ, normalX, normalY, normalZ);
     this.colors.push(tint[0], tint[1], tint[2], 255,
@@ -106,6 +123,7 @@ class Builder {
     const o=this.origin,start=this.positions.length/3;
     for(const p of points){
       this.positions.push(o.x+p[0]*o.sx,o.y+p[1]*o.sy,o.z+p[2]*o.sz);
+      this.windAt(p[1]);
       this.normals.push(normal[0],normal[1],normal[2]);
       this.colors.push(tint[0],tint[1],tint[2],255);
     }
@@ -164,6 +182,7 @@ class Builder {
       normals: new Float32Array(this.normals),
       colors: new Uint8Array(this.colors),
       indices: new Uint32Array(this.indices),
+      ...(this.hasBend && this.wind ? {wind:new Uint8Array(this.wind)} : {}),
     };
   }
 }
@@ -177,12 +196,12 @@ function variantAngle(variant: number) {
  * positions and exclusion remain in vegetation.ts / forest-cover.ts; this
  * layer only changes silhouette using the stable per-feature variant.
  */
-export function buildVegetationGeometry(tile: Tile): {
+export function buildVegetationGeometry(tile: Tile, natureWind = false): {
   geometry: Geometry;
   telemetry: VegetationTelemetry & { grassTufts: number; shrubs: number };
 } {
   const { features, telemetry } = vegetationForTile(tile),
-    builder = new Builder(),
+    builder = new Builder(natureWind && tile.size<=HERO_GROUND_COVER_LIMITS.tileSize),
     originX = tile.minX + tile.size / 2,
     originZ = tile.minZ + tile.size / 2,
     timber: RGB = [78, 59, 42],
@@ -230,6 +249,7 @@ export function buildVegetationGeometry(tile: Tile): {
 
     const colors=treeCrownTints(colorsAt(),feature.variant),h=(7.2+(feature.variant%5))*size,r=2.6*size;
     builder.box(x,y-.05,z,.6*size,h*.5,.6*size,timber);
+    builder.bendLeaves(feature.variant,h*.35,h*.6,.075);
     builder.cone(x,y+h*.35,z,r,h*.55,colors[0],8,angle);
     builder.cone(x+r*.4,y+h*.5,z,r*.7,h*.45,colors[1],7,angle+.3);
   }
@@ -239,6 +259,7 @@ export function buildVegetationGeometry(tile: Tile): {
     builder.placeAt(patch.x-originX,elevationToRenderY(patch.y),patch.z-originZ,patch.z);
     const colors = treeCrownTints(colorsAt(),patch.variant), r = patch.radiusM, h = patch.heightM, angle = variantAngle(patch.variant);
     builder.box(0,-.05,0,.48,h*.55,.48,timber);
+    builder.bendLeaves(patch.variant,h*.18,h*.82,.08);
     if (patch.family === "conifer-boreal") {
       builder.cone(0,h*.18,0,r,h*.7,colors[0],6,angle);
       builder.cone(0,h*.46,0,r*.74,h*.54,colors[1],6,angle+.25);
@@ -265,10 +286,12 @@ export function buildVegetationGeometry(tile: Tile): {
     builder.placeAt(plant.x-originX,elevationToRenderY(plant.y),plant.z-originZ,plant.z);
     const { radiusM:r, heightM:h } = plant, angle=variantAngle(plant.variant);
     if (plant.kind === "grass") {
+      builder.bendLeaves(plant.variant,.022,h-.022,.044);
       builder.grass(r,h,angle,vegetationTint("grass",colorsAt(),plant.variant));
       grassTufts++;
     } else {
       shrubs++;
+      builder.bendLeaves(plant.variant,.035,h-.035,.050);
       const tint=vegetationTint("shrub",colorsAt(),plant.variant);
       for(let i=0;i<3;i++){
         const a=angle+i*Math.PI*2/3;
@@ -280,7 +303,7 @@ export function buildVegetationGeometry(tile: Tile): {
     triangles = geometry.indices.length / 3,
     estimatedVertices = geometry.positions.length / 3,
     estimatedBytes =
-      estimatedVertices * (3 * 4 + 3 * 4 + 4) + triangles * 3 * 4;
+      estimatedVertices * (3 * 4 + 3 * 4 + 4) + triangles * 3 * 4 + (geometry.wind?.byteLength ?? 0);
   return {
     geometry,
     telemetry: {

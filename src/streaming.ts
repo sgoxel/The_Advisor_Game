@@ -87,6 +87,7 @@ export type GeometryBufferSet = Record<
     colors: ArrayBufferView;
     indices: ArrayBufferView;
     uvs?: ArrayBufferView;
+    wind?: ArrayBufferView;
   }
 >;
 
@@ -101,6 +102,7 @@ export function estimateGeometryBytes(data: object): number {
     bytes += geometry.colors?.byteLength ?? 0;
     bytes += geometry.indices?.byteLength ?? 0;
     bytes += geometry.uvs?.byteLength ?? 0;
+    bytes += geometry.wind?.byteLength ?? 0;
   }
   return bytes;
 }

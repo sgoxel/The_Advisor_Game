@@ -26,6 +26,8 @@ export type Geometry = {
   colors: Uint8Array;
   indices: Uint32Array;
   uvs?: Float32Array;
+  /** Optional immutable per-vertex [weight, phase, padding, padding] nature stream. */
+  wind?: Uint8Array;
 };
 export type TileGeometry = {
   terrain: Geometry;
