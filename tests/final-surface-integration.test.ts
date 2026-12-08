@@ -20,7 +20,7 @@ import {
   resetFinalSurfaceTelemetry,
 } from "../src/world.ts";
 
-import { roadTangentAt } from "../src/world-core.ts";
+import { finalSurfaceRenderChannelsAt, roadTangentAt } from "../src/world-core.ts";
 
 const EPS = 1e-9;
 
@@ -427,4 +427,31 @@ test("the real crossing bank overlap cannot create a shelf over its channel", ()
   assert.equal(bank.water.kind,"none");
   assert.ok(bank.groundHeight>=channel.water.level);
   assert.ok(bank.groundHeight<=channel.water.level+1,"overlapping banks conceal the real crossing");
+});
+
+
+test("broad village and city clearances do not stamp the natural woodland pigment", () => {
+  for (const kind of ["village", "city"] as const) {
+    const place = places.find(p => p.kind === kind)!;
+    assert.ok(place);
+    const radiusM = kind === "city" ? 1_000 : 300;
+    let points = 0;
+    for (let i = 0; i < 12; i++) {
+      const angle = (i + 0.33) * Math.PI / 6;
+      const x = place.x + Math.cos(angle) * radiusM / (CANONICAL_METRES_PER_SOURCE_UNIT * Math.cos(place.canonicalPosition.lat));
+      const z = place.z + Math.sin(angle) * radiusM / CANONICAL_METRES_PER_SOURCE_UNIT;
+      const state = finalSurfaceDebugAt(x, z);
+      if (state.final.water.kind !== "none" || state.final.deckHeight !== null ||
+          state.base.vegetationDensityScale <= 0 || state.modifiers.length !== 1 ||
+          state.modifiers[0]?.id !== `${place.code}/PAD`) continue;
+      points++;
+      const render = finalSurfaceRenderChannelsAt(x, z);
+      assert.equal(state.final.vegetationDensityScale, 0, "tree meshes still respect the reservation");
+      assert.equal(render.vegetationDensityScale, 0, "physical clearance is unchanged");
+      assert.equal(render.forestPigmentDensityScale, state.base.vegetationDensityScale);
+      assert.equal(render.groundHeight, state.final.groundHeight);
+      assert.equal(render.groundMaterial, state.final.groundMaterial);
+    }
+    assert.ok(points > 0, `expected dry ${kind} ground owned only by its broad reserve`);
+  }
 });
