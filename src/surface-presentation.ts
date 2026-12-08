@@ -46,6 +46,7 @@ export function installLodCoverage(material: pc.StandardMaterial, detail?: Surfa
   material.setParameter("flatCoverage", 1);
   if (sd) {
     material.setParameter("sdSunDir", [0.4, 0.8, 0.45]);
+    material.setParameter("sdSunDaylight", 1);
     material.setParameter("sdStrength", 1);
   }
   material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("litUserDeclarationPS", "uniform float lodCoverage; uniform float flatCoverage;" + (sd?.glslDeclaration ?? ""));
@@ -187,7 +188,7 @@ export function createTerrainMaterial(surface: pc.Texture): pc.StandardMaterial 
         dEmission = mix(coarse, dEmission, surfaceDetailWeight);
       #endif
       dEmission = dEmission * sdMul * sdShade + sdGlint;
-      dEmission *= pow(surfaceDaylightTint, vec3(2.2));
+      dEmission = dEmission * pow(surfaceDaylightTint, vec3(2.2)) + sdMoonSparkle;
     }
   `);
   material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("emissivePS", `
@@ -202,7 +203,7 @@ export function createTerrainMaterial(surface: pc.Texture): pc.StandardMaterial 
         dEmission = mix(coarse, dEmission, uniform.surfaceDetailWeight);
       #endif
       dEmission = dEmission * sdMul * sdShade + sdGlint;
-      dEmission *= pow(uniform.surfaceDaylightTint, vec3f(2.2));
+      dEmission = dEmission * pow(uniform.surfaceDaylightTint, vec3f(2.2)) + sdMoonSparkle;
     }
   `);
   installLodCoverage(material, "terrain");

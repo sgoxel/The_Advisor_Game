@@ -9,13 +9,17 @@ import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, resi
 import { TIME_SCALE } from "./clock.ts";
 import { createWildernessOverlay } from "./wilderness-overlay.ts";
 import type { createWildDuckScene } from "./wild-duck-scene.ts";
+import type { createPigeonScene } from "./pigeon-scene.ts";
+import { PIGEON_DETAIL_LIMIT_M } from "./pigeon-focus.ts";
+import type { createWildFrogScene } from "./wild-frog-scene.ts";
+import { FROG_DETAIL_LIMIT_M } from "./world-wild-frogs.ts";
 import type { createRabbitScene } from "./rabbit-scene.ts";
 import { nearbyWilderness } from "./wilderness.ts";
 import { compareText } from "./compare-text.ts";
 import {SETTLEMENT_ICON_FROM_SCALE, settlementSmallDetailsVisible} from "./political-presentation.ts";
 import {closeLightingEnabled, closeLightingWeight, eveningLightWeight} from "./street-lighting.ts";
 import {coverageKey, tileJobKey, nextStreamingJob, progressiveDetailKeys, visibleCoverageKeys, type TileJobKind} from "./streaming-coverage.ts";
-import { terrainProgressText, terrainLoadingMessage, residentFactSuffix, terrainDetailLabel, initialWorldReady } from "./readiness-presentation.ts";
+import { terrainProgressText, terrainLoadingMessage, residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus, zoomPreparationLabel } from "./readiness-presentation.ts";
 import {elevationToRenderY, visibleSurfaceElevation, tiltedGroundPickDistance, firstComposedSurfaceRayHitDistance} from "./render-frame.ts";
 import * as pc from "playcanvas";
 import { loadDefaultCharacter, DEFAULT_CHARACTER_HEIGHT_M } from "./default-character.ts";
@@ -1536,11 +1540,10 @@ function processStreaming(material: pc.StandardMaterial) {
     wanted.every(tile => activeKeys.includes(tile.key)) &&
     Math.abs(surfaceDetail - (globeCoverageReady() ? localDetailWeight(view.halfHeight) : 1)) < 0.002 &&
     Math.abs(projectionTransition - desiredProjectionTransition) <= 0.001;
+  const residentFactPending = Boolean(residentRequest &&
+    !residentQueries.readyFor(residentRequest.key, residentRequest.tick));
   if (!initialWorldComplete && ready && initialWorldReady(
-    coverageComplete,
-    currentDetailSettled,
-    Boolean(residentRequest),
-    Boolean(residentRequest && residentQueries.readyFor(residentRequest.key, residentRequest.tick)),
+    coverageComplete, currentDetailSettled, Boolean(residentRequest), !residentFactPending,
   )) {
     initialWorldComplete = true;
     setLoadingProgress(100);
@@ -1551,24 +1554,27 @@ function processStreaming(material: pc.StandardMaterial) {
     setTimeout(() => $("loading").classList.add("done"), 350);
   } else if (!initialWorldComplete && readinessHeldSince !== null &&
       performance.now() - readinessHeldSince > LOADING_READINESS_TIMEOUT_MS) {
-    // Bounded honesty: if resident facts cannot arrive at all (an unrecoverable
-    // worker fault), show the world and its true status rather than a hung overlay.
-    // The status line will still read "residents pending".
+    // Bound the wait without claiming that outstanding terrain or resident
+    // work is already complete. Both continue after the overlay fades.
     initialWorldComplete = true;
-    setLoadingProgress(100);
-    $("loading-text").textContent = "Continuing without resident information…";
+    const fallback = initialLoadingTimeoutStatus(coverageComplete && currentDetailSettled, residentFactPending);
+    setLoadingProgress(fallback.terrainPercent);
+    $("loading-text").textContent = fallback.message;
     setTimeout(() => $("loading").classList.add("done"), 350);
   }
   const detailLabel = terrainDetailLabel(coverageComplete, currentDetailSettled);
   // Compose first, then write only on change. A settled, unchanged frame must do
   // zero DOM writes (WP-S009-002-001); previously this text node was rewritten on
   // every rendered frame even though its content was identical.
+  const preparingZoom = zoomPreparationLabel(
+    projectionTransition, desiredProjectionTransition, !handoffWaitingForDestination,
+  );
   const tileStatusText =
-    (projectionTransition >= 0.999
+    (preparingZoom ?? (projectionTransition >= 0.999
       ? `Globe · ${globePass < GLOBE_PASSES.length ? "refining" : "ready"}`
       : projectionTransition > 0.001
         ? `Handoff · ${Math.round(projectionTransition * 100)}% · ${detailLabel}`
-        : `${activeKeys.length || 1} tiles · ${detailLabel}`) +
+        : `${activeKeys.length || 1} tiles · ${detailLabel}`)) +
     residentStatus + poleFeedback;
   if (tileStatusText !== lastTileStatusText) {
     lastTileStatusText = tileStatusText;
@@ -2381,6 +2387,10 @@ async function start() {
   let rabbitSceneRequested = false;
   let duckScene: ReturnType<typeof createWildDuckScene> | undefined;
   let duckSceneRequested = false;
+  let pigeonScene: ReturnType<typeof createPigeonScene> | undefined;
+  let pigeonSceneRequested = false;
+  let frogScene: ReturnType<typeof createWildFrogScene> | undefined;
+  let frogSceneRequested = false;
   globe = new GlobeView(app);
   // Allocate after the engine reserves World/Depth/Skybox/UI layer IDs.
   coarseTerrainLayer = new pc.Layer({name:"Coarse terrain background"});
@@ -2430,6 +2440,7 @@ async function start() {
     const towardsSun=sun.up;sunDirUniform[0]=towardsSun.x;sunDirUniform[1]=towardsSun.y;sunDirUniform[2]=towardsSun.z;
     for(const material of [terrainMaterial,coarseTerrainMaterial]) {
       material?.setParameter("sdSunDir",sunDirUniform);
+      material?.setParameter("sdSunDaylight",light.daylight);
       // Ground shadows fade out as the sun sets (no moon shadows).
       material?.setParameter("sdShadowStrength",0.45*Math.min(1,Math.max(0,(towardsSun.y-0.02)/0.25))*Math.min(1,light.sunIntensity/0.6));
     }
@@ -3209,6 +3220,24 @@ async function start() {
       }).catch(error => console.warn("Wild ducks could not be displayed", error));
     }
     duckScene?.update(duckDetail, view.x, view.z, duckHalfHeightM, simulationTick);
+    const pigeonHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
+      pigeonDetail = ready && layers.nature && layers.structures && projectionTransition <= 0.001 && pigeonHalfHeightM < PIGEON_DETAIL_LIMIT_M;
+    if (pigeonDetail && !pigeonSceneRequested) {
+      pigeonSceneRequested = true;
+      void import("./pigeon-scene.ts").then(({ createPigeonScene }) => {
+        pigeonScene = createPigeonScene(app, flatRoot, renderFrame);
+      }).catch(error => console.warn("Settlement pigeons could not be displayed", error));
+    }
+    pigeonScene?.update(pigeonDetail, view.x, view.z, pigeonHalfHeightM, simulationTick);
+    const frogHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
+      frogDetail = ready && layers.nature && projectionTransition <= 0.001 && frogHalfHeightM < FROG_DETAIL_LIMIT_M;
+    if (frogDetail && !frogSceneRequested) {
+      frogSceneRequested = true;
+      void import("./wild-frog-scene.ts").then(({ createWildFrogScene }) => {
+        frogScene = createWildFrogScene(app, flatRoot, renderFrame);
+      }).catch(error => console.warn("Wild frogs could not be displayed", error));
+    }
+    frogScene?.update(frogDetail, view.x, view.z, frogHalfHeightM, simulationTick);
     const npcListOpen = npcListIsOpen();
     const residentInspectorOpen = residentInspectorIsOpen();
     if (!npcListOpen) nearestResidentPending = false;
@@ -3948,6 +3977,8 @@ async function start() {
       workerSeeds: () => Object.fromEntries(workerSeeds),
       rabbitScene: () => rabbitScene?.evidence() ?? null,
       duckScene: () => duckScene?.evidence() ?? null,
+      pigeonScene: () => pigeonScene?.evidence() ?? null,
+      frogScene: () => frogScene?.evidence() ?? null,
       campaign: () => campaignIdentity ? { id: campaignIdentity.id, seed: campaignIdentity.seed, createdAtMs: campaignIdentity.createdAtMs } : null,
       /**
        * Read-only view of the durable campaign history (WP-S010-008-003). Reports

@@ -17,7 +17,7 @@ Full rules: `docs/AGENTS.md` (short). Product vision: `docs/README.md` (long, do
 
 ## Commands (fast loop first)
 - `npx tsc --noEmit` · `npm test` (node --test; full suite takes 10+ minutes in this sandbox, run single files with `node --experimental-strip-types --test tests/<file>`; needs `npm ci` first if node_modules is absent) · `npm run build`
-- Browser: `npx playwright test --config playwright.fallback.config.js tests/browser/<spec>` (one spec, not the suite)
+- Browser: `npx playwright test --config tests/config/playwright.fallback.config.js tests/browser/<spec>` (one spec, not the suite)
 - Screenshots: `PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers python3 tools/screenshot_tool.py --scenario <name> --profile desktop|phone --renderer webgl2` (120 s timeout, run in background). Steps: click, select, visible, eval (no `;` inside an eval), settle, shot, wait.
 - If Playwright cannot find Chromium use `executablePath: '/opt/pw-browsers/chromium-1194/chrome-linux/chrome'` in a throwaway config.
 

@@ -5,7 +5,10 @@ import { greatCircleDistance, sourceToLonLat, SOURCE_PRESENTATION_WIDTH } from "
 import { sourceUnitsPerMetreAt } from "../src/physical-scale.ts";
 import { resolveWildWolfPack, wildWolfPackAt, wolfLanePointAt, wolfPatrolLegSeconds, wolfPatrolStart, type WolfGround } from "../src/wild-wolf-pack.ts";
 import { resolveWolfChase, wildWolfPackWithChaseAt, type WolfPreySample } from "../src/wolf-chase.ts";
-import { seededWolfHabitatForCell, wildWolfPackForCell } from "../src/world-wild-wolf.ts";
+import { roads } from "../src/geography.ts";
+import { roadNormalSource } from "../src/road-dimensions.ts";
+import { wrapSourceX } from "../src/planet.ts";
+import { seededWolfHabitatForCell, wildWolfPackForCell, wolfRoadSafeCertificate, worldWolfChaseAt } from "../src/world-wild-wolf.ts";
 
 const cell = { x: -6112, z: 1451 };
 function fixedWildSite() {
@@ -157,4 +160,21 @@ test("unscheduled, absent, late, substituted, stationary, out-of-lane or blocked
   assert.equal(resolveWolfChase(pack, slot, prey,
     (a, b, r) => coverage(a, b, r) && !(a.x < fence && b.x > fence)), null);
   assert.deepEqual(wildWolfPackWithChaseAt(pack, slot + 2, null), wildWolfPackAt(pack, slot + 2));
+});
+
+
+test("world wolf clearance cannot authorize a road crossing, but the fixed safe chase still works",()=>{
+  const {pack,slot,prey,coverage}=fixedChase();
+  assert.ok(worldWolfChaseAt(pack,slot,prey,coverage));
+  assert.equal(worldWolfChaseAt(pack,slot,prey,null),null);
+  const [a,b]=roads[0].centerline!, dx=wrapSourceX(b.x-a.x),dz=b.z-a.z,
+    x=wrapSourceX(a.x+dx*.5),z=a.z+dz*.5, normal=roadNormalSource(dx,dz,z,60);
+  const west={x:wrapSourceX(x-normal.x),z:z-normal.z,elevation:0},
+    east={x:wrapSourceX(x+normal.x),z:z+normal.z,elevation:0};
+  let approvals=0;
+  const authorized=wolfRoadSafeCertificate(()=>{approvals++;return true;});
+  assert.equal(authorized(west,west,.65),true);
+  assert.equal(authorized(east,east,.65),true);
+  assert.equal(authorized(west,east,.65),false);
+  assert.equal(approvals,2);
 });

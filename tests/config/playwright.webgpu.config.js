@@ -1,7 +1,7 @@
 import { defineConfig } from "@playwright/test";
 export default defineConfig({
-  testDir: "./tests/webgpu",
-  outputDir: "test-results/webgpu-run",
+  testDir: "../webgpu",
+  outputDir: "../../test-results/webgpu-run",
   timeout: 120000,
   workers: 1,
   use: {
@@ -27,6 +27,7 @@ export default defineConfig({
     },
   },
   webServer: {
+    cwd: "../..",
     command: "npm run preview -- --port 4173",
     url: "http://127.0.0.1:4173",
     reuseExistingServer: !process.env.CI,

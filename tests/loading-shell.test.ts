@@ -43,7 +43,7 @@ test("WP #355 the loading overlay is released only by the composite readiness ga
   assert.equal(dismissals.length, 2,
     "exactly two release paths: genuine readiness, and the bounded honesty fallback");
   for (const match of dismissals) {
-    // Each release must sit after a setLoadingProgress(100) in the same statement group.
+    // Both release paths mark the startup overlay as complete, not all underlying work.
     const before = main.slice(Math.max(0, match.index! - 900), match.index!);
     assert.match(before, /initialWorldComplete\s*=\s*true/,
       "a release only happens once the initial world is declared complete");
