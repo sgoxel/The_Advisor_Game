@@ -361,10 +361,12 @@ export function terrainTint(
   let result=tint;
   // The forest is terrain texture at every zoom: dark where forestTextureFor says tree stand,
   // plain grass where it says open (the 3D trees later pop up only out of the dark areas).
-  // Prepared inhabited land and road/water exclusions fade the texture out through its density input.
+  // Real road/water and site exclusions still fade the pigment. Broad settlement
+  // reservations suppress tree meshes, not the underlying terrain colour.
   if(sample.forestFamily&&surface.water.kind==='none'&&surface.groundMaterial!=='Road'&&!protectedSurface){
-    const stand=forestTextureFor(position,sample.forestFamily,surface.vegetationDensityScale),
-      presence=smoothstep(.35,.9,surface.vegetationDensityScale),
+    const density=surface.forestPigmentDensityScale ?? surface.vegetationDensityScale,
+      stand=forestTextureFor(position,sample.forestFamily,density),
+      presence=smoothstep(.35,.9,density),
       forest=sample.forestFamily==='conifer-boreal'?color(38,72,52):sample.forestFamily==='warm-dry-woodland'?color(92,106,60):color(54,98,52),
       open=varyColor(sample.forestFamily==='warm-dry-woodland'?TERRAIN_PALETTE.grassland:TERRAIN_PALETTE.meadow,variation);
     // Light areas fall back to grass instead of the forest-tinted climate base colour.

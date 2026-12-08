@@ -647,9 +647,38 @@ export function finalSurfaceAt(x: number, z: number): FinalSurface {
  * metre-grade probes that cannot affect ground height, material or water.
  * Never use this query for collision, picking, routing or Simulation.
  * Full finalSurfaceAt remains authoritative; do not cache partial verdicts. */
-export function finalSurfaceRenderChannelsAt(x: number, z: number):
-  Pick<FinalSurface, "groundHeight" | "groundMaterial" | "water" | "vegetationDensityScale"> {
-  return finalSurfaceCache.get(surfaceCacheKey(x, z)) ?? composePointAt(x, z).final;
+type SurfaceRenderChannels = Pick<FinalSurface,
+  "groundHeight" | "groundMaterial" | "water" | "vegetationDensityScale"> & {
+  /** Natural terrain pigment can continue through broad building reservations. */
+  forestPigmentDensityScale?: number;
+};
+
+export function finalSurfaceRenderChannelsAt(x: number, z: number): SurfaceRenderChannels {
+  const cached = finalSurfaceCache.get(surfaceCacheKey(x, z));
+  const point = cached ? undefined : composePointAt(x, z);
+  const final = cached ?? point!.final;
+  if (final.water.kind !== "none" || final.deckHeight !== null || final.vegetationDensityScale > 0 ||
+      !final.contributingModifierIds.some(id => id.endsWith("/PAD"))) return final;
+
+  const composed = point ?? composePointAt(x, z);
+  // The broad city/village reserve legitimately keeps tree meshes out of
+  // streets and plots, but is not a painted surface boundary. Other modifier
+  // owners (roads, bridges and real critical-site pads) keep their exclusions.
+  const isSettlementReserve = (modifier: SurfaceModifier) =>
+    modifier.id.endsWith("/PAD") && (modifier.priority === WORLD_BUILDING_PRIORITIES.city ||
+      modifier.priority === WORLD_BUILDING_PRIORITIES.village);
+  if (!composed.modifiers.some(isSettlementReserve)) return final;
+
+  let forestPigmentDensityScale = clamp01(composed.base.vegetationDensityScale);
+  for (const modifier of composed.modifiers) {
+    if (!isSettlementReserve(modifier) && modifier.vegetationDensityScale !== undefined &&
+        clamp01(modifier.weight ?? 1) > 0) {
+      forestPigmentDensityScale = Math.min(forestPigmentDensityScale, clamp01(modifier.vegetationDensityScale));
+    }
+  }
+  return forestPigmentDensityScale === final.vegetationDensityScale
+    ? final
+    : { ...final, forestPigmentDensityScale };
 }
 
 /** Material-only canonical query for bounded presentation-boundary refinement.
