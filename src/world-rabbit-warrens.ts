@@ -6,7 +6,7 @@ import { macroSampleAt } from "./macro-geography.ts";
 import { CANONICAL_METRES_PER_SOURCE_UNIT, CANONICAL_PLANET_RADIUS, greatCircleDistance, lonLatToSource, type LonLat } from "./planet.ts";
 import { resolveRabbitWarren, type RabbitSite } from "./rabbit-warren.ts";
 import { settlementExteriorFor } from "./settlement-exterior.ts";
-import { finalSurfaceAt, finalSurfaceLocalSlopeAt } from "./world-core.ts";
+import { finalSurfaceAt, finalSurfaceLocalSlopeAt, outsideIntercityWildlifeExclusion } from "./world-core.ts";
 
 // Freshwater distance normally addresses a centreline, not its wet edge.
 // The existing drainage recipes cap half-width at 3.7 source units. Subtract
@@ -18,7 +18,7 @@ export function rabbitSiteAt(point: LonLat): RabbitSite {
     terrain = climateSampleAt(point, undefined, macro).terrainClass,
     surface = finalSurfaceAt(x, z),
     dryNaturalGround = surface.water.kind === "none" && surface.walkable && surface.deckHeight === null &&
-      surface.reservedUse === null && surface.groundMaterialOwnerId === null &&
+      surface.reservedUse === null && surface.groundMaterialOwnerId === null && outsideIntercityWildlifeExclusion(x,z,.2) &&
       (surface.traversal === "open" || surface.traversal === "difficult");
   if (!dryNaturalGround) return { terrain, dryNaturalGround, outsideSettlement: false,
     waterClearanceM: 0, gradient: Infinity, elevation: surface.surfaceHeight };

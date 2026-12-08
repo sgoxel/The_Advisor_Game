@@ -3,7 +3,7 @@ import {WORLD_FOUNDATION_VERSION,WORLD_SEED} from "./config.ts";
 import type {FinalSurface} from "./final-surface.ts";
 import {macroLakes,macroSampleAt,type LakeRecipe} from "./macro-geography.ts";
 import {CANONICAL_PLANET_RADIUS,greatCircleDistance,lonLatToSource,type LonLat} from "./planet.ts";
-import {finalSurfaceAt,finalSurfaceLocalSlopeAt} from "./world-core.ts";
+import {finalSurfaceAt,finalSurfaceLocalSlopeAt,wildlifeLegOutsideIntercityRoad} from "./world-core.ts";
 import {frogOffset,resolveWildFrogChorus,type FrogBank,type FrogBankSample,type WildFrogChorus} from "./wild-frog-chorus.ts";
 
 type FrogSurface=Pick<FinalSurface,"groundHeight"|"water"|"walkable"|"traversal"|
@@ -64,7 +64,8 @@ export function seededWildFrogChorusForLake(lakeCode:string):WildFrogChorus|null
   const chorus=selectFrogChorusForLake(lake,p=>{
     const sample=macroSampleAt(p);
     return sample.domain==="Lake" && sample.code===lakeCode;
-  },bank=>resolveWildFrogChorus(bank,WORLD_SEED,WORLD_FOUNDATION_VERSION,worldFrogBankAt));
+  },bank=>resolveWildFrogChorus(bank,WORLD_SEED,WORLD_FOUNDATION_VERSION,worldFrogBankAt,(a,b)=>wildlifeLegOutsideIntercityRoad(
+    lonLatToSource(a.lon,a.lat),lonLatToSource(b.lon,b.lat),.5)));
   choruses.set(lakeCode,chorus);
   return chorus;
 }
