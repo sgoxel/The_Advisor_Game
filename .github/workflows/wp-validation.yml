@@ -24,9 +24,9 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
       - run: xvfb-run -a npm run test:webgpu
         if: github.event_name == 'workflow_dispatch'
-      - run: xvfb-run -a npx playwright test --config playwright.fallback.config.js
+      - run: xvfb-run -a npx playwright test --config tests/config/playwright.fallback.config.js
         if: github.event_name == 'workflow_dispatch'
-      - run: xvfb-run -a npx playwright test --config playwright.navigation.config.js
+      - run: xvfb-run -a npx playwright test --config tests/config/playwright.navigation.config.js
         if: github.event_name == 'workflow_dispatch'
       - name: Capture canonical inspector and WP evidence
         if: github.event_name == 'workflow_dispatch'

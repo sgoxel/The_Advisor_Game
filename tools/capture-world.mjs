@@ -1,6 +1,6 @@
 // Capture the built atlas. Start `npm run preview -- --port 4173` first.
 import {chromium} from '@playwright/test';
-import webgpu from '../playwright.webgpu.config.js';
+import webgpu from '../tests/config/playwright.webgpu.config.js';
 import {mkdir} from 'node:fs/promises';
 const url=process.argv[2]||'http://127.0.0.1:4173';
 const directory='docs/evidence';await mkdir(directory,{recursive:true});
