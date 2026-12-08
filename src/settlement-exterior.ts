@@ -1,6 +1,6 @@
 import { compareText } from "./compare-text.ts";
 import { mergeStreetJunctions, mergeStreetWithRoads, sharedStreetSegments } from "./street-road-merge.ts";
-import { places, roadDistanceAt, roads, type Place, type Road } from "./geography.ts";
+import { cityLayoutRoadSnapshot, places, roadDistanceAt, roads, type Place, type Road } from "./geography.ts";
 import { wrapSourceX } from "./planet.ts";
 import { houseDimensionsFor, metresToSource, physicalFootprintRadius, type HouseDimensions } from "./physical-scale.ts";
 import {
@@ -180,15 +180,23 @@ function gardenFor(place: Place, index: number, plan: SettlementExteriorPlan): S
 }
 
 type TerminalApproach = { road: Road; x: number; z: number; snapBorder?: boolean };
-const roadEdgesByNode = new Map<string, Road[]>();
-for (const road of roads) if (road.networkKind !== "detour" && road.centerline && road.centerline.length >= 2) {
-  for (const nodeId of [road.from, road.to]) {
-    const connected = roadEdgesByNode.get(nodeId) || [];
-    connected.push(road);
-    roadEdgesByNode.set(nodeId, connected);
+const roadAdjacency = new WeakMap<readonly Road[], Map<string,Road[]>>();
+function roadEdgesByNode(source: readonly Road[]) {
+  const cached=roadAdjacency.get(source);
+  if(cached)return cached;
+  const byNode=new Map<string,Road[]>();
+  for (const road of source) if (road.networkKind !== "detour" && road.centerline && road.centerline.length >= 2) {
+    for (const nodeId of [road.from, road.to]) {
+      const connected = byNode.get(nodeId) || [];
+      connected.push(road);
+      byNode.set(nodeId, connected);
+    }
   }
+  for (const connected of byNode.values()) connected.sort((a, b) => compareText(a.code, b.code));
+  roadAdjacency.set(source,byNode);
+  return byNode;
 }
-for (const connected of roadEdgesByNode.values()) connected.sort((a, b) => compareText(a.code, b.code));
+const initialTownRoadEdges = roadEdgesByNode(roads);
 
 function orientedRoadPoints(road: Road, entryNodeId: string) {
   const source = road.centerline!;
@@ -288,9 +296,10 @@ export function visibleSettlementStreetSegments(
 
 function terminalApproaches(place: Place, plan: SettlementExteriorPlan): TerminalApproach[] {
   const queue = [place.id], visitedNodes = new Set(queue), visitedRoads = new Set<string>(), approaches: TerminalApproach[] = [];
+  const edges = place.kind === "city" ? roadEdgesByNode(cityLayoutRoadSnapshot()) : initialTownRoadEdges;
   while (queue.length) {
     const nodeId = queue.shift()!;
-    for (const road of roadEdgesByNode.get(nodeId) || []) {
+    for (const road of edges.get(nodeId) || []) {
       if (visitedRoads.has(road.code)) continue;
       visitedRoads.add(road.code);
       const hit = roadBorderIntersection(place, road, plan.border, nodeId);
@@ -520,7 +529,10 @@ export function settlementExteriorFor(place: Place): SettlementExteriorPlan {
   const nearRoads=roads.filter(road=>roadDistanceAt(place.x,place.z,road)<aligned.radius+metresToSource(30));
   // Streets snap onto parallel main roads first, then street ends that run alongside another street
   // are joined to it (one shared junction vertex) instead of overlapping it.
-  const joined = mergeStreetJunctions(aligned.streets.map(street => ({ points: mergeStreetWithRoads(street.points, street.width, nearRoads), widthM: street.width })), aligned.gates);
+  const alignmentRoads=place.kind==="city"
+    ?cityLayoutRoadSnapshot().filter(road=>roadDistanceAt(place.x,place.z,road)<aligned.radius+metresToSource(30))
+    :nearRoads;
+  const joined = mergeStreetJunctions(aligned.streets.map(street => ({ points: mergeStreetWithRoads(street.points, street.width, alignmentRoads), widthM: street.width })), aligned.gates);
   return remember({ ...aligned, streets: aligned.streets.map((street, index) => {
     const points = joined[index];
     return {...street,points,sharedSegments:sharedStreetSegments(points,street.width,nearRoads),width:metresToSource(street.width)};

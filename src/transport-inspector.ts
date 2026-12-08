@@ -995,7 +995,7 @@ function renderMetrics() {
     <div class="eyebrow">BOUNDED INSPECTION</div>
     <dl>
       <dt>Topology digest</dt><dd><code>${transportNetwork.digest}</code></dd>
-      <dt>Domestic authority</dt><dd><code>${generation.domesticAuthority}</code> · ${generation.baseRoads} shared roads + ${generation.extensionRoads} S005 extensions + ${transportAcceptanceSummary().siteAccessBranches} canonical site branches</dd>
+      <dt>Domestic authority</dt><dd><code>${generation.domesticAuthority}</code> · ${generation.baseRoads} shared roads + ${generation.extensionRoads} S005 extensions + ${generation.intercitySharedRoads} joined approaches + ${generation.intercityLocalApproaches} preserved city accesses + ${transportAcceptanceSummary().siteAccessBranches} canonical site branches</dd>
       <dt>Focus query</dt><dd>${lastQueryMs.toFixed(2)} ms · ${lastLocalRoads}/${QUERY_EDGE_LIMIT} records</dd>
       <dt>First road answer</dt><dd>${lastRoadInspectionStatus}${lastRoadInspectionMs === null ? "" : ` · ${lastRoadInspectionMs.toFixed(2)} ms`}${firstAnswerContextText(lastRoadAnswerContext)}</dd>
       <dt>Walking graph answer</dt><dd>${lastSiteRouteStatus}${lastSiteRouteMs === null ? "" : ` · ${lastSiteRouteMs.toFixed(2)} ms calculation`}${lastSiteRouteFrameMs === null ? "" : ` · ${lastSiteRouteFrameMs.toFixed(2)} ms display-frame opportunity`}${firstAnswerContextText(lastSiteRouteAnswerContext)}</dd>
