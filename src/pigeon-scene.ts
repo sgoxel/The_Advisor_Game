@@ -1,6 +1,6 @@
 import type * as pc from "playcanvas";
 import {WORLD_SEED,workerNameForSeed} from "./config.ts";
-import {pigeonFlockInView,pigeonVillageNear} from "./pigeon-focus.ts";
+import {pigeonFlockInView,pigeonSettlementNear} from "./pigeon-focus.ts";
 import {createPigeonPreview} from "./pigeon-preview.ts";
 import type {PigeonLookup,PigeonLookupResult} from "./pigeon-worker.ts";
 import type {LocalRenderFrame} from "./render-frame.ts";
@@ -12,7 +12,7 @@ const CACHE_LIMIT=24;
 export function createPigeonScene(app:pc.AppBase,parent:pc.Entity,frame:LocalRenderFrame){
   const preview=createPigeonPreview(app,parent,frame),cache=new Map<string,PigeonFlock|null>();
   let worker:Worker|undefined,unavailable=false,disposed=false,pending:string|null=null,
-    village:string|null=null,x0=NaN,z0=NaN,zoom=NaN,time=NaN,visible=false,dirty=true,seed:string|null=null,
+    settlement:string|null=null,x0=NaN,z0=NaN,zoom=NaN,time=NaN,visible=false,dirty=true,seed:string|null=null,
     current:PigeonFlock|null=null,tier:"hero"|"close"="hero";
   function stop(){
     unavailable=true;pending=null;worker?.terminate();worker=undefined;
@@ -43,20 +43,20 @@ export function createPigeonScene(app:pc.AppBase,parent:pc.Entity,frame:LocalRen
       if(disposed)return;
       if(!detail){
         if(visible)preview.update(null,false,tick,tier);
-        visible=false;village=null;current=null;return;
+        visible=false;settlement=null;current=null;return;
       }
       const moved=!visible||x!==x0||z!==z0,zoomed=halfHeightM!==zoom;
-      if(moved)village=pigeonVillageNear(x,z);
+      if(moved)settlement=pigeonSettlementNear(x,z);
       visible=true;x0=x;z0=z;zoom=halfHeightM;
-      if(village)query(village);
+      if(settlement)query(settlement);
       if(moved||zoomed||dirty){
-        current=pigeonFlockInView(village?cache.get(village)??null:null,x,z,halfHeightM);
+        current=pigeonFlockInView(settlement?cache.get(settlement)??null:null,x,z,halfHeightM);
         tier=halfHeightM<=10?"hero":"close";
       }
       if(moved||zoomed||dirty||time!==tick)preview.update(current,current!==null,tick,tier);
       dirty=false;time=tick;
     },
-    evidence:()=>({tier,seed,village,pending,registryKnown:village!==null&&cache.has(village),
+    evidence:()=>({tier,seed,village:settlement,pending,registryKnown:settlement!==null&&cache.has(settlement),
       animals:preview.evidence().map(({code,action,position,bearing,pose})=>({code,action,position,bearing,pose}))}),
   };
 }

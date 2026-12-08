@@ -37,7 +37,7 @@ function bankLegal(s:FrogBankSample) {
 /** Bounded bank pilot. A lawful narrow strip needs verified, adjacent fresh
  * water at every member's lane, but the first hop cycle stays on dry ground. */
 export function resolveWildFrogChorus(bank:FrogBank,seed:string,generation:string,
-  sample:(p:LonLat)=>FrogBankSample):WildFrogChorus|null {
+  sample:(p:LonLat)=>FrogBankSample,certifies?:(a:LonLat,b:LonLat)=>boolean):WildFrogChorus|null {
   const {shore,waterCode,towardWater,edgeProbeM=1.6}=bank;
   if(!waterCode || !Number.isFinite(shore.lon) || Math.abs(shore.lon)>Math.PI ||
     !Number.isFinite(shore.lat) || Math.abs(shore.lat)>=Math.PI/2 || !Number.isFinite(towardWater) ||
@@ -49,6 +49,7 @@ export function resolveWildFrogChorus(bank:FrogBank,seed:string,generation:strin
     const moveSide=(i-(count-1)/2)*laneGapM,
       p=frogOffset(shore,towardWater+Math.PI/2,moveSide),
       edge=sample(frogOffset(p,towardWater,edgeProbeM));
+    if(certifies && (!certifies(shore,p) || !certifies(p,frogOffset(p,towardWater+Math.PI,HOP_M)))) return null;
     if(!edge.unreserved || !edge.water || edge.water.kind==="ocean" || edge.water.code!==waterCode ||
       !Number.isFinite(edge.water.depthM) || edge.water.depthM<.02) return null;
     // Habitat proximity only, not a route to the water. Reject man-made
