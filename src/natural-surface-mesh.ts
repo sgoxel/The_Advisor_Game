@@ -6,6 +6,7 @@ import { finalSurfaceAt, finalSurfaceGroundMaterialAt, type Tile } from "./world
 import { finalSurfaceRenderChannelsAt } from "./world-core.ts";
 import { drainageSegmentsInBounds, naturalSurfaceAt, naturalWaterKindAt, RIVER_BANK_HALF_WIDTH_SOURCE } from "./hydrology.ts";
 import { macroSampleAt } from "./macro-geography.ts";
+import { climateSampleAt } from "./climate.ts";
 import { nearbyPlaces, roads, roadDistanceAt, type Road } from "./geography.ts";
 import { siteAccessRoads } from "./sites.ts";
 import { roadFragmentsInBounds } from "./continuity-corridor.ts";
@@ -158,10 +159,7 @@ export function firstRoadWithinReach(
  * every triangle. Skirts use a separate vertex group so their vertical normals do
  * not soften the visible top-surface edge.
  */
-export function rebuildNaturalSurface(
-  tile: Tile,
-  original: Geometry,
-): {
+type NaturalSurfaceMesh = {
   geometry: Geometry;
   replaced: boolean;
   leaves: number;
@@ -169,7 +167,23 @@ export function rebuildNaturalSurface(
   surfaceVertices: number;
   cpuScratchBytesEstimated: number;
   waterBoundary4: boolean | undefined;
-} {
+};
+
+class NaturalSurfaceBudgetExceeded extends RangeError {}
+
+export function rebuildNaturalSurface(tile: Tile, original: Geometry): NaturalSurfaceMesh {
+  if (tile.size !== 256 && tile.size !== 1024 && tile.size !== 2048) return buildNaturalSurface(tile, original, false);
+  try {
+    return buildNaturalSurface(tile, original, true);
+  } catch (error) {
+    // Forest refinement is optional: it cannot displace canonical shoreline,
+    // bank or road geometry when the unchanged terrain budget is exhausted.
+    if (!(error instanceof NaturalSurfaceBudgetExceeded)) throw error;
+    return buildNaturalSurface(tile, original, false);
+  }
+}
+
+function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment: boolean): NaturalSurfaceMesh {
   const unchanged = {
     geometry: original,
     replaced: false,
@@ -224,7 +238,7 @@ export function rebuildNaturalSurface(
     const cached = row?.get(z);
     if (cached) return cached;
     if (sampleCount >= NATURAL_MESH_LIMITS.samples)
-      throw new RangeError("Natural mesh sample cap exceeded");
+      throw new NaturalSurfaceBudgetExceeded("Natural mesh sample cap exceeded");
     const surface = finalSurfaceRenderChannelsAt(x, z),
       wet = surface.water.kind,
       value = {
@@ -551,7 +565,16 @@ export function rebuildNaturalSurface(
             tile.size / 32,
           ))
         : prepared ? Math.max(0.5, tile.size / 64) : Math.max(2, tile.size / 128);
-    if (size > target && (formation || river || major || nearCoast || prepared)) {
+    // The ordinary 128- and 256-unit detail meshes have a four-unit
+    // pigment grid. A 256-unit adaptive tile must not stretch the same dry
+    // forest pigment over a feature-free 16-unit polygon next to a river or road.
+    const pigmentStride = tile.size > 512 ? 32 : 4;
+    const dryForestPigment = refineForestPigment && size > pigmentStride &&
+      !formation && !river && !major && !nearCoast && !prepared &&
+      middle.surface.vegetationDensityScale > 0.35 &&
+      a.wet === "none" && b.wet === "none" && c.wet === "none" && d.wet === "none" && middle.wet === "none" &&
+      !!climateSampleAt(sourceToLonLat(middle.x, middle.z)).forestFamily;
+    if ((size > target && (formation || river || major || nearCoast || prepared)) || dryForestPigment) {
       visit(x, z, half);
       visit(x, z + half, half);
       visit(x + half, z + half, half);
@@ -559,7 +582,7 @@ export function rebuildNaturalSurface(
       return;
     }
     if (++leaves > NATURAL_MESH_LIMITS.leaves)
-      throw new RangeError("Natural mesh leaf cap exceeded");
+      throw new NaturalSurfaceBudgetExceeded("Natural mesh leaf cap exceeded");
 
     const centreNeeded = river || major || materialBoundary || middle.wet !== a.wet ||
       dryCellReliefMidpointNeeded(a, b, c, d, middle);

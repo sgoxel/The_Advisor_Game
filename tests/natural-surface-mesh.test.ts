@@ -22,6 +22,138 @@ import { roadFragmentsInBounds } from "../src/continuity-corridor.ts";
 import { finalSurfaceRenderChannelsAt } from "../src/world-core.ts";
 import { landformAt, nearbyLandforms } from "../src/wilderness-terrain.ts";
 
+function hasSeaLevelTileQuad(tile: ReturnType<typeof tileForPosition>) {
+  const { indices, positions } = buildTile(tile).terrain;
+  let totalArea = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
+    if (positions[a + 1] !== 0 || positions[b + 1] !== 0 || positions[c + 1] !== 0) continue;
+    totalArea += Math.abs(
+      (positions[b] - positions[a]) * (positions[c + 2] - positions[a + 2]) -
+      (positions[b + 2] - positions[a + 2]) * (positions[c] - positions[a]),
+    ) / 2;
+  }
+  return totalArea >= tile.size ** 2;
+}
+
+test("wide offshore tiles match the adaptive ocean tint on their shared edge", () => {
+  // WebGL2 1024→2048 handoff at 65°S, 60°W. These are sea, not the shore.
+  const edgeX = -45056, z = 48256, level = 7,
+    open = tileForPosition(edgeX - 1, z, level),
+    mixed = tileForPosition(edgeX + 1, z, level),
+    empty = { positions: new Float32Array(), normals: new Float32Array(),
+      colors: new Uint8Array(), indices: new Uint32Array() };
+  assert.equal(open.size, 2048);
+  assert.equal(finalSurfaceAt(edgeX, z).water.kind, "ocean");
+  assert.equal(rebuildNaturalSurface(open, empty).replaced, false);
+  const neighbour = rebuildNaturalSurface(mixed, empty);
+  assert.ok(neighbour.replaced, "exercise the boundary with the adaptive coastal mesh");
+  const tintAtEdge = (tile: typeof open, mesh: typeof neighbour.geometry, limit: number) => {
+    const dx = edgeX - tile.minX - tile.size / 2, dz = z - tile.minZ - tile.size / 2;
+    for (let i = 0; i < limit; i++) {
+      if (mesh.positions[3*i] === dx && mesh.positions[3*i+2] === dz &&
+          Math.abs(mesh.positions[3*i+1]) < 0.003) {
+        return Array.from(mesh.colors.slice(4*i, 4*i+3));
+      }
+    }
+  };
+  const east = tintAtEdge(mixed, neighbour.geometry, neighbour.surfaceVertices);
+  assert.ok(east, "the adaptive side measures the actual sea colour on the edge");
+  const west = buildTile(open).terrain;
+  assert.deepEqual(tintAtEdge(open, west, west.positions.length/3), east,
+    "the open-sea side must use the same tint sample instead of stretching a corner colour");
+  let waterTriangles = 0;
+  for (let i = 0; i < west.indices.length; i += 3) {
+    if ([0, 1, 2].every(offset => west.positions[3 * west.indices[i + offset] + 1] === 0)) {
+      waterTriangles++;
+    }
+  }
+  assert.equal(waterTriangles, 512, "bound the level sea surface to a 16 x 16 grid");
+  assert.ok(west.indices.length / 3 <= waterTriangles + 128, "keep the existing skirt budget");
+});
+
+test("a low dry beach does not emit a blanket water quad, but nearby ocean still does", () => {
+  // Reproduced when scrolling out and back at 61°S, 30°W. The ordinary
+  // tile is next to the adaptive coast; the spot remains dry at either scale.
+  const x = -21824.790186415466, z = 44407.31380066636;
+  const dry = tileForPosition(x, z, 12), wet = tileForPosition(-21800.684796757658, z, 12);
+  assert.equal(dry.size, 64);
+  const surface = finalSurfaceAt(x, z);
+  assert.equal(surface.water.kind, "none");
+  assert.ok(surface.groundHeight > 0 && surface.groundHeight < 0.2);
+  assert.equal(finalSurfaceAt(-21800.684796757658, z).water.kind, "ocean");
+  assert.equal(hasSeaLevelTileQuad(dry), false);
+  assert.equal(hasSeaLevelTileQuad(wet), true);
+});
+
+test("a coarse meadow with a river above sea level does not emit a sea-level blanket", () => {
+  // Adjacent to the reproduced flicker at 49°S, 88°W.
+  const tile = tileForPosition(-64400, 34500, 8);
+  const divisions = detailTerrainResolution(tile.size);
+  let riverFound = false;
+  for (let ix = 0; ix <= divisions; ix++) for (let iz = 0; iz <= divisions; iz++) {
+    const surface = finalSurfaceAt(tile.minX + ix * tile.size / divisions, tile.minZ + iz * tile.size / divisions);
+    assert.ok(surface.groundHeight > 0);
+    assert.ok(surface.water.kind === "none" || surface.water.kind === "river");
+    riverFound ||= surface.water.kind === "river";
+  }
+  assert.equal(riverFound, true, "keep a real river sample in the fixture");
+  assert.equal(hasSeaLevelTileQuad(tile), false);
+});
+
+test("dry Alderwick forest keeps the four-unit detailed grid inside a 256-unit adaptive tile", () => {
+  const tile = tileForPosition(-43648, 47232, 10),
+    empty = { positions: new Float32Array(), normals: new Float32Array(),
+      colors: new Uint8Array(), indices: new Uint32Array() },
+    result = rebuildNaturalSurface(tile, empty);
+  assert.equal(tile.size, 256);
+  assert.equal(result.replaced, true, "use the same adaptive geometry path as the browser");
+  const dryPoint = { x: tile.minX + 124, z: tile.minZ + 124 };
+  const surface = finalSurfaceAt(dryPoint.x, dryPoint.z);
+  assert.equal(surface.water.kind, "none");
+  let vertexHeight: number | undefined;
+  for (let v = 0; v < result.surfaceVertices; v++) {
+    const i = v * 3;
+    if (result.geometry.positions[i] === -4 && result.geometry.positions[i + 2] === -4) {
+      vertexHeight = result.geometry.positions[i + 1];
+      break;
+    }
+  }
+  assert.ok(vertexHeight !== undefined && Math.abs(vertexHeight - surface.groundHeight) < 0.002,
+    "the exact four-unit dry sample must be rendered, at its canonical elevation");
+  assert.ok(result.leaves <= NATURAL_MESH_LIMITS.leaves && result.samples <= NATURAL_MESH_LIMITS.samples);
+});
+
+test("wide dry Alderwick forest keeps the 32-unit adaptive pigment grid through both zoom handoffs", () => {
+  // The same dry upper-forest spot seen in the WebGL2 wheel reproduction.
+  const x = -43677.970916741266, z = 46507.32521967084;
+  assert.equal(finalSurfaceAt(x, z).water.kind, "none");
+  const empty = { positions: new Float32Array(), normals: new Float32Array(),
+    colors: new Uint8Array(), indices: new Uint32Array() };
+  for (const level of [9, 8, 7]) {
+    const tile = tileForPosition(x, z, level), result = rebuildNaturalSurface(tile, empty);
+    assert.ok(result.replaced, "use the adaptive mesh rendered at this spot");
+    const sx = x - (tile.minX + tile.size / 2), sz = z - (tile.minZ + tile.size / 2),
+      { positions, indices } = result.geometry;
+    let span: number | undefined;
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = 3 * indices[i], b = 3 * indices[i + 1], c = 3 * indices[i + 2];
+      if (Math.max(a, b, c) >= 3 * result.surfaceVertices) continue;
+      const u = positions[b] - positions[a], v = positions[b + 2] - positions[a + 2],
+        w = positions[c] - positions[a], q = positions[c + 2] - positions[a + 2],
+        dx = sx - positions[a], dz = sz - positions[a + 2], det = u * q - v * w;
+      if (!det) continue;
+      const bWeight = (dx * q - dz * w) / det, cWeight = (u * dz - v * dx) / det;
+      if (bWeight < 0 || cWeight < 0 || bWeight + cWeight > 1) continue;
+      span = Math.max(Math.abs(u), Math.abs(v), Math.abs(w), Math.abs(q),
+        Math.abs(positions[b] - positions[c]), Math.abs(positions[b + 2] - positions[c + 2]));
+      break;
+    }
+    assert.equal(span, 32, `dry forest triangle span at tile size ${tile.size}`);
+    assert.ok(result.leaves <= NATURAL_MESH_LIMITS.leaves && result.samples <= NATURAL_MESH_LIMITS.samples);
+  }
+});
+
 test("starting-village streets survive inland replacement and remain distinct from the pad", () => {
   const place= villages[0], tile=tileForPosition(place.x,place.z,10);
   const result=rebuildNaturalSurface(tile,buildTile(tile).terrain);
