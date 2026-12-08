@@ -2440,6 +2440,7 @@ async function start() {
     const towardsSun=sun.up;sunDirUniform[0]=towardsSun.x;sunDirUniform[1]=towardsSun.y;sunDirUniform[2]=towardsSun.z;
     for(const material of [terrainMaterial,coarseTerrainMaterial]) {
       material?.setParameter("sdSunDir",sunDirUniform);
+      material?.setParameter("sdSunDaylight",light.daylight);
       // Ground shadows fade out as the sun sets (no moon shadows).
       material?.setParameter("sdShadowStrength",0.45*Math.min(1,Math.max(0,(towardsSun.y-0.02)/0.25))*Math.min(1,light.sunIntensity/0.6));
     }
