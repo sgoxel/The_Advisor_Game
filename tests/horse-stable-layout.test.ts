@@ -1,3 +1,5 @@
+import { horseStockAt, recordHorseStock } from "../src/campaign-horse-stock.ts";
+import { appendCampaignEvent, createCampaignEvent, emptyJournal, parseJournal, projectSiteVisits, serializeJournal } from "../src/campaign-journal.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { horseStableLayout } from "../src/horse-stable-layout.ts";
@@ -64,4 +66,35 @@ test("real capacity is not stock or water authority",()=>{
   assert.equal(registered.horses,3);
   assert.deepEqual(horseHerdsFor(place,pad=>pad===stable.paddockId?registered:null),[],
     "real infrastructure and registered stock cannot turn the fixed dry paddock into a valid herd");
+});
+
+test("horse stock replay retains real owner and capacity without manufacturing water or horses in a dry paddock",()=>{
+  const [stable]=resolvedFarmHorseInfrastructureFor(place);
+  const prior=emptyJournal("controlled-horse-campaign");
+  const stock={stableId:stable.id,ownerId:stable.ownerId,horses:3};
+  assert.deepEqual(horseStockAt(prior,place,500),[]);
+  for (const other of [{ownerId:"borrowed"},{stableId:"decoration"},{horses:4}])
+    assert.equal(recordHorseStock(prior,place,{...stock,...other},720).applied,false);
+  const receipt=recordHorseStock(prior,place,stock,720);
+  assert.ok(receipt.applied);
+  const repeated=recordHorseStock(receipt.journal,place,stock,720);
+  assert.ok(!repeated.applied && repeated.duplicate);
+  assert.equal(recordHorseStock(receipt.journal,place,{...stock,horses:1},721).applied,false);
+  const bytes=serializeJournal(receipt.journal);
+  assert.ok(bytes.ok);
+  const restored=parseJournal(bytes.payload,prior.campaignId);
+  assert.ok(restored.ok);
+  assert.deepEqual(horseStockAt(restored.journal,place,719),[]);
+  assert.deepEqual(horseStockAt(restored.journal,place,720),horseStockAt(restored.journal,place,900));
+  const [persisted]=horseStockAt(restored.journal,place,720);
+  assert.deepEqual(persisted,{...stable,horses:3});
+  assert.deepEqual(horseHerdsFor(place,id=>id===persisted.paddockId?persisted:null),[]);
+  assert.deepEqual(projectSiteVisits(restored.journal),[]);
+  const wrong=parseJournal(bytes.payload,"other-campaign");
+  assert.equal(wrong.ok,false);
+  const dupe=createCampaignEvent(prior.campaignId,{...receipt.event,tick:721});
+  assert.ok(dupe.ok);
+  const ambiguous=appendCampaignEvent(receipt.journal,dupe.event);
+  assert.ok(ambiguous.applied);
+  assert.deepEqual(horseStockAt(ambiguous.journal,place,721),[]);
 });
