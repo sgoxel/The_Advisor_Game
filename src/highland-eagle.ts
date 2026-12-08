@@ -32,7 +32,8 @@ const land = new Set<TerrainClass>(["highland", "cliff", "snowy-mountain", "coni
  * https://www.nps.gov/brca/learn/nature/golden-eagle.htm
  * Clearance is independent of LOD. */
 export const EAGLE_HORIZONTAL_CLEARANCE_M = 1.25;
-const envelope: Readonly<Enu> = { east: EAGLE_HORIZONTAL_CLEARANCE_M, north: EAGLE_HORIZONTAL_CLEARANCE_M, up: .8 };
+export const EAGLE_UPPER_CLEARANCE_M = .8;
+const envelope: Readonly<Enu> = { east: EAGLE_HORIZONTAL_CLEARANCE_M, north: EAGLE_HORIZONTAL_CLEARANCE_M, up: EAGLE_UPPER_CLEARANCE_M };
 const soarSeconds = 48, period = 150;
 const datum: Readonly<Enu> = Object.freeze({ east: 0, north: 0, up: 0 });
 const validBox = (b: Box) => axes.every(k => Number.isFinite(b.min[k]) && Number.isFinite(b.max[k]) && b.min[k] <= b.max[k]);
