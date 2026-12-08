@@ -88,6 +88,7 @@ vec3 sdMul = vec3(1.0);
 vec3 sdGrad = vec3(0.0);
 float sdShade = 1.0;
 vec3 sdGlint = vec3(0.0);
+vec3 sdMoonSparkle = vec3(0.0);
 float sdGloss = 0.04;
 float sdSpec = 0.04;
 vec3 sdOutColor = vec3(0.0);
@@ -330,10 +331,15 @@ const glslMainStart = (mode: SurfaceDetailMode) => `
     float mirror = max(dot(reflect(-sdL, sdN), sdV), 0.0);
     float daylightGlint = pow(sdSpecDot, 55.0) * 0.30 + pow(sdSpecDot, 16.0) * 0.035;
     // A narrow directional sheen, broken into irregular sparkles by moving wavelets.
-    float blink = sdNoise(sdUv * 2.1 + vec2(sdTime * 0.43, -sdTime * 0.19));
-    float moonGlint = pow(mirror, 24.0) * (0.008 + pow(sdSpecDot, 72.0) * smoothstep(0.62, 0.86, blink) * 0.23);
-    sdGlint = (vec3(1.0, 0.97, 0.91) * daylightGlint * day +
-      vec3(0.8, 0.9, 1.0) * moonGlint * (1.0 - day)) * sdFade;
+    float crosswind = dot(sdUv, vec2(1.84, 1.23));
+    float downwind = dot(sdUv, vec2(-1.26, 1.89));
+    float blink = sdNoise(vec2(crosswind * 0.72 + sdTime * 0.53, downwind * 2.5 - sdTime * 0.48));
+    float facet = smoothstep(0.81, 0.99, sdSpecDot);
+    float pin = smoothstep(0.80, 0.965, blink) * facet * sdVis(0.56, sdFp);
+    float facing = pow(mirror, 24.0);
+    // Treat almost-white glints as reflected light, not blue-tinted water pigment.
+    sdMoonSparkle = vec3(0.78, 0.87, 1.0) * (0.0009 + pin * pin * 0.46) * facing * (1.0 - day) * sdFade;
+    sdGlint = vec3(1.0, 0.97, 0.91) * daylightGlint * day * sdFade;
     sdMul = sdMul * mix(0.84, 1.0, day);
     sdShade = mix(1.0, sdShade, mix(0.1, 0.48, day));
   }` : ""}
@@ -351,6 +357,7 @@ var<private> sdMul: vec3f = vec3f(1.0);
 var<private> sdGrad: vec3f = vec3f(0.0);
 var<private> sdShade: f32 = 1.0;
 var<private> sdGlint: vec3f = vec3f(0.0);
+var<private> sdMoonSparkle: vec3f = vec3f(0.0);
 var<private> sdGloss: f32 = 0.04;
 var<private> sdSpec: f32 = 0.04;
 var<private> sdOutColor: vec3f = vec3f(0.0);
@@ -584,10 +591,15 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
     let mirror = max(dot(reflect(-sdL, sdN), sdV), 0.0);
     let daylightGlint = pow(sdSpecDot, 55.0) * 0.30 + pow(sdSpecDot, 16.0) * 0.035;
     // A narrow directional sheen, broken into irregular sparkles by moving wavelets.
-    let blink = sdNoise(sdUv * 2.1 + vec2f(uniform.sdTime * 0.43, -uniform.sdTime * 0.19));
-    let moonGlint = pow(mirror, 24.0) * (0.008 + pow(sdSpecDot, 72.0) * smoothstep(0.62, 0.86, blink) * 0.23);
-    sdGlint = (vec3f(1.0, 0.97, 0.91) * daylightGlint * day +
-      vec3f(0.8, 0.9, 1.0) * moonGlint * (1.0 - day)) * sdFade;
+    let crosswind = dot(sdUv, vec2f(1.84, 1.23));
+    let downwind = dot(sdUv, vec2f(-1.26, 1.89));
+    let blink = sdNoise(vec2f(crosswind * 0.72 + uniform.sdTime * 0.53, downwind * 2.5 - uniform.sdTime * 0.48));
+    let facet = smoothstep(0.81, 0.99, sdSpecDot);
+    let pin = smoothstep(0.80, 0.965, blink) * facet * sdVis(0.56, sdFp);
+    let facing = pow(mirror, 24.0);
+    // Treat almost-white glints as reflected light, not blue-tinted water pigment.
+    sdMoonSparkle = vec3f(0.78, 0.87, 1.0) * (0.0009 + pin * pin * 0.46) * facing * (1.0 - day) * sdFade;
+    sdGlint = vec3f(1.0, 0.97, 0.91) * daylightGlint * day * sdFade;
     sdMul = sdMul * mix(0.84, 1.0, day);
     sdShade = mix(1.0, sdShade, mix(0.1, 0.48, day));
   }` : ""}

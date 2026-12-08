@@ -121,11 +121,11 @@ test("water wavelets are warped the same way on both renderers and moonlight is 
       "the two wavelet scales should fade independently rather than alias into a grid");
   }
   for (const main of [terrain.glslMainStart, terrain.wgslMainStart]) {
-    assert.ok(main.includes("sdSunDaylight") && main.includes("moonGlint * (1.0 - day)"),
+    assert.ok(main.includes("sdSunDaylight") && main.includes("facing * (1.0 - day)"),
       "an elevated moon is not daylight");
-    assert.ok(main.includes("pow(mirror, 24.0)") && main.includes("smoothstep(0.62, 0.86, blink)"),
+    assert.ok(main.includes("pow(mirror, 24.0)") && main.includes("smoothstep(0.80, 0.965, blink)"),
       "moonlight needs a facing reflection and localized moving glints");
   }
-  assert.ok(!lit.glslMainStart.includes("moonGlint") && !lit.wgslMainStart.includes("moonGlint"),
+  assert.ok(!lit.glslMainStart.includes("sdMoonSparkle") && !lit.wgslMainStart.includes("sdMoonSparkle"),
     "do not change lighting on buildings or props");
 });

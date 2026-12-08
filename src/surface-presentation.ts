@@ -188,7 +188,7 @@ export function createTerrainMaterial(surface: pc.Texture): pc.StandardMaterial 
         dEmission = mix(coarse, dEmission, surfaceDetailWeight);
       #endif
       dEmission = dEmission * sdMul * sdShade + sdGlint;
-      dEmission *= pow(surfaceDaylightTint, vec3(2.2));
+      dEmission = dEmission * pow(surfaceDaylightTint, vec3(2.2)) + sdMoonSparkle;
     }
   `);
   material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("emissivePS", `
@@ -203,7 +203,7 @@ export function createTerrainMaterial(surface: pc.Texture): pc.StandardMaterial 
         dEmission = mix(coarse, dEmission, uniform.surfaceDetailWeight);
       #endif
       dEmission = dEmission * sdMul * sdShade + sdGlint;
-      dEmission *= pow(uniform.surfaceDaylightTint, vec3f(2.2));
+      dEmission = dEmission * pow(uniform.surfaceDaylightTint, vec3f(2.2)) + sdMoonSparkle;
     }
   `);
   installLodCoverage(material, "terrain");
