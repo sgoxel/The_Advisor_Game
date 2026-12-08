@@ -1,6 +1,7 @@
 import * as pc from "playcanvas";
 import { WORLD_SEED, workerNameForSeed } from "./config.ts";
 import { createGazelleSceneQuery, gazelleCellAt, GAZELLE_VISIBLE_LIMIT } from "./gazelle-scene-query.ts";
+import { createGazelleContact } from "./gazelle-contact.ts";
 import { gazelleModel, type GazellePose, type GazelleTier } from "./gazelle-model.ts";
 import { greatCircleDistance, lonLatToSource, sourceToLonLat, type LonLat } from "./planet.ts";
 import { elevationToRenderY, type LocalRenderFrame } from "./render-frame.ts";
@@ -40,6 +41,7 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
     pending: string | null = null, workerFailed = false, dirty = false, completedSeed: string | null = null,
     x0 = NaN, z0 = NaN, lookup: LonLat | null = null,
     focusBefore: LonLat | null = null, loaded = false, tick = -1, revision = -1, tier: GazelleTier = "close",
+    contact: ReturnType<typeof createGazelleContact> | undefined,
     parts: ReturnType<typeof part>[] = [], animals: ReturnType<typeof selection.visible> = [];
   function stop() {
     workerFailed = true; pending = null; worker?.terminate(); worker = undefined;
@@ -67,6 +69,7 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
   }
   app.once("destroy",()=>{
     stop(); selection.clear();
+    contact?.destroy();
     root.destroy();
     for(const p of parts){p.mesh.destroy();p.buffer.destroy();}
     material.destroy();
@@ -89,7 +92,8 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
       if(!dirty&&focusBefore&&greatCircleDistance(focusBefore,focus)<.5&&tick===fantasyTick&&revision===frame.stats.rebases&&tier===wanted)return;
       dirty=false; focusBefore=focus; tick=fantasyTick; tier=wanted; revision=frame.stats.rebases;
       animals=selection.visible(focus,tick);
-      if(animals.length&&!loaded){parts=modelKeys.map(k=>part(k.tier,k.pose));loaded=true;}
+      if(animals.length&&!loaded){parts=modelKeys.map(k=>part(k.tier,k.pose));contact=createGazelleContact(device,root);loaded=true;}
+      contact?.begin();
       for(const p of parts)p.count=0;
       for(const animal of animals){
         const batch=parts.find(p=>p.tier===tier&&p.pose===(animal.action==="graze"?"graze":"upright"));
@@ -98,9 +102,12 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
           ground=frame.sourceToRender(source.x,source.z,animal.position.elevation);
         pos.set(ground.x,ground.y,ground.z);
         rot.setFromEulerAngles(0,animal.yaw,0);
-        batch.matrix.set(mat.setTRS(pos,rot,scale).data,batch.count++*16);
+        mat.setTRS(pos,rot,scale);
+        batch.matrix.set(mat.data,batch.count++*16);
+        if(animal.contactAllowed)contact?.add(mat);
       }
       root.enabled=animals.length>0;
+      contact?.flush();
       for(const p of parts){
         p.instance.instancingCount=p.count;
         p.entity.enabled=p.count>0;
@@ -108,7 +115,8 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
       }
     },
     evidence:()=>({tier,fantasyTick:tick,territory:desired,seed:completedSeed,pending,
-      registryKnown:desired!==null&&selection.known(desired),workerFailed,animals,batches:parts.filter(p=>p.tier===tier)
+      registryKnown:desired!==null&&selection.known(desired),workerFailed,animals:animals.map(({contactAllowed,...animal})=>animal),
+      contactInstances:root.enabled?(contact?.count??0):0,batches:parts.filter(p=>p.tier===tier)
       .map(p=>({pose:p.pose,triangles:p.triangles,count:root.enabled?p.count:0}))}),
   };
 }

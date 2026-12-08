@@ -13,8 +13,8 @@ export type GazelleSite = Readonly<{ terrain: TerrainClass; dryNaturalGround: bo
   outsideSettlement: boolean; freshwaterM: number; gradient: number; elevation: number }>;
 const WALK_KNOTS = 6, WALK_SECONDS = 4, FEED_SECONDS = 300, CYCLE_SECONDS = 420;
 const CENTRE_CLEARANCE_M = 1.6;
-type ForageWalk = Readonly<{ east: number; north: number; yaw: number; heights: readonly number[] }>;
-export type Gazelle = Readonly<{ code: string; position: Readonly<CanonicalPosition>; yaw: number;
+type ForageWalk = Readonly<{ east: number; north: number; yaw: number; heights: readonly number[]; maxGrade: number }>;
+export type Gazelle = Readonly<{ code: string; position: Readonly<CanonicalPosition>; yaw: number; groundGrade?: number;
   forageWalk?: ForageWalk }>;
 export type GazelleHerd = Readonly<{ code: string; territory: string;
   anchor: Readonly<CanonicalPosition>; members: readonly Gazelle[] }>;
@@ -42,18 +42,19 @@ function forageWalkFor(member: Gazelle, group: readonly Gazelle[], cell: ReturnT
   const degrees = digest(`${member.code}/FORAGE_WALK`) % 360, angle = degrees * Math.PI / 180,
     east = radius * Math.sin(angle), north = radius * Math.cos(angle),
     heights = [member.position.elevation];
-  let prior: LonLat = member.position;
+  let prior: LonLat = member.position, maxGrade = member.groundGrade ?? Infinity;
   for (let i = 1; i <= WALK_KNOTS; i++) {
     const point = enuToPosition({east:east*i/WALK_KNOTS,north:north*i/WALK_KNOTS,up:0},member.position);
     if (canonicalCell(point.lon, point.lat, cell.level, seed, generation).id !== cell.id) return;
     if (!legIsSafe(prior, point)) return;
     const site = sample(point);
     if (!isGazelleHabitat(site) || Math.abs(site.elevation - heights[i-1]) > MAX_SLOPE * radius / WALK_KNOTS) return;
+    maxGrade = Math.max(maxGrade,site.gradient);
     heights.push(site.elevation);
     prior = point;
   }
   // Render/world +Z is south. +90 degrees faces east.
-  return Object.freeze({east,north,yaw:(540-degrees)%360,heights:Object.freeze(heights)});
+  return Object.freeze({east,north,yaw:(540-degrees)%360,heights:Object.freeze(heights),maxGrade});
 }
 
 /** One bounded territory query. The lookup point selects a cell, never a spawn position.
@@ -81,7 +82,7 @@ export function resolveGazelleHerd(point: LonLat, seed: string, generation: stri
       if (!isGazelleHabitat(memberSite)) continue;
       const id = `${code}/${i}`;
       members.push(Object.freeze({ code: id, position: Object.freeze({ lon: position.lon,
-        lat: position.lat, elevation: memberSite.elevation }), yaw: digest(`${id}/YAW`) % 360 }));
+        lat: position.lat, elevation: memberSite.elevation }), groundGrade:memberSite.gradient, yaw: digest(`${id}/YAW`) % 360 }));
     }
     if (members.length >= MIN_HERD) return Object.freeze({ code, territory: cell.id, anchor,
       members: Object.freeze(members.map(member => {
@@ -90,6 +91,13 @@ export function resolveGazelleHerd(point: LonLat, seed: string, generation: stri
       })) });
   }
   return null;
+}
+
+/** A cheap horizontal contact cue is only safe on verified near-level ground.
+ * If any sampled point along a forage lane is steep, omit it for this member. */
+export function gazelleCanUseContact(member: Gazelle) {
+  const grade=Math.max(member.groundGrade??Infinity,member.forageWalk?.maxGrade??0);
+  return Number.isFinite(grade) && grade>=0 && grade<=.02;
 }
 
 /** Analytic state, independent of camera, frame rate and read order. Cycle

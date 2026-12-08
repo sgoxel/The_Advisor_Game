@@ -1,5 +1,5 @@
 import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
-import { GAZELLE_TERRITORY_LEVEL, gazelleStateAt, type GazelleHerd } from "./gazelle-herd.ts";
+import { GAZELLE_TERRITORY_LEVEL, gazelleCanUseContact, gazelleStateAt, type GazelleHerd } from "./gazelle-herd.ts";
 import { canonicalCell, cubeFaceToUnit, greatCircleDistance, unitToLonLat, type LonLat } from "./planet.ts";
 
 export const GAZELLE_VISIBLE_LIMIT = 8;
@@ -46,7 +46,7 @@ export function createGazelleSceneQuery() {
     clear() { cache.clear(); desired=new Map(); },
     visible(focus: LonLat,tick: number) {
       return [...desired.keys()].flatMap(id=>cache.get(id)?.members??[])
-        .map(member=>({code:member.code,...gazelleStateAt(member,tick)}))
+        .map(member=>({code:member.code,contactAllowed:gazelleCanUseContact(member),...gazelleStateAt(member,tick)}))
         .map(animal=>({animal,distance:greatCircleDistance(focus,animal.position)}))
         .filter(e=>e.distance<=VIEW_RADIUS_M)
         .sort((a,b)=>a.distance-b.distance||(a.animal.code<b.animal.code?-1:1))
