@@ -72,6 +72,24 @@ test("wide offshore tiles match the adaptive ocean tint on their shared edge", (
   assert.ok(west.indices.length / 3 <= waterTriangles + 128, "keep the existing skirt budget");
 });
 
+test("a far ordinary forest tile retains bounded 64-unit detail sampling", () => {
+  // Inland half of the actual 1024→2048 A/B/A browser view at 65°S 60°W.
+  const t = tileForPosition(-42758.59583200815, 46620.75996438079, 7);
+  assert.equal(t.size, 2048);
+  const empty = { positions: new Float32Array(), normals: new Float32Array(),
+    colors: new Uint8Array(), indices: new Uint32Array() };
+  assert.equal(rebuildNaturalSurface(t, empty).replaced, false);
+  const centreX = t.minX + t.size / 2, centreZ = t.minZ + t.size / 2,
+    sample = finalSurfaceAt(centreX + 64, centreZ + 64);
+  assert.equal(sample.water.kind, "none");
+  const mesh = buildTile(t).terrain;
+  assert.ok(mesh.positions.some((x, i) => i % 3 === 0 && x === 64 &&
+    mesh.positions[i + 2] === 64 && mesh.positions[i + 1] > 0),
+  "retain a dry vertex between the previous 128-unit samples");
+  assert.ok(mesh.indices.length / 3 <= 2 * 32 * 32 + 8 * 32 + 2,
+    "keep the 32-square grid and its skirts bounded");
+});
+
 test("a low dry beach does not emit a blanket water quad, but nearby ocean still does", () => {
   // Reproduced when scrolling out and back at 61°S, 30°W. The ordinary
   // tile is next to the adaptive coast; the spot remains dry at either scale.
