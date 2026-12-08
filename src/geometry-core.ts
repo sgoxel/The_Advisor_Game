@@ -451,13 +451,14 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
     surface: ReturnType<typeof finalSurfaceRenderChannelsAt>;
     tint?: RGB;
   }>();
-  let requiresWaterUnderlay = false;
+  let requiresWaterUnderlay = false, entirelyOcean = true;
   const point = (px:number,pz:number):Point => {
     const key = `${px}/${pz}`, cached = gridSamples.get(key);
     if (cached) return cached.point;
     const surface = finalSurfaceRenderChannelsAt(px,pz),
       p: Point = [px, options.terrainOnly && surface.water.kind !== 'none'
         ? surface.water.level : surface.groundHeight, pz];
+    entirelyOcean &&= surface.water.kind === "ocean";
     if (surface.groundHeight <= 0 || surface.water.kind === "ocean" || surface.water.kind === "lake")
       requiresWaterUnderlay = true;
     gridSamples.set(key, { point: p, surface });
@@ -553,27 +554,49 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
     }
   // The water/ice plane is presentation-only and sits beneath land. Sample the same
   // canonical polar boundary at each corner so a tile cannot expose a rectangular ice edge.
-  const waterTint = (x: number, z: number): RGB => {
-    // Visible water follows the final hydrology channel even beneath bridge decks.
-    if (finalSurfaceRenderChannelsAt(x, z).water.kind !== "none") return terrainTint(x, z);
+  const oceanTint = (x: number, z: number): RGB => {
     const position = sourceToLonLat(x, z);
     return blendColor(TERRAIN_PALETTE.ocean, TERRAIN_PALETTE["sea-ice"],
       smoothstep(-0.018, 0.018, Math.abs(position.lat)/(Math.PI/2)-polarBoundaryAt(position)));
   };
+  const waterTint = (x: number, z: number): RGB =>
+    // Keep final hydrology colours on mixed tiles, including under bridge decks.
+    finalSurfaceRenderChannelsAt(x, z).water.kind !== "none" ? terrainTint(x, z) : oceanTint(x, z);
   // Complete positive-height top triangles already cover the whole tile.
   // A sea-level blanket cannot draw a higher inland river; its existing
   // surface tint and adaptive channels already represent that water. Keep
   // the blanket for ocean/lake samples and any nonpositive ground samples.
-  if (!options.terrainOnly && requiresWaterUnderlay) terrain.quadGradient(
-    [t.minX, 0, t.minZ],
-    [t.minX, 0, t.minZ + t.size],
-    [t.minX + t.size, 0, t.minZ + t.size],
-    [t.minX + t.size, 0, t.minZ],
-    waterTint(t.minX, t.minZ),
-    waterTint(t.minX, t.minZ + t.size),
-    waterTint(t.minX + t.size, t.minZ + t.size),
-    waterTint(t.minX + t.size, t.minZ),
-  );
+  if (!options.terrainOnly && requiresWaterUnderlay) {
+    if (entirelyOcean && (t.size === 1024 || t.size === 2048)) {
+      // A single quad smears the polar colour ramp against its adaptive
+      // coastal neighbour. Match the wider neighbour's base-grid spacing
+      // on open sea at both zoom sizes; mixed and lake tiles are unchanged.
+      const oceanStep = 128, count = t.size / oceanStep, colors: RGB[][] = [];
+      for (let z = 0; z <= count; z++) {
+        const row: RGB[] = [];
+        colors.push(row);
+        for (let x = 0; x <= count; x++) {
+          row.push(oceanTint(t.minX + x * oceanStep, t.minZ + z * oceanStep));
+        }
+      }
+      for (let z = 0; z < count; z++) for (let x = 0; x < count; x++) {
+        const bx = t.minX + x * oceanStep, bz = t.minZ + z * oceanStep;
+        terrain.quadGradient([bx,0,bz], [bx,0,bz+oceanStep], [bx+oceanStep,0,bz+oceanStep], [bx+oceanStep,0,bz],
+          colors[z][x], colors[z+1][x], colors[z+1][x+1], colors[z][x+1]);
+      }
+    } else {
+      terrain.quadGradient(
+        [t.minX, 0, t.minZ],
+        [t.minX, 0, t.minZ + t.size],
+        [t.minX + t.size, 0, t.minZ + t.size],
+        [t.minX + t.size, 0, t.minZ],
+        waterTint(t.minX, t.minZ),
+        waterTint(t.minX, t.minZ + t.size),
+        waterTint(t.minX + t.size, t.minZ + t.size),
+        waterTint(t.minX + t.size, t.minZ),
+      );
+    }
+  }
   }
   if (t.size <= 512 && !options.terrainOnly)
     // Settlement plots with physical metre sizes (widthM) are drawn by geometry.ts; never as legacy 18-unit fields.

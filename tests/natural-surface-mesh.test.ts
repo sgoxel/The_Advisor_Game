@@ -36,6 +36,42 @@ function hasSeaLevelTileQuad(tile: ReturnType<typeof tileForPosition>) {
   return totalArea >= tile.size ** 2;
 }
 
+test("wide offshore tiles match the adaptive ocean tint on their shared edge", () => {
+  // WebGL2 1024→2048 handoff at 65°S, 60°W. These are sea, not the shore.
+  const edgeX = -45056, z = 48256, level = 7,
+    open = tileForPosition(edgeX - 1, z, level),
+    mixed = tileForPosition(edgeX + 1, z, level),
+    empty = { positions: new Float32Array(), normals: new Float32Array(),
+      colors: new Uint8Array(), indices: new Uint32Array() };
+  assert.equal(open.size, 2048);
+  assert.equal(finalSurfaceAt(edgeX, z).water.kind, "ocean");
+  assert.equal(rebuildNaturalSurface(open, empty).replaced, false);
+  const neighbour = rebuildNaturalSurface(mixed, empty);
+  assert.ok(neighbour.replaced, "exercise the boundary with the adaptive coastal mesh");
+  const tintAtEdge = (tile: typeof open, mesh: typeof neighbour.geometry, limit: number) => {
+    const dx = edgeX - tile.minX - tile.size / 2, dz = z - tile.minZ - tile.size / 2;
+    for (let i = 0; i < limit; i++) {
+      if (mesh.positions[3*i] === dx && mesh.positions[3*i+2] === dz &&
+          Math.abs(mesh.positions[3*i+1]) < 0.003) {
+        return Array.from(mesh.colors.slice(4*i, 4*i+3));
+      }
+    }
+  };
+  const east = tintAtEdge(mixed, neighbour.geometry, neighbour.surfaceVertices);
+  assert.ok(east, "the adaptive side measures the actual sea colour on the edge");
+  const west = buildTile(open).terrain;
+  assert.deepEqual(tintAtEdge(open, west, west.positions.length/3), east,
+    "the open-sea side must use the same tint sample instead of stretching a corner colour");
+  let waterTriangles = 0;
+  for (let i = 0; i < west.indices.length; i += 3) {
+    if ([0, 1, 2].every(offset => west.positions[3 * west.indices[i + offset] + 1] === 0)) {
+      waterTriangles++;
+    }
+  }
+  assert.equal(waterTriangles, 512, "bound the level sea surface to a 16 x 16 grid");
+  assert.ok(west.indices.length / 3 <= waterTriangles + 128, "keep the existing skirt budget");
+});
+
 test("a low dry beach does not emit a blanket water quad, but nearby ocean still does", () => {
   // Reproduced when scrolling out and back at 61°S, 30°W. The ordinary
   // tile is next to the adaptive coast; the spot remains dry at either scale.
