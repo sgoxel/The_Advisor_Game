@@ -107,12 +107,13 @@ class Builder {
   /** Restrict indexed sharing to smooth foliage, where all the reused
    * vertices deliberately share the same color and normal. Flat-shaded
    * tree/rock/crown facets keep their original independent vertices. */
-  private foliage(points:readonly Point[],faces:readonly number[],tint:RGB,normal:Point){
+  private foliage(points:readonly Point[],faces:readonly number[],tint:RGB,normal:Point,tip?:RGB){
     const o=this.origin,start=this.positions.length/3;
-    for(const p of points){
+    for(let i=0;i<points.length;i++){
+      const p=points[i],shade=tip&&i>=2?tip:tint;
       this.positions.push(o.x+p[0]*o.sx,o.y+p[1]*o.sy,o.z+p[2]*o.sz);
       this.normals.push(normal[0],normal[1],normal[2]);
-      this.colors.push(tint[0],tint[1],tint[2],255);
+      this.colors.push(shade[0],shade[1],shade[2],255);
     }
     for(const i of faces)this.indices.push(start+i);
     this.addWhiteUv(points.length);
@@ -128,9 +129,9 @@ class Builder {
         back=radius*(.83+(i%2)*.06),front=radius*(.88+i*.044),w=radius*(.50+i*.027),
         h=height*(.72+i*.15),shift=radius*.09*Math.sin(angle+i);
       const p=(u:number,v:number,y:number):Point=>[dx*u-dz*(v+shift),y,dz*u+dx*(v+shift)];
-      const gain=.90+i*.10, c=tint.map(n=>Math.min(255,Math.round(n*gain))) as unknown as RGB;
+      const tintAt=(gain:number)=>tint.map(n=>Math.min(255,Math.round(n*gain))) as unknown as RGB;
       this.foliage([p(-back,-w,.028+i*.025),p(-back,w,.045+i*.03),
-        p(front,w,h),p(front,-w,h*.76)],[0,1,2,0,2,3],c,[0,1,0]);
+        p(front,w,h),p(front,-w,h*.76)],[0,1,2,0,2,3],tintAt(.90+i*.035),[0,1,0],tintAt(1.095+i*.035));
       const uv=[grassAtlasUv(variant+i,0,0),grassAtlasUv(variant+i,0,1),
         grassAtlasUv(variant+i,1,1),grassAtlasUv(variant+i,1,0)].flat();
       for(let j=0;j<8;j++)this.uvs[this.uvs.length-8+j]=uv[j];
@@ -276,7 +277,9 @@ export function buildVegetationGeometry(tile: Tile): {
     builder.placeAt(plant.x-originX,elevationToRenderY(plant.y),plant.z-originZ,plant.z);
     const { radiusM:r, heightM:h } = plant, angle=variantAngle(plant.variant);
     if (plant.kind === "grass") {
-      builder.grass(r,h,angle,vegetationTint("grass",colorsAt(),plant.variant),plant.variant);
+      const climate=colorsAt(), distinct=vegetationTint("grass",climate,plant.variant);
+      const tint=distinct.map((n,i)=>Math.round(.64*n+.36*climate.baseColor[i])) as unknown as RGB;
+      builder.grass(r,h,angle,tint,plant.variant);
       grassTufts++;
     } else {
       shrubs++;

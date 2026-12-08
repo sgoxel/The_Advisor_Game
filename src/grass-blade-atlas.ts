@@ -22,7 +22,9 @@ export function makeGrassBladeAtlas(blades=168):Uint8Array {
       if(!sign)return;
       for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){
         const u=(x+.5)/A.inset,v=(y+.5)/A.inset;
-        if(sign*cross(a,b,u,v)>=0&&sign*cross(b,c,u,v)>=0&&sign*cross(c,a,u,v)>=0)
+        // Round the ends to keep the card footprint from reading as a square stamp.
+        const edge=(Math.abs(u-.48)/.52)**3+((v-.50)/.525)**4;
+        if(edge<=1&&sign*cross(a,b,u,v)>=0&&sign*cross(b,c,u,v)>=0&&sign*cross(c,a,u,v)>=0)
           write(k*A.slot+A.pad+x,A.pad+y);
       }
     };
