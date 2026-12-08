@@ -344,7 +344,7 @@ SCENARIOS: dict[str, str] = {
     ),
 }
 
-# Software rendering flags from playwright.fallback.config.js and playwright.webgpu.config.js.
+# Software rendering flags from tests/config/playwright.fallback.config.js and tests/config/playwright.webgpu.config.js.
 WEBGL2_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
 # Use Chromium's coherent, verified Linux Vulkan/SwiftShader presentation path:
 # ANGLE's Vulkan device and Dawn's WebGPU device must share the compositor.
