@@ -59,7 +59,7 @@ function sweeps(from: Readonly<Enu>, to: Readonly<Enu>, box: Box) {
   return true;
 }
 
-function ridgeLoop(bearing: number): readonly Readonly<Enu>[] {
+export function eagleRidgeLoop(bearing: number): readonly Readonly<Enu>[] {
   const c = Math.cos(bearing), s = Math.sin(bearing);
   const rotate = (x: number, z: number, up: number) => Object.freeze({ east: x * c + z * s, north: z * c - x * s, up });
   // First and final short sections are the only contacts. The 24-point loop
@@ -83,7 +83,7 @@ export function resolveHighlandEagle(cliff: EagleCliff, air: EagleAirspace | nul
   const supports = air.obstacles.filter(b => b.ledgeId === cliff.ledgeId);
   if (supports.length !== 1 || !supports.every(b => b.max.up === 0 && b.min.east <= -.2 && b.max.east >= .2
     && b.min.north <= -.2 && b.max.north >= .2)) return null;
-  const ledge = supports[0], route = ridgeLoop(cliff.openBearing);
+  const ledge = supports[0], route = eagleRidgeLoop(cliff.openBearing);
   if (!route.every(q => axes.every(k => q[k] - (k === "up" ? 0 : envelope[k]) >= air.coverage.min[k]
     && q[k] + envelope[k] <= air.coverage.max[k]))) return null;
   for (let i = 1; i < route.length; i++) {
