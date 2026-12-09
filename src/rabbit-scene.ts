@@ -2,7 +2,7 @@ import * as pc from "playcanvas";
 import { parseGlb, type AssetMesh } from "./asset-meshes.ts";
 import { greatCircleDistance, lonLatToSource, sourceToLonLat, type LonLat } from "./planet.ts";
 import { RABBIT_POSES, rabbitPoseMesh, type RabbitPose } from "./rabbit-pose.ts";
-import { rabbitActionAt, type Rabbit } from "./rabbit-warren.ts";
+import type {RabbitForageState} from "./rabbit-forage-state.ts";
 import { createRabbitSceneQuery, RABBIT_VISIBLE_LIMIT } from "./rabbit-scene-query.ts";
 import { elevationToRenderY, type LocalRenderFrame } from "./render-frame.ts";
 import { seededRabbitWarrenAt } from "./world-rabbit-warrens.ts";
@@ -82,7 +82,7 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
   parent.addChild(root);
   const matrix = new pc.Mat4(), position = new pc.Vec3(), rotation = new pc.Quat(),
     scale = new pc.Vec3(elevationToRenderY(1), elevationToRenderY(1), elevationToRenderY(1));
-  let focus: LonLat | null = null, visible: readonly Rabbit[] = [], previousRevision = -1,
+  let focus: LonLat | null = null, visible: readonly RabbitForageState[] = [], previousRevision = -1,
     rebase = -1, tier: Tier = "close", tick = -1, disposed = false,
     actions: readonly RabbitPose[] = [];
   app.once("destroy", () => {
@@ -110,9 +110,14 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
       query.step();
       if (!changed && fantasyTick === tick) return;
       tick = fantasyTick;
-      if (changed) visible = query.visible(point);
-      const next = visible.map(rabbit => rabbitActionAt(rabbit, tick));
-      if (!changed && next.every((pose, i) => pose === actions[i])) return;
+      const current = query.visibleAt(point,tick);
+      const next = current.map(rabbit=>rabbit.phase==="outbound"||rabbit.phase==="inbound"?"rest" as const:rabbit.action);
+      const sameVisual=!changed&&current.length===visible.length&&current.every((r,i)=>{
+        const p=visible[i];return p.code===r.code&&p.yaw===r.yaw&&p.position.lon===r.position.lon&&
+          p.position.lat===r.position.lat&&p.position.elevation===r.position.elevation&&actions[i]===next[i];
+      });
+      visible=current;
+      if(sameVisual)return;
       actions = next;
       tier = wanted;
       previousRevision = query.revision;
@@ -122,10 +127,7 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
         const p = lonLatToSource(rabbit.position.lon, rabbit.position.lat),
           ground = frame.sourceToRender(p.x, p.z, rabbit.position.elevation);
         position.set(ground.x, ground.y, ground.z);
-        // Fixed authored heading variation, never a direction derived from the view.
-        let heading = 0;
-        for (let i = 0; i < rabbit.code.length; i++) heading = (Math.imul(31, heading) + rabbit.code.charCodeAt(i)) | 0;
-        rotation.setFromEulerAngles(0, (heading >>> 0) % 360, 0);
+        rotation.setFromEulerAngles(0,rabbit.yaw,0);
         const batch = poses[actions[i]];
         batch.matrices.set(matrix.setTRS(position, rotation, scale).data, batch.count++ * 16);
       }
@@ -144,7 +146,7 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
         renderedPoses: { rest: root.enabled ? poses.rest.tiers[tier].instance.instancingCount : 0,
           forage: root.enabled ? poses.forage.tiers[tier].instance.instancingCount : 0 },
         layer: pc.LAYERID_WORLD,
-        rabbits: visible.map((rabbit, i) => ({ code: rabbit.code, position: rabbit.position, action: actions[i] })) };
+        forageCertified:query.routesCertified, rabbits:visible };
     },
   };
 }
