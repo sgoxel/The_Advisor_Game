@@ -37,3 +37,45 @@ export function residentFocusRoute(place: Place, leg: ResidentRoutineLeg) {
     },
   };
 }
+
+/** A monotonic per-resident continuation; focus changes are rate inputs, not
+ * replacements for committed position. The host must advance at each focus
+ * event before switching area, admit only legal routine routes, and handle
+ * checkpoint/restore. Not instantiated by the live scheduler yet. */
+export function trackResidentRoutineWalk(place: Place, initial: ResidentRoutineLeg, tick: number) {
+  if (!Number.isSafeInteger(tick) || tick < 0 || initial.startTick > tick)
+    throw new RangeError("Invalid initial routine tick");
+  const residentCode = initial.residentCode;
+  let legStartTick = initial.startTick, destination = initial.destination;
+  let walker = residentFocusRoute(place, initial), cursor = walker.start;
+  if (!walker.at(cursor).grounded) throw new RangeError("Cannot track a resident from an ungrounded point");
+  let reachedTick = tick, blocked = false;
+  const read = () => ({
+    residentCode, legStartTick, destination,
+    tick: reachedTick, cursor: { ...cursor }, position: walker.at(cursor), blocked,
+  });
+  return {
+    read,
+    advanceTo(nextTick: number, priorFootprint?: FocusFootprint) {
+      if (!Number.isSafeInteger(nextTick) || nextTick < reachedTick) throw new RangeError("Routine movement cannot rewind");
+      if (nextTick > reachedTick) {
+        const step = walker.advance(cursor, (nextTick - reachedTick) / TIME_SCALE, priorFootprint);
+        cursor = step.cursor; reachedTick = nextTick; blocked = step.blocked;
+      }
+      return read();
+    },
+    /** Adopt only a new valid anchored route, not a fresh worker snapshot or
+     * a later analytic stage that presumed we already reached another place. */
+    replaceLeg(next: ResidentRoutineLeg): boolean {
+      if (next.residentCode !== residentCode || next.startTick !== reachedTick ||
+          next.startTick <= legStartTick || next.distanceM !== 0) return false;
+      const proposed = residentFocusRoute(place, next);
+      const from = proposed.at(proposed.start), at = walker.at(cursor);
+      if (!from.grounded || !at.grounded ||
+          Math.hypot(from.eastM - at.eastM, from.northM - at.northM) > 1e-7) return false;
+      legStartTick = next.startTick; destination = next.destination; walker = proposed;
+      cursor = { ...walker.start, insideFocus: cursor.insideFocus }; blocked = false;
+      return true;
+    },
+  };
+}

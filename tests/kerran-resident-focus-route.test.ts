@@ -9,7 +9,7 @@ test("Kerran ordinary commute consumes its authorized route at the two real rate
   const { villages } = await import("../src/geography.ts");
   const { tickAtLocalTime, TIME_SCALE } = await import("../src/clock.ts");
   const { residentAt } = await import("../src/simulation.ts");
-  const { residentFocusRoute } = await import("../src/resident-focus-route.ts");
+  const { residentFocusRoute, trackResidentRoutineWalk } = await import("../src/resident-focus-route.ts");
   assert.equal(WORLD_SEED, "ADVISOR-0126-KERRAN");
   const place = villages[0], index = 1; // Source-verified garden→inn departure in the reference Kerran visit.
   const tick = tickAtLocalTime(2, 17 * 3600, place.canonicalPosition.lon);
@@ -45,4 +45,27 @@ test("Kerran ordinary commute consumes its authorized route at the two real rate
   const legacy = residentAt(place, index, tick + 10 * TIME_SCALE);
   assert.ok((legacy.travelProgress ?? 0) * leg.lengthM > 200);
   assert.equal(unobserved.position.arrived, false);
+
+  // The session ledger carries the real slowed position when the fast analytic
+  // routine advances. Focus changes and offered schedules do not reset its feet.
+  const tracked = trackResidentRoutineWalk(place, leg, tick);
+  const laterTick = tick + 10 * TIME_SCALE;
+  const near = tracked.advanceTo(laterTick, area);
+  assert.deepEqual(near.position, observed.position);
+  assert.equal(tracked.replaceLeg({ ...leg, startTick: laterTick, distanceM: 0 }), false);
+  assert.deepEqual(tracked.advanceTo(laterTick).position, near.position);
+  const far = tracked.advanceTo(laterTick + TIME_SCALE);
+  assert.deepEqual(far.position, unobserved.position);
+  assert.throws(() => tracked.advanceTo(tick), RangeError);
+  const beforeReplan = tracked.read();
+  const remaining = leg.lengthM - beforeReplan.position.distanceM;
+  const tail = [{ eastM: beforeReplan.position.eastM, northM: beforeReplan.position.northM },
+    ...leg.path.slice(beforeReplan.cursor.segment + 1)];
+  assert.equal(tracked.replaceLeg({ ...leg, startTick: beforeReplan.tick, path: tail,
+    distanceM: 0, lengthM: remaining, durationFantasySeconds: Math.max(60, remaining) }), true);
+  const resumed = tracked.read();
+  assert.equal(resumed.position.x, beforeReplan.position.x);
+  assert.equal(resumed.position.z, beforeReplan.position.z);
+  assert.equal(resumed.position.arrived, false);
+  assert.equal(resumed.tick, beforeReplan.tick);
 });
