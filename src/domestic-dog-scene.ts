@@ -1,6 +1,6 @@
 import * as pc from "playcanvas";
 import { domesticDogModel, dogPoseForAction, type DogPose, type DogTier } from "./domestic-dog-model.ts";
-import { domesticDogAt } from "./domestic-dog.ts";
+import { domesticDogPresentationAt } from "./domestic-dog.ts";
 import type { DogPresentationLane } from "./dog-owned-lane.ts";
 import { enuToPosition, greatCircleDistance, lonLatToSource, sourceToLonLat, type CanonicalPosition } from "./planet.ts";
 import { elevationToRenderY, type LocalRenderFrame } from "./render-frame.ts";
@@ -8,8 +8,8 @@ import { elevationToRenderY, type LocalRenderFrame } from "./render-frame.ts";
 export const DOG_SCENE_LIMIT=4;
 const maxInputs=32, detailRadiusM=62, strideDegrees=180/Math.PI;
 type Projection = ReturnType<LocalRenderFrame["sourceToRender"]>;
-type PresentedDog = ReturnType<typeof domesticDogAt> & {
-  pose:DogPose; yaw:number; projected:Projection;
+type PresentedDog = ReturnType<typeof domesticDogPresentationAt>["state"] & {
+  pose:DogPose; yaw:number; projected:Projection; travelM:number;
 };
 
 /** Present already certified Simulation routes. This module has no access to
@@ -36,7 +36,7 @@ export function createDomesticDogScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   const batches=new Map<string,ReturnType<typeof createBatch>>(), matrix=new pc.Mat4(), orientation=new pc.Quat(), p=new pc.Vec3(),
     unit=elevationToRenderY(1),scale=new pc.Vec3(unit,unit,unit);
   let visible:PresentedDog[]=[], tier:DogTier="hero", previous:readonly DogPresentationLane[]|null=null, tick=-1,
-    x0=NaN,z0=NaN,revision=-1,disposed=false;
+    x0=NaN,z0=NaN,phase=-1,revision=-1,disposed=false;
   function clear(){root.enabled=false;visible=[];previous=null;}
   const project=(state:CanonicalPosition)=>{
     const q=lonLatToSource(state.lon,state.lat);
@@ -50,33 +50,34 @@ export function createDomesticDogScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   }
   app.once("destroy",destroy);
   return {
-    update(routes:readonly DogPresentationLane[],focusX:number,focusZ:number,halfHeightM:number,fantasyTick:number) {
+    update(routes:readonly DogPresentationLane[],focusX:number,focusZ:number,halfHeightM:number,fantasyTick:number,fraction=0) {
       if(disposed)return;
-      if(![focusX,focusZ,halfHeightM].every(Number.isFinite)||halfHeightM<=0||halfHeightM>=70||routes.length>maxInputs
-        ||!Number.isSafeInteger(fantasyTick)||fantasyTick<0){clear();return;}
+      if(!routes.length){if(previous)clear();return;}
+      if(![focusX,focusZ,halfHeightM,fraction].every(Number.isFinite)||halfHeightM<=0||halfHeightM>=70||routes.length>maxInputs
+        ||fraction<0||fraction>=1||!Number.isSafeInteger(fantasyTick)||fantasyTick<0){clear();return;}
       const wanted=halfHeightM<20?"hero":"close", rev=frame.stats.rebases;
-      if(previous===routes&&x0===focusX&&z0===focusZ&&tick===fantasyTick&&tier===wanted&&revision===rev)return;
+      if(previous===routes&&x0===focusX&&z0===focusZ&&tick===fantasyTick&&phase===fraction&&tier===wanted&&revision===rev)return;
       const focus=sourceToLonLat(focusX,focusZ), codes=new Set<string>();
-      x0=focusX;z0=focusZ;revision=rev;tick=fantasyTick;tier=wanted;previous=routes;
+      x0=focusX;z0=focusZ;revision=rev;tick=fantasyTick;phase=fraction;tier=wanted;previous=routes;
       const gathered=routes.flatMap(({dog:route,supportOffsetM})=>{
         if(!Number.isFinite(supportOffsetM)||supportOffsetM<0||supportOffsetM>.09)return [];
         if(codes.has(route.code))return [];
         codes.add(route.code);
-        const state=domesticDogAt(route,tick),distance=greatCircleDistance(focus,state.position);
-        return distance<=detailRadiusM?[{state,distance,supportOffsetM}]:[];
+        const {state,travelM}=domesticDogPresentationAt(route,tick,phase),distance=greatCircleDistance(focus,state.position);
+        return distance<=detailRadiusM?[{state,distance,supportOffsetM,travelM}]:[];
       }).sort((a,b)=>a.distance-b.distance||(a.state.code<b.state.code?-1:a.state.code>b.state.code?1:0)).slice(0,DOG_SCENE_LIMIT);
       for(const b of batches.values())b.count=0;
-      visible=gathered.map(({state,supportOffsetM})=>{
+      visible=gathered.map(({state,supportOffsetM,travelM})=>{
         const projected=project(state.position),next=project(enuToPosition({east:Math.sin(state.bearing),
           north:Math.cos(state.bearing),up:0},state.position)),
-          yaw=Math.atan2(next.x-projected.x,next.z-projected.z)*strideDegrees,pose=dogPoseForAction(state.action,tick),key=`${tier}/${pose}`;
+          yaw=Math.atan2(next.x-projected.x,next.z-projected.z)*strideDegrees,pose=dogPoseForAction(state.action,travelM),key=`${tier}/${pose}`;
         let b=batches.get(key);
         if(!b){b=createBatch(tier,pose);batches.set(key,b);}
         orientation.setFromEulerAngles(0,yaw,0);
         projected.y+=elevationToRenderY(supportOffsetM);
         p.set(projected.x,projected.y,projected.z);
         b.storage.set(matrix.setTRS(p,orientation,scale).data,b.count++*16);
-        return { ...state,pose,yaw,projected };
+        return { ...state,pose,yaw,projected,travelM };
       });
       for(const b of batches.values()){
         b.instance.instancingCount=b.count;b.entity.enabled=b.count>0;

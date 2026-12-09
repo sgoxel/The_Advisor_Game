@@ -75,12 +75,19 @@ export function dogWalkStart(dog: DomesticDog, localDay: number, period: "mornin
 
 /** Single authoritative state at a Fantasy tick, regardless of caller/focus. */
 export function domesticDogAt(dog: DomesticDog, tick: number) {
+  return domesticDogPresentationAt(dog,tick,0).state;
+}
+
+/** Sample the certified polyline in the same logical interval. A fractional
+ * pose is never saved, and can never advance the authority clock or schedule. */
+export function domesticDogPresentationAt(dog: DomesticDog, tick: number, fraction: number) {
   if (!Number.isSafeInteger(tick) || tick < 0) throw new RangeError("Expected a non-negative Fantasy tick");
+  if(!Number.isFinite(fraction)||fraction<0||fraction>=1)throw new RangeError("Expected fraction in [0,1)");
   const second = localSecondOfDay(tick, dog.lon), day = localDayIndex(tick, dog.lon);
   const { lane } = dog, end = lane.at(-1)!;
   const travelSeconds = Math.ceil(end.distance / speedMps);
   const period = second < afternoon ? "morning" : "afternoon";
-  const t = second - dogWalkStart(dog, day, period);
+  const t = second - dogWalkStart(dog, day, period) + fraction;
   let distance = 0, action: "home" | "outbound" | "sniff" | "returning" = "home";
   if (t >= 0 && t < travelSeconds) {
     action = "outbound"; distance = end.distance * t / travelSeconds;
@@ -100,6 +107,7 @@ export function domesticDogAt(dog: DomesticDog, tick: number) {
   // Source +Z is south; actors use bearings clockwise from canonical north.
   const bearing = action === "home" ? Math.atan2(Math.sin(dog.facingRad), -Math.cos(dog.facingRad)) : Math.atan2(
     reverse * wrapSourceX(b.x - a.x) / scale.x, -reverse * (b.z - a.z) / scale.z);
-  return { code: dog.code, homeId: dog.homeId, ownerId: dog.ownerId, action, bearing, atHome: distance === 0,
-    position: { ...sourceToLonLat(p.x, p.z), elevation: a.elevation + (b.elevation - a.elevation) * part } };
+  const state={code:dog.code,homeId:dog.homeId,ownerId:dog.ownerId,action,bearing,atHome:distance===0,
+    position:{...sourceToLonLat(p.x,p.z),elevation:a.elevation+(b.elevation-a.elevation)*part}};
+  return {state,travelM:action==="returning"?end.distance-distance:distance};
 }

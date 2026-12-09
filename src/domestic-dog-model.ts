@@ -3,17 +3,21 @@
 import type { domesticDogAt } from "./domestic-dog.ts";
 type Action = ReturnType<typeof domesticDogAt>["action"];
 export type DogTier = "hero" | "close";
-export type DogPose = "stand" | "sniff" | "step-a" | "step-b";
+export const DOG_GAIT_STRIDE_M=.32;
+export const DOG_GAIT_PHASES=[0,1,2,3,4,5,6,7] as const;
+type GaitPhase=typeof DOG_GAIT_PHASES[number];
+export type DogPose="stand"|"sniff"|GaitPhase;
 type V = readonly [number, number, number];
 type RGB = readonly [number, number, number];
 const tan: RGB = [187, 126, 66], saddle: RGB = [120, 70, 44], cream: RGB = [226, 192, 134],
   shadow: RGB = [136, 76, 45], leather: RGB = [72, 46, 32], eye: RGB = [35, 25, 21],
   inner: RGB = [144, 83, 64], red: RGB = [119, 38, 32], amber: RGB = [191, 149, 73];
 
-export function dogPoseForAction(action: Action, tick: number): DogPose {
+export function dogPoseForAction(action: Action, travelM: number): DogPose {
   if (action === "home") return "stand";
   if (action === "sniff") return "sniff";
-  return tick % 2 ? "step-a" : "step-b";
+  const bin=Math.floor(Math.max(0,travelM)/DOG_GAIT_STRIDE_M*DOG_GAIT_PHASES.length);
+  return DOG_GAIT_PHASES[bin%DOG_GAIT_PHASES.length]??0;
 }
 
 export function domesticDogModel(tier: DogTier, pose: DogPose) {
@@ -77,11 +81,16 @@ export function domesticDogModel(tier: DogTier, pose: DogPose) {
     if (hero) tri([x + sign * .008, y + .003, z - .002], [x + sign * .009, y + .005, z + .004],
       [x + sign * .009, y, z + .003], cream);
     for (const fore of [false, true]) {
-      const diagonal = fore === (sign > 0);
-      const raised = (pose === "step-a" && diagonal) || (pose === "step-b" && !diagonal);
-      const walking = pose === "step-a" || pose === "step-b";
-      const hip = fore ? .112 : -.213, foot = hip + (walking ? (raised ? .075 : -.057) : (fore ? .018 : -.010));
-      const step = raised ? .048 : 0, lx = sign * (fore ? .075 : .087);
+      // Four-beat walk: each paw starts a quarter-cycle after the
+      // previous paw. During stance it moves back by travelled distance.
+      const phase=typeof pose==="number"
+        ? ((pose+(fore?(sign>0?6:2):(sign>0?4:0)))%8)/8 : 0;
+      const stance=.625,swing=Math.max(0,(phase-stance)/(1-stance)),
+        offset=phase<stance?.1-DOG_GAIT_STRIDE_M*phase : -.1+.2*swing,
+        hip=fore?.112:-.213,
+        foot=hip+(typeof pose==="number"?offset:(fore?.018:-.010)),
+        step=typeof pose==="number"?.05*Math.sin(Math.PI*swing):0,
+        lx=sign*(fore?.075:.087);
       paws.push([lx, step, foot]);
       const kneeZ = fore ? .097 : -.153, hockZ = fore ? foot - .024 : foot - .061;
       function ring(y: number, z: number, w: number, d: number, x = lx): V[] {
@@ -100,7 +109,7 @@ export function domesticDogModel(tier: DogTier, pose: DogPose) {
     }
   }
   // Upward taper, left/right tilt by stance, never extended outside the certified footprint.
-  const wag = pose === "step-a" ? .049 : pose === "step-b" ? -.042 : .016;
+  const wag=typeof pose==="number" ? .035*Math.sin(pose*Math.PI/4) : .016;
   const tail = (t: number, i: number): V => {
     const a = Math.PI * 2 * i / 6, r = .031 * (1 - t * .88);
     return [wag * t + r * Math.cos(a), .405 + .184 * t + r * Math.sin(a),

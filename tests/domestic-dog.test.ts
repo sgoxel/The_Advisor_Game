@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { localDayIndex, tickAtLocalTime } from "../src/clock.ts";
-import { dogWalkStart, domesticDogAt, resolveDomesticDog, type DogGround } from "../src/domestic-dog.ts";
+import { dogWalkStart, domesticDogAt, domesticDogPresentationAt, resolveDomesticDog, type DogGround } from "../src/domestic-dog.ts";
 import { villages } from "../src/geography.ts";
 import { sourceUnitsPerMetreAt } from "../src/physical-scale.ts";
 import { greatCircleDistance, positionToEnu, sourceToLonLat, wrapSourceX } from "../src/planet.ts";
@@ -92,4 +92,26 @@ test("route and seed evidence stay bounded; unknown and over-grade stations fail
   assert.equal(build("seed", [route[0], { ...route[1], x: route[1].x + 9000 }]), null);
   assert.equal(build("seed", route, { ...ground, at: () => null }), null);
   assert.equal(build("seed", route, { ...ground, at: () => ({ elevation: 42, grade: .9 }) }), null);
+});
+
+
+test("fractional render samples follow the fixed certified lane and preserve integer authority",()=>{
+  const {record,route,certifies}=fixedFixture();
+  const dog=domesticDogForSettlementHome(place,index,record,route,certifies)!;
+  const tick=(s:number)=>tickAtLocalTime(3,s,dog.lon), start=dogWalkStart(dog,localDayIndex(tick(43200),dog.lon),"morning");
+  const end=dog.lane.at(-1)!;
+  const duration=Math.ceil(end.distance/1.25);
+  for(const t of [start+2,start+duration+18,start+2*duration+17]){
+    const list=Array.from({length:16},(_,i)=>domesticDogPresentationAt(dog,tick(t),i/16));
+    assert.deepEqual(list[0].state,domesticDogAt(dog,tick(t)));
+    assert.ok(list.every(v=>v.state.action===list[0].state.action));
+    for(let i=1;i<list.length;i++){
+      const distance=greatCircleDistance(list[i].state.position,list[i-1].state.position);
+      assert.ok(distance>0&&distance<.081);
+      assert.ok(list[i].travelM>list[i-1].travelM);
+    }
+    assert.deepEqual(domesticDogPresentationAt(dog,tick(t),.25),list[4]);
+  }
+  assert.throws(()=>domesticDogPresentationAt(dog,tick(start),1),RangeError);
+  assert.throws(()=>domesticDogPresentationAt(dog,tick(start),NaN),RangeError);
 });

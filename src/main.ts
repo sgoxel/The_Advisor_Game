@@ -3249,7 +3249,11 @@ async function start() {
         dogScene=createDomesticDogScene(app,flatRoot,renderFrame);
       }).catch(error=>console.warn("Owned dogs could not be displayed",error));
     }
-    dogScene?.update(dogRoutes??emptyDogRoutes,view.x,view.z,rabbitHalfHeightM,simulationTick);
+    if(dogScene){
+      const scaled=Math.max(0,((now-clock.epoch)/1000)*TIME_SCALE);
+      const fraction=evidenceTickPinned===undefined?scaled-Math.floor(scaled):0;
+      dogScene.update(dogRoutes??emptyDogRoutes,view.x,view.z,rabbitHalfHeightM,simulationTick,fraction);
+    }
     const duckHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       duckDetail = ready && layers.nature && projectionTransition <= 0.001 && duckHalfHeightM < 80;
     if (duckDetail && !duckSceneRequested) {

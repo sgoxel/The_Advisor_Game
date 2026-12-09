@@ -106,12 +106,12 @@ function surfaceAt(x:number,z:number,kind="terrain"){
 }
 
 const offsets={home:-1,out:2,step:3,sniff:8,back:25,returned:35};
-function show(name:keyof typeof offsets="out",band:"hero"|"close"|"wide"|"far"="hero",side=1){
+function show(name:keyof typeof offsets="out",band:"hero"|"close"|"wide"|"far"="hero",side=1,fraction=0){
   const tick=localTick(start+offsets[name]),state=domesticDogAt(dog!,tick), source=lonLatToSource(state.position.lon,state.position.lat);
   const focus=frame.sourceToRender(source.x,source.z,state.position.elevation);
   const halfHeight=band==="wide"?80:band==="close"?22:5;
   const shift=band==="far"?12:0;
-  presented.update(routes,source.x+shift,source.z,halfHeight,tick);
+  presented.update(routes,source.x+shift,source.z,halfHeight,tick,fraction);
   const review=presented.evidence(), r=review.visible[0];
   const d=band==="close"?7.5:3.5;
   const theta=(r?.yaw??0)*Math.PI/180, cosine=Math.cos(theta),sine=Math.sin(theta),
@@ -120,7 +120,7 @@ function show(name:keyof typeof offsets="out",band:"hero"|"close"|"wide"|"far"="
   camera.lookAt(focus.x,focus.y+.34/SCALE,focus.z);
   caption.textContent=`${place.name} • ${band} • tick ${tick} • ${r?.action??"no dog mesh"}`;
   const contact=r?domesticDogModel(review.tier,r.pose).paws.map(([x,y,z])=>{
-    const px=focus.x+(x*cosine+z*sine)/SCALE,pz=focus.z+(z*cosine-x*sine)/SCALE,
+    const px=r.projected.x+(x*cosine+z*sine)/SCALE,pz=r.projected.z+(z*cosine-x*sine)/SCALE,
       floor=surfaceAt(px,pz);
     const sole=[[0,0],[-.029,-.034],[.029,-.034],[-.029,.034],[.029,.034]].map(([dx,dz])=>{
       const sx=px+(dx*cosine+dz*sine)/SCALE,sz=pz+(dz*cosine-dx*sine)/SCALE,

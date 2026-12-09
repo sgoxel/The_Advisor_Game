@@ -22,7 +22,7 @@ try{
     console.log(JSON.stringify({name,...facts}));return facts;
   };
   const a=await capture("hero","out","hero");
-  const b=await capture("step","step","hero");
+  const b=await capture("step","out","hero",1,.125);
   const c=await capture("sniff","sniff","hero",-1);
   const d=await capture("return","back","hero");
   const h=await capture("home","returned","hero",-1);
@@ -36,7 +36,15 @@ try{
   const yawGap=Math.abs(a.visible[0].yaw-d.visible[0].yaw); assert.ok(Math.abs(180-yawGap)<.08,yawGap);
   assert.equal(wide.visible.length,0);assert.equal(wide.drawBatches,0);assert.equal(far.visible.length,0);
   assert.deepEqual(wide.state,a.state);assert.deepEqual(close.state,a.state);assert.deepEqual(revisit,a);
-  const contactFrames=[a,b,c,d,h,close];
+  const sameStep=await evalDog("out","hero",1,.125);
+  assert.deepEqual(sameStep,b);
+  const fractions=await p.evaluate(()=>Array.from({length:16},(_,i)=>window.showOwnedDog("out","hero",1,i/16)));
+  const travel=fractions.map(row=>row.visible[0].travelM);
+  const maxSampleStepM=Math.max(...travel.slice(1).map((v,i)=>v-travel[i]));
+  assert.ok(maxSampleStepM>.06&&maxSampleStepM<.08);
+  assert.ok(new Set(fractions.map(row=>row.visible[0].pose)).size>=6);
+  console.log(JSON.stringify({maxSampleStepM,distinctPoses:new Set(fractions.map(row=>row.visible[0].pose)).size}));
+  const contactFrames=[a,b,c,d,h,close,...fractions];
   let soleSamples=0,maxSupportErrorM=0,maxBaseErrorM=0,raisedSamples=0;
   for(const frame of contactFrames){
     assert.equal(frame.contact.length,4);
@@ -54,7 +62,7 @@ try{
       }
     }
   }
-  assert.equal(soleSamples,120);
+  assert.equal(soleSamples,440);
   assert.ok(maxBaseErrorM<.006, `Base terrain support error ${maxBaseErrorM} m`);
   console.log(JSON.stringify({soleSamples,maxSupportErrorM,maxBaseErrorM,raisedSamples}));
   assert.equal(raisedSamples,soleSamples,"native raised path, not bare-ground fallback");
