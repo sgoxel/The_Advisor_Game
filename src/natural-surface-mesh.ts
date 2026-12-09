@@ -192,7 +192,7 @@ type NaturalSurfaceMesh = {
 class NaturalSurfaceBudgetExceeded extends RangeError {}
 
 export function rebuildNaturalSurface(tile: Tile, original: Geometry): NaturalSurfaceMesh {
-  if (tile.size !== 256 && tile.size !== 1024 && tile.size !== 2048) return buildNaturalSurface(tile, original, false);
+  if (tile.size !== 256 && tile.size !== 512 && tile.size !== 1024 && tile.size !== 2048) return buildNaturalSurface(tile, original, false);
   try {
     return buildNaturalSurface(tile, original, true);
   } catch (error) {
@@ -408,6 +408,7 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
 
   const originX = tile.minX + tile.size / 2,
     originZ = tile.minZ + tile.size / 2;
+  const dryPigmentVertex: boolean[] | undefined = tile.size === 512 && refineForestPigment ? [] : undefined;
   const vertex = (p: Sample, group: "surface" | "skirt") => {
     const skirtKey = group === "skirt" ? `${p.x}/${p.z}/${p.y}` : "",
       cached = group === "surface" ? p.surfaceVertexIndex : skirtVertexIndices.get(skirtKey);
@@ -423,6 +424,8 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
     const detail = p.material === "Road" && p.wet === "none" ? 255 :
       Math.round(140 * (p.beachCoverage ?? 0));
     colors.push(...rgb, detail);
+    if (dryPigmentVertex && group === "surface")
+      dryPigmentVertex[index] = p.wet === "none" && p.material !== "Road" && detail === 0;
     uvs.push(
       p.x / SOURCE_PRESENTATION_WIDTH + 0.5,
       Math.max(0, Math.min(1, 0.5 + (2 * p.z) / SOURCE_PRESENTATION_WIDTH)),
@@ -631,7 +634,11 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
     childHasMajorWaterEdge.set(child, dry && wet);
     return dry && wet ? 32 : 64;
   };
-  const visit = (x: number, z: number, size: number) => {
+  // Track the triangles the 512 tier would originally have drawn before
+  // optional refinements. Their interpolated tint is the far end of the fade.
+  const coarseDryCells = new Map<number, Map<number, readonly Sample[]>>();
+  const middleForest = tile.size === 512 && refineForestPigment;
+  const visit = (x: number, z: number, size: number, refiningDry = false) => {
     const half = size / 2,
       a = sample(x, z),
       b = sample(x, z + size),
@@ -687,22 +694,35 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
       !formation && !river && !major && !nearCoast && !prepared &&
       middle.surface.vegetationDensityScale > 0.35 &&
       a.wet === "none" && b.wet === "none" && c.wet === "none" && d.wet === "none" && middle.wet === "none" &&
-      !!climateSampleAt(sourceToLonLat(middle.x, middle.z)).forestFamily;
+      (middleForest
+        ? climateSampleAt(sourceToLonLat(middle.x, middle.z)).forestFamily === "conifer-boreal"
+        : !!climateSampleAt(sourceToLonLat(middle.x, middle.z)).forestFamily);
     const pigmentStride = dryForest && tile.size > 512 ? childForestStride(middle.x, middle.z) : 4,
       inheritOrdinaryGrid = dryForest && size === 64 && pigmentStride === 64;
-    if ((size > target && (formation || river || major || nearCoast || prepared || lakeLip || oceanLip)) ||
-      (dryForest && size > pigmentStride)) {
-      visit(x, z, half);
-      visit(x, z + half, half);
-      visit(x + half, z + half, half);
-      visit(x + half, z, half);
+    const required = size > target && (formation || river || major || nearCoast || prepared || lakeLip || oceanLip);
+    const optional = dryForest && size > pigmentStride;
+    const needsCentre = () => river || major || materialBoundary || middle.wet !== a.wet ||
+      (!inheritOrdinaryGrid && dryCellReliefMidpointNeeded(a, b, c, d, middle));
+    if (required || optional) {
+      let marked = refiningDry;
+      if (middleForest && !required && optional && !refiningDry) {
+        let cells = coarseDryCells.get(size);
+        if (!cells) coarseDryCells.set(size, cells = new Map());
+        const count = tile.size / size;
+        cells.set(((z - tile.minZ) / size) * count + (x - tile.minX) / size,
+          needsCentre() ? [a, b, c, d, middle] : [a, b, c, d]);
+        marked = true;
+      }
+      visit(x, z, half, marked);
+      visit(x, z + half, half, marked);
+      visit(x + half, z + half, half, marked);
+      visit(x + half, z, half, marked);
       return;
     }
     if (++leaves > NATURAL_MESH_LIMITS.leaves)
       throw new NaturalSurfaceBudgetExceeded("Natural mesh leaf cap exceeded");
 
-    const centreNeeded = river || major || materialBoundary || middle.wet !== a.wet ||
-      (!inheritOrdinaryGrid && dryCellReliefMidpointNeeded(a, b, c, d, middle));
+    const centreNeeded = needsCentre();
     if (centreNeeded) {
       triangle(a, b, middle);
       triangle(b, c, middle);
@@ -768,12 +788,56 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
     normals[index * 3 + 2] = z / length;
   }
 
+  let forestCoarseTint: Uint8Array | undefined;
+  if (coarseDryCells.size) {
+    forestCoarseTint = new Uint8Array(colors);
+    const linear = Array.from({ length: 256 }, (_, i) => Math.pow(i / 255, 2.2));
+    const linearTint = new Map<Sample, number[]>();
+    const rgb = (p: Sample) => {
+      let value = linearTint.get(p);
+      if (!value) {
+        value = tint(p).map(v => linear[Math.max(0, Math.min(255, Math.trunc(v)))]);
+        linearTint.set(p, value);
+      }
+      return value;
+    };
+    for (let i = 0; i < surfaceVertices; i++) {
+      const x = positions[i * 3] + originX, z = positions[i * 3 + 2] + originZ;
+      // Never rewrite the original road mask or the clipped water triangles.
+      if (!dryPigmentVertex?.[i]) continue;
+      for (const [size, cells] of coarseDryCells) {
+        const count = tile.size / size;
+        const u0 = (x - tile.minX) / size, v0 = (z - tile.minZ) / size;
+        const ix = Math.min(count - 1, Math.floor(u0)), iz = Math.min(count - 1, Math.floor(v0));
+        const corners = cells.get(iz * count + ix);
+        if (!corners) continue;
+        const u = u0 - ix, v = v0 - iz;
+        const [a, b, c, d, middle] = corners;
+        let first: Sample = a, second: Sample = u <= v ? b : d, third: Sample = c;
+        let wa = 1 - Math.max(u, v), wb = Math.abs(u - v), wc = Math.min(u, v);
+        if (middle) {
+          third = middle;
+          if (u <= v && u + v <= 1) { first = a; second = b; wa = 1-u-v; wb = v-u; wc = 2*u; }
+          else if (u <= v) { first = b; second = c; wa = v-u; wb = u+v-1; wc = 2*(1-v); }
+          else if (u + v >= 1) { first = c; second = d; wa = u+v-1; wb = u-v; wc = 2*(1-u); }
+          else { first = d; second = a; wa = u-v; wb = 1-u-v; wc = 2*v; }
+        }
+        const ca = rgb(first), cb = rgb(second), cc = rgb(third);
+        for (let channel = 0; channel < 3; channel++)
+          forestCoarseTint[i * 4 + channel] = Math.round(255 * Math.pow(
+            Math.max(0, wa * ca[channel] + wb * cb[channel] + wc * cc[channel]), 1/2.2));
+        break;
+      }
+    }
+  }
+
   const geometry = {
     positions: new Float32Array(positions),
     normals: new Float32Array(normals),
     colors: new Uint8Array(colors),
     indices: new Uint32Array(indices),
     uvs: new Float32Array(uvs),
+    ...(forestCoarseTint ? { forestCoarseTint } : {}),
   };
   return {
     geometry,
@@ -785,6 +849,7 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
     cpuScratchBytesEstimated:
       (positions.length + normals.length + colors.length + indices.length + uvs.length) *
         8 +
+      (forestCoarseTint?.byteLength ?? 0) + (dryPigmentVertex?.length ?? 0) * 8 +
       sampleCount * 200 + sampleRows.size * 128 +
       skirtVertexIndices.size * 96 + (cuts.size + roadCuts.size) * 256 + bankFaces.length * 64,
   };

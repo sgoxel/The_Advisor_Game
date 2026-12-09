@@ -1084,6 +1084,20 @@ test("near forest fades the coarse pigment between real camera handoffs", () => 
   }
 });
 
+test("middle conifer pigment starts fine and finishes coarse before the adjacent handoff", () => {
+  const band = forestDetailZoomBand(nearForestView, 44, 512);
+  assert.equal(forestCoarseWeight(445.19856027822914, band), 0);
+  assert.equal(forestCoarseWeight(979.3451452558985, band), 1);
+  const middle = forestCoarseWeight((band[0] + band[1]) / 2, band);
+  assert.ok(Math.abs(middle - 0.5) < 1e-8);
+  let last = 0;
+  for (let height = 444; height <= 981; height++) {
+    const current = forestCoarseWeight(height, band);
+    assert.ok(current >= last && current - last < 0.01);
+    last = current;
+  }
+});
+
 test("only dry near conifer detail adds an accounted bounded secondary tint buffer", () => {
   const tile = tileForPosition(nearForestView.x,nearForestView.z,12);
   const mesh = buildTile(tile).terrain;
