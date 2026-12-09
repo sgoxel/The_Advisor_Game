@@ -1,3 +1,4 @@
+import { uniqueResolvedFarm } from "./resolved-farm-association.ts";
 import { mainStreetLampAnchors } from "./street-lighting.ts";
 import { roadWidthM } from "./road-dimensions.ts";
 export * from "./world-core.ts";
@@ -286,6 +287,25 @@ function resolveStaticPlan(place: Place, plan: SettlementExteriorPlan) {
   }
   return rememberResolution(place.code, { staticAnchors, staticOccupants, homes: new Map() });
 }
+/** Read already-resolved pasture plots and their eligible local farm. This is
+ * a habitat candidate, not a stock assignment or a grant of ownership. */
+export function resolvedFarmPastureCandidatesFor(place: Place) {
+  if (place.kind !== "village") return [];
+  const plan=settlementExteriorFor(place), resolved=resolveStaticPlan(place,plan);
+  const farms=plan.plots.filter(plot=>plot.service==="farmstead" && plot.ownerId &&
+    resolved.staticAnchors.get(plot.id));
+  const well=plan.plots.find(plot=>plot.kind==="well" && resolved.staticAnchors.get(plot.id));
+  return plan.plots.flatMap(plot=>{
+    if (plot.kind!=="field" || plot.fieldForm!=="pasture") return [];
+    const farm=uniqueResolvedFarm(farms,plot.ownerId);
+    const centre=resolved.staticAnchors.get(plot.id);
+    if (!farm?.ownerId || !centre || !plot.widthM || !plot.depthM) return [];
+    return [{placeCode:place.code,pastureId:plot.id,farmsteadId:farm.id,ownerId:farm.ownerId,
+      centre:{...centre},yawRad:plot.yawRad,widthM:plot.widthM,depthM:plot.depthM,
+      well:well?{...resolved.staticAnchors.get(well.id)!}:null}];
+  });
+}
+
 /** Extra frontage options must not extend through a different resident's
  * original owned house. Only nearby SEED lots are examined. */
 function conflictsWithAssignedHome(place: Place, plan: SettlementExteriorPlan,
