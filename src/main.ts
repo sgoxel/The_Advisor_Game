@@ -3267,6 +3267,15 @@ async function start() {
   };
   let lastSimulationRealSecond = -1, lastResidentSnapshot = "";
   let actorSnapshotTick = -Infinity;
+  if (residentFocusPreview) document.addEventListener("visibilitychange", () => {
+    // Spend elapsed time under the prior camera up to the visibility event.
+    // A hidden tab has no observed area; if animation is suspended, the first
+    // resumed frame consumes the hidden interval at the distant pace, before
+    // the new close camera is installed. Never replay it as observed time.
+    simulation.stepResidentFocus(Math.max(simulation.tick, effectiveTick(Date.now())), undefined);
+    focusLastCandidateSecond = -1;
+    focusLastCandidateSnapshot = "";
+  });
   residentResultReady = () => { lastSimulationRealSecond = -1; };
   if (pendingSiteVisitHistory !== undefined) {
     void simulation.restoreSiteVisitHistory(pendingSiteVisitHistory).then(restored => {
@@ -3515,7 +3524,7 @@ async function start() {
     if (!npcListOpen) nearestResidentPending = false;
     const heroScale = isHeroScale(view.halfHeight);
     if (residentFocusPreview) {
-      const close = ready && heroScale && projectionTransition <= .001,
+      const close = !document.hidden && ready && heroScale && projectionTransition <= .001,
         snapshot = close ? residentQueries.latest : undefined,
         revision = snapshot ? `${snapshot.id}/${snapshot.residents.length}` : "",
         refreshCandidates = close &&

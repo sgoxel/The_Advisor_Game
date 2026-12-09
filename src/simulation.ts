@@ -12,7 +12,7 @@ import type { FinalSurface } from "./final-surface.ts";
 import { settlementExteriorFor, settlementHomeAnchorFor, GUARD_POST_BUILDING_WIDTH_M } from "./settlement-exterior.ts";
 import { eveningAdviceFor } from "./character-state.ts";
 import { activityAt, dailyPlan, dailyStandingActivities, moodAt, personalityFor, scheduledActivitySpanEnd, traitsFor, type ActivityKind, type Mood, type ResidentTraits, type RoutineAnchor } from "./routines.ts";
-import { localDayIndex, localSecondOfDay, localWeekday, TIME_SCALE } from "./clock.ts";
+import { FANTASY_DAY_SECONDS, localDayIndex, localSecondOfDay, localWeekday, TIME_SCALE } from "./clock.ts";
 import { familyName, personName } from "./names.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { transportNetwork, transportRoadsNear } from "./transport-network.ts";
@@ -2016,6 +2016,7 @@ export type ResidentRoutineLeg = Readonly<{
   indoorsOnArrival: boolean;
 }>;
 type ResidentFocusIntent = {
+  nextBoundaryTick: number;
   destination: RoutineAnchor;
   target: Offset;
   task: string;
@@ -2031,6 +2032,7 @@ type FocusedRoutineWalk = {
   foundation: ResidentFoundation;
   walk: ReturnType<typeof trackResidentRoutineWalk>;
   blockedGoal?: string;
+  nextBoundaryTick: number;
   projected: Resident;
 };
 
@@ -2046,7 +2048,8 @@ function residentRoutineContext(place: Place, foundation: ResidentFoundation, ti
       next?.anchor === "home" && next.indoors);
   };
   const { activity, index } = activityAt(plan, second), end = scheduledActivitySpanEnd(plan, index);
-  return { second, plan, activity, index, indoorsAtDestination,
+  const nextBoundaryTick = tick + (plan[index + 1]?.start ?? FANTASY_DAY_SECONDS) - second;
+  return { second, plan, activity, index, indoorsAtDestination, nextBoundaryTick,
     timing: { activityStart: activity.start, activityEnd: end,
       activityProgress: Math.max(0, Math.min(1, (second - activity.start) / Math.max(1, end - activity.start))) },
     mood: moodAt(foundation.code, foundation.traits, day, weekday, second),
@@ -2054,11 +2057,11 @@ function residentRoutineContext(place: Place, foundation: ResidentFoundation, ti
 }
 
 function currentResidentFocusIntent(place: Place, foundation: ResidentFoundation, tick: number): ResidentFocusIntent {
-  const { activity, index, indoorsAtDestination, timing, mood } = residentRoutineContext(place, foundation, tick),
+  const { activity, index, indoorsAtDestination, nextBoundaryTick, timing, mood } = residentRoutineContext(place, foundation, tick),
     indoors = indoorsAtDestination(index),
     target = standingSpot(place, foundation, activity.anchor, anchorOffset(place, foundation, activity.anchor), !activity.indoors);
   return {
-    destination: activity.anchor, target, indoors,
+    destination: activity.anchor, target, indoors, nextBoundaryTick,
     task: activity.kind === "commute"
       ? (indoors ? "At home" : `Waiting at ${activity.anchor === "home" || activity.anchor === "work" ? activity.anchor : `the ${activity.anchor}`}`)
       : activity.anchor === "work" && activity.kind === "work" && (foundation.workOffset as ActivitySite).label
@@ -3167,17 +3170,9 @@ export class LazySimulation {
         this.focusedRoutineWalks.delete(code);
         continue;
       }
-      const current = state.walk.advanceTo(tick, previousView && area(state.place, previousView),
-        state.projected.activity !== "commute");
-      state.projected = this.projectFocusedRoutine(state, current);
-      if (state.projected.activity !== "commute" && !state.blockedGoal) {
-        const baseline = residentAt(state.place, state.foundation.index, tick);
-        const p = state.projected;
-        // Merge back only at the same legal place with the same actual state.
-        if (baseline.grounded && baseline.indoors === p.indoors && baseline.activity === p.activity &&
-            baseline.route === p.route && sourceDistance(p.x, p.z, baseline.x, baseline.z) * CANONICAL_METRES_PER_SOURCE_UNIT < 1e-5)
-          this.focusedRoutineWalks.delete(code);
-      }
+      const priorFootprint = previousView && area(state.place, previousView);
+      if (this.advanceFocusedRoutine(state, tick, priorFootprint))
+        this.focusedRoutineWalks.delete(code);
     }
     this.residentFocusView = nextView;
     if (!nextView) return;
@@ -3194,14 +3189,38 @@ export class LazySimulation {
       const footprint = area(actor.place, nextView), position = offsetForSource(actor.place, resident.x, resident.z);
       if (!inFocusAdmissionArea(position, footprint, this.residentFocusAdmissionLeadM)) continue;
       this.focusedRoutineWalks.set(code, { place: actor.place, foundation: resident,
-        walk: trackResidentRoutineWalk(actor.place, leg, tick), projected: resident });
+        walk: trackResidentRoutineWalk(actor.place, leg, tick), projected: resident,
+        nextBoundaryTick: residentRoutineContext(actor.place, resident, tick).nextBoundaryTick });
+    }
+  }
+
+  /** Split a suspended tab/long step at routine boundaries. Otherwise an
+   * observed actor can spend the whole coarse interval walking to an obsolete
+   * destination and only turn around at the next rendered frame. */
+  private advanceFocusedRoutine(state: FocusedRoutineWalk, tick: number, previous?: FocusFootprint): boolean {
+    for (;;) {
+      const at = Math.min(tick, state.nextBoundaryTick);
+      const current = state.walk.advanceTo(at, previous, state.projected.activity !== "commute");
+      state.projected = this.projectFocusedRoutine(state, current);
+      const p = state.projected;
+      if (p.activity !== "commute" && !state.blockedGoal) {
+        // Merge back only when the analytic schedule and actual feet agree.
+        // From that exact boundary the normal off-focus representation can
+        // advance freely, but a still-observed walk must preserve its pace.
+        const baseline = residentAt(state.place, state.foundation.index, at);
+        if (baseline.grounded && baseline.indoors === p.indoors && baseline.activity === p.activity &&
+            baseline.route === p.route && sourceDistance(p.x, p.z, baseline.x, baseline.z) * CANONICAL_METRES_PER_SOURCE_UNIT < 1e-5 &&
+            (at === tick || !previous)) return true;
+      }
+      if (at === tick) return false;
     }
   }
 
   private projectFocusedRoutine(state: FocusedRoutineWalk, current: ReturnType<FocusedRoutineWalk["walk"]["read"]>): Resident {
     const { place, foundation } = state;
     const intent = currentResidentFocusIntent(place, foundation, current.tick);
-    const { destination, target, task, indoors, activity, ...timing } = intent;
+    const { destination, target, task, indoors, activity, nextBoundaryTick, ...timing } = intent;
+    state.nextBoundaryTick = nextBoundaryTick;
     const goal = `${destination}/${target.eastM}/${target.northM}`;
     const targetReached = Math.hypot(current.position.eastM - target.eastM, current.position.northM - target.northM) <= 1e-6;
     // Finish the physical leg if the latest routine still wants the same

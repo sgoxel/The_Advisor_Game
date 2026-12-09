@@ -159,3 +159,40 @@ test("Kerran due breakfast does not put a delayed guard inside before reaching t
   assert.equal(home.activity, "breakfast");
   assert.equal(scene.residentFocusWalkCount, 0);
 });
+
+test("Kerran long tick interval replans at the due routine boundary, not at the next frame", async () => {
+  const { WORLD_SEED } = await import("../src/config.ts");
+  const { villages } = await import("../src/geography.ts");
+  const { tickAtLocalTime, TIME_SCALE } = await import("../src/clock.ts");
+  const { LazySimulation, residentAt, offsetForSource } = await import("../src/simulation.ts");
+  const { CANONICAL_METRES_PER_SOURCE_UNIT: mpu } = await import("../src/planet.ts");
+  assert.equal(WORLD_SEED, "ADVISOR-0126-KERRAN");
+  const place = villages[0], lon = place.canonicalPosition.lon;
+  const departure = tickAtLocalTime(2, 39420, lon), change = tickAtLocalTime(2, 45000, lon);
+  const initial = residentAt(place, 54, departure), { code } = initial;
+  const area = { x: initial.x, z: initial.z, yaw: 0, halfHeight: 220 / mpu, aspect: 1.5, entryBufferM: 18, exitBufferM: 24 };
+  const precise = new LazySimulation(), coarse = new LazySimulation();
+  for (const s of [precise, coarse]) s.stepResidentFocus(departure, area, [code]);
+  precise.stepResidentFocus(change - TIME_SCALE, area);
+  const before = precise.projectedResidentByCode(code)!;
+  assert.equal(before.activity, "commute");
+  assert.equal(before.indoors, false);
+  precise.stepResidentFocus(change, area);
+  const atChange = precise.projectedResidentByCode(code)!;
+  assert.equal(atChange.activity, "commute");
+  assert.equal(atChange.indoors, false);
+  assert.match(atChange.route, /RESIDENCE\/54\/ENTRANCE$/);
+  assert.ok(atChange.travelProgress! < .000001, "new route starts at the actual feet when lunch becomes due");
+  const a = offsetForSource(place, before.x, before.z), b = offsetForSource(place, atChange.x, atChange.z);
+  assert.ok(Math.hypot(a.eastM - b.eastM, a.northM - b.northM) <= 0.556,
+    "that change spent only the elapsed second and did not jump home");
+  precise.stepResidentFocus(change + TIME_SCALE, area);
+  coarse.stepResidentFocus(change + TIME_SCALE, area);
+  const reference = precise.projectedResidentByCode(code)!, fromCoarse = coarse.projectedResidentByCode(code)!;
+  assert.equal(fromCoarse.route, reference.route);
+  assert.equal(fromCoarse.indoors, false);
+  assert.ok(Math.abs(fromCoarse.travelProgress! - reference.travelProgress!) < 1e-9);
+  const c = offsetForSource(place, fromCoarse.x, fromCoarse.z), d = offsetForSource(place, reference.x, reference.z);
+  assert.ok(Math.hypot(c.eastM - d.eastM, c.northM - d.northM) < .00001,
+    "a long sample and a step exactly at the routine boundary reach the same lawful point");
+});
