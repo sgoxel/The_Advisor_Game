@@ -1,138 +1,195 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {createLivestockWaterService,replayLivestockWaterService,type WaterDelivery,type WaterDeliveryProof,
-  type WaterServiceAuthority,type WaterServiceCampaign} from "../src/livestock-water-service.ts";
+import {createLivestockWaterService,replayLivestockWaterService,type WaterDraw,type WaterDrawProof,type WaterDelivery,
+  type WaterDeliveryProof,type WaterServiceAuthority,type WaterServiceCampaign} from "../src/livestock-water-service.ts";
 
-// Explicit fixture only, not a production source/owned trough or NPC permission.
-const seed="ADVISOR-0126-WATER-TEST", place=seed+"/TEST/VILLAGE/1", resident=place+"/RESIDENT/3",
-  sourceId=place+"/FIXTURE/WELL", vesselId=resident+"/ITEM/1", troughId=place+"/FIXTURE/TROUGH";
+// Controlled authority only: none of these are live source/permission or route records.
+const seed="ADVISOR-0126-WATER-TEST",place=seed+"/TEST/VILLAGE/1",
+  resident=place+"/RESIDENT/3",residentB=place+"/RESIDENT/4",sourceId=place+"/FIXTURE/WELL",
+  vesselId=resident+"/ITEM/1",vesselB=residentB+"/ITEM/1",troughId=place+"/FIXTURE/TROUGH";
 const campaign={seed,campaignId:"fixture-campaign",createdAtMs:1780000000000,foundation:"fixture-foundation"};
 const source={id:sourceId,capacityMl:25_000,stockMl:20_000};
 const trough={id:troughId,placeCode:place,farmsteadId:place+"/PLOT/FARM/0",paddockId:place+"/PLOT/FIELD/0",ownerId:resident,capacityMl:14_000};
-const fixed: WaterDelivery={journeyId:place+"/TRIP/0",sourceId,vesselId,troughId,residentId:resident,drawTick:100,arrivalTick:160,volumeMl:7_000};
+const A:WaterDraw={journeyId:place+"/TRIP/A",sourceId,vesselId,troughId,residentId:resident,drawTick:100,volumeMl:7_000};
+const B:WaterDraw={journeyId:place+"/TRIP/B",sourceId,vesselId:vesselB,troughId,residentId:residentB,drawTick:110,volumeMl:7_000};
+const endA:WaterDelivery={...A,arrivalTick:180},endB:WaterDelivery={...B,arrivalTick:160};
 function harness() {
-  const proofs=new Map<string,WaterDeliveryProof>();
-  const authorize=(delivery:WaterDelivery=fixed,status:WaterDeliveryProof["status"]="completed",epoch:WaterServiceCampaign=campaign) =>
-    proofs.set(delivery.journeyId,{delivery,campaign:epoch,status});
-  const authority: WaterServiceAuthority={
-    journey:id=>proofs.get(id)??null,
-    drawLimitMl:(r,s,t)=>r===resident&&s===sourceId&&t>=100?8_000:null,
-    heldCapacityMl:(r,v)=>r===resident&&v===vesselId?8_000:null,
-    mayDeliver:(r,a,t)=>r===a.ownerId&&a.id===troughId&&a.farmsteadId===trough.farmsteadId&&a.paddockId===trough.paddockId&&t>=160,
+  const starts=new Map<string,WaterDrawProof>(),ends=new Map<string,WaterDeliveryProof>();
+  const physicalDraw=(draw:WaterDraw=A,status:WaterDrawProof["status"]="drawn",epoch:WaterServiceCampaign=campaign)=>
+    starts.set(draw.journeyId,{draw,campaign:epoch,status});
+  const journey=(delivery:WaterDelivery=endA,status:WaterDeliveryProof["status"]="completed",epoch:WaterServiceCampaign=campaign)=>
+    ends.set(delivery.journeyId,{delivery,campaign:epoch,status});
+  const authority:WaterServiceAuthority={
+    draw:id=>starts.get(id)??null,journey:id=>ends.get(id)??null,
+    drawLimitMl:(r,s,t)=>(r===resident||r===residentB)&&s===sourceId&&t>=100?8_000:null,
+    heldCapacityMl:(r,v)=>(r===resident&&v===vesselId)||(r===residentB&&v===vesselB)?8_000:null,
+    mayDeliver:(r,a,t)=>(r===resident||r===residentB)&&a.ownerId===resident&&a.id===troughId&&
+      a.farmsteadId===trough.farmsteadId&&a.paddockId===trough.paddockId&&t>=160,
   };
-  return {authorize,authority,open:(permissions=authority,budget=source,receiving=trough)=>
+  return {physicalDraw,journey,authority,open:(permissions=authority,budget=source,receiving=trough)=>
     createLivestockWaterService(campaign,[budget],[receiving],permissions)!};
 }
+function balances(s:ReturnType<ReturnType<typeof harness>["open"]>,...trips:string[]) {
+  return [s.sourceMl(sourceId),s.troughMl(troughId),...trips.map(id=>s.carriedMl(id))];
+}
 
-test("one physically completed trip debits one finite source and credits one owned trough",()=>{
-  const h=harness();h.authorize();
-  const s=h.open();
-  assert.equal(s.troughMl(troughId),0);
-  assert.equal(s.apply(fixed,159),"invalid");
-  assert.equal(s.sourceMl(sourceId),20_000);
-  assert.equal(s.apply(fixed,160),"applied");
-  assert.equal(s.sourceMl(sourceId),13_000);
-  assert.equal(s.troughMl(troughId),7_000);
-  assert.equal(s.sourceMl(sourceId)!+s.troughMl(troughId)!,20_000);
-  assert.equal(s.apply({...fixed},200),"duplicate");
-  assert.equal(s.apply({...fixed,volumeMl:1_000},200),"conflict");
-  assert.equal(s.receiptLog().receipts.length,1);
-  assert.equal(s.troughMl(place+"/ORNAMENT"),undefined);
+test("finite 10L follows physical draw order, not completion order, even across an in-flight replay",()=>{
+  const h=harness();h.physicalDraw(A);h.physicalDraw(B);h.journey(endA);h.journey(endB);
+  const budget={...source,stockMl:10_000},s=h.open(h.authority,budget);
+  assert.equal(s.draw(A,99),"invalid");
+  assert.deepEqual(balances(s,A.journeyId,B.journeyId),[10_000,0,0,0]);
+  assert.equal(s.draw(A,100),"applied");
+  assert.deepEqual(balances(s,A.journeyId,B.journeyId),[3_000,0,7_000,0]);
+  assert.equal(s.draw(B,110),"insufficient");
+  assert.equal(s.arrive(endB,160),"no-draw");
+  assert.deepEqual(balances(s,A.journeyId,B.journeyId),[3_000,0,7_000,0]);
+  const reopened=replayLivestockWaterService(campaign,[budget],[trough],h.authority,JSON.parse(JSON.stringify(s.receiptLog())),125);
+  assert.ok(reopened);
+  assert.deepEqual(balances(reopened,A.journeyId,B.journeyId),[3_000,0,7_000,0]);
+  assert.equal(reopened.draw(A,125),"duplicate");
+  assert.equal(reopened.draw(B,125),"insufficient");
+  assert.equal(reopened.arrive(endB,160),"no-draw");
+  assert.equal(reopened.arrive(endA,179),"invalid");
+  assert.equal(reopened.arrive(endA,180),"applied");
+  assert.equal(reopened.arrive(endA,200),"duplicate");
+  assert.equal(reopened.draw(A,200),"duplicate");
+  assert.deepEqual(balances(reopened,A.journeyId,B.journeyId),[3_000,7_000,0,0]);
+  assert.deepEqual(reopened.receiptLog().receipts.map(r=>r.kind),["draw","arrival"]);
 });
 
-test("closed, non-potable or unapproved draw; wrong owner; absent or swapped vessel; failed route are all no-ops",()=>{
-  const h=harness();h.authorize();
+test("blocked, disabled, wrong asset/epoch and failed arrival are not free deposit, refund or repeat draw",()=>{
+  const h=harness();h.physicalDraw();
   for(const p of [
-    {...h.authority,drawLimitMl:()=>null},
-    {...h.authority,drawLimitMl:()=>6_999},
-    {...h.authority,heldCapacityMl:(_r:string,_v:string,t:number)=>t===100?8_000:null},
-    {...h.authority,mayDeliver:()=>false},
-    {...h.authority,journey:()=>null},
-    {...h.authority,journey:()=>{throw new Error("unavailable authority");}},
+    {...h.authority,drawLimitMl:()=>null},{...h.authority,drawLimitMl:()=>6_999},
+    {...h.authority,heldCapacityMl:()=>null},{...h.authority,draw:()=>null},
+    {...h.authority,draw:()=>{throw Error("unavailable");}},
   ]) {
     const s=h.open(p);
-    assert.equal(s.apply(fixed,160),"unauthorized");
-    assert.deepEqual([s.sourceMl(sourceId),s.troughMl(troughId),s.receiptLog().receipts.length],[20_000,0,0]);
+    assert.equal(s.draw(A,100),"unauthorized");
+    assert.deepEqual(balances(s,A.journeyId),[20_000,0,0]);
   }
-  const s=h.open();
-  for(const d of [{...fixed,residentId:place+"/RESIDENT/4"},{...fixed,vesselId:resident+"/ITEM/2"},
-    {...fixed,volumeMl:7_500},{...fixed,drawTick:101}]) {
-    assert.equal(s.apply(d,161),"unauthorized","visitor must match the exact completed trip");
+  const base=h.open();
+  assert.equal(base.draw({...A,sourceId:"invention"},100),"invalid");
+  assert.equal(base.draw({...A,troughId:place+"/ORNAMENT"},100),"invalid");
+  for(const changed of [{...A,residentId:residentB},{...A,vesselId:vesselB},{...A,volumeMl:6_000},
+    {...A,drawTick:101}])assert.equal(base.draw(changed,101),"unauthorized");
+  h.physicalDraw(A,"not-drawn");assert.equal(base.draw(A,100),"unauthorized");
+  h.physicalDraw(A,"drawn",{...campaign,createdAtMs:campaign.createdAtMs+1});assert.equal(base.draw(A,100),"unauthorized");
+  h.physicalDraw();
+  assert.equal(base.draw(A,100),"applied");
+  for(const status of ["blocked","in-progress"] as const) {
+    h.journey(endA,status);
+    assert.equal(base.arrive(endA,180),"unauthorized");
+    assert.deepEqual(balances(base,A.journeyId),[13_000,0,7_000]);
   }
-  assert.equal(s.apply({...fixed,troughId:place+"/ORNAMENT"},160),"invalid");
-  assert.equal(h.open(h.authority,source,{...trough,ownerId:place+"/RESIDENT/4"}).apply(fixed,160),"unauthorized");
-  for (const status of ["blocked","in-progress"] as const) {
-    h.authorize(fixed,status);assert.equal(s.apply(fixed,200),"unauthorized");
-  }
-  h.authorize(fixed,"completed",{...campaign,createdAtMs:campaign.createdAtMs+1});
-  assert.equal(s.apply(fixed,200),"unauthorized");
-  assert.equal(s.troughMl(troughId),0);
+  h.journey(endA,"completed",{...campaign,seed:"other"});
+  assert.equal(base.arrive(endA,180),"unauthorized");
+  h.journey();
+  assert.equal(base.arrive({...endA,arrivalTick:181},181),"unauthorized");
+  assert.equal(base.arrive({...endA,volumeMl:1_000},181),"conflict");
+  const shadow={...A,journeyId:place+"/SHADOW",drawTick:181};
+  h.physicalDraw(shadow);
+  assert.equal(base.draw(shadow,181),"conflict","both the holder and the in-transit vessel stay committed");
+  assert.deepEqual(balances(base,A.journeyId),[13_000,0,7_000]);
 });
 
-test("capacity, a finite source and non-overlapping trips are enforced without overflowing or leaking",()=>{
-  const h=harness();h.authorize();
-  const smallSource=h.open(h.authority,{...source,stockMl:6_000});
-  assert.equal(smallSource.apply(fixed,160),"insufficient");
-  assert.equal(smallSource.sourceMl(sourceId),6_000);
-  assert.equal(smallSource.troughMl(troughId),0);
-  const s=h.open();
-  assert.equal(s.apply(fixed,160),"applied");
-  const overlap={...fixed,journeyId:place+"/TRIP/1",drawTick:150,arrivalTick:200,volumeMl:2_000};
-  h.authorize(overlap);
-  assert.equal(s.apply(overlap,200),"conflict");
-  const second={...overlap,drawTick:160,volumeMl:7_000};
-  h.authorize(second);
-  assert.equal(s.apply(second,200),"applied");
-  const third={...second,journeyId:place+"/TRIP/2",drawTick:200,arrivalTick:300,volumeMl:1};
-  h.authorize(third);
-  assert.equal(s.apply(third,300),"insufficient");
-  assert.deepEqual([s.sourceMl(sourceId),s.troughMl(troughId),s.receiptLog().receipts.length],[6_000,14_000,2]);
-  assert.equal(s.apply({...third,volumeMl:1.5},300),"invalid");
-  assert.equal(s.apply({...third,volumeMl:-100},300),"invalid");
+test("a second job cannot borrow the held vessel or occupy its already committed resident independently",()=>{
+  const h=harness();h.physicalDraw();
+  const s=h.open({...h.authority,heldCapacityMl:()=>8_000});
+  assert.equal(s.draw(A,100),"applied");
+  const sameResident={...B,residentId:resident},sameVessel={...B,vesselId};
+  h.physicalDraw(sameResident);
+  assert.equal(s.draw(sameResident,110),"conflict");
+  h.physicalDraw(sameVessel);
+  assert.equal(s.draw(sameVessel,110),"conflict");
+  assert.deepEqual(balances(s,A.journeyId,B.journeyId),[13_000,0,7_000,0]);
 });
 
-test("save/reopen is exact for same campaign and tick, while forged, reordered or unproven receipts fail closed",()=>{
-  const h=harness(); h.authorize();
-  const second={...fixed,journeyId:place+"/TRIP/1",drawTick:160,arrivalTick:200,volumeMl:3_000};
-  h.authorize(second);
-  const s=h.open();s.apply(fixed,160);s.apply(second,200);
-  const raw=JSON.stringify(s.receiptLog()), parse=()=>JSON.parse(raw),
-    reopen=(state:unknown,t=200,c=campaign,proof=h.authority)=>replayLivestockWaterService(c,[source],[trough],proof,state,t);
-  const reopened=reopen(parse())!;
+test("completion verifies the original vessel, permission and exact amount; full trough preserves carried water",()=>{
+  const h=harness();h.physicalDraw();h.physicalDraw(B);h.journey();h.journey(endB);
+  for(const permissions of [
+    {...h.authority,mayDeliver:()=>false},
+    {...h.authority,heldCapacityMl:(r:string,v:string,t:number)=>t>=160?null:h.authority.heldCapacityMl(r,v,t)},
+  ]) {
+    const s=h.open(permissions);
+    assert.equal(s.draw(A,100),"applied");
+    assert.equal(s.arrive(endA,180),"unauthorized");
+    assert.deepEqual(balances(s,A.journeyId),[13_000,0,7_000]);
+  }
+  const s=h.open(h.authority,source,{...trough,capacityMl:10_000});
+  assert.equal(s.draw(A,100),"applied");assert.equal(s.draw(B,110),"applied");
+  assert.deepEqual(balances(s,A.journeyId,B.journeyId),[6_000,0,7_000,7_000]);
+  assert.equal(s.arrive(endB,160),"applied");
+  assert.equal(s.arrive(endA,180),"insufficient");
+  assert.deepEqual(balances(s,A.journeyId,B.journeyId),[6_000,7_000,7_000,0]);
+  const noFit=h.open(h.authority,source,{...trough,capacityMl:6_999});
+  assert.equal(noFit.draw(A,100),"insufficient");
+  assert.deepEqual(balances(noFit,A.journeyId),[20_000,0,0]);
+  const dry=h.open(h.authority,{...source,stockMl:0});
+  assert.equal(dry.draw(A,100),"insufficient");
+  assert.deepEqual(balances(dry,A.journeyId),[0,0,0]);
+});
+
+test("debit order is authoritative and stable, including a released vessel at the same fantasy tick",()=>{
+  const h=harness();h.physicalDraw();h.physicalDraw(B);h.journey();
+  const reversed=h.open();assert.equal(reversed.draw(B,110),"applied");
+  assert.equal(reversed.draw(A,110),"out-of-order");
+  const s=h.open();assert.equal(s.draw(A,100),"applied");
+  const repeat={...A,journeyId:place+"/TRIP/C",drawTick:180};
+  h.physicalDraw(repeat);
+  assert.equal(s.draw(repeat,180),"conflict");
+  assert.equal(s.arrive(endA,180),"applied");
+  assert.equal(s.draw(repeat,180),"applied");
+  assert.deepEqual(balances(s,A.journeyId,repeat.journeyId),[6_000,7_000,0,7_000]);
+  const first={...A,drawTick:110},ordered=h.open();
+  h.physicalDraw(first);
+  assert.equal(ordered.draw(B,110),"applied");
+  assert.equal(ordered.draw(first,110),"out-of-order");
+  assert.equal(s.draw({...repeat,volumeMl:1.2},180),"invalid");
+  assert.equal(s.draw({...repeat,volumeMl:-1},180),"invalid");
+});
+
+test("replay needs exact opening assets and archived proofs; old or forged journals fail without changing originals",()=>{
+  const h=harness();h.physicalDraw();h.journey();
+  const s=h.open();s.draw(A,100);s.arrive(endA,180);
+  const raw=JSON.stringify(s.receiptLog()),parse=()=>JSON.parse(raw),
+    resume=(saved:unknown,t=180,epoch=campaign,auth=h.authority,budget=source)=>
+      replayLivestockWaterService(epoch,[budget],[trough],auth,saved,t);
+  const reopened=resume(parse())!;
   assert.ok(reopened);
-  assert.deepEqual([reopened.sourceMl(sourceId),reopened.troughMl(troughId)],[10_000,10_000]);
-  assert.equal(reopened.apply(second,200),"duplicate");
   assert.equal(JSON.stringify(reopened.receiptLog()),raw);
-  assert.equal(reopen(parse(),199),null);
-  for(const c of [{...campaign,seed:"other"},{...campaign,campaignId:"other"},{...campaign,createdAtMs:0},{...campaign,foundation:"other"}])
-    assert.equal(reopen(parse(),200,c),null);
-  assert.equal(reopen(parse(),200,campaign,{...h.authority,journey:()=>null}),null);
-  const wrongPayload=parse();wrongPayload.receipts[0].delivery.volumeMl=1;
-  assert.equal(reopen(wrongPayload),null);
-  const wrongId=parse();wrongId.receipts[0].id+="!";
-  assert.equal(reopen(wrongId),null);
+  assert.equal(resume(parse(),179),null);
+  for(const epoch of [{...campaign,seed:"other"},{...campaign,foundation:"other"},{...campaign,createdAtMs:1},{...campaign,campaignId:"other"}])
+    assert.equal(resume(parse(),180,epoch),null);
+  assert.equal(resume(parse(),180,campaign,{...h.authority,draw:()=>null}),null);
+  assert.equal(resume(parse(),180,campaign,{...h.authority,journey:()=>null}),null);
+  assert.equal(resume(parse(),180,campaign,h.authority,{...source,stockMl:21_000}),null);
+  const changedKey=parse();changedKey.openingKey+="!";
+  assert.equal(resume(changedKey),null);
+  const old=parse();old.version="livestock-water-service-v1";
+  assert.equal(resume(old),null);
+  const forged=parse();forged.receipts[0].draw.volumeMl=1;
+  assert.equal(resume(forged),null);
+  const forgedId=parse();forgedId.receipts[1].id+="!";
+  assert.equal(resume(forgedId),null);
+  const missingDraw=parse();missingDraw.receipts.shift();
+  assert.equal(resume(missingDraw),null);
+  const duplicate=parse();duplicate.receipts.push(duplicate.receipts[1]);
+  assert.equal(resume(duplicate),null);
   const wrongOrder=parse();wrongOrder.receipts.reverse();
-  assert.equal(reopen(wrongOrder),null);
-  const repeated=parse();repeated.receipts.push(repeated.receipts[1]);
-  assert.equal(reopen(repeated),null);
-  const oversized=parse();oversized.receipts=Array(257).fill(oversized.receipts[0]);
-  assert.equal(reopen(oversized),null);
+  assert.equal(resume(wrongOrder),null);
+  const oversized=parse();oversized.receipts=Array(513).fill(oversized.receipts[0]);
+  assert.equal(resume(oversized),null);
+  assert.equal(JSON.stringify(s.receiptLog()),raw);
 });
 
-test("authority cannot reenter a pending debit; live receipts have a stable same-tick order",()=>{
-  const h=harness();h.authorize();
-  let reentry: string | undefined;
-  const s=h.open({...h.authority,journey:id=>{
-    reentry=s.apply(fixed,160);
-    return h.authority.journey(id);
-  }});
-  assert.equal(s.apply(fixed,160),"applied");
-  assert.equal(reentry,"conflict");
-  assert.deepEqual([s.troughMl(troughId),s.receiptLog().receipts.length],[7_000,1]);
-  const first={...fixed,journeyId:place+"/TRIP/A"}, late={...fixed,journeyId:place+"/TRIP/B"};
-  h.authorize(first);h.authorize(late);
-  const order=h.open();
-  assert.equal(order.apply(late,160),"applied");
-  assert.equal(order.apply(first,160),"out-of-order");
-  assert.equal(order.sourceMl(sourceId),13_000);
+test("authority reentry cannot double spend a pending draw or double credit at arrival",()=>{
+  const h=harness();h.physicalDraw();h.journey();
+  let reentryDraw:string|undefined,reentryArrival:string|undefined;
+  const s=h.open({...h.authority,draw:id=>{reentryDraw=s.draw(A,100);return h.authority.draw(id);},
+    journey:id=>{reentryArrival=s.arrive(endA,180);return h.authority.journey(id);}});
+  assert.equal(s.draw(A,100),"applied");
+  assert.equal(s.arrive(endA,180),"applied");
+  assert.deepEqual([reentryDraw,reentryArrival],["conflict","conflict"]);
+  assert.deepEqual(balances(s,A.journeyId),[13_000,7_000,0]);
 });
