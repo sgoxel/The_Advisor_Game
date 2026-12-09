@@ -107,6 +107,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 ### Ambient details
 
 - WP-S007-005-001 — Show light chimney smoke at the closest zoom ([#909](https://github.com/sgoxel/The_Advisor_Game/issues/909))
+- WP-S007-005-002 — Add nearby rocks, stones and fallen logs as ground detail ([#948](https://github.com/sgoxel/The_Advisor_Game/issues/948))
 - WP-S010-005-005 — Tie home lighting to actual occupancy at fantasy 22:00–05:00; keep twilight cosmetic ([#545](https://github.com/sgoxel/The_Advisor_Game/issues/545))
 
 ## STAGE S008 — Map Interface, Camera & Accessibility
