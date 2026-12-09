@@ -2001,11 +2001,23 @@ function workTask(foundation: ResidentFoundation) {
   if (site.id?.includes("/WOODLAND/")) return foundation.character.startsWith("hunter") ? "Hunting in the woodland" : foundation.character.startsWith("herbalist") ? "Gathering woodland herbs" : "Cutting timber in the woodland";
   return site.label ?? "Working";
 }
+/** Internal read-only handoff from the existing routine validator. Callers
+ * must not substitute this baseline cursor for already committed progress. */
+export type ResidentRoutineLeg = Readonly<{
+  residentCode: string;
+  startTick: number;
+  destination: RoutineAnchor;
+  path: readonly Readonly<Offset>[];
+  lengthM: number;
+  distanceM: number;
+  durationFantasySeconds: number;
+  indoorsOnArrival: boolean;
+}>;
 type ScheduledResidentState = {
   task: string; route: string; offset: Offset; activity: ActivityKind; indoors: boolean;
   mood: ReturnType<typeof moodAt>;
   activityStart: number; activityEnd: number; activityProgress: number;
-  travelProgress?: number; travelDistanceM?: number; walkAhead?: Offset[];
+  travelProgress?: number; travelDistanceM?: number; walkAhead?: Offset[]; routineLeg?: ResidentRoutineLeg;
 };
 /** The final homecoming needs history if its real route is absent or cannot finish
  * by midnight; never infer arrival from the scheduled destination alone. */
@@ -2087,7 +2099,7 @@ export function provablyLateWithStandingBounds(
     (remainingSeconds < 60 || minimumMetres > remainingSeconds * GOOD_ROAD_WALK_SPEED_MPS);
 }
 
-function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, phases?: ResidentEvaluationPhases): ScheduledResidentState {
+function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, phases?: ResidentEvaluationPhases, inspectLeg = false): ScheduledResidentState {
   const lon = place.canonicalPosition.lon, day = localDayIndex(tick, lon), weekday = localWeekday(tick, lon), second = daySecond(tick, place),
     subject = { code: foundation.code, role: foundation.role, ageGroup: foundation.ageGroup, guardShift: foundation.guardShift },
     // A saved Advisor preference for the evening destination changes only that
@@ -2167,6 +2179,12 @@ function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, 
         offset: moved.offset, activity: "commute" as ActivityKind, indoors: false, mood,
         ...timing, travelProgress: moved.progress, travelDistanceM: moved.lengthM,
         walkAhead: walkWindowOnPath(leg.path, second - leg.start, TIME_SCALE),
+        ...(inspectLeg ? { routineLeg: {
+          residentCode: foundation.code, startTick: tick - (second - leg.start),
+          destination: leg.destination, path: leg.path.map(p => ({ ...p })),
+          lengthM: moved.lengthM, distanceM: moved.progress * moved.lengthM,
+          durationFantasySeconds: moved.durationSeconds, indoorsOnArrival: leg.indoorsOnArrival,
+        } } : {}),
       };
     offset = moved.offset;
   }
@@ -2339,7 +2357,8 @@ export type ResidentEvaluationPhases = {
 };
 
 /** State is reconstructed only from immutable SEED foundation + absolute Fantasy Game Time. */
-export function residentAt(place: Place, index: number, tick: number, phases?: ResidentEvaluationPhases): Resident {
+export function residentAt(place: Place, index: number, tick: number, phases?: ResidentEvaluationPhases,
+  inspectRoutineLeg?: (leg: ResidentRoutineLeg) => void): Resident {
   const started = phases ? performance.now() : 0;
   const seeded = residentFoundationAt(place, index),
     foundationDone = phases ? performance.now() : 0,
@@ -2351,7 +2370,7 @@ export function residentAt(place: Place, index: number, tick: number, phases?: R
     homeOffset = door ? offsetForSource(place, door.x, door.z) : seeded.homeOffset,
     foundation = door ? { ...seeded, homeOffset,
       workOffset: seeded.workOffset === seeded.homeOffset ? homeOffset : seeded.workOffset } : seeded,
-    schedule = scheduleAt(place, foundation, tick, phases),
+    schedule = scheduleAt(place, foundation, tick, phases, Boolean(inspectRoutineLeg)),
     scheduleDone = phases ? performance.now() : 0,
     location = legalPosition(place, schedule.offset.eastM, schedule.offset.northM),
     groundingDone = phases ? performance.now() : 0,
@@ -2365,6 +2384,7 @@ export function residentAt(place: Place, index: number, tick: number, phases?: R
     phases.groundingMs += groundingDone - scheduleDone;
     phases.evaluated++;
   }
+  if (!blockedReason && schedule.routineLeg) inspectRoutineLeg?.(schedule.routineLeg);
   return {
     ...foundation,
     ...location,
