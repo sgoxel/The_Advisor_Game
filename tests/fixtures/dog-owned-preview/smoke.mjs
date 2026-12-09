@@ -44,9 +44,10 @@ try{
       assert.equal(paw.sole.length,5);
       for(const sole of paw.sole){
         assert.notEqual(sole.baseGapM,null,JSON.stringify(sole));
+        assert.notEqual(sole.renderedGapM,null,JSON.stringify(sole));
         const rise=Math.max(0,sole.structureAboveBaseM??0,sole.detailAboveBaseM??0,sole.closeDetailAboveBaseM??0);
         if(rise>0)raisedSamples++;
-        const error=Math.abs(sole.baseGapM-rise-paw.modelLiftM);
+        const error=Math.abs(sole.renderedGapM-rise-paw.modelLiftM);
         maxSupportErrorM=Math.max(maxSupportErrorM,error);
         maxBaseErrorM=Math.max(maxBaseErrorM,Math.abs(sole.baseGapM-paw.modelLiftM));
         soleSamples++;
@@ -56,10 +57,8 @@ try{
   assert.equal(soleSamples,120);
   assert.ok(maxBaseErrorM<.006, `Base terrain support error ${maxBaseErrorM} m`);
   console.log(JSON.stringify({soleSamples,maxSupportErrorM,maxBaseErrorM,raisedSamples}));
-  // Operational art gate: base-only contact is not proof. Report the
-  // structural path discrepancy without changing the general route smoke test.
-  if(process.env.DOG_PREVIEW_REQUIRE_GROUNDED==="1")
-    assert.ok(maxSupportErrorM<.006, `Visible support error ${maxSupportErrorM} m`);
+  assert.equal(raisedSamples,soleSamples,"native raised path, not bare-ground fallback");
+  assert.ok(maxSupportErrorM<.006, `Visible support error ${maxSupportErrorM} m`);
   await p.reload({waitUntil:"domcontentloaded"});
   await p.waitForFunction(()=>typeof window.showOwnedDog==="function",{},{timeout:120000});
   assert.deepEqual(await evalDog("out","hero"),a);

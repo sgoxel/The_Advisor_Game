@@ -2,7 +2,7 @@ import * as pc from "playcanvas";
 import {createCampaign} from "../../../src/campaign.ts";
 import {localDayIndex,tickAtLocalTime} from "../../../src/clock.ts";
 import {dogCampaignRegistry} from "../../../src/dog-campaign-registry.ts";
-import {resolveOwnedDogLane} from "../../../src/dog-owned-lane.ts";
+import {resolveOwnedDogPresentationLane} from "../../../src/dog-owned-lane.ts";
 import {requiredDogSceneTiles,type DogSceneTile} from "../../../src/dog-scene-occupancy.ts";
 import {domesticDogModel} from "../../../src/domestic-dog-model.ts";
 import {dogWalkStart,domesticDogAt} from "../../../src/domestic-dog.ts";
@@ -37,9 +37,10 @@ const campaign=createCampaign(Date.UTC(2026,0,1)), registry=dogCampaignRegistry(
   lock:async()=>{throw Error("fixture must not register a dog");},
 });
 const features=featuresFor(tileForPosition(home.home.x,home.home.z,13));
-const dog=resolveOwnedDogLane(campaign,place.id,index,100000,features,surveyed,registry);
-if(!dog)throw new Error("actual seeded dog route rejected");
-const routes=[dog],localTick=(s:number)=>tickAtLocalTime(3,s,dog.lon),
+const supported=resolveOwnedDogPresentationLane(campaign,place.id,index,100000,features,surveyed,registry);
+if(!supported)throw new Error("actual seeded dog route or visible support rejected");
+const {dog}=supported;
+const routes=[supported],localTick=(s:number)=>tickAtLocalTime(3,s,dog.lon),
   start=dogWalkStart(dog,localDayIndex(localTick(43200),dog.lon),"morning");
 
 const canvas=document.querySelector<HTMLCanvasElement>("#stage")!, caption=document.querySelector("#state")!;
@@ -123,9 +124,10 @@ function show(name:keyof typeof offsets="out",band:"hero"|"close"|"wide"|"far"="
         detail=surfaceAt(sx,sz,"detail"), closeDetail=surfaceAt(sx,sz,"closeDetail"),
         relative=(surface:number)=>Number.isFinite(surface)&&Number.isFinite(base)?(surface-base)*SCALE:null;
       return {baseGapM:Number.isFinite(base)?(focus.y-base)*SCALE+y:null,
+        renderedGapM:Number.isFinite(base)?(r.projected.y-base)*SCALE+y:null,
         structureAboveBaseM:relative(structure),detailAboveBaseM:relative(detail),closeDetailAboveBaseM:relative(closeDetail)};
     });
-    return {modelLiftM:y,actualGapM:Number.isFinite(floor)?(focus.y-floor)*SCALE+y:null,sole};
+    return {modelLiftM:y,actualGapM:Number.isFinite(floor)?(r.projected.y-floor)*SCALE+y:null,sole};
   }):[];
   return { device:device.deviceType,tick,nativeTiles:surveyed.length,laneM:dog!.lane.at(-1)!.distance,
     state,...review,contact };

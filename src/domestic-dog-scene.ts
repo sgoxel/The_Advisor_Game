@@ -1,6 +1,7 @@
 import * as pc from "playcanvas";
 import { domesticDogModel, dogPoseForAction, type DogPose, type DogTier } from "./domestic-dog-model.ts";
-import { domesticDogAt, type DomesticDog } from "./domestic-dog.ts";
+import { domesticDogAt } from "./domestic-dog.ts";
+import type { DogPresentationLane } from "./dog-owned-lane.ts";
 import { enuToPosition, greatCircleDistance, lonLatToSource, sourceToLonLat, type CanonicalPosition } from "./planet.ts";
 import { elevationToRenderY, type LocalRenderFrame } from "./render-frame.ts";
 
@@ -34,7 +35,7 @@ export function createDomesticDogScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   }
   const batches=new Map<string,ReturnType<typeof createBatch>>(), matrix=new pc.Mat4(), orientation=new pc.Quat(), p=new pc.Vec3(),
     unit=elevationToRenderY(1),scale=new pc.Vec3(unit,unit,unit);
-  let visible:PresentedDog[]=[], tier:DogTier="hero", previous:readonly DomesticDog[]|null=null, tick=-1,
+  let visible:PresentedDog[]=[], tier:DogTier="hero", previous:readonly DogPresentationLane[]|null=null, tick=-1,
     x0=NaN,z0=NaN,revision=-1,disposed=false;
   function clear(){root.enabled=false;visible=[];previous=null;}
   const project=(state:CanonicalPosition)=>{
@@ -49,7 +50,7 @@ export function createDomesticDogScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   }
   app.once("destroy",destroy);
   return {
-    update(routes:readonly DomesticDog[],focusX:number,focusZ:number,halfHeightM:number,fantasyTick:number) {
+    update(routes:readonly DogPresentationLane[],focusX:number,focusZ:number,halfHeightM:number,fantasyTick:number) {
       if(disposed)return;
       if(![focusX,focusZ,halfHeightM].every(Number.isFinite)||halfHeightM<=0||halfHeightM>=70||routes.length>maxInputs
         ||!Number.isSafeInteger(fantasyTick)||fantasyTick<0){clear();return;}
@@ -57,20 +58,22 @@ export function createDomesticDogScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
       if(previous===routes&&x0===focusX&&z0===focusZ&&tick===fantasyTick&&tier===wanted&&revision===rev)return;
       const focus=sourceToLonLat(focusX,focusZ), codes=new Set<string>();
       x0=focusX;z0=focusZ;revision=rev;tick=fantasyTick;tier=wanted;previous=routes;
-      const gathered=routes.flatMap(route=>{
+      const gathered=routes.flatMap(({dog:route,supportOffsetM})=>{
+        if(!Number.isFinite(supportOffsetM)||supportOffsetM<0||supportOffsetM>.09)return [];
         if(codes.has(route.code))return [];
         codes.add(route.code);
         const state=domesticDogAt(route,tick),distance=greatCircleDistance(focus,state.position);
-        return distance<=detailRadiusM?[{state,distance}]:[];
+        return distance<=detailRadiusM?[{state,distance,supportOffsetM}]:[];
       }).sort((a,b)=>a.distance-b.distance||(a.state.code<b.state.code?-1:a.state.code>b.state.code?1:0)).slice(0,DOG_SCENE_LIMIT);
       for(const b of batches.values())b.count=0;
-      visible=gathered.map(({state})=>{
+      visible=gathered.map(({state,supportOffsetM})=>{
         const projected=project(state.position),next=project(enuToPosition({east:Math.sin(state.bearing),
           north:Math.cos(state.bearing),up:0},state.position)),
           yaw=Math.atan2(next.x-projected.x,next.z-projected.z)*strideDegrees,pose=dogPoseForAction(state.action,tick),key=`${tier}/${pose}`;
         let b=batches.get(key);
         if(!b){b=createBatch(tier,pose);batches.set(key,b);}
         orientation.setFromEulerAngles(0,yaw,0);
+        projected.y+=elevationToRenderY(supportOffsetM);
         p.set(projected.x,projected.y,projected.z);
         b.storage.set(matrix.setTRS(p,orientation,scale).data,b.count++*16);
         return { ...state,pose,yaw,projected };
