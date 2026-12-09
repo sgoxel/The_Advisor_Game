@@ -317,6 +317,21 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
   // wilderness feature can alter any 8x8 sample's water. Larger tiles
   // deliberately skip that formation scan, so they keep the full probe.
   const noLocalLandforms = tile.size <= 512 && formations.length === 0;
+  // A 2048 parent probes on a wider grid than its 1024 children.
+  // A small inland lake can fall between those samples, making part of
+  // the forest switch from the adaptive mesh to the ordinary mesh.
+  let inheritsSmallLake = false;
+  const findChildLake = () => {
+    const centre = sourceToLonLat(tile.minX + 1024, tile.minZ + 1024);
+    if (!climateSampleAt(centre).forestFamily) return false;
+    for (let j = 0; j <= 16; j++) for (let i = 0; i <= 16; i++) {
+      // Both-even coordinates were already proved free of major water.
+      if (((i | j) & 1) !== 0 &&
+          sparseNaturalWildernessWaterKindAt(tile.minX + i * 128, tile.minZ + j * 128) === "lake")
+        return true;
+    }
+    return false;
+  };
   // Most tiles contain no local roads, settlement or relief and cannot
   // replace the original mesh unless real SEED water changes across them.
   // The canonical composer preserves base.water verbatim: use the identical
@@ -344,7 +359,9 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
           else wet4 = true;
         }
       }
-    if (!mixedMajor)
+    if (!mixedMajor && tile.size === 2048 && firstMajor === "dry")
+      inheritsSmallLake = findChildLake();
+    if (!mixedMajor && !inheritsSmallLake)
       return { ...unchanged, waterBoundary4: wet4 && dry4 };
   }
 
@@ -376,7 +393,7 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
     }
   const waterBoundary4 = waterProbeWet && waterProbeDry;
   oceanShallowTile ||= tile.size<=16 && majorBoundary && oceanPresent;
-  if (!formations.length && !segments.length && !majorBoundary && !oceanShallowTile && !preparedRoads.length && !preparedPlace)
+  if (!formations.length && !segments.length && !majorBoundary && !inheritsSmallLake && !oceanShallowTile && !preparedRoads.length && !preparedPlace)
     return { ...unchanged, waterBoundary4 };
   // These canonical feature descriptors are fixed for this tile. Adaptive
   // recursion may visit thousands of cells; avoid repeating unchanged
@@ -662,7 +679,7 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
             tile.size >= 256 ? 2 : tile.size >= 128 ? 1 : 0.5,
             tile.size / 32,
           ))
-        : prepared ? Math.max(0.5, tile.size / 64) : Math.max(2, tile.size / 128);
+        : prepared ? Math.max(0.5, tile.size / 64) : Math.max(2, (inheritsSmallLake && major ? 1024 : tile.size) / 128);
     // The ordinary 128- and 256-unit detail meshes have a four-unit
     // pigment grid. A 256-unit adaptive tile must not stretch the same dry
     // forest pigment over a feature-free 16-unit polygon next to a river or road.

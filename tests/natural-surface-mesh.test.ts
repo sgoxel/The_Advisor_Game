@@ -73,8 +73,8 @@ test("wide offshore tiles match the adaptive ocean tint on their shared edge", (
 });
 
 test("a far ordinary forest tile retains bounded 64-unit detail sampling", () => {
-  // Inland half of the actual 1024→2048 A/B/A browser view at 65°S 60°W.
-  const t = tileForPosition(-42758.59583200815, 46620.75996438079, 7);
+  // Nearby dry inland forest: neither grid detects a lake in this tile.
+  const t = tileForPosition(-37888, 46080, 7);
   assert.equal(t.size, 2048);
   const empty = { positions: new Float32Array(), normals: new Float32Array(),
     colors: new Uint8Array(), indices: new Uint32Array() };
@@ -162,6 +162,36 @@ function adaptiveTopTriangleSpan(tile: ReturnType<typeof tileForPosition>,
   }
   return span;
 }
+
+test("a small inland lake keeps the adjacent forest on its finer grid when zooming out", () => {
+  // Right-hand forest in the 65°S, 60°W wheel replay. The canonical
+  // lake is on the child grid but falls between the parent probes.
+  const x = -42223.551912709794, z = 46217.194111183635,
+    lakeX = -42368, lakeZ = 46720,
+    child = tileForPosition(x, z, 8), parent = tileForPosition(x, z, 7),
+    empty = { positions: new Float32Array(), normals: new Float32Array(),
+      colors: new Uint8Array(), indices: new Uint32Array() };
+  assert.deepEqual([child.size, parent.size], [1024, 2048]);
+  assert.equal(tileForPosition(lakeX, lakeZ, 8).key, child.key);
+  assert.equal(finalSurfaceAt(lakeX, lakeZ).water.kind, "lake");
+  assert.equal(finalSurfaceAt(x, z).water.kind, "none");
+  for (let j = 0; j <= 8; j++) for (let i = 0; i <= 8; i++) {
+    const water = sparseNaturalWildernessWaterKindAt(parent.minX + i * 256, parent.minZ + j * 256);
+    assert.ok(water !== "lake" && water !== "ocean", "the old parent probes miss this lake");
+  }
+  for (const tile of [child, parent]) {
+    const mesh = rebuildNaturalSurface(tile, empty);
+    assert.ok(mesh.replaced);
+    assert.equal(adaptiveTopTriangleSpan(tile, mesh, x, z), 32);
+    const { positions } = mesh.geometry;
+    const lx = lakeX - tile.minX - tile.size / 2, lz = lakeZ - tile.minZ - tile.size / 2;
+    const level = finalSurfaceAt(lakeX, lakeZ).water.level;
+    assert.ok(positions.some((px, i) => i % 3 === 0 && px === lx &&
+      positions[i + 2] === lz && Math.abs(positions[i + 1] - level) < 0.01),
+    "render the same canonical lake level");
+    assert.ok(mesh.leaves <= NATURAL_MESH_LIMITS.leaves && mesh.samples <= NATURAL_MESH_LIMITS.samples);
+  }
+});
 
 test("wide dry Alderwick forest keeps the 32-unit adaptive pigment grid through both zoom handoffs", () => {
   // The same dry upper-forest spot seen in the WebGL2 wheel reproduction.
