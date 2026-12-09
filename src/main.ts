@@ -1,3 +1,4 @@
+import type {createGroundBillboardDriver,BillboardInput} from "./ground-billboard-driver.ts";
 import type {startCampaignWolves} from "./wolf-game-boot.ts";
 import type {NativeEvidenceLease} from "./wolf-native-evidence-cache.ts";
 import {eagleSupportCertificateBytes} from "./eagle-native-support-packet.ts";
@@ -335,6 +336,7 @@ let maxGenerationReadyObserved = 0;
 let surfaceDetail = 1;
 let lodTransition: { oldKeys: string[]; newKeys: string[]; started: number } | undefined;
 type CachedTile = {
+  billboardInput?: BillboardInput;
   kind: TileJobKind;
   tile: Tile;
   entity: pc.Entity;
@@ -1492,6 +1494,10 @@ function processStreaming(material: pc.StandardMaterial) {
         buildings: glowBuildings, entity: glowEntity,
       });
     }
+    const uploadSerial=++meshGroupUploads;
+    const ground=next.data.terrain;
+    const billboardInput=next.kind==="detail"&&next.tile.size===2?
+      {tile:next.tile,serial:uploadSerial,terrain:{positions:ground.positions,indices:ground.indices,colors:ground.colors}}:undefined;
     tileCache.set(next.jobKey, {
       kind: next.kind,
       tile: next.tile,
@@ -1499,7 +1505,8 @@ function processStreaming(material: pc.StandardMaterial) {
       meshes,
       used: revision,
       bytes,
-      serial: ++meshGroupUploads,
+      serial: uploadSerial,
+      billboardInput,
       chimneyMouths: next.data.chimneyMouths,
       workerSeed:next.workerSeed,
       nativeAdaptive:next.natural?.replaced===true,
@@ -3379,6 +3386,8 @@ async function start() {
     fps = 0;
   let resolutionFrames = 0, resolutionSeconds = 0;
   let cpuFrameStartedAt = 0;
+  let groundBillboards:ReturnType<typeof createGroundBillboardDriver>|undefined, groundBillboardRequested=false;
+  let billboardSelectionKey="", billboardTiles:readonly BillboardInput[]=[];
   app.on("update", (dt: number) => {
     if (rendererState.phase === "lost") return;
     const cpuUpdateStarted = performance.now();
@@ -3420,6 +3429,23 @@ async function start() {
     smokeScene?.update(smokeMouths,smokeSeconds);
     const rabbitHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       rabbitDetail = ready && layers.nature && projectionTransition <= 0.001 && rabbitHalfHeightM < 80;
+    const spritesVisible=rabbitDetail&&isHeroScale(view.halfHeight)&&!bridgeInspectionAngle;
+    const billboardKey=spritesVisible?activeKeys.map(k=>tileCache.get(k)?.billboardInput?.serial??0).join(","):"";
+    if(billboardKey!==billboardSelectionKey){
+      billboardSelectionKey=billboardKey;
+      billboardTiles=spritesVisible?activeKeys.flatMap(k=>{
+        const t=tileCache.get(k);
+        return t?.entity.enabled&&t.billboardInput?[t.billboardInput]:[];
+      }):[];
+    }
+    if(spritesVisible&&!groundBillboardRequested){
+      groundBillboardRequested=true;
+      void import("./ground-billboard-driver.ts").then(({createGroundBillboardDriver})=>{
+        groundBillboards=createGroundBillboardDriver(app,flatRoot,renderFrame);
+      }).catch(error=>console.warn("Decorative vegetation could not be displayed",error));
+    }
+    groundBillboards?.update(spritesVisible,billboardTiles,camera,performance.now()/1000,daylightTintUniform,{x:view.x,z:view.z});
+
     wolfGame?.paint(rabbitDetail,view.x,view.z,rabbitHalfHeightM,simulationTick,
       tile=>tileCache.get(tile.key)?.entity.enabled===true);
     if(ready&&!eagleRequested&&WORLD_SEED==="ADVISOR-0126-ALDERWICK"){
@@ -4231,6 +4257,7 @@ async function start() {
   Object.defineProperty(window, "advisorWorld", {
     value: {
       seed: WORLD_SEED,
+      groundBillboards:()=>groundBillboards?.evidence()??null,
       workerSeeds: () => Object.fromEntries(workerSeeds),
       chimneySmoke:()=>({visible:!!smokeScene&&smokeMouths.length>0,mouths:smokeMouths,...smokeScene?.evidence()}),
       wolfScene: () => wolfGame ? {...wolfGame.evidence(),foregroundReused:wolfForegroundReused,preparedBytes:wolfPreparedBytes}:null,
