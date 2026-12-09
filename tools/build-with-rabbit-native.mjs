@@ -3,6 +3,7 @@ import {mkdtempSync,readFileSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {build} from "vite";
+import {crowProofReady} from "./crow-proof-inputs.mjs";
 
 // Certify each exact route against current native geometry independently,
 // without propagating a failure to an already-certified sibling.
@@ -26,4 +27,7 @@ try {
 }finally{
   rmSync(dir,{recursive:true,force:true});
 }
-await build({define:{__RABBIT_NATIVE_ROUTES__:JSON.stringify(certificates)}});
+const crowReady=crowProofReady();
+if(!crowReady)console.warn("[crow] Native proof missing or stale: no fixed conifer flock in this build.");
+else console.info("[crow] Verified native conifer proof fingerprint.");
+await build({define:{__RABBIT_NATIVE_ROUTES__:JSON.stringify(certificates),__CROW_NATIVE_INPUTS_AGREE__:JSON.stringify(crowReady)}});

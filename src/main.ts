@@ -1,5 +1,7 @@
 import type {startCampaignWolves} from "./wolf-game-boot.ts";
 import type {NativeEvidenceLease} from "./wolf-native-evidence-cache.ts";
+import {crowAtlasProof} from "./conifer-crow-atlas.generated.ts";
+import {createCrowReceiptTracker} from "./conifer-crow-receipt.ts";
 import {eagleSupportCertificateBytes} from "./eagle-native-support-packet.ts";
 import {atlasProof as eagleAtlasProof} from "./eagle-native-atlas.generated.ts";
 import type {createHighlandEagleScene,resolveFixedNativeAtlasEagle} from "./highland-eagle-scene.ts";
@@ -127,6 +129,7 @@ import {
   canonicalFootprintForHalfHeight,
   flatToLonLat,
   lonLatToFlat,
+  lonLatToSource,
   sourceToLonLat,
   wrapX,
   halfHeightForCanonicalFootprint,
@@ -2529,6 +2532,13 @@ async function start() {
   let eagleAuthority: ReturnType<typeof resolveFixedNativeAtlasEagle> = null;
   let eagleRequested = false;
   let eagleNativeSupportMatch: boolean | null = null, eagleSupportReplyRevision=0;
+  const {x:crowCenterX,z:crowCenterZ}=lonLatToSource(crowAtlasProof.center.lon,crowAtlasProof.center.lat);
+  let crowScene: ReturnType<typeof import("./conifer-crow-scene.ts").createConiferCrowScene> | undefined;
+  let crowAuthority: ReturnType<typeof import("./conifer-crow-atlas.ts").resolveConiferCrowAtlas> = null, crowRequested=false;
+  const crowReceipts = WORLD_SEED===crowAtlasProof.seed?createCrowReceiptTracker(crowAtlasProof.receiptHash,async bytes=>{
+    const hash=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
+    return Array.from(hash,b=>b.toString(16).padStart(2,"0")).join("");
+  }):null;
   let rabbitScene: Awaited<ReturnType<typeof createRabbitScene>> | undefined;
   let rabbitSceneRequested = false;
   let duckScene: ReturnType<typeof createWildDuckScene> | undefined;
@@ -2781,6 +2791,8 @@ async function start() {
           }).catch(()=>{if(revision===eagleSupportReplyRevision)eagleNativeSupportMatch=false;});
         }
       }
+      if(event.data.kind==="detail"&&typeof event.data.jobKey==="string"&&crowReceipts?.observes(event.data.jobKey))
+        crowReceipts.observe(event.data.jobKey,event.data,provenance===WORLD_SEED);
       if(event.data.dogSurvey){
         const {dogSurvey,...nativeTile}=event.data;
         if(nativeTile.kind==="detail"&&nativeTile.jobKey===dogSurvey.tile?.key)dogGameFeed?.accept(dogSurvey);
@@ -3435,6 +3447,24 @@ async function start() {
       const show=rabbitDetail&&within<100&&eagleNativeSupportMatch===true&&tileCache.has(eagleAuthority.supportKey);
       eagleScene.update(show,rabbitHalfHeightM<=10?"hero":"close",simulationTick);
     }
+    const crowNear=rabbitDetail&&crowReceipts!==null&&
+      Math.hypot(view.x-crowCenterX,view.z-crowCenterZ)*CANONICAL_METRES_PER_SOURCE_UNIT<135;
+    if(crowNear&&!crowRequested){
+      crowRequested=true;
+      void Promise.all([import("./conifer-crow-atlas.ts"),import("./conifer-crow-scene.ts")])
+        .then(([atlas,scene])=>{
+          crowAuthority=atlas.resolveConiferCrowAtlas(WORLD_SEED);
+          if(crowAuthority)crowScene=scene.createConiferCrowScene(app,flatRoot,renderFrame,WORLD_SEED,crowAuthority.routes);
+        }).catch(error=>console.warn("Conifer crow scene could not be displayed",error));
+    }
+    if(crowScene)crowScene.update(crowNear,rabbitHalfHeightM<=10?"hero":"close",simulationTick,p=>{
+      const {x,z}=lonLatToSource(p.lon,p.lat);
+      // Finest *enabled* owner at this zoom. Both 2- and 4-unit
+      // native detail meshes are separately covered by the atlas.
+      const fine=tileForPosition(x,z), parent=tileForPosition(x,z,16);
+      const shown=tileCache.get(fine.key)?.entity.enabled?fine:parent;
+      return tileCache.get(shown.key)?.entity.enabled===true&&crowReceipts?.allows(shown.key)===true;
+    });
     if (rabbitDetail && !rabbitSceneRequested) {
       rabbitSceneRequested = true;
       void import("./rabbit-scene.ts").then(({ createRabbitScene }) => createRabbitScene(app, flatRoot, renderFrame))
@@ -4234,6 +4264,7 @@ async function start() {
       workerSeeds: () => Object.fromEntries(workerSeeds),
       chimneySmoke:()=>({visible:!!smokeScene&&smokeMouths.length>0,mouths:smokeMouths,...smokeScene?.evidence()}),
       wolfScene: () => wolfGame ? {...wolfGame.evidence(),foregroundReused:wolfForegroundReused,preparedBytes:wolfPreparedBytes}:null,
+      crowScene: () => crowScene ? {...crowScene.evidence(),nativeReceipts:crowReceipts?.evidence()}:null,
       eagleScene: () => eagleScene ? {...eagleScene.evidence(),nativeSupportMatches:eagleNativeSupportMatch}:null,
       rabbitScene: () => rabbitScene?.evidence() ?? null,
       duckScene: () => duckScene?.evidence() ?? null,
