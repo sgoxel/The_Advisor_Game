@@ -3242,6 +3242,9 @@ async function start() {
     // Feed may observe a close view while it is being prepared, but scene
     // publication waits for normal terrain readiness and its presentation gate.
     dogGameFeed?.focus(view.x,view.z,projectionTransition<=.001?rabbitHalfHeightM:Infinity,simulationTick);
+    if(rabbitDetail&&dogGameFeed&&!captureStreamingQuiesced)
+      dogGameFeed.recoverWarm(performance.now(),key=>tileCache.get(key),
+        ()=>combinedResourcePressureBytes()+1024*1024<streamingBudget.combinedBytes);
     const dogRoutes=rabbitDetail?dogGameFeed?.routes:undefined;
     if(dogRoutes?.length&&!dogSceneRequested){
       dogSceneRequested=true;

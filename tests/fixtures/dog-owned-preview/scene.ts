@@ -5,6 +5,7 @@ import {dogCampaignRegistry} from "../../../src/dog-campaign-registry.ts";
 import {resolveOwnedDogPresentationLane} from "../../../src/dog-owned-lane.ts";
 import {requiredDogSceneTiles} from "../../../src/dog-scene-occupancy.ts";
 import {dogSurveyHalo,type DogTileSurvey} from "../../../src/dog-stream-survey.ts";
+import {surveyWarmDogTile} from "../../../src/dog-warm-survey.ts";
 import {domesticDogModel} from "../../../src/domestic-dog-model.ts";
 import {dogWalkStart,domesticDogAt} from "../../../src/domestic-dog.ts";
 import {createDomesticDogScene} from "../../../src/domestic-dog-scene.ts";
@@ -62,22 +63,33 @@ light.setEulerAngles(54,29,0);app.root.addChild(camera);app.root.addChild(light)
 
 const mat=new pc.StandardMaterial();mat.diffuseVertexColor=true;
 (mat as pc.StandardMaterial & {vertexColorGamma:boolean}).vertexColorGamma=true;mat.update();
-const terrain: {g:Geometry;patch:pc.Entity;kind:string}[]=[];
+const terrain: {g:Geometry;patch:pc.Entity;kind:string}[]=[],warm=new Map<string,DogTileSurvey>();
 for(const {tile, geometry:g} of surveyed){
   const patch=new pc.Entity(tile.key), transform=frame.patchTransform(tile);
   patch.setLocalPosition(transform.x,0,transform.z);patch.setLocalEulerAngles(0,transform.yawDegrees,0);
   app.root.addChild(patch);
+  const meshes:pc.Mesh[]=[];
   for(const [key,data] of Object.entries({terrain:g.terrain,structures:g.structures,
     detail:g.detail,closeDetail:g.closeDetail,nature:g.nature,streetTrees:g.streetTrees})){
     if(!data?.indices.length)continue;
     const mesh=new pc.Mesh(device);mesh.setPositions(data.positions);mesh.setNormals(data.normals);mesh.setColors32(data.colors);mesh.setIndices(data.indices);
-    mesh.update(pc.PRIMITIVE_TRIANGLES);
+    mesh.update(pc.PRIMITIVE_TRIANGLES);meshes.push(mesh);
     const element=new pc.Entity(key);
     element.addComponent("render",{meshInstances:[new pc.MeshInstance(mesh,mat)],castShadows:false});
     patch.addChild(element);
     if(key==="terrain"||key==="structures"||key==="detail"||key==="closeDetail")terrain.push({g:data,patch,kind:key});
   }
+  const existing={tile,kind:"detail",serial:warm.size+1,entity:patch,meshes};
+  if(surveyWarmDogTile({...existing,kind:"coverage"},[home.home]))
+    throw new Error("coarse cached tile was treated as native");
+  const recovered=surveyWarmDogTile(existing,[home.home]);
+  if(!recovered||recovered.bytes!==packed.get(tile.key)?.bytes)throw new Error("real mesh cache differs from worker survey");
+  warm.set(tile.key,recovered);
 }
+const warmHalo=dogSurveyHalo(home.home,warm);
+if(!warmHalo||JSON.stringify(resolveOwnedDogPresentationLane(campaign,place.id,index,100000,features,warmHalo,registry))
+  !==JSON.stringify(supported))throw new Error("cached real mesh survey changed the certified route");
+const warmSurveyBytes=[...warm.values()].reduce((sum,s)=>sum+s.bytes,0);
 const presented=createDomesticDogScene(app,app.root,frame);
 // Precompute native triangles close to the one controlled exterior route.
 // Independent of rendering, includes decorative raised geometry.
@@ -133,7 +145,7 @@ function show(name:keyof typeof offsets="out",band:"hero"|"close"|"wide"|"far"="
     });
     return {modelLiftM:y,actualGapM:Number.isFinite(floor)?(r.projected.y-floor)*SCALE+y:null,sole};
   }):[];
-  return { device:device.deviceType,tick,nativeTiles:surveyed.length,surveyBytes:[...packed.values()].reduce((n,x)=>n+x.bytes,0),laneM:dog!.lane.at(-1)!.distance,
+  return { device:device.deviceType,tick,nativeTiles:surveyed.length,surveyBytes:[...packed.values()].reduce((n,x)=>n+x.bytes,0),warmSurveyBytes,laneM:dog!.lane.at(-1)!.distance,
     state,...review,contact };
 }
 Object.assign(window,{showOwnedDog:show,dogFixtureResize:(w:number,h:number)=>app.resizeCanvas(w,h)});

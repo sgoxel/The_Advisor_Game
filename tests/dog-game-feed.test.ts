@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {createCampaign} from "../src/campaign.ts";
 import {createDogGameFeed,DOG_GAME_DETAIL_HEIGHT_M} from "../src/dog-game-feed.ts";
+import type {DogWarmTile} from "../src/dog-warm-survey.ts";
 import {requiredDogSceneTiles} from "../src/dog-scene-occupancy.ts";
 import {villages} from "../src/geography.ts";
 import {seededDogHousehold} from "../src/world-domestic-dog.ts";
@@ -27,6 +28,17 @@ test("the normal scheduler feed annotates only due native tiles for the fixed ow
   assert.deepEqual(f.homes({...tiles[0],level:16,size:4}),[]);
   assert.deepEqual(f.routes,[],"ownership and planned jobs alone cannot show a dog");
   assert.equal(f.evidence().bytes,0);
+  const first=tiles[0], fake={tile:first,kind:"detail",serial:1,entity:{name:first.key,children:[]},meshes:[]};
+  const lookup=(key:string)=>key===first.key?fake as unknown as DogWarmTile:undefined;
+  f.recoverWarm(0,lookup,()=>false);assert.equal(f.evidence().warmReads,0);
+  f.recoverWarm(1,lookup,()=>true);assert.equal(f.evidence().warmReads,0);
+  f.recoverWarm(121,lookup,()=>true);assert.equal(f.evidence().warmReads,1);
+  f.recoverWarm(260,lookup,()=>true);assert.equal(f.evidence().warmReads,1,"do not retry the same invalid cache serial");
+  fake.serial++;
+  f.recoverWarm(280,lookup,()=>true);assert.equal(f.evidence().warmReads,2);
+  assert.equal(f.evidence().warmRecovered,0);
+  assert.deepEqual(f.routes,[]);
+
   f.focus(h.home.x,h.home.z,DOG_GAME_DETAIL_HEIGHT_M,224104);
   assert.deepEqual(f.homes(tiles[0]),[]);
   f.focus(h.home.x,h.home.z,10,224104);
