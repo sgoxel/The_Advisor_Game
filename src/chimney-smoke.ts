@@ -1,7 +1,9 @@
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { CANONICAL_METRES_PER_SOURCE_UNIT as M, wrapSourceX } from "./planet.ts";
 
-export const CHIMNEY_SMOKE_LIMITS=Object.freeze({halfHeightM:7.5,rangeM:22,chimneys:8,puffs:4});
+import { HERO_HALF_HEIGHT } from "./handoff.ts";
+
+export const CHIMNEY_SMOKE_LIMITS=Object.freeze({halfHeightM:HERO_HALF_HEIGHT*M,rangeM:22,chimneys:8,puffs:4});
 export type ChimneyMouth=Readonly<{code:string;x:number;z:number;elevation:number}>;
 type Residence=Readonly<{kind:string;code:string;x:number;y:number;z:number;urban?:boolean;
   widthM?:number;depthM?:number;yawRad?:number;house?:{wallHeightM:number}}>;

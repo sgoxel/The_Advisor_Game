@@ -38,7 +38,8 @@ test("visible smoke is close-only, deduplicated, bounded, and deterministic by p
   const dozens=Array.from({length:30},(_,i)=>({...home,code:String(i)}));
   assert.equal(chimneyMouthsInView([...dozens,home,home],0,0,2.75).length,CHIMNEY_SMOKE_LIMITS.chimneys);
   assert.deepEqual(chimneyMouthsInView([home,home],0,0,2.75),[home]);
-  assert.deepEqual(chimneyMouthsInView(dozens,0,0,8),[]);
+  assert.deepEqual(chimneyMouthsInView([home],0,0,12.742),[home],"nearest normal menu preset");
+  assert.deepEqual(chimneyMouthsInView(dozens,0,0,13),[]);
   assert.deepEqual(chimneyMouthsInView(dozens,6,0,2.75),[]);
   assert.deepEqual(chimneyPuff("sample",1,4),chimneyPuff("sample",1,4));
   assert.notDeepEqual(chimneyPuff("sample",1,4),chimneyPuff("sample",1,7));
