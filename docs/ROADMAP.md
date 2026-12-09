@@ -65,6 +65,7 @@ Completed S002 history is listed in docs/ROADMAP_ARCHIVE.md. Remaining continuat
 - WP-S010-003-001 — Keep grounded 2D residents visible; reject roof/wall-occluded picks across WebGPU and WebGL2 — COMPLETED and REVIEWED at 2026-10-31
 - WP-S010-003-002 — Accessible 3D inspect/tilt/follow/reset and lawful roof views independent of pure zoom
 - WP-S010-003-003 — Preserve each NPC's original 2D art; ship the optional owner-GLB pipeline and permanent fallback — COMPLETED and REVIEWED at 2026-10-30 (real owner-asset mixed 3D/2D visual validation remains conditional on asset delivery; NOT claimed PASS)
+- WP-S010-003-004 — Development-only first-person keyboard and mouse exploration ([#924](https://github.com/sgoxel/The_Advisor_Game/issues/924))
 - WP-S010-004-001 — Show real SEED-resident work, gate shifts and homecoming with grounded lawful world actions
 - WP-S010-004-002 — Join SEED-owned home doors to graded streets with real final-surface collision and feet
 - WP-S010-004-003 — Make inventory playable: Simulation-owned item inspection, legal transfer & replay — COMPLETED and REVIEWED at 2026-11-10
