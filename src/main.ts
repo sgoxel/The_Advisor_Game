@@ -602,6 +602,11 @@ let forestBodiesVisible = forestBodiesVisibleAtScale(scaleValueForHalfHeight(vie
 let closeLightingVisible = closeLightingEnabled(scaleValueForHalfHeight(view.halfHeight));
 const pressed = new Set<string>();
 const simulation = new LazySimulation();
+// Branch preview only. Disabled in an ordinary production build until camera,
+// worker, save continuity and every player-facing Kerran check are verified.
+const residentFocusPreview = (import.meta as ImportMeta & { env: { VITE_ADVISOR_FOCUS_PREVIEW?: string } }).env.VITE_ADVISOR_FOCUS_PREVIEW === "1";
+let focusLastCandidateSecond = -1, focusLastCandidateSnapshot = "";
+
 const clock = new FantasyClock();
 const actorSources = new Map<pc.Entity, { x: number; z: number }>();
 /** Resident drawn by each actor, for click picking. */
@@ -663,7 +668,7 @@ let lastReconciledRevision = -1;
 /** Bumped whenever the drawn pool is rebuilt from a snapshot, so reconciliation
  * re-runs even while the evidence clock is pinned and the tick cannot change. */
 let drawnPoolRevision = 0;
-function reconcileDrawnActors(pool: readonly pc.Entity[]) {
+function reconcileDrawnActors(pool: readonly pc.Entity[], characterVisuals: Awaited<ReturnType<typeof loadDefaultCharacter>>) {
   // Re-validate when Fantasy Time advances OR when the pool was rebuilt. A frozen
   // evidence clock keeps the tick constant, so a tick-only gate would miss every
   // later rebuild and let a stale snapshot place somebody wrongly again (measured:
@@ -688,7 +693,17 @@ function reconcileDrawnActors(pool: readonly pc.Entity[]) {
     // Keep the remembered fact current so the card, picker, label and evidence
     // all describe the same Fantasy Time as the sprite standing on screen.
     actorResidents.set(actor, current);
-    if (current.activity !== "commute") {
+    if (residentFocusPreview && simulation.carriesResidentFocusWalk(current.code)) {
+      actorMotion.delete(actor);
+      const prior = actorSources.get(actor) ?? { x: current.x, z: current.z };
+      const destination = { x: current.x, z: current.z };
+      if (prior.x !== destination.x || prior.z !== destination.z) {
+        const direction = residentWalkingHeadingDelta(prior, destination);
+        if (current.activity === "commute") characterVisuals.move(actor, .55, direction.east, direction.south);
+      } else if (current.activity !== "commute") characterVisuals.move(actor, 0, 0, 1);
+      actorSources.set(actor, destination);
+      positionActor(actor, destination.x, destination.z);
+    } else if (current.activity !== "commute") {
       // A finished walk must not keep gliding along an old window.
       actorMotion.delete(actor);
       actorSources.set(actor, { x: current.x, z: current.z });
@@ -3499,6 +3514,20 @@ async function start() {
     const residentInspectorOpen = residentInspectorIsOpen();
     if (!npcListOpen) nearestResidentPending = false;
     const heroScale = isHeroScale(view.halfHeight);
+    if (residentFocusPreview) {
+      const close = ready && heroScale && projectionTransition <= .001,
+        snapshot = close ? residentQueries.latest : undefined,
+        revision = snapshot ? `${snapshot.id}/${snapshot.residents.length}` : "",
+        refreshCandidates = close &&
+          (realSecond !== focusLastCandidateSecond || revision !== focusLastCandidateSnapshot),
+        candidateCodes = refreshCandidates ? snapshot?.residents.map(resident => resident.code) : undefined;
+      if (refreshCandidates) {
+        focusLastCandidateSecond = realSecond;
+        focusLastCandidateSnapshot = revision;
+      }
+      simulation.stepResidentFocus(Math.max(simulation.tick, simulationTick), close
+        ? { ...view, entryBufferM: 18, exitBufferM: 24 } : undefined, candidateCodes);
+    }
     if (realSecond !== lastSimulationRealSecond || lastResidentDetailVisible !== smallDetailsVisible ||
         heroScale !== lastHeroScale || npcListOpen !== lastNpcListOpen || residentInspectorOpen !== lastResidentInspectorOpen || selectionDirty) {
       // A camera-only focus/zoom changes the authoritative resident query key.
@@ -3569,7 +3598,7 @@ async function start() {
         : residentSnapshotDisplayTick(snapshot?.tick ?? simulation.tick, simulation.tick);
       const projectedResidents = snapshot
         ? simulation.projectResidentView(snapshot.residents, displayTick, snapshot)
-        : [];
+        : residentFocusPreview && query ? simulation.projectResidentView([], simulation.tick, query) : [];
       if (npcListOpen) {
         const nearby = recentSnapshot ? projectedResidents : [];
         const loading = !!query && (!recentSnapshot || !!recentSnapshot.partial);
@@ -3736,7 +3765,7 @@ async function start() {
     // Re-validate the drawn pool against authoritative Simulation before any of it
     // is presented, so a stale worker snapshot can never leave somebody standing in
     // the street after they have gone indoors or walked away.
-    reconcileDrawnActors(actors);
+    reconcileDrawnActors(actors, characterVisuals);
     // Per-frame walking: interpolate along the street route between Fantasy Time samples.
     if (actorMotion.size) {
       // Derive both position and animation from the SAME absolute Fantasy Time
@@ -4311,6 +4340,13 @@ async function start() {
        * exact Fantasy tick, plus the tick used. Lets a card be compared with the
        * authority instead of trusting the rendered text.
        */
+      residentFocusPreview: residentFocusPreview ? (code?: string) => ({
+        tracked: simulation.residentFocusWalkCount,
+        trackedForCode: code ? simulation.carriesResidentFocusWalk(code) : undefined,
+        candidateCount: residentQueries.latest?.residents.length ?? 0,
+        drawn: code ? [...actorResidents].filter(([entity,r])=>entity.enabled && r.code===code)
+          .map(([entity])=>actorSources.get(entity)) : undefined,
+      }) : undefined,
       residentNow(code: string) {
         const resident = simulation.projectedResidentByCode(code);
         if (!resident) return null;

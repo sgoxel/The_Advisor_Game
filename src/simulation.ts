@@ -2619,6 +2619,7 @@ export class LazySimulation {
   private residentFocusView?: ResidentFocusView;
   private readonly residentFocusAdmissionLeadM = 2 * TIME_SCALE * GOOD_ROAD_WALK_SPEED_MPS;
   get residentFocusWalkCount() { return this.focusedRoutineWalks.size; }
+  carriesResidentFocusWalk(code: string) { return this.focusedRoutineWalks.has(code); }
   private selectedResidentCode = "";
   private siteVisitJournal?: ResidentSiteVisitJournal;
   /** Validating a saved ledger must never publish partially restored actors. */
@@ -3158,7 +3159,7 @@ export class LazySimulation {
       }
       return result;
     };
-    if (tick !== this.tick) this.advance(tick);
+    if (tick !== this.tick) this.tick = tick;
     for (const [code, state] of this.focusedRoutineWalks) {
       if (this.siteVisitJournal?.eventFor(code)) {
         // Accepted journeys retain their independent journal authority. The
@@ -3256,6 +3257,11 @@ export class LazySimulation {
   ) {
     const projected = this.siteVisitJournal?.visible(residents, tick, view) ?? residents;
     if (!this.focusedRoutineWalks.size) return projected;
+    const floor = Math.max(0, Math.floor(view.limit));
+    if (!floor) return [];
+    // A progressive actor scan can legitimately return more than its batch
+    // size. A single carried walker must not trim that existing crowd.
+    const limit = Math.max(floor, projected.length);
     const contains = (p: Resident) => sourceDistance(p.x, p.z, view.x, view.z) <= view.radius;
     const carried: Resident[] = [], ordinary: Resident[] = [], included = new Set<string>();
     for (const original of projected) {
@@ -3270,7 +3276,7 @@ export class LazySimulation {
       if (!included.has(actual.code) && contains(actual) && actual.grounded && !actual.indoors &&
           !this.siteVisitJournal?.eventFor(actual.code)) carried.push(actual);
     }
-    return [...carried, ...ordinary].slice(0, Math.max(0, Math.floor(view.limit)));
+    return [...carried, ...ordinary].slice(0, limit);
   }
 
   /**

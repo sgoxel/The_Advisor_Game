@@ -100,6 +100,10 @@ test("Kerran Simulation carries unselected resident feet across worker lag, miss
   assert.deepEqual(scene.projectResidentView([baseline], startTick, localQuery), [slow]);
   assert.deepEqual(scene.projectResidentView([], startTick, localQuery), [slow], "a delayed route missing from worker results remains actual");
   assert.deepEqual(scene.projectResidentView([], startTick, { ...localQuery, limit: 0 }), []);
+  // A progressive worker can already have drawn more identities than one
+  // batch. Tracking a single real walker must not trim unrelated street actors.
+  const crowd = Array.from({ length: 12 }, (_, i) => ({ ...baseline, code: `query-fixture-${i}` }));
+  assert.equal(scene.projectResidentView(crowd, startTick, localQuery).length, 12);
   assert.deepEqual(scene.projectResidentView([baseline], startTick, { ...localQuery, x: camera.x + 1000 / mpu }), []);
   scene.stepResidentFocus(nearTick, undefined);
   assert.deepEqual(scene.projectedResidentByCode(code)!.position, slow.position);
