@@ -3441,7 +3441,6 @@ async function start() {
         .then(scene => { rabbitScene = scene; })
         .catch(error => console.warn("Wild rabbits could not be displayed", error));
     }
-    rabbitScene?.update(rabbitDetail, view.x, view.z, rabbitHalfHeightM, simulationTick);
     const gazelleDetail = rabbitDetail && rabbitHalfHeightM < 70;
     if (gazelleDetail && !gazelleSceneRequested) {
       gazelleSceneRequested = true;
@@ -3450,6 +3449,7 @@ async function start() {
       }).catch(error => console.warn("Wild gazelles could not be displayed",error));
     }
     gazelleScene?.update(gazelleDetail,view.x,view.z,rabbitHalfHeightM,simulationTick);
+    rabbitScene?.update(rabbitDetail,view.x,view.z,rabbitHalfHeightM,simulationTick,gazelleScene?.supplementalRabbits());
     // Feed may observe a close view while it is being prepared, but scene
     // publication waits for normal terrain readiness and its presentation gate.
     dogGameFeed?.focus(view.x,view.z,projectionTransition<=.001?rabbitHalfHeightM:Infinity,simulationTick);

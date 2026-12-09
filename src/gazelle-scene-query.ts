@@ -1,5 +1,6 @@
 import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
 import { GAZELLE_TERRITORY_LEVEL, gazelleCanUseContact, gazelleStateAt, type GazelleHerd } from "./gazelle-herd.ts";
+import type { DensityViewGroups } from "./gazelle-worker.ts";
 import { canonicalCell, cubeFaceToUnit, greatCircleDistance, unitToLonLat, type LonLat } from "./planet.ts";
 
 export const GAZELLE_VISIBLE_LIMIT = 8;
@@ -28,6 +29,7 @@ export function gazelleTerritoriesNear(focus: LonLat) {
 
 export function createGazelleSceneQuery() {
   const cache=new Map<string,GazelleHerd|null>();
+  const extra=new Map<string,DensityViewGroups>();
   let desired: ReadonlyMap<string,LonLat>=new Map();
   return {
     request(focus: LonLat | null) { desired=focus?gazelleTerritoriesNear(focus):new Map(); },
@@ -35,17 +37,22 @@ export function createGazelleSceneQuery() {
       for (const entry of desired) if (!cache.has(entry[0])) return entry;
     },
     known(id: string) { return cache.has(id); },
-    remember(id: string,herd: GazelleHerd|null) {
+    remember(id: string,herd: GazelleHerd|null,density?:DensityViewGroups) {
+      if(density)extra.set(id,density);else extra.delete(id);
       cache.set(id,herd?.territory===id?herd:null);
       while (cache.size>CACHE_LIMIT) {
         const stale=[...cache.keys()].find(k=>!desired.has(k));
         if (!stale) break;
-        cache.delete(stale);
+        cache.delete(stale);extra.delete(stale);
       }
     },
-    clear() { cache.clear(); desired=new Map(); },
+    clear() { cache.clear();extra.clear();desired=new Map(); },
+    supplementalRabbits:()=>[...desired.keys()].flatMap(key=>extra.get(key)?.rabbits??[]),
+    densityEvidence:()=>[...desired.keys()].flatMap(key=>{const x=extra.get(key);return x?[{key,target:x.target,
+      existingWorldGroups:x.existingWorldGroups,actualWorldGroups:x.actualWorldGroups,areaM2:x.areaM2,
+      rabbits:x.rabbits.length,gazelles:x.gazelles.length}]:[]}),
     visible(focus: LonLat,tick: number) {
-      return [...desired.keys()].flatMap(id=>cache.get(id)?.members??[])
+      return [...desired.keys()].flatMap(id=>[...(cache.get(id)?.members??[]),...(extra.get(id)?.gazelles??[])])
         .map(member=>({code:member.code,contactAllowed:gazelleCanUseContact(member),...gazelleStateAt(member,tick)}))
         .map(animal=>({animal,distance:greatCircleDistance(focus,animal.position)}))
         .filter(e=>e.distance<=VIEW_RADIUS_M)
