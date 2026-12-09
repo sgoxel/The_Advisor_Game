@@ -142,6 +142,27 @@ test("dry Alderwick forest keeps the four-unit detailed grid inside a 256-unit a
   assert.ok(result.leaves <= NATURAL_MESH_LIMITS.leaves && result.samples <= NATURAL_MESH_LIMITS.samples);
 });
 
+function adaptiveTopTriangleSpan(tile: ReturnType<typeof tileForPosition>,
+  result: ReturnType<typeof rebuildNaturalSurface>, x: number, z: number): number | undefined {
+  const sx = x - (tile.minX + tile.size / 2), sz = z - (tile.minZ + tile.size / 2),
+    { positions, indices } = result.geometry;
+  let span: number | undefined;
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = 3 * indices[i], b = 3 * indices[i + 1], c = 3 * indices[i + 2];
+    if (Math.max(a, b, c) >= 3 * result.surfaceVertices) continue;
+    const u = positions[b] - positions[a], v = positions[b + 2] - positions[a + 2],
+      w = positions[c] - positions[a], q = positions[c + 2] - positions[a + 2],
+      dx = sx - positions[a], dz = sz - positions[a + 2], det = u * q - v * w;
+    if (!det) continue;
+    const bWeight = (dx * q - dz * w) / det, cWeight = (u * dz - v * dx) / det;
+    if (bWeight < 0 || cWeight < 0 || bWeight + cWeight > 1) continue;
+    span = Math.max(Math.abs(u), Math.abs(v), Math.abs(w), Math.abs(q),
+      Math.abs(positions[b] - positions[c]), Math.abs(positions[b + 2] - positions[c + 2]));
+    break;
+  }
+  return span;
+}
+
 test("wide dry Alderwick forest keeps the 32-unit adaptive pigment grid through both zoom handoffs", () => {
   // The same dry upper-forest spot seen in the WebGL2 wheel reproduction.
   const x = -43677.970916741266, z = 46507.32521967084;
@@ -151,26 +172,29 @@ test("wide dry Alderwick forest keeps the 32-unit adaptive pigment grid through 
   for (const level of [9, 8, 7]) {
     const tile = tileForPosition(x, z, level), result = rebuildNaturalSurface(tile, empty);
     assert.ok(result.replaced, "use the adaptive mesh rendered at this spot");
-    const sx = x - (tile.minX + tile.size / 2), sz = z - (tile.minZ + tile.size / 2),
-      { positions, indices } = result.geometry;
-    let span: number | undefined;
-    for (let i = 0; i < indices.length; i += 3) {
-      const a = 3 * indices[i], b = 3 * indices[i + 1], c = 3 * indices[i + 2];
-      if (Math.max(a, b, c) >= 3 * result.surfaceVertices) continue;
-      const u = positions[b] - positions[a], v = positions[b + 2] - positions[a + 2],
-        w = positions[c] - positions[a], q = positions[c + 2] - positions[a + 2],
-        dx = sx - positions[a], dz = sz - positions[a + 2], det = u * q - v * w;
-      if (!det) continue;
-      const bWeight = (dx * q - dz * w) / det, cWeight = (u * dz - v * dx) / det;
-      if (bWeight < 0 || cWeight < 0 || bWeight + cWeight > 1) continue;
-      span = Math.max(Math.abs(u), Math.abs(v), Math.abs(w), Math.abs(q),
-        Math.abs(positions[b] - positions[c]), Math.abs(positions[b + 2] - positions[c + 2]));
-      break;
-    }
+    const span = adaptiveTopTriangleSpan(tile, result, x, z);
     assert.equal(span, 32, `dry forest triangle span at tile size ${tile.size}`);
     assert.ok(result.leaves <= NATURAL_MESH_LIMITS.leaves && result.samples <= NATURAL_MESH_LIMITS.samples);
   }
 });
+
+test("an adaptive 2048 forest uses the ordinary 1024 grid in its dry ordinary child", () => {
+  // Upper-left forest in the 65°S, 60°W wheel replay. The coast sits in a
+  // different child tile; it must not make this inland patch switch grids.
+  const x = -43666.032462503565, z = 45666.57031054795;
+  const near = tileForPosition(x, z, 8), far = tileForPosition(x, z, 7);
+  assert.deepEqual([near.size, far.size], [1024, 2048]);
+  const empty = { positions: new Float32Array(), normals: new Float32Array(),
+    colors: new Uint8Array(), indices: new Uint32Array() };
+  assert.equal(finalSurfaceAt(x, z).water.kind, "none");
+  assert.equal(rebuildNaturalSurface(near, empty).replaced, false);
+  assert.equal(near.size / detailTerrainResolution(near.size), 64);
+  const coarse = rebuildNaturalSurface(far, empty);
+  assert.ok(coarse.replaced, "the parent must still preserve the actual coast");
+  assert.equal(adaptiveTopTriangleSpan(far, coarse, x, z), 64);
+  assert.ok(coarse.leaves <= NATURAL_MESH_LIMITS.leaves && coarse.samples <= NATURAL_MESH_LIMITS.samples);
+});
+
 
 test("starting-village streets survive inland replacement and remain distinct from the pad", () => {
   const place= villages[0], tile=tileForPosition(place.x,place.z,10);

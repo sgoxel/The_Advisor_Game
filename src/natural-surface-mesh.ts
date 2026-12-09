@@ -592,6 +592,28 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
   // and callback closure for every short-circuit coast probe.
   const nearCoastPoint = (s: Sample, reach: number) =>
     s.wet === "none" && Math.abs(shoreDistance(s)) <= reach;
+  // The 2048 feature mesh can span a dry 1024 child that used the
+  // ordinary (64-unit) grid plus another child that was already adaptive.
+  // On dry forest cells only, preserve the sampling used by the underlying
+  // child instead of letting the coastline switch the whole forest grid.
+  const childHasMajorWaterEdge = new Map<number, boolean>();
+  const childForestStride = (x: number, z: number) => {
+    if (tile.size !== 2048) return 32;
+    const dx = x >= tile.minX + 1024 ? 1 : 0, dz = z >= tile.minZ + 1024 ? 1 : 0,
+      child = dx + dz * 2;
+    const cached = childHasMajorWaterEdge.get(child);
+    if (cached !== undefined) return cached ? 32 : 64;
+    const x0 = tile.minX + dx * 1024, z0 = tile.minZ + dz * 1024;
+    let dry = false, wet = false;
+    for (let j = 0; j <= 8 && !(dry && wet); j++)
+      for (let i = 0; i <= 8 && !(dry && wet); i++) {
+        const water = sparseNaturalWildernessWaterKindAt(x0 + i * 128, z0 + j * 128);
+        if (water === "ocean" || water === "lake") wet = true;
+        else dry = true;
+      }
+    childHasMajorWaterEdge.set(child, dry && wet);
+    return dry && wet ? 32 : 64;
+  };
   const visit = (x: number, z: number, size: number) => {
     const half = size / 2,
       a = sample(x, z),
@@ -644,13 +666,15 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
     // The ordinary 128- and 256-unit detail meshes have a four-unit
     // pigment grid. A 256-unit adaptive tile must not stretch the same dry
     // forest pigment over a feature-free 16-unit polygon next to a river or road.
-    const pigmentStride = tile.size > 512 ? 32 : 4;
-    const dryForestPigment = refineForestPigment && size > pigmentStride &&
+    const dryForest = refineForestPigment && size > (tile.size > 512 ? 32 : 4) &&
       !formation && !river && !major && !nearCoast && !prepared &&
       middle.surface.vegetationDensityScale > 0.35 &&
       a.wet === "none" && b.wet === "none" && c.wet === "none" && d.wet === "none" && middle.wet === "none" &&
       !!climateSampleAt(sourceToLonLat(middle.x, middle.z)).forestFamily;
-    if ((size > target && (formation || river || major || nearCoast || prepared || lakeLip || oceanLip)) || dryForestPigment) {
+    const pigmentStride = dryForest && tile.size > 512 ? childForestStride(middle.x, middle.z) : 4,
+      inheritOrdinaryGrid = dryForest && size === 64 && pigmentStride === 64;
+    if ((size > target && (formation || river || major || nearCoast || prepared || lakeLip || oceanLip)) ||
+      (dryForest && size > pigmentStride)) {
       visit(x, z, half);
       visit(x, z + half, half);
       visit(x + half, z + half, half);
@@ -661,7 +685,7 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
       throw new NaturalSurfaceBudgetExceeded("Natural mesh leaf cap exceeded");
 
     const centreNeeded = river || major || materialBoundary || middle.wet !== a.wet ||
-      dryCellReliefMidpointNeeded(a, b, c, d, middle);
+      (!inheritOrdinaryGrid && dryCellReliefMidpointNeeded(a, b, c, d, middle));
     if (centreNeeded) {
       triangle(a, b, middle);
       triangle(b, c, middle);
