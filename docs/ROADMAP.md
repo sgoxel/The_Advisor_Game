@@ -12,76 +12,158 @@ These rules are the explicit exception to the compact ROADMAP format below and m
 
 ## Roadmap Rule
 
-Apart from the Fundamental Planning Rules above, keep only Stage headings and WP code/title/status lines here. WP details, evidence and implementation notes belong in the corresponding GitHub Issue.
+Apart from the Fundamental Planning Rules above, keep only Stage headings and WP code/title/status lines here. WP details, evidence and implementation notes belong in the corresponding GitHub Issue. WP codes are stable identifiers even when an item is listed under a different Stage.
 
 ## STAGE S001 — Seeded 3D World Foundation
 
-All S001 WPs are COMPLETED and REVIEWED (see docs/ROADMAP_ARCHIVE.md).
+- WP-S001-001-001 — Seeded 3D world atlas, lazy simulation and fantasy clock ([#1](https://github.com/sgoxel/The_Advisor_Game/issues/1))
+- WP-S001-002-001 — Explicit WebGPU renderer and real-backend validation ([#2](https://github.com/sgoxel/The_Advisor_Game/issues/2))
+- WP-S001-003-001 — Default Chrome rendering with WebGPU preference and WebGL2 fallback ([#3](https://github.com/sgoxel/The_Advisor_Game/issues/3))
 
 ## STAGE S002 — Canonical Planet & Macro-World Foundation
 
-Completed S002 history is listed in docs/ROADMAP_ARCHIVE.md. Remaining continuation work was resegmented into S003–S009 on 2026-10-12; S002 has no open WPs.
+- WP-S002-001-001 — Reference analysis and root contracts for canonical planet scale, pure-zoom UX, wrapped coordinates and performance budgets ([#4](https://github.com/sgoxel/The_Advisor_Game/issues/4))
+- WP-S002-002-001 — Globe Realm view: the Realm level rendered as a sphere ([#5](https://github.com/sgoxel/The_Advisor_Game/issues/5))
+- WP-S002-002-002 — Latency-bounded focus-preserving pure-zoom globe↔local handoff with destination-ready LOD and zero blank frames ([#6](https://github.com/sgoxel/The_Advisor_Game/issues/6))
+- WP-S002-002-003 — Responsive globe/local navigation HUD and Realm framing: truthful scale/ruler, wrap-safe input, labels and seven-viewport UX ([#7](https://github.com/sgoxel/The_Advisor_Game/issues/7))
+- WP-S002-002-004 — Pure-zoom orientation regression: consistent ENU/globe axes, drag/picking continuity and deployed evidence ([#56](https://github.com/sgoxel/The_Advisor_Game/issues/56))
+- WP-S002-003-001 — Canonical spherical coordinate and identity authority: remove legacy planar world truth with wrap/pole-safe reversible mapping ([#8](https://github.com/sgoxel/The_Advisor_Game/issues/8))
+- WP-S002-003-002 — Precision-safe ENU local rendering: camera-relative patches, canonical picking/labels/shadows and deterministic rebasing ([#9](https://github.com/sgoxel/The_Advisor_Game/issues/9))
+- WP-S002-003-003 — Canonical wrap/pole streaming: stable IDs, no-blank coverage, device/byte budgets and eviction-safe caches ([#10](https://github.com/sgoxel/The_Advisor_Game/issues/10))
+- WP-S002-004-001 — Reference analysis/contracts for natural-world authority, readable 3D settlement/living-world UX and mobile performance ([#11](https://github.com/sgoxel/The_Advisor_Game/issues/11))
+- WP-S002-004-002 — Canonical planet-scale/travel migration UX: physical metres, route-derived time, truthful ruler/copy and legacy cleanup ([#12](https://github.com/sgoxel/The_Advisor_Game/issues/12))
+- WP-S002-004-003 — Realm macro-geography visual/performance foundation: seeded continents/islands, distinct mountain/volcanic systems and cross-LOD silhouettes ([#13](https://github.com/sgoxel/The_Advisor_Game/issues/13))
+- WP-S002-004-004 — Canonical biome/material readability: diverse climates/terrain, non-color-only semantic cues, cross-LOD identity and mobile/backend parity ([#14](https://github.com/sgoxel/The_Advisor_Game/issues/14))
+- WP-S002-004-006 — Vegetation/ground-detail presentation: biome-specific deterministic scatter, instanced/reused assets, stable ownership and mobile budgets ([#16](https://github.com/sgoxel/The_Advisor_Game/issues/16))
+- WP-S002-004-007 — Political atlas + settlement-siting completion: preserve full-continent partition/variable registries, canonical-hydrology/final-surface envelopes, connected access, borders and bounded 1/1000 labels ([#17](https://github.com/sgoxel/The_Advisor_Game/issues/17))
+- WP-S002-004-008 — Shortest-legal-walk routing/travel UX: all-pair ≥60-minute proof, final-surface routing, bounded search/cache and truthful route preview ([#18](https://github.com/sgoxel/The_Advisor_Game/issues/18))
+- WP-S002-004-010 — Continuous-zoom visual identity: canonical material/albedo parity, smooth LOD/handoff blending and no tile/palette pop across backends ([#20](https://github.com/sgoxel/The_Advisor_Game/issues/20))
 
-## STAGE S003 — Natural World & Surface Authority
+## STAGE S003 — Physical Terrain, Hydrology & Surface Authority
 
+- WP-S003-001-001 — Unified final-surface authority: deterministic priority 0–9 composition and one render/collision/material/vegetation/hydrology/traversal truth ([#23](https://github.com/sgoxel/The_Advisor_Game/issues/23))
+- WP-S003-002-001 — Invisible-world continuity/performance: SEED-defined shared-boundary recipes, bounded on-demand queries, eviction-safe reconstruction, remote-route truth and streaming-independent identity ([#49](https://github.com/sgoxel/The_Advisor_Game/issues/49))
+- WP-S003-003-001 — README-compatible natural terrain/hydrology + player readability/performance: canonical drainage/walkability, smooth coasts/relief, bounded mobile generation and renderer parity ([#15](https://github.com/sgoxel/The_Advisor_Game/issues/15))
 - WP-S003-004-001 — Hero/Close physical 3D: first-hit cliffs, canonical mesh/feet parity, legal graded street→owned door — 2026-11-06: rock contour shader fix + portrait inspector gutter + Close-stop cliff capture shipped; relief-view Close camera dips under terrain (open); 2026-11-20: map-control tooltip clipping fixed (deployed), Close relief strata-through-plateau overlap reproduced (open); 2026-11-21: camera-under-terrain cause ruled out (eye ~1.5 km above focus, terrain max 356 m); cell-stepped rock colour boundary FIXED (ridge pathPosition relief seam + riverbank tint edge; relief context 8/10); 2026-11-21: Close view flat-shaded triangle X pattern below the bank (7/10, open); 2026-11-21: Close bottom skirt band/X fixed (camera-side relief tile reach), phone UI overlaps + tile seams open
-- WP-S003-004-002 — Verify close-up hillside relief matches terrain inspector heights ([#866](https://github.com/sgoxel/The_Advisor_Game/issues/866))
+- WP-S003-004-002 — Keep one hillside visibly three-dimensional at close zoom ([#866](https://github.com/sgoxel/The_Advisor_Game/issues/866))
+- WP-S003-004-003 — Block walking through a steep cliff face ([#865](https://github.com/sgoxel/The_Advisor_Game/issues/865))
 
-## STAGE S004 — Settlements, Buildings & World Sites
+## STAGE S004 — Settlement Layout, Buildings & World Sites
 
-- WP-S004-001-001 — Deterministic settlement distribution & morphology: viable-area density, readable functional villages/cities, legal access and bounded mobile rendering — COMPLETED and REVIEWED at 2026-10-17
-- WP-S004-002-001 — Critical-site UX: readable 3D access, collision-safe labels & dual-backend parity — COMPLETED and REVIEWED at 2026-10-20
+- WP-S004-001-001 — Deterministic settlement distribution & morphology: viable-area density, readable functional villages/cities, legal access and bounded mobile rendering ([#19](https://github.com/sgoxel/The_Advisor_Game/issues/19))
+- WP-S004-001-002 — Check where inland settlements are built and how they connect ([#91](https://github.com/sgoxel/The_Advisor_Game/issues/91))
+- WP-S004-002-001 — Critical-site UX: readable 3D access, collision-safe labels & dual-backend parity ([#24](https://github.com/sgoxel/The_Advisor_Game/issues/24))
 
-## STAGE S005 — Transport & Traversal Network
+## STAGE S005 — Transport Networks & Physical Traversal
 
-- WP-S005-001-001 — Lawful SEED multi-road travel: grade-safe bridges, actual resident arrival & honest route preview — COMPLETED and REVIEWED at 2026-10-27
-- WP-S005-002-001 — Prove two-way dry-bank→graded road→bridge-deck travel with continuous legal resident feet
+### Streets, bridges & building access
 
-## STAGE S006 — Living World & Usable Buildings
+- WP-S005-001-001 — Lawful SEED multi-road travel: grade-safe bridges, actual resident arrival & honest route preview ([#25](https://github.com/sgoxel/The_Advisor_Game/issues/25))
+- WP-S005-002-001 — Join both bridge ends to dry land without a gap ([#546](https://github.com/sgoxel/The_Advisor_Game/issues/546))
+- WP-S005-002-002 — Merge nearly parallel approaches in the intercity road network ([#899](https://github.com/sgoxel/The_Advisor_Game/issues/899))
+- WP-S010-004-002 — Keep the path from the street to the home usable ([#356](https://github.com/sgoxel/The_Advisor_Game/issues/356))
 
-- WP-S006-001-001 — Same resident's legal home→gate→bridge→work→home journey, real picking & dual-backend proof — COMPLETED and REVIEWED at 2026-10-26
-- WP-S006-002-001 — Same-world interior research: legal entry, persistence & responsive UX — COMPLETED and REVIEWED at 2026-10-20
+## STAGE S006 — Resident Simulation & Settlement Routines
 
-## STAGE S007 — World Visual Presentation
+### Resident schedules & behavior
 
-## STAGE S008 — Player Interface & Accessibility
+- WP-S006-001-001 — Same resident's legal home→gate→bridge→work→home journey, real picking & dual-backend proof ([#22](https://github.com/sgoxel/The_Advisor_Game/issues/22))
+- WP-S006-002-001 — Same-world interior research: legal entry, persistence & responsive UX ([#83](https://github.com/sgoxel/The_Advisor_Game/issues/83))
+- WP-S006-003-001 — Stop residents from idling on their home doorway after arriving ([#920](https://github.com/sgoxel/The_Advisor_Game/issues/920))
+- WP-S010-004-001 — Show residents working only when they are actually at work ([#355](https://github.com/sgoxel/The_Advisor_Game/issues/355))
+- WP-S010-004-004 — Reroute a resident around a new obstacle without teleporting ([#679](https://github.com/sgoxel/The_Advisor_Game/issues/679))
 
-- WP-S008-001-001 — Accessible atlas UI: ≥44px touch targets, readable safe-area panels, semantic picking & focus return — COMPLETED and REVIEWED at 2026-10-27
+## STAGE S007 — World Visuals, Vegetation & Atmosphere
 
-## STAGE S009 — Performance, Stability, UI/UX & README Conformance
+### World models & character art
 
-- WP-S009-001-001 — First-use responsiveness: ≤120s cold, measured +25% CI p95 & SEED-safe streaming — COMPLETED and REVIEWED at 2026-10-29
-- WP-S009-002-001 — Remove measured idle label/DOM/SVG cost; preserve SEED anchors, readable mobile labels and focus
-- WP-S009-003-001 — Enforce combined app-owned CPU+GPU ≤1 GB including workers, assets and targets; restore lost GPU in-session
-- WP-S009-004-001 — Audit deployed README Advisor→decision→Simulation→visible consequence, browser and phone UX
-- WP-S009-005-001 — Prove wheel/pinch/scale pure zoom, globe↔local focus/angle continuity and truthful terrain/resident readiness
+- WP-S007-001-001 — Research toon/GLB 3D, 2D residents & semantic zoom: readable mobile WebGPU/WebGL2 ([#78](https://github.com/sgoxel/The_Advisor_Game/issues/78))
+- WP-S010-002-001 — Make reused building and prop models sit correctly on their plots ([#352](https://github.com/sgoxel/The_Advisor_Game/issues/352))
+- WP-S010-003-003 — Preserve original 2D NPC artwork; ship optional owner GLB pipeline and safe fallback ([#693](https://github.com/sgoxel/The_Advisor_Game/issues/693))
+
+### Terrain appearance
+
+- WP-S007-002-001 — Remove the dark circular terrain stamp around settlements at Town zoom ([#894](https://github.com/sgoxel/The_Advisor_Game/issues/894))
+
+### Water & shore visuals
+
+- WP-S007-003-001 — Replace the repeating water grid with small ripples and restrained moonlight ([#900](https://github.com/sgoxel/The_Advisor_Game/issues/900))
+- WP-S007-003-002 — Replace the solid lake-edge strip with a naturally curved shallow-water transition ([#903](https://github.com/sgoxel/The_Advisor_Game/issues/903))
+- WP-S007-003-003 — Blend sandy ocean shallows along natural S-curves ([#913](https://github.com/sgoxel/The_Advisor_Game/issues/913))
+
+### Vegetation & wind
+
+- WP-S007-004-001 — Show grass and shrubs at the closest map zoom ([#905](https://github.com/sgoxel/The_Advisor_Game/issues/905))
+- WP-S007-004-002 — Add gentle wind motion to grass, shrubs, and trees ([#922](https://github.com/sgoxel/The_Advisor_Game/issues/922))
+- WP-S007-004-003 — Keep the near forest pattern stable during the 32-to-64 tile zoom switch ([#923](https://github.com/sgoxel/The_Advisor_Game/issues/923))
+
+### Ambient details
+
+- WP-S007-005-001 — Show light chimney smoke at the closest zoom ([#909](https://github.com/sgoxel/The_Advisor_Game/issues/909))
+- WP-S010-005-005 — Tie home lighting to actual occupancy at fantasy 22:00–05:00; keep twilight cosmetic ([#545](https://github.com/sgoxel/The_Advisor_Game/issues/545))
+
+## STAGE S008 — Map Interface, Camera & Accessibility
+
+### Atlas UI & input
+
+- WP-S008-001-001 — Accessible atlas UI: ≥44px touch targets, readable safe-area panels, semantic picking & focus return ([#37](https://github.com/sgoxel/The_Advisor_Game/issues/37))
+- WP-S008-002-001 — Owner request: settlement icons from 1/50 outward, close-up buildings inward ([#90](https://github.com/sgoxel/The_Advisor_Game/issues/90))
+- WP-S008-002-002 — Keep the map still when a finger slips as a pinch ends ([#883](https://github.com/sgoxel/The_Advisor_Game/issues/883))
+- WP-S008-003-001 — Show the released version and build date and time in the game ([#892](https://github.com/sgoxel/The_Advisor_Game/issues/892))
+
+### Picking, inspection & follow camera
+
+- WP-S010-003-001 — Keep grounded 2D residents visible; reject roof/wall-occluded picks across WebGPU and WebGL2 ([#353](https://github.com/sgoxel/The_Advisor_Game/issues/353))
+- WP-S010-003-002 — Add a separate, accessible inspect and follow camera mode ([#354](https://github.com/sgoxel/The_Advisor_Game/issues/354))
+
+### Development camera
+
+- WP-S010-003-004 — Add development-only first-person keyboard and mouse exploration ([#924](https://github.com/sgoxel/The_Advisor_Game/issues/924))
+
+## STAGE S009 — Performance, Stability & Release Verification
+
+### Device performance & runtime reliability
+
+- WP-S009-001-001 — First-use responsiveness: ≤120s cold, measured +25% CI p95 & SEED-safe streaming ([#21](https://github.com/sgoxel/The_Advisor_Game/issues/21))
+- WP-S009-002-001 — Remove unnecessary map-label work while the camera is still ([#81](https://github.com/sgoxel/The_Advisor_Game/issues/81))
+- WP-S009-003-001 — Keep app-owned memory within 1 GB and recover the scene after GPU loss ([#82](https://github.com/sgoxel/The_Advisor_Game/issues/82))
+- WP-S009-006-001 — Persist verified SEED/version-keyed terrain/geography foundations; measure real browser-restart reuse ([#681](https://github.com/sgoxel/The_Advisor_Game/issues/681))
+- WP-S010-006-001 — Measure close-up game performance on a real Galaxy A55 ([#362](https://github.com/sgoxel/The_Advisor_Game/issues/362))
+
+### Readiness, audits & release verification
+
+- WP-S009-004-001 — Audit what the deployed game actually supports ([#38](https://github.com/sgoxel/The_Advisor_Game/issues/38))
+- WP-S009-005-001 — Preserve map focus and readiness while zooming ([#105](https://github.com/sgoxel/The_Advisor_Game/issues/105))
 - WP-S009-005-002 — Report unfinished terrain honestly when the opening map times out ([#886](https://github.com/sgoxel/The_Advisor_Game/issues/886))
-- WP-S009-006-001 — Persist verified SEED/version-keyed terrain/geography foundations; measure real browser-restart reuse — COMPLETED and REVIEWED at 2026-11-07
+- WP-S009-005-003 — Show that the local map is loading after zooming in from the globe ([#897](https://github.com/sgoxel/The_Advisor_Game/issues/897))
 
-## STAGE S010 — Hero-Zoom Advisor Gameplay, Same-World Interiors, Campaign Persistence & Living Fauna
+## STAGE S010 — Advisor Gameplay, Interiors & Campaign Persistence
 
-- WP-S010-001-001 — Research village-first Advisor onboarding: inspect persistent hero→advise→visible autonomous result
-- WP-S010-002-001 — Ground reused toon/GLB buildings, doors and props with measured mobile cost
-- WP-S010-003-001 — Keep grounded 2D residents visible; reject roof/wall-occluded picks across WebGPU and WebGL2 — COMPLETED and REVIEWED at 2026-10-31
-- WP-S010-003-002 — Accessible 3D inspect/tilt/follow/reset and lawful roof views independent of pure zoom
-- WP-S010-003-003 — Preserve each NPC's original 2D art; ship the optional owner-GLB pipeline and permanent fallback — COMPLETED and REVIEWED at 2026-10-30 (real owner-asset mixed 3D/2D visual validation remains conditional on asset delivery; NOT claimed PASS)
-- WP-S010-003-004 — Development-only first-person keyboard and mouse exploration ([#924](https://github.com/sgoxel/The_Advisor_Game/issues/924))
-- WP-S010-004-001 — Show real SEED-resident work, gate shifts and homecoming with grounded lawful world actions
-- WP-S010-004-002 — Join SEED-owned home doors to graded streets with real final-surface collision and feet
-- WP-S010-004-003 — Make inventory playable: Simulation-owned item inspection, legal transfer & replay — COMPLETED and REVIEWED at 2026-11-10
-- WP-S010-004-004 — Reroute NPCs around new legal obstacles; safely rejoin or stop without teleport
-- WP-S010-005-001 — Walk physical street→owned door→same-world room→street with stable identity and no teleport
-- WP-S010-005-002 — Enter same-world 3D services; reach legal workstations with actual occupants
-- WP-S010-005-003 — Preserve NPC identity, grounded feet & roof/depth parity across real doors
-- WP-S010-005-004 — Persist approved interior item/room/occupant changes and replay lawful exits
-- WP-S010-005-005 — Tie home lighting to actual occupancy at fantasy 22:00–05:00; keep twilight cosmetic — COMPLETED and REVIEWED at 2026-11-09
-- WP-S010-006-001 — Measure actual Galaxy A55 default-Chrome FPS, input p95, memory, thermals and GPU recovery
+### Advisor interaction & inventory
 
-- WP-S010-007-001 — Research deterministic local-first Sentence Library, bounded LLM commands & autonomy — COMPLETED and REVIEWED at 2026-11-07
-- WP-S010-007-002 — Ship accessible local-first offline Advisor dialogue, bounded LLM commands and autonomous refusal — COMPLETED and REVIEWED at 2026-11-07
-- WP-S010-007-003 — Expand lawful site-visit advice to autonomous accept/refuse→Simulation→persistent visible consequence — COMPLETED and REVIEWED at 2026-11-10
-- WP-S010-008-001 — Research accepted campaign-time/SEED authority and deterministic offline replay
-- WP-S010-008-002 — Create/resume player-SEED campaigns with real creation-time fantasy clock and persistent protagonist — COMPLETED and REVIEWED at 2026-11-11
-- WP-S010-008-003 — Replay Simulation-approved campaign events exactly once across offline browser restart
-- WP-S010-009-001 — Research SEED-faithful fauna identity, habitats, legal behavior & 3D mobile LOD — COMPLETED and REVIEWED at 2026-11-09
-- WP-S010-009-002 — Show 13 SEED-owned living 3D fauna with lawful habitats, actions and mobile LOD
+- WP-S010-001-001 — Define the first village-to-advice experience ([#351](https://github.com/sgoxel/The_Advisor_Game/issues/351))
+- WP-S010-004-003 — Make inventory playable: Simulation-owned item inspection, legal transfer & replay ([#357](https://github.com/sgoxel/The_Advisor_Game/issues/357))
+- WP-S010-007-001 — Research deterministic local-first Sentence Library, bounded LLM commands & autonomy ([#506](https://github.com/sgoxel/The_Advisor_Game/issues/506))
+- WP-S010-007-002 — Ship accessible local-first offline Advisor dialogue, bounded LLM commands and autonomous refusal ([#507](https://github.com/sgoxel/The_Advisor_Game/issues/507))
+- WP-S010-007-003 — Expand lawful site-visit advice to autonomous accept/refuse→Simulation→persistent visible consequence ([#508](https://github.com/sgoxel/The_Advisor_Game/issues/508))
+
+### Same-world interiors
+
+- WP-S010-005-001 — Walk into and back out of a home without teleporting ([#358](https://github.com/sgoxel/The_Advisor_Game/issues/358))
+- WP-S010-005-002 — Let residents enter a public service and reach its workstation ([#359](https://github.com/sgoxel/The_Advisor_Game/issues/359))
+- WP-S010-005-003 — Keep the same NPC when crossing between outdoors and indoors ([#360](https://github.com/sgoxel/The_Advisor_Game/issues/360))
+- WP-S010-005-004 — Restore a real interior change after leaving and reloading ([#361](https://github.com/sgoxel/The_Advisor_Game/issues/361))
+
+### Campaign & replay
+
+- WP-S010-008-001 — Document how campaign time and saved events stay consistent ([#509](https://github.com/sgoxel/The_Advisor_Game/issues/509))
+- WP-S010-008-002 — Create/resume player-SEED campaigns with real creation-time fantasy clock and persistent protagonist ([#510](https://github.com/sgoxel/The_Advisor_Game/issues/510))
+- WP-S010-008-003 — Restore saved game actions exactly once after restart ([#511](https://github.com/sgoxel/The_Advisor_Game/issues/511))
+
+## STAGE S011 — Living Fauna
+
+### SEED habitats, animals & behavior
+
+- WP-S010-009-001 — Research SEED-faithful fauna identity, habitats, legal behavior & 3D mobile LOD ([#547](https://github.com/sgoxel/The_Advisor_Game/issues/547))
+- WP-S010-009-002 — Show the required animals in plausible habitats ([#548](https://github.com/sgoxel/The_Advisor_Game/issues/548))
+- WP-S010-009-003 — Add living dogs and wolves to the shared animal system ([#860](https://github.com/sgoxel/The_Advisor_Game/issues/860))
