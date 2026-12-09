@@ -72,6 +72,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S006-003-001 — Stop residents from idling on their home doorway after arriving ([#920](https://github.com/sgoxel/The_Advisor_Game/issues/920))
 - WP-S010-004-001 — Show residents working only when they are actually at work ([#355](https://github.com/sgoxel/The_Advisor_Game/issues/355))
 - WP-S010-004-004 — Reroute a resident around a new obstacle without teleporting ([#679](https://github.com/sgoxel/The_Advisor_Game/issues/679))
+- WP-S006-004-001 — Deliver legal water to livestock troughs ([#929](https://github.com/sgoxel/The_Advisor_Game/issues/929))
 
 ## STAGE S007 — World Visuals, Vegetation & Atmosphere
 
