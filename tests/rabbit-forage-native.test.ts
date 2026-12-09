@@ -10,17 +10,29 @@ import {greatCircleDistance,lonLatToSource,CANONICAL_METRES_PER_SOURCE_UNIT as S
 import {rabbitSiteAt,seededRabbitWarrenAt} from "../src/world-rabbit-warrens.ts";
 import {wildlifeLegOutsideIntercityRoad} from "../src/world-core.ts";
 import {WORLD_SEED,WORLD_FOUNDATION_VERSION} from "../src/config.ts";
-import {deriveRabbitForagePilotRoute,FORAGE_CERT_OWNER} from "../src/rabbit-forage-pilot-route.ts";
+import {deriveRabbitForagePilotRoute,FORAGE_CERT_OWNER,FORAGE_CERT_SIBLING} from "../src/rabbit-forage-pilot-route.ts";
 import {LocalRenderFrame} from "../src/render-frame.ts";
 import {provenRenderBorderStart} from "../src/wolf-native-border-provenance.ts";
 import {worldLayers} from "./fixtures/rabbit-forage-native-layers.ts";
 const witness={lon:-3.036333503656097,lat:.6626764002659757};
 const digest=(data:Uint8Array|string)=>createHash("sha256").update(data).digest("hex");
-test("current emitted road-safe native corridor for one unchanged Deep Sablewell rabbit",async t=>{
+const sibling=process.env.ADVISOR_RABBIT_NATIVE_SIBLING==="1";
+test("current emitted road-safe native corridor for an unchanged Deep Sablewell rabbit",async t=>{
  const territory=seededRabbitWarrenAt(witness);assert.ok(territory);
- const owner=territory.rabbits.find(r=>r.code===FORAGE_CERT_OWNER);assert.ok(owner);
+ const owner=territory.rabbits.find(r=>r.code===(sibling?FORAGE_CERT_SIBLING:FORAGE_CERT_OWNER));assert.ok(owner);
  const route=deriveRabbitForagePilotRoute(owner,territory.territory,rabbitSiteAt,(a,b)=>wildlifeLegOutsideIntercityRoad(a,b,WOLF_ROUTE_RADIUS_M));
  assert.ok(route);
+ if(sibling){
+   const pilot=territory.rabbits.find(r=>r.code===FORAGE_CERT_OWNER);assert.ok(pilot);
+   const kept=deriveRabbitForagePilotRoute(pilot,territory.territory,rabbitSiteAt,
+     (a,b)=>wildlifeLegOutsideIntercityRoad(a,b,WOLF_ROUTE_RADIUS_M));assert.ok(kept);
+   const stationary=territory.rabbits.filter(r=>r.code!==owner.code&&r.code!==pilot.code);
+   // 25 cm knot spacing: deduct 12.51 cm for each sampled path's possible
+   // closest interior point. Independent of clock, camera and animation.
+   const gapHome=Math.min(...route.knots.flatMap(p=>stationary.map(r=>greatCircleDistance(p,r.position))))-.1251;
+   const gapRoute=Math.min(...route.knots.flatMap(p=>kept.knots.map(q=>greatCircleDistance(p,q))))-.2502;
+   assert.ok(gapHome>=2*WOLF_ROUTE_RADIUS_M&&gapRoute>=2*WOLF_ROUTE_RADIUS_M,"Sibling route clearance");
+ }
  const length=greatCircleDistance(route.knots[0],route.knots.at(-1)!);assert.ok(length>7.499&&length<7.501);
  const lane=route.knots.map(p=>({...lonLatToSource(p.lon,p.lat),elevation:p.elevation}));
  let maxR=0,maxY=0,minY=Infinity;

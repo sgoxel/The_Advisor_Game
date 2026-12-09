@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {WORLD_SEED,WORLD_FOUNDATION_VERSION} from "../src/config.ts";
-import {greatCircleDistance} from "../src/planet.ts";
+import {enuToPosition,greatCircleDistance} from "../src/planet.ts";
 import {deriveRabbitForagePilotRoute,FORAGE_CERT_OWNER} from "../src/rabbit-forage-pilot-route.ts";
 import {rabbitForageStateAt} from "../src/rabbit-forage-state.ts";
 import {rabbitSiteAt,seededRabbitWarrenAt} from "../src/world-rabbit-warrens.ts";
@@ -24,6 +24,11 @@ test("unchanged home IDs, movements are deterministic and unproved routes stay p
   assert.deepEqual(rabbitForageStateAt(actor,tick,{...cert,foundation:"wrong"}).position,actor.position);
   for(const other of w.rabbits.filter(r=>r!==actor))assert.deepEqual(rabbitForageStateAt(other,tick,cert).position,other.position);
  }
+ const rounded={...actor,position:{...actor.position,lat:actor.position.lat+Number.EPSILON,
+   elevation:actor.position.elevation+5e-13}};
+ const shifted={...actor,position:enuToPosition({east:.001,north:0,up:0},actor.position)};
+ assert.equal(rabbitForageStateAt(rounded,231436,cert).phase,"feeding");
+ assert.equal(rabbitForageStateAt(shifted,231436,cert).phase,"home");
  assert.equal((state(241876).yaw-state(231316).yaw+360)%360,180);
  assert.deepEqual(state(241996).position,actor.position);
 });

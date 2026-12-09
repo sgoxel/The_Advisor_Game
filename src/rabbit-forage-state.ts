@@ -1,14 +1,16 @@
 import {WORLD_FOUNDATION_VERSION,WORLD_SEED} from "./config.ts";
 import {localSecondOfDay} from "./clock.ts";
-import {enuToPosition,type CanonicalPosition} from "./planet.ts";
+import {enuToPosition,greatCircleDistance,type CanonicalPosition} from "./planet.ts";
 import {rabbitActionAt,type Rabbit} from "./rabbit-warren.ts";
 
 type Route=Readonly<{knots:readonly CanonicalPosition[];east:number;north:number;yaw:number;duration:number}>;
 export type RabbitForageCertificate=Readonly<{
   seed:string;foundation:string;code:string;route:Route;
 }>;
-declare const __RABBIT_NATIVE_ROUTE__: RabbitForageCertificate|null|undefined;
-export const rabbitForageCertificate=typeof __RABBIT_NATIVE_ROUTE__==="object"?__RABBIT_NATIVE_ROUTE__:null;
+declare const __RABBIT_NATIVE_ROUTES__: Readonly<Record<string,RabbitForageCertificate>>|undefined;
+const certificates=typeof __RABBIT_NATIVE_ROUTES__==="object"?__RABBIT_NATIVE_ROUTES__:{};
+export const hasRabbitForageCertificates=Object.keys(certificates).length>0;
+
 function legacyYaw(code:string){
   let h=0;for(let i=0;i<code.length;i++)h=(Math.imul(31,h)+code.charCodeAt(i))|0;
   return (h>>>0)%360;
@@ -18,13 +20,15 @@ function digest(value:string){
  for(let i=0;i<value.length;i++)h=Math.imul(h^value.charCodeAt(i),16777619);
  return h>>>0;
 }
-function exact(a:CanonicalPosition,b:CanonicalPosition){
- return a.lon===b.lon&&a.lat===b.lat&&a.elevation===b.elevation;
+function sameCertifiedAnchor(a:CanonicalPosition,b:CanonicalPosition){
+ // The same canonical query can pass through a different cube-cell point
+ // on worker and build paths. Allow only sub-micrometre floating roundoff.
+ return greatCircleDistance(a,b)<=1e-7&&Math.abs(a.elevation-b.elevation)<=1e-7;
 }
-export function rabbitForageStateAt(rabbit:Rabbit,tick:number,certificate=rabbitForageCertificate){
+export function rabbitForageStateAt(rabbit:Rabbit,tick:number,certificate:RabbitForageCertificate|null=certificates[rabbit.code]??null){
  const action=rabbitActionAt(rabbit,tick),world=certificate?.seed===WORLD_SEED&&certificate.foundation===WORLD_FOUNDATION_VERSION;
  const route=world&&certificate.code===rabbit.code&&certificate.route.knots.length===31&&
-   exact(rabbit.position,certificate.route.knots[0])?certificate.route:null;
+   sameCertifiedAnchor(rabbit.position,certificate.route.knots[0])?certificate.route:null;
  const idle={code:rabbit.code,action,position:rabbit.position,yaw:legacyYaw(rabbit.code),phase:"home" as const};
  if(!route||action!=="forage")return idle;
  const second=localSecondOfDay(tick,rabbit.position.lon)+digest(rabbit.code)%601-300;
