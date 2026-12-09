@@ -252,11 +252,13 @@ test("macro population uses variable productive-country density with bounded coa
 
 
 test("macro transport connects every generated settlement within its country with variable long links",()=>{
-  const harbors = transportNetwork.nodes.filter(node => node.kind === "harbor").map(node => ({
+  // Harbors and city-only cul-de-sacs are physical transport endpoints, not political places or forks.
+  const localTransportEndpoints = transportNetwork.nodes
+    .filter(node => node.kind === "harbor" || node.kind === "local-road-end").map(node => ({
     id: node.sourceId, continent: node.continent,
     country: countries.find(country => country.code === node.countryCode)!.id,
   }));
-  const places=[...cities,...villages,...roadJunctions,...harbors],byId=new Map(places.map(p=>[p.id,p]));
+  const places=[...cities,...villages,...roadJunctions,...localTransportEndpoints],byId=new Map(places.map(p=>[p.id,p]));
   const graph=new Map(places.map(p=>[p.id,new Set<string>()]));
   for(const road of roads){
     const a=byId.get(road.from),b=byId.get(road.to);
