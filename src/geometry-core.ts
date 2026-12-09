@@ -464,8 +464,18 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
         s.vegetationDensityScale > .35 &&
         climateSampleAt(sourceToLonLat(x, z)).forestFamily === "conifer-boreal";
     }));
+  // Ordinary dry 512-unit conifer tiles must not stretch stand pigment
+  // over a 32-unit triangle immediately after a fine 256-unit tile.
+  const middleForest = !options.terrainOnly && t.size === 512 &&
+    [0, 256, 512].every(dx => [0, 256, 512].every(dz => {
+      const x = t.minX + dx, z = t.minZ + dz;
+      const surface = finalSurfaceRenderChannelsAt(x, z);
+      return surface.water.kind === 'none' && surface.groundHeight > 0 &&
+        surface.vegetationDensityScale > .35 &&
+        climateSampleAt(sourceToLonLat(x, z)).forestFamily === 'conifer-boreal';
+    }));
   const resolution = options.terrainOnly ? Math.min(8, t.size / 2)
-      : (migratingForest || retainsForestGrid()) ? 32 : detailTerrainResolution(t.size),
+      : middleForest ? 64 : (migratingForest || retainsForestGrid()) ? 32 : detailTerrainResolution(t.size),
     step = t.size / resolution;
   // Each emitted grid coordinate has one exact SEED surface and one pigment.
   // The cache lives only for this tile build, with at most the bounded grid's
@@ -621,16 +631,17 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
       );
     }
   }
-  if (migratingForest && !requiresWaterUnderlay) {
-    // Reconstruct the old four-unit triangle colors at the new two-unit
-    // vertices. Interpolate in the same linear color space as the shader.
+  if ((migratingForest || middleForest) && !requiresWaterUnderlay) {
+    // Reconstruct the previous triangle color at the extra fine vertices
+    // in the same linear color space as the shader.
+    const coarseStep = middleForest ? 32 : 4;
     forestCoarseTint = new Uint8Array(terrain.c.length);
     const coarseAt = (x: number, z: number) => tintAt(point(x,z)).map(c =>
       Math.pow(Math.trunc(c) / 255, 2.2));
     const coarseGrid = Array.from({ length: 17 }, (_, j) =>
-      Array.from({ length: 17 }, (_, k) => coarseAt(t.minX+4*k,t.minZ+4*j)));
+      Array.from({ length: 17 }, (_, k) => coarseAt(t.minX+coarseStep*k,t.minZ+coarseStep*j)));
     for(let i=0,v=0;i<terrain.p.length;i+=3,v+=4){
-      const x=(terrain.p[i]-t.minX)/4, z=(terrain.p[i+2]-t.minZ)/4;
+      const x=(terrain.p[i]-t.minX)/coarseStep, z=(terrain.p[i+2]-t.minZ)/coarseStep;
       const j=Math.min(15,Math.floor(z)),k=Math.min(15,Math.floor(x)),u=x-k,w=z-j;
       const a=coarseGrid[j][k],c=coarseGrid[j+1][k+1],
         b=u<=w?coarseGrid[j+1][k]:coarseGrid[j][k+1];

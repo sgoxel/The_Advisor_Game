@@ -193,7 +193,7 @@ test("a small inland lake keeps the adjacent forest on its finer grid when zoomi
   }
 });
 
-test("wide dry Alderwick forest keeps the 32-unit adaptive pigment grid through both zoom handoffs", () => {
+test("wide dry Alderwick forest keeps a bounded coarse pigment endpoint through both zoom handoffs", () => {
   // The same dry upper-forest spot seen in the WebGL2 wheel reproduction.
   const x = -43677.970916741266, z = 46507.32521967084;
   assert.equal(finalSurfaceAt(x, z).water.kind, "none");
@@ -203,7 +203,17 @@ test("wide dry Alderwick forest keeps the 32-unit adaptive pigment grid through 
     const tile = tileForPosition(x, z, level), result = rebuildNaturalSurface(tile, empty);
     assert.ok(result.replaced, "use the adaptive mesh rendered at this spot");
     const span = adaptiveTopTriangleSpan(tile, result, x, z);
-    assert.equal(span, 32, `dry forest triangle span at tile size ${tile.size}`);
+    const { colors, forestCoarseTint } = result.geometry;
+    if (tile.size === 512) {
+      assert.equal(span, 4, "match the new nearby dry-forest pigment grid");
+      assert.ok(forestCoarseTint && forestCoarseTint.length === colors.length);
+      assert.ok(forestCoarseTint.some((v, i) => v !== colors[i]), "carry the old coarse pigment as the far endpoint");
+      for (let i = 3; i < colors.length; i += 4)
+        assert.equal(forestCoarseTint[i], colors[i], "never change the road or water coverage mask");
+    } else {
+      assert.equal(span, 32, `dry forest triangle span at tile size ${tile.size}`);
+      assert.equal(forestCoarseTint, undefined);
+    }
     assert.ok(result.leaves <= NATURAL_MESH_LIMITS.leaves && result.samples <= NATURAL_MESH_LIMITS.samples);
   }
 });

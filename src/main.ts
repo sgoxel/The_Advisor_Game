@@ -270,6 +270,9 @@ const sunDirUniform = new Float32Array([0.4,0.8,0.45]);
 let sunLight: pc.LightComponent | undefined;
 let terrainMaterial: pc.StandardMaterial | undefined;
 let forestTerrainMaterial: pc.StandardMaterial | undefined;
+let midForestTerrainMaterial: pc.StandardMaterial | undefined;
+let midForestBandKey = "";
+let midForestBand: readonly [number, number] = [0, 0];
 let forestBandKey = "";
 let forestBand: readonly [number, number] = [0, 0];
 let coarseTerrainMaterial: pc.StandardMaterial | undefined;
@@ -929,6 +932,8 @@ function prepareGlobe() {
     terrainMaterial!.update();
     forestTerrainMaterial!.emissiveMap = globe!.surface;
     forestTerrainMaterial!.update();
+    midForestTerrainMaterial!.emissiveMap = globe!.surface;
+    midForestTerrainMaterial!.update();
     coarseTerrainMaterial!.emissiveMap = globe!.surface;
     coarseTerrainMaterial!.update();
     globePass++;
@@ -1021,16 +1026,16 @@ function applyPresentation() {
     camera.camera!.nearClip = 0.1;
     if (sunLight) sunLight.shadowDistance = Math.min(420, distance + below);
   }
-  for (const material of [worldMaterial, terrainMaterial, forestTerrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) if (material) {
+  for (const material of [worldMaterial, terrainMaterial, forestTerrainMaterial, midForestTerrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) if (material) {
     // Replace terrain pixels rather than stacking translucent skirts over the
     // globe. One retained surface owns each pixel throughout the handoff.
-    material.setParameter("flatCoverage", material === terrainMaterial || material === forestTerrainMaterial || material === coarseTerrainMaterial ? 1 : 1 - projectionTransition);
+    material.setParameter("flatCoverage", material === terrainMaterial || material === forestTerrainMaterial || material === midForestTerrainMaterial || material === coarseTerrainMaterial ? 1 : 1 - projectionTransition);
   }
   const backdrop = globe.backdropColor,
     t = projectionTransition;
   const surfaceOrigin = renderFrame.canonicalOrigin;
   const surfaceFocus = flatToLonLat(view.x, view.z);
-  for (const material of [terrainMaterial, forestTerrainMaterial, coarseTerrainMaterial]) {
+  for (const material of [terrainMaterial, forestTerrainMaterial, midForestTerrainMaterial, coarseTerrainMaterial]) {
     material?.setParameter("surfaceOrigin", [surfaceOrigin.lon, surfaceOrigin.lat]);
     material?.setParameter("surfaceOffset", [flatRoot.getLocalPosition().x, flatRoot.getLocalPosition().y, flatRoot.getLocalPosition().z]);
     material?.setParameter("surfaceProjectionWeight", 1 - localDetailWeight(view.halfHeight));
@@ -1049,6 +1054,7 @@ function updateCamera() {
   document.body.dataset.roadRepresentation=roadRepresentation;
   terrainMaterial?.setParameter("surfaceRoadVisibility",showRoads?1:0);
   forestTerrainMaterial?.setParameter("surfaceRoadVisibility",showRoads?1:0);
+  midForestTerrainMaterial?.setParameter("surfaceRoadVisibility",showRoads?1:0);
   coarseTerrainMaterial?.setParameter("surfaceRoadVisibility",showRoads?1:0);
   const showDetails = scaleValueForHalfHeight(view.halfHeight) < SETTLEMENT_ICON_FROM_SCALE;
   document.body.classList.toggle("settlement-overview", !showDetails);
@@ -1075,6 +1081,7 @@ function updateHandoff(dt: number) {
   if (Math.abs(surfaceDetail - desiredDetail) < 0.001) surfaceDetail = desiredDetail;
   terrainMaterial?.setParameter("surfaceDetailWeight", surfaceDetail);
   forestTerrainMaterial?.setParameter("surfaceDetailWeight", surfaceDetail);
+  midForestTerrainMaterial?.setParameter("surfaceDetailWeight", surfaceDetail);
   coarseTerrainMaterial?.setParameter("surfaceDetailWeight", surfaceDetail);
   desiredProjectionTransition = projectionTransitionForHalfHeight(
     view.halfHeight,
@@ -1388,6 +1395,15 @@ function refreshSelection() {
     }
   }
   forestTerrainMaterial?.setParameter("forestCoarseWeight", forestCoarseWeight(view.halfHeight, forestBand));
+  if (wanted.some(tile => tile.size === 512)) {
+    const limit = Math.floor(streamingBudget.activePatches / 2);
+    const key = [Math.round(view.x/8),Math.round(view.z/8),view.yaw,view.elevationAngle,view.pixels,view.aspect,limit].join("/");
+    if (key !== midForestBandKey) {
+      midForestBandKey = key;
+      midForestBand = forestDetailZoomBand(view, limit, 512);
+    }
+  }
+  midForestTerrainMaterial?.setParameter("forestCoarseWeight", forestCoarseWeight(view.halfHeight, midForestBand));
   coverageTiles = selectTiles(view, Math.max(512,view.pixels*.75), 16);
   coverageComplete = false; coverageStartedAt = performance.now(); coverageDurationMs = 0;
   const nextWantedKeys = new Set(wanted.map((tile) => tile.key));
@@ -1453,7 +1469,7 @@ function processStreaming(material: pc.StandardMaterial) {
     for (const [name, g] of Object.entries(next.data)) {
       if (!isGeometryLayer(g)) continue;
       const mesh = uploadGeometry(g, entity, name, name === "terrain" ?
-        (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : g.forestCoarseTint ? forestTerrainMaterial! : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! : material, next.kind === "coverage");
+        (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : g.forestCoarseTint ? (next.tile.size === 512 ? midForestTerrainMaterial! : forestTerrainMaterial!) : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! : material, next.kind === "coverage");
       if (mesh) meshes.push(mesh);
     }
     entity.enabled = false;
@@ -1847,7 +1863,7 @@ function rebuildRendererResources(): RebuildTarget[] {
     rebuilt.push("globe-surface");
   } catch { /* report truthfully by omission */ }
   try {
-    for (const material of [worldMaterial, terrainMaterial, forestTerrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) {
+    for (const material of [worldMaterial, terrainMaterial, forestTerrainMaterial, midForestTerrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) {
       material?.update();
     }
     rebuilt.push("materials");
@@ -2573,7 +2589,7 @@ async function start() {
     characterVisuals.setLighting(sun.up, light.terrainTint);
     // A directional light shines along its -Y axis, so its +Y axis points at the sun.
     const towardsSun=sun.up;sunDirUniform[0]=towardsSun.x;sunDirUniform[1]=towardsSun.y;sunDirUniform[2]=towardsSun.z;
-    for(const material of [terrainMaterial,forestTerrainMaterial,coarseTerrainMaterial]) {
+    for(const material of [terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) {
       material?.setParameter("sdSunDir",sunDirUniform);
       material?.setParameter("sdSunDaylight",light.daylight);
       // Ground shadows fade out as the sun sets (no moon shadows).
@@ -2581,11 +2597,11 @@ async function start() {
     }
     // Moving water ripples (presentation time, wrapped to keep shader precision).
     const rippleTime=(performance.now()/1000)%600;
-    for(const material of [worldMaterial,terrainMaterial,forestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
+    for(const material of [worldMaterial,terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
     app.scene.ambientLight.set(...light.ambient);
     flatBackdrop.set(...light.sky,1);
     daylightTintUniform.set(light.terrainTint);
-    for(const material of [terrainMaterial,forestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("surfaceDaylightTint",daylightTintUniform);
+    for(const material of [terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("surfaceDaylightTint",daylightTintUniform);
     globe?.setDaylightTint(light.terrainTint);
   };
   const material = (worldMaterial = new pc.StandardMaterial());
@@ -2613,6 +2629,7 @@ async function start() {
   lampPoolMaterial = makeGlowMaterial(true);
   terrainMaterial = createTerrainMaterial(globe.surface);
   forestTerrainMaterial = createTerrainMaterial(globe.surface, true);
+  midForestTerrainMaterial = createTerrainMaterial(globe.surface, true);
   coarseTerrainMaterial = createTerrainMaterial(globe.surface);
   // The world-wide emergency mesh is coverage behind detailed patches. Its
   // interpolated height must never occlude prepared ground while jobs run.
