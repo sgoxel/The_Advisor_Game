@@ -7,6 +7,7 @@ import { featuresFor, finalSurfaceAt, resolvedHorsePaddocksFor, tileForPosition 
 import { drainageRecipes, freshwaterAccessAt } from "../src/hydrology.ts";
 import { livestockWaterDistance, resolveLivestockWaterAccess } from "../src/livestock-water-access.ts";
 import { seededLakeDrinkingPoint, seededRiverDrinkingPoint, suppliedVillageWellPoint } from "../src/world-livestock-water.ts";
+import { livestockClearsCanonicalRiver } from "../src/livestock-river-sweep.ts";
 import { livestockCorridorCertificate, type LivestockGroundSurvey } from "../src/livestock-route-corridor.ts";
 import { emittedTerrainGradeCells, withLivestockTerrainGrades, withLivestockTerrainWitnesses } from "../src/livestock-terrain-evidence.ts";
 import { sourceUnitsPerMetreAt } from "../src/physical-scale.ts";
@@ -145,6 +146,38 @@ test("the existing pinned inland river gives only a reachable dry stance for the
   assert.equal(resolveLivestockWaterAccess("horse", origin, routes, () => false), null, "not a route authority");
   assert.equal(resolveLivestockWaterAccess("goat", origin, routes, () => true)?.kind, "river");
   assert.equal(resolveLivestockWaterAccess("sheep", origin, routes, () => true)?.kind, "river");
+});
+
+test("real river footprint veto distinguishes body widths without blocking the certified bank stance", () => {
+  // Same published test witness: default SEED, first drainage, middle station.
+  const river = drainageRecipes[0], i = Math.floor(river.points.length / 2), a = river.points[i-1], b = river.points[i];
+  const dx = wrapSourceX(b.x-a.x), dz = b.z-a.z, length = Math.hypot(dx,dz);
+  const x = wrapSourceX(a.x+dx/2), z = (a.z+b.z)/2;
+  const point = (normal: number, along = 0) => sourceToLonLat(
+    wrapSourceX(x-dz/length*normal+dx/length*along), z+dx/length*normal+dz/length*along);
+  const stance = point(river.width+.08), inland = point(river.width+.24);
+  assert.ok(livestockClearsCanonicalRiver(inland,stance,.8));
+  assert.ok(livestockClearsCanonicalRiver(stance,inland,.8));
+  assert.ok(!livestockClearsCanonicalRiver(inland,point(river.width-.015),.45), "endpoint crossing the bank");
+  const p = point(river.width+.042,-.085), q = point(river.width+.042,.085);
+  for (const candidate of [p,q]) {
+    const w = lonLatToSource(candidate.lon,candidate.lat);
+    assert.equal(finalSurfaceAt(w.x,w.z).water.kind,"none", "both witness centers are on dry land");
+  }
+  assert.ok(livestockClearsCanonicalRiver(p,q,.45));
+  assert.ok(!livestockClearsCanonicalRiver(p,q,.8));
+  assert.ok(!livestockClearsCanonicalRiver(q,p,.8));
+  assert.ok(!livestockClearsCanonicalRiver(p,q,NaN));
+  assert.ok(!livestockClearsCanonicalRiver(p,point(river.width+.042,5),.45));
+  // Even erroneously optimistic controlled dry flags cannot override real river water.
+  // These flags are deliberately supplied; the test does not grant public/farm access.
+  const cell = { access: "public" as const, dry: true, clear: true, maxGrade: 0 };
+  const lookup = livestockCorridorCertificate("fixture-owner",.27,{
+    origin:stance,minX:-8,minZ:-8,width:16,depth:16,cells:Array(256).fill(cell),solids:[],
+  })!;
+  assert.ok(lookup(inland,stance,.8));
+  assert.ok(lookup(p,q,.45));
+  assert.ok(!lookup(p,q,.8), "river veto is wired to the shared corridor");
 });
 
 test("diagonal swept-cell test rejects touching corners, not the whole bounding box",()=>{

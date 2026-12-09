@@ -1,5 +1,6 @@
 import type { LivestockWaterCertificate } from "./livestock-water-access.ts";
 import { lonLatToSource, wrapSourceX, type LonLat } from "./planet.ts";
+import { livestockClearsCanonicalRiver } from "./livestock-river-sweep.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 
 type Point = Readonly<{ x: number; z: number }>;
@@ -82,6 +83,6 @@ export function livestockCorridorCertificate(ownerId: string, maxGrade: number,
       for (let x=Math.ceil(loX)-1;x<=Math.floor(hiX);x++)
         if (!legal[(z-minZ)*width+x-minX]
           && hits(a,b,{minX:x,minZ:z,maxX:x+1,maxZ:z+1},pad)) return false;
-    return !solids.some(s=>hits(a,b,s,pad));
+    return !solids.some(s=>hits(a,b,s,pad)) && livestockClearsCanonicalRiver(from,to,radius);
   };
 }
