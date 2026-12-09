@@ -11,11 +11,30 @@ import { nearbyPlaces, roads, roadDistanceAt, type Road } from "./geography.ts";
 import { siteAccessRoads } from "./sites.ts";
 import { roadFragmentsInBounds } from "./continuity-corridor.ts";
 import {
+  CANONICAL_METRES_PER_SOURCE_UNIT,
+  CANONICAL_PLANET_RADIUS,
+  lonLatToUnit,
   SOURCE_PRESENTATION_RADIUS,
   SOURCE_PRESENTATION_WIDTH,
   sourceToLonLat,
   wrapSourceX,
 } from "./planet.ts";
+
+/** A world-space variation for the visible wet sand and shallows only.
+ * The canonical ocean edge (and therefore navigation and collision) stays put. */
+export function oceanBeachVariation(lon: number, lat: number): number {
+  const [x, y, z] = lonLatToUnit(lon, lat), k = CANONICAL_PLANET_RADIUS;
+  const a = k * (.114*x + .207*y + .221*z),
+    b = k * (-.195*x + .104*y + .287*z),
+    c = k * (.332*x + .141*y - .175*z);
+  return .58*Math.sin(a+.66*Math.sin(b)) + .28*Math.sin(b+.45*Math.sin(c)) + .14*Math.sin(c);
+}
+
+export function oceanBeachPigment(coastM: number, dry: boolean, variation: number): number {
+  const width = dry ? .50 + .18*variation : 1.62 + .55*variation;
+  const t = Math.min(1, Math.abs(coastM)/width);
+  return 1-t*t*(3-2*t);
+}
 
 // Both road registries are immutable SEED foundations; sharing their original
 // concatenation avoids rebuilding an identical array for every detail tile.
@@ -102,6 +121,7 @@ type Sample = {
   wet: string;
   /** Only read on tiles with a real major wet/dry boundary. */
   shoreDistance?: number;
+  beachCoverage?: number;
   material: string;
   /** Same canonical composed channels already queried to create this sample. */
   surface: ReturnType<typeof finalSurfaceRenderChannelsAt>;
@@ -268,7 +288,18 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
   const tint = (point: Sample): readonly number[] => {
     if (point.tint) return point.tint;
     const natural = terrainTint(point.x, point.z,32,undefined,0,false,point.surface);
-    if (point.wet !== "lake" || tile.size>16) return point.tint=natural;
+    if (tile.size>16) return point.tint=natural;
+    if (point.wet==="ocean" || (point.wet==="none" && point.surface.groundMaterial==="Sandy beach")) {
+      const coastM = shoreDistance(point)*CANONICAL_METRES_PER_SOURCE_UNIT;
+      if (Math.abs(coastM) < 2.2) {
+        const { lon, lat } = sourceToLonLat(point.x, point.z),
+          visibility = oceanBeachPigment(coastM, point.wet === "none", oceanBeachVariation(lon, lat)),
+          shorelineSand = [160, 161, 125];
+        point.beachCoverage = visibility;
+        return point.tint = natural.map((value,i)=>value+(shorelineSand[i]-value)*visibility);
+      }
+    }
+    if (point.wet !== "lake") return point.tint=natural;
     const depth = Math.abs(shoreDistance(point));
     const broad = Math.sin(point.x * 1.27 + point.z * 0.53),
       small = Math.sin(point.x * 3.8 - point.z * 2.1 + broad * 0.8);
@@ -286,6 +317,21 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
   // wilderness feature can alter any 8x8 sample's water. Larger tiles
   // deliberately skip that formation scan, so they keep the full probe.
   const noLocalLandforms = tile.size <= 512 && formations.length === 0;
+  // A 2048 parent probes on a wider grid than its 1024 children.
+  // A small inland lake can fall between those samples, making part of
+  // the forest switch from the adaptive mesh to the ordinary mesh.
+  let inheritsSmallLake = false;
+  const findChildLake = () => {
+    const centre = sourceToLonLat(tile.minX + 1024, tile.minZ + 1024);
+    if (!climateSampleAt(centre).forestFamily) return false;
+    for (let j = 0; j <= 16; j++) for (let i = 0; i <= 16; i++) {
+      // Both-even coordinates were already proved free of major water.
+      if (((i | j) & 1) !== 0 &&
+          sparseNaturalWildernessWaterKindAt(tile.minX + i * 128, tile.minZ + j * 128) === "lake")
+        return true;
+    }
+    return false;
+  };
   // Most tiles contain no local roads, settlement or relief and cannot
   // replace the original mesh unless real SEED water changes across them.
   // The canonical composer preserves base.water verbatim: use the identical
@@ -303,16 +349,25 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
           major = wet === "lake" || wet === "ocean" ? "wet" : "dry";
         if (firstMajor === undefined) firstMajor = major;
         else if (major !== firstMajor) mixedMajor = true;
+        if (!mixedMajor && tile.size<=16 && (wet==="ocean" || wet==="none") && (x%4===0 && z%4===0)) {
+          const m=macroSampleAt(sourceToLonLat(sx,sz)),
+            edgeM=Math.abs(m.coastDistanceRad)*SOURCE_PRESENTATION_RADIUS*CANONICAL_METRES_PER_SOURCE_UNIT;
+          if ((wet==="ocean" && edgeM<2.45) || (wet==="none" && m.land && edgeM<.75)) mixedMajor=true;
+        }
         if ((x & 1) === 0 && (z & 1) === 0) {
           if (wet === "none") dry4 = true;
           else wet4 = true;
         }
       }
-    if (!mixedMajor)
+    if (!mixedMajor && tile.size === 2048 && firstMajor === "dry")
+      inheritsSmallLake = findChildLake();
+    if (!mixedMajor && !inheritsSmallLake)
       return { ...unchanged, waterBoundary4: wet4 && dry4 };
   }
 
-  let majorBoundary = false,
+  let oceanShallowTile = false,
+    oceanPresent = false,
+    majorBoundary = false,
     initialWet: string | undefined,
     waterProbeWet = false,
     waterProbeDry = false;
@@ -325,6 +380,10 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
         major = s.wet === "lake" || s.wet === "ocean" ? "wet" : "dry";
       // The 4x4 water-boundary probe used by fine-tile refinement is the
       // even-coordinate subset of these same 8x8 canonical samples.
+      oceanPresent ||= s.wet==="ocean";
+      if (tile.size<=16 && (s.wet==="ocean" || (s.wet==="none" && s.surface.groundMaterial==="Sandy beach")) &&
+          Math.abs(shoreDistance(s))*CANONICAL_METRES_PER_SOURCE_UNIT < (s.wet==="ocean"?2.45:.75))
+        oceanShallowTile=true;
       if ((x & 1) === 0 && (z & 1) === 0) {
         if (s.wet === "none") waterProbeDry = true;
         else waterProbeWet = true;
@@ -333,7 +392,8 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
       else if (major !== initialWet) majorBoundary = true;
     }
   const waterBoundary4 = waterProbeWet && waterProbeDry;
-  if (!formations.length && !segments.length && !majorBoundary && !preparedRoads.length && !preparedPlace)
+  oceanShallowTile ||= tile.size<=16 && majorBoundary && oceanPresent;
+  if (!formations.length && !segments.length && !majorBoundary && !inheritsSmallLake && !oceanShallowTile && !preparedRoads.length && !preparedPlace)
     return { ...unchanged, waterBoundary4 };
   // These canonical feature descriptors are fixed for this tile. Adaptive
   // recursion may visit thousands of cells; avoid repeating unchanged
@@ -357,7 +417,12 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
     else skirtVertexIndices.set(skirtKey, index);
     positions.push(p.x - originX, p.y, p.z - originZ);
     normals.push(0, 0, 0);
-    colors.push(...tint(p), p.material === "Road" && p.wet === "none" ? 255 : 0);
+    const rgb = tint(p);
+    // Road uses 255. Values <= 140 belong to shallow/wet-sand detail only;
+    // the existing road mask starts at 0.68 (174/255).
+    const detail = p.material === "Road" && p.wet === "none" ? 255 :
+      Math.round(140 * (p.beachCoverage ?? 0));
+    colors.push(...rgb, detail);
     uvs.push(
       p.x / SOURCE_PRESENTATION_WIDTH + 0.5,
       Math.max(0, Math.min(1, 0.5 + (2 * p.z) / SOURCE_PRESENTATION_WIDTH)),
@@ -544,6 +609,28 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
   // and callback closure for every short-circuit coast probe.
   const nearCoastPoint = (s: Sample, reach: number) =>
     s.wet === "none" && Math.abs(shoreDistance(s)) <= reach;
+  // The 2048 feature mesh can span a dry 1024 child that used the
+  // ordinary (64-unit) grid plus another child that was already adaptive.
+  // On dry forest cells only, preserve the sampling used by the underlying
+  // child instead of letting the coastline switch the whole forest grid.
+  const childHasMajorWaterEdge = new Map<number, boolean>();
+  const childForestStride = (x: number, z: number) => {
+    if (tile.size !== 2048) return 32;
+    const dx = x >= tile.minX + 1024 ? 1 : 0, dz = z >= tile.minZ + 1024 ? 1 : 0,
+      child = dx + dz * 2;
+    const cached = childHasMajorWaterEdge.get(child);
+    if (cached !== undefined) return cached ? 32 : 64;
+    const x0 = tile.minX + dx * 1024, z0 = tile.minZ + dz * 1024;
+    let dry = false, wet = false;
+    for (let j = 0; j <= 8 && !(dry && wet); j++)
+      for (let i = 0; i <= 8 && !(dry && wet); i++) {
+        const water = sparseNaturalWildernessWaterKindAt(x0 + i * 128, z0 + j * 128);
+        if (water === "ocean" || water === "lake") wet = true;
+        else dry = true;
+      }
+    childHasMajorWaterEdge.set(child, dry && wet);
+    return dry && wet ? 32 : 64;
+  };
   const visit = (x: number, z: number, size: number) => {
     const half = size / 2,
       a = sample(x, z),
@@ -584,22 +671,27 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
       formation = formationAt(middle, size),
       lakeLip = tile.size<=16 && (a.wet==="lake" || b.wet==="lake" || c.wet==="lake" || d.wet==="lake" || middle.wet==="lake") &&
         (major || (middle.wet==="lake" && Math.abs(shoreDistance(middle))<size*.78+.32)),
-      target = lakeLip && !formation && !river && !prepared ? .25 : formation ? Math.max(tile.size/128,formation.kind==='waterfall'?.125:formation.kind==='hill'?1:.5) : bridgeBank ? Math.max(0.25, tile.size / 256) : river
+      oceanLip = tile.size<=16 && oceanShallowTile &&
+        (major || ((middle.wet==="ocean" || middle.surface.groundMaterial==="Sandy beach") &&
+          Math.abs(shoreDistance(middle))*CANONICAL_METRES_PER_SOURCE_UNIT<2.25+size*3)),
+      target = lakeLip && !formation && !river && !prepared ? .25 : oceanLip && !formation && !river && !prepared ? .25 : formation ? Math.max(tile.size/128,formation.kind==='waterfall'?.125:formation.kind==='hill'?1:.5) : bridgeBank ? Math.max(0.25, tile.size / 256) : river
         ? Math.max(tile.size / 128, Math.min(
             tile.size >= 256 ? 2 : tile.size >= 128 ? 1 : 0.5,
             tile.size / 32,
           ))
-        : prepared ? Math.max(0.5, tile.size / 64) : Math.max(2, tile.size / 128);
+        : prepared ? Math.max(0.5, tile.size / 64) : Math.max(2, (inheritsSmallLake && major ? 1024 : tile.size) / 128);
     // The ordinary 128- and 256-unit detail meshes have a four-unit
     // pigment grid. A 256-unit adaptive tile must not stretch the same dry
     // forest pigment over a feature-free 16-unit polygon next to a river or road.
-    const pigmentStride = tile.size > 512 ? 32 : 4;
-    const dryForestPigment = refineForestPigment && size > pigmentStride &&
+    const dryForest = refineForestPigment && size > (tile.size > 512 ? 32 : 4) &&
       !formation && !river && !major && !nearCoast && !prepared &&
       middle.surface.vegetationDensityScale > 0.35 &&
       a.wet === "none" && b.wet === "none" && c.wet === "none" && d.wet === "none" && middle.wet === "none" &&
       !!climateSampleAt(sourceToLonLat(middle.x, middle.z)).forestFamily;
-    if ((size > target && (formation || river || major || nearCoast || prepared || lakeLip)) || dryForestPigment) {
+    const pigmentStride = dryForest && tile.size > 512 ? childForestStride(middle.x, middle.z) : 4,
+      inheritOrdinaryGrid = dryForest && size === 64 && pigmentStride === 64;
+    if ((size > target && (formation || river || major || nearCoast || prepared || lakeLip || oceanLip)) ||
+      (dryForest && size > pigmentStride)) {
       visit(x, z, half);
       visit(x, z + half, half);
       visit(x + half, z + half, half);
@@ -610,7 +702,7 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
       throw new NaturalSurfaceBudgetExceeded("Natural mesh leaf cap exceeded");
 
     const centreNeeded = river || major || materialBoundary || middle.wet !== a.wet ||
-      dryCellReliefMidpointNeeded(a, b, c, d, middle);
+      (!inheritOrdinaryGrid && dryCellReliefMidpointNeeded(a, b, c, d, middle));
     if (centreNeeded) {
       triangle(a, b, middle);
       triangle(b, c, middle);
@@ -641,7 +733,7 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
 
   // A close lake bank already has its own connecting face. Use the same
   // fine edge samples for skirts so a long border chord cannot emerge through it.
-  const borderStep = bankFaces.length && tile.size <= 16 ? .25 : formations.length ? Math.max(tile.size/128,.125) : segments.length
+  const borderStep = oceanShallowTile && tile.size <= 16 ? .25 : bankFaces.length && tile.size <= 16 ? .25 : formations.length ? Math.max(tile.size/128,.125) : segments.length
     ? Math.max(tile.size / 128, Math.min(tile.size >= 256 ? 2 : tile.size >= 128 ? 1 : 0.5, tile.size / 32))
     : Math.max(4, tile.size / 128);
   for (let edge = 0; edge < 4; edge++)

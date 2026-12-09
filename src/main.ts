@@ -1,3 +1,5 @@
+import {registerDogSolidPrefix} from "./dog-warm-survey.ts";
+import {GRASS_ATLAS, makeGrassBladeAtlas} from "./grass-blade-atlas.ts";
 import { residentFootRingGeometry } from "./resident-foot-ring.ts";
 import { separateVisibleActors } from "./actor-separation.ts";
 import { createAmbientChatter, type ChatterActor } from "./ambient-chatter.ts";
@@ -99,6 +101,8 @@ import {
 import { CampaignPanel } from "./campaign-panel.ts";
 import { startOverCampaign } from "./seed-dialog.ts";
 import { buildLedger } from "./memory-ledger.ts";
+import type { TileJob } from "./streaming-coverage.ts";
+import type { createDogGameFeed } from "./dog-game-feed.ts";
 import { describeDeviceLoss, describeRecovery, type PreservedState, type RebuildTarget, type RecoveryReport } from "./renderer-recovery.ts";
 import { LazySimulation, populationOf, guardCoverageAt, dutyGuardCodesNearView, residentOccupiesBuilding, residentInsideRenderedService, residentViewQuery, residentOrderFor, residentWalkableSurface, itemExchangeLegalBetween } from "./simulation.ts";
 import { FantasyClock } from "./clock.ts";
@@ -249,6 +253,7 @@ let projectionTransition = 0,
   detailedMaxHorizontalM = 0,
   detailedMaxFloat32ErrorM = 0;
 let worldMaterial: pc.StandardMaterial | undefined;
+let grassMaterial: pc.StandardMaterial | undefined;
 let nightGlowMaterial: pc.StandardMaterial | undefined, lampPoolMaterial: pc.StandardMaterial | undefined;
 const GLOW_VISIBILITY_EPSILON = 1e-4;
 let eveningGlow = 0;
@@ -328,6 +333,7 @@ type CachedTile = {
   serial: number;
 };
 const tileCache = new Map<string, CachedTile>();
+let dogGameFeed:ReturnType<typeof createDogGameFeed>|undefined;
 /**
  * Occupancy-gated window glow, one merged mesh per rendered tile. `key` is the
  * sorted set of lit building codes currently baked into the mesh, so a rebuild
@@ -985,7 +991,7 @@ function applyPresentation() {
     camera.camera!.nearClip = 0.1;
     if (sunLight) sunLight.shadowDistance = Math.min(420, distance + below);
   }
-  for (const material of [worldMaterial, terrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) if (material) {
+  for (const material of [worldMaterial, grassMaterial, terrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) if (material) {
     // Replace terrain pixels rather than stacking translucent skirts over the
     // globe. One retained surface owns each pixel throughout the handoff.
     material.setParameter("flatCoverage", material === terrainMaterial || material === coarseTerrainMaterial ? 1 : 1 - projectionTransition);
@@ -1134,6 +1140,7 @@ function uploadGeometry(
   if (g.uvs) mesh.setUvs(0, g.uvs);
   mesh.setIndices(g.indices);
   mesh.update(pc.PRIMITIVE_TRIANGLES);
+  if(g.solidPrefix)registerDogSolidPrefix(mesh,g.solidPrefix);
   const entity = new pc.Entity(name);
   entity.addComponent("render", {
     meshInstances: [new pc.MeshInstance(mesh, material)],
@@ -1214,7 +1221,7 @@ function combinedResourcePressureBytes(): number {
   const surface = globe ? globe.stats.textureWidth * globe.stats.textureHeight * 4 : 0;
   const vram = measureDeviceVram();
   const assets = vram ? { textures: 0, meshes: 0 } : measureAssetBytes();
-  const cpu = cachedGeometryBytes + ready + continuityCpuBytes() + (vram ? 0 : surface);
+  const cpu = cachedGeometryBytes + ready + continuityCpuBytes() + (dogGameFeed?.bytes??0) + (vram ? 0 : surface);
   const gpu = ready + (vram ? vram.total : cachedGeometryBytes + Math.ceil(surface * 4 / 3) + assets.textures + assets.meshes);
   return cpu + gpu;
 }
@@ -1253,15 +1260,20 @@ function warmSettlements() {
   });
 }
 function request(tile: Tile, kind: TileJobKind = "detail") {
-  const job = {tile,kind}, key = tileJobKey(job);
+  const job:TileJob = {tile,kind}, key = tileJobKey(job);
   if (tileCache.has(key) || pending.has(key)) return;
   // Each idle worker takes one job; priorities are recomputed every frame, never queued FIFO.
   if (!idleWorkers.length || generationReadyInUse() >= generationLimit()) return;
   const surfaceBytes=globe?globe.stats.textureWidth*globe.stats.textureHeight*4:0,
     readyBytes=uploads.reduce((sum,job)=>sum+estimateGeometryBytes(job.data),0),
-    cpuBytes=cachedGeometryBytes+readyBytes+surfaceBytes+continuityCpuBytes(),
+    cpuBytes=cachedGeometryBytes+readyBytes+surfaceBytes+continuityCpuBytes()+(dogGameFeed?.bytes??0),
     gpuBytes=cachedGeometryBytes+Math.ceil(surfaceBytes*4/3);
   if(!streamingMemoryReservationFits(cpuBytes,gpuBytes,NATURAL_WORKER_SCRATCH_RESERVE_BYTES,streamingBudget))return;
+  // Annotate only this already-admitted normal detail job; never force detail.
+  if(kind==="detail"&&dogGameFeed&&streamingMemoryReservationFits(cpuBytes,gpuBytes,NATURAL_WORKER_SCRATCH_RESERVE_BYTES+256*1024,streamingBudget)){
+    const homes=dogGameFeed.homes(tile);
+    if(homes.length)job.dogSurveyHomes=homes;
+  }
   pending.add(key);
   inFlight++;
   maxGenerationReadyObserved = Math.max(maxGenerationReadyObserved, generationReadyInUse());
@@ -1339,7 +1351,7 @@ function processStreaming(material: pc.StandardMaterial) {
     for (const [name, g] of Object.entries(next.data)) {
       if (!isGeometryLayer(g)) continue;
       const mesh = uploadGeometry(g, entity, name, name === "terrain" ?
-        (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! : material, next.kind === "coverage");
+        (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! : name==="nature" && g.uvs ? grassMaterial! : material, next.kind === "coverage");
       if (mesh) meshes.push(mesh);
     }
     entity.enabled = false;
@@ -1726,7 +1738,7 @@ function rebuildRendererResources(): RebuildTarget[] {
     rebuilt.push("globe-surface");
   } catch { /* report truthfully by omission */ }
   try {
-    for (const material of [worldMaterial, terrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) {
+    for (const material of [worldMaterial, grassMaterial, terrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) {
       material?.update();
     }
     rebuilt.push("materials");
@@ -2302,6 +2314,9 @@ async function start() {
   const campaignLoad = resolveCampaign();
   campaignIdentity =
     campaignLoad.state === "resumed" || campaignLoad.state === "created" ? campaignLoad.record : undefined;
+  if(campaignIdentity)void import("./dog-game-feed.ts").then(({createDogGameFeed})=>{
+    dogGameFeed=createDogGameFeed(()=>campaignIdentity);
+  }).catch(error=>console.warn("Dog frontage evidence unavailable",error));
 
   // The seed dialog (bootstrap.ts) already made the player's choice explicit; only
   // a broken or unwritable campaign record needs the panel, and it never blocks play.
@@ -2389,6 +2404,11 @@ async function start() {
   let duckSceneRequested = false;
   let pigeonScene: ReturnType<typeof createPigeonScene> | undefined;
   let pigeonSceneRequested = false;
+  let gazelleScene: ReturnType<typeof import("./gazelle-scene.ts").createGazelleScene> | undefined;
+  let gazelleSceneRequested = false;
+  let dogScene:ReturnType<typeof import("./domestic-dog-scene.ts").createDomesticDogScene>|undefined;
+  let dogSceneRequested=false;
+  const emptyDogRoutes=[] as const;
   let frogScene: ReturnType<typeof createWildFrogScene> | undefined;
   let frogSceneRequested = false;
   globe = new GlobeView(app);
@@ -2446,7 +2466,7 @@ async function start() {
     }
     // Moving water ripples (presentation time, wrapped to keep shader precision).
     const rippleTime=(performance.now()/1000)%600;
-    for(const material of [worldMaterial,terrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
+    for(const material of [worldMaterial,grassMaterial,terrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
     app.scene.ambientLight.set(...light.ambient);
     flatBackdrop.set(...light.sky,1);
     daylightTintUniform.set(light.terrainTint);
@@ -2462,6 +2482,19 @@ async function start() {
   material.cull = pc.CULLFACE_NONE;
   installLitSurfaceDetail(material);
   material.update();
+  const blades = new pc.Texture(app.graphicsDevice,{
+    name:"Shared grass cutout",width:GRASS_ATLAS.width,height:GRASS_ATLAS.height,format:pc.PIXELFORMAT_RGBA8,
+    mipmaps:false,minFilter:pc.FILTER_LINEAR,magFilter:pc.FILTER_LINEAR,addressU:pc.ADDRESS_CLAMP_TO_EDGE,addressV:pc.ADDRESS_CLAMP_TO_EDGE,
+  });
+  (blades.lock() as Uint8Array).set(makeGrassBladeAtlas());
+  blades.unlock();
+  grassMaterial=material.clone();
+  grassMaterial.opacityMap=blades;
+  grassMaterial.opacityMapChannel="a";
+  grassMaterial.alphaTest=.5;
+  // Standard alpha clipping keeps depth and opaque sorting; no translucent grass pass.
+  installLitSurfaceDetail(grassMaterial);
+  grassMaterial.update();
   const makeGlowMaterial = (pool:boolean) => {
     const glow = new pc.StandardMaterial();
     glow.diffuse = new pc.Color(0, 0, 0);
@@ -2596,7 +2629,11 @@ async function start() {
         fail(`Tile generation failed: ${event.data.error}`);
         return;
       }
-      uploads.push(event.data);
+      if(event.data.dogSurvey){
+        const {dogSurvey,...nativeTile}=event.data;
+        if(nativeTile.kind==="detail"&&nativeTile.jobKey===dogSurvey.tile?.key)dogGameFeed?.accept(dogSurvey);
+        uploads.push(nativeTile);
+      }else uploads.push(event.data);
     };
     worker.onerror = (event) =>
       fail(`World worker could not start: ${event.message}`);
@@ -3211,6 +3248,32 @@ async function start() {
         .catch(error => console.warn("Wild rabbits could not be displayed", error));
     }
     rabbitScene?.update(rabbitDetail, view.x, view.z, rabbitHalfHeightM, simulationTick);
+    const gazelleDetail = rabbitDetail && rabbitHalfHeightM < 70;
+    if (gazelleDetail && !gazelleSceneRequested) {
+      gazelleSceneRequested = true;
+      void import("./gazelle-scene.ts").then(({ createGazelleScene }) => {
+        gazelleScene = createGazelleScene(app,flatRoot,renderFrame);
+      }).catch(error => console.warn("Wild gazelles could not be displayed",error));
+    }
+    gazelleScene?.update(gazelleDetail,view.x,view.z,rabbitHalfHeightM,simulationTick);
+    // Feed may observe a close view while it is being prepared, but scene
+    // publication waits for normal terrain readiness and its presentation gate.
+    dogGameFeed?.focus(view.x,view.z,projectionTransition<=.001?rabbitHalfHeightM:Infinity,simulationTick);
+    if(rabbitDetail&&dogGameFeed&&!captureStreamingQuiesced)
+      dogGameFeed.recoverWarm(performance.now(),key=>tileCache.get(key),
+        ()=>combinedResourcePressureBytes()+1024*1024<streamingBudget.combinedBytes);
+    const dogRoutes=rabbitDetail?dogGameFeed?.routes:undefined;
+    if(dogRoutes?.length&&!dogSceneRequested){
+      dogSceneRequested=true;
+      void import("./domestic-dog-scene.ts").then(({createDomesticDogScene})=>{
+        dogScene=createDomesticDogScene(app,flatRoot,renderFrame);
+      }).catch(error=>console.warn("Owned dogs could not be displayed",error));
+    }
+    if(dogScene){
+      const scaled=Math.max(0,((now-clock.epoch)/1000)*TIME_SCALE);
+      const fraction=evidenceTickPinned===undefined?scaled-Math.floor(scaled):0;
+      dogScene.update(dogRoutes??emptyDogRoutes,view.x,view.z,rabbitHalfHeightM,simulationTick,fraction);
+    }
     const duckHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       duckDetail = ready && layers.nature && projectionTransition <= 0.001 && duckHalfHeightM < 80;
     if (duckDetail && !duckSceneRequested) {
@@ -3978,6 +4041,8 @@ async function start() {
       rabbitScene: () => rabbitScene?.evidence() ?? null,
       duckScene: () => duckScene?.evidence() ?? null,
       pigeonScene: () => pigeonScene?.evidence() ?? null,
+      gazelleScene: () => gazelleScene?.evidence() ?? null,
+      dogScene: () => ({scene:dogScene?.evidence()??null,feed:dogGameFeed?.evidence()??null}),
       frogScene: () => frogScene?.evidence() ?? null,
       campaign: () => campaignIdentity ? { id: campaignIdentity.id, seed: campaignIdentity.seed, createdAtMs: campaignIdentity.createdAtMs } : null,
       /**
@@ -4491,7 +4556,7 @@ async function start() {
             readyUploadBytes: readyGeometryBytes,
             surfaceBytes,
             continuityCpuBytes: continuityRetainedBytes(),
-            transientCpuBytes: continuityTransientBytes(),
+            transientCpuBytes: continuityTransientBytes()+(dogGameFeed?.bytes??0),
             // Measured from the live asset registry, not estimated.
             assetTextureBytes: assetBytes.textures,
             assetMeshBytes: assetBytes.meshes,

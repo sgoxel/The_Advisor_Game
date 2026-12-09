@@ -56,7 +56,7 @@ function validBank(site: DuckShore): boolean {
  * Every quarter metre of every lane must belong to the same lake and surface
  * plane. An invalid lane invalidates the whole raft; no partial flock appears. */
 export function resolveWildDuckRaft(anchor: DuckShoreAnchor, seed: string, generation: string,
-  sample: (point: LonLat) => DuckShore): WildDuckRaft | null {
+  sample: (point: LonLat) => DuckShore, certifies?: (a:LonLat,b:LonLat)=>boolean): WildDuckRaft | null {
   const { shore, inwardBearing, lakeId, firstWetOffsetM = WATER_START_M } = anchor;
   if (!lakeId || !Number.isFinite(firstWetOffsetM) || firstWetOffsetM < WATER_START_M || firstWetOffsetM > 12 ||
     !Number.isFinite(inwardBearing) || !Number.isFinite(shore.lon) || Math.abs(shore.lon) > Math.PI ||
@@ -69,7 +69,8 @@ export function resolveWildDuckRaft(anchor: DuckShoreAnchor, seed: string, gener
   for (let i = 0; i < count; i++) {
     const offset = (i - (count - 1) / 2) * LANE_GAP_M,
       bankward = duckOffset(shore, inwardBearing + (offset < 0 ? -1 : 1) * Math.PI / 2, Math.abs(offset));
-    if (!validBank(sample(bankward))) return null;
+    if (!validBank(sample(bankward)) || certifies && (!certifies(shore,bankward) ||
+      !certifies(bankward,duckOffset(bankward,inwardBearing,firstWetOffsetM+SWIM_LEG_M)))) return null;
     const steps = Math.ceil(SWIM_LEG_M / 0.25);
     for (let j = 0; j <= steps; j++) {
       const site = sample(duckOffset(bankward, inwardBearing, firstWetOffsetM + SWIM_LEG_M * j / steps)),

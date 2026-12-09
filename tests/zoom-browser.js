@@ -64,13 +64,22 @@ export function zoomTests(test, expect, webgl2) {
       scale.dispatchEvent(new Event('change',{bubbles:true}));
     });
     await assertPureZoom(beforeScale,'scale 1/250');
+    // The ground-only toggles are intentionally hidden in Globe view.
+    // Use the visible Layers tab while still local, then return to Place
+    // for the Realm control. Never force-click a hidden input.
+    await page.waitForFunction(() => window.advisorWorld.state.presentation === 'flat',
+      null, {timeout:15000});
+    await page.locator('#region-tab-layers').click({timeout:10000});
+    await page.locator('#structures').uncheck({timeout:10000});
+    await page.locator('#nature').uncheck({timeout:10000});
+    await expect(page.locator('#structures')).not.toBeChecked();
+    await expect(page.locator('#nature')).not.toBeChecked();
+    await page.locator('#region-tab-place').click({timeout:10000});
     const beforeRealm=await zoomSnapshot();
     await page.locator('#overview').click();
     await assertPureZoom(beforeRealm,'Realm view');
     await page.waitForFunction(()=>window.advisorWorld.state.globe.complete,null,{timeout:240000});
-    // Stable ground gate excludes genuinely new trees/buildings and DOM labels.
-    await page.locator('#structures').uncheck();
-    await page.locator('#nature').uncheck();
+    // Stable ground gate also excludes DOM labels.
     await page.getByRole('button',{name:'Minimize map information',exact:true}).click();
     await page.addStyleTag({content: '#map-labels, #political-labels, #settlement-overview, #cartographic-roads, #route-overlay { visibility:hidden !important; }'});
     expect(await page.evaluate(()=>['map-labels','political-labels','settlement-overview','cartographic-roads'].every(id=>{

@@ -1,3 +1,4 @@
+import {BUTCHER_ROOF,INN_ROOF} from "./inn-roof-layout.ts";
 import { facadeWindows } from "./street-lighting.ts";
 export * from "./geometry-core.ts";
 
@@ -226,16 +227,16 @@ function addServiceGeometry(structures: Builder, detail: Builder, service: strin
   }
   if (service === "butcher") {
     structures.boxYaw(x, y - .05, z, width, 4.15, depth, yaw, plaster);
-    structures.boxYaw(x, y + 3.95, z, width * 1.04, .55, depth * 1.04, yaw, roof);
+    structures.boxYaw(x, y + BUTCHER_ROOF.bottomM, z, width * BUTCHER_ROOF.footprintScale, BUTCHER_ROOF.thicknessM, depth * BUTCHER_ROOF.footprintScale, yaw, roof);
     const awning = offsetLocal(x, z, yaw, 0, depth * .56);
     detail.boxYaw(awning.x, y + 2.45, awning.z, width * .72, .16, 2.2, yaw, color(153, 83, 59));
     return;
   }
   if (service === "inn") {
     structures.boxYaw(x, y - .06, z, width, 5.7, depth, yaw, plaster);
-    structures.boxYaw(x, y + 5.35, z, width * 1.05, .75, depth * 1.05, yaw, roof);
-    const chimney = offsetLocal(x, z, yaw, width * .3, -depth * .28), sign = offsetLocal(x, z, yaw, -width * .48, depth * .24);
-    structures.boxYaw(chimney.x, y + 4.4, chimney.z, 1.1, 3.1, 1.1, yaw, stone);
+    structures.boxYaw(x, y + INN_ROOF.bottomM, z, width * INN_ROOF.footprintScale, INN_ROOF.thicknessM, depth * INN_ROOF.footprintScale, yaw, roof);
+    const chimney = offsetLocal(x, z, yaw, width * INN_ROOF.chimneyXFraction, depth * INN_ROOF.chimneyZFraction), sign = offsetLocal(x, z, yaw, -width * .48, depth * .24);
+    structures.boxYaw(chimney.x, y + INN_ROOF.chimneyBottomM, chimney.z, INN_ROOF.chimneyWidthM, INN_ROOF.chimneyHeightM, INN_ROOF.chimneyWidthM, yaw, stone);
     detail.boxYaw(sign.x, y + 2.9, sign.z, .22, 2.2, .22, yaw, timber);
     detail.boxYaw(sign.x, y + 4.35, sign.z, 1.8, 1.1, .18, yaw, color(129, 86, 52));
     return;
