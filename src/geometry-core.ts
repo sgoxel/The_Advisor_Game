@@ -26,6 +26,7 @@ export type Geometry = {
   colors: Uint8Array;
   indices: Uint32Array;
   uvs?: Float32Array;
+  solidPrefix?: Readonly<{vertices:number;indices:number}>;
 };
 export type TileGeometry = {
   terrain: Geometry;

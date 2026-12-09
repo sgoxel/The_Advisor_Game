@@ -644,6 +644,13 @@ export type Road = (typeof roads)[number];
 export const continuityCorridor = defineContinuityCorridor(villages,roads[0]);
 if (continuityCorridor.road) roads.push(continuityCorridor.road);
 
+/** Settlement geometry is seeded against original approaches before intercity sharing. */
+let cityLayoutRoads: readonly Road[] = roads;
+export function cityLayoutRoadSnapshot(): readonly Road[] { return cityLayoutRoads; }
+export function installCityLayoutRoadSnapshot(original: readonly Road[]) {
+  cityLayoutRoads = original;
+}
+
 /** Shortest seam-wrapped source distance to the exact physical road polyline.
  * Matches the S005 transport lookup; never treats a longitude seam as a world-spanning chord.
  */

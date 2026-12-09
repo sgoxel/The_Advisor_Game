@@ -64,7 +64,18 @@ export async function renderTileJob(job: TileJob, started: number) {
       transfer.push(g.positions.buffer,g.normals.buffer,g.colors.buffer,g.indices.buffer);
       if (g.uvs) transfer.push(g.uvs.buffer);
     }
+    let dogSurvey;
+    if(job.kind==="detail"&&job.dogSurveyHomes?.length){
+      // Only annotate an already queued detail job. A survey failure must not
+      // prevent the native scenery from reaching the renderer.
+      try{
+        const {packDogTileSurvey,dogSurveyTransfer}=await import("./dog-stream-survey.ts");
+        dogSurvey=packDogTileSurvey(tile,data,job.dogSurveyHomes);
+        if(dogSurvey)transfer.push(...dogSurveyTransfer(dogSurvey));
+      }catch {dogSurvey=null;}
+    }
     self.postMessage({tile,data,precision,kind:job.kind,jobKey,vegetation:vegetation?.telemetry,continuity:continuityTelemetry(),
+      ...(dogSurvey?{dogSurvey}:{}),
       timing:{baseMs,groundRefinementMs:groundDone-started-baseMs,naturalMs,surfaceRefinementMs,
         decorationMs:performance.now()-groundDone,totalMs:performance.now()-started},
       natural:{replaced:natural.replaced,leaves:natural.leaves,samples:natural.samples,cpuScratchBytesEstimated:natural.cpuScratchBytesEstimated}}, {transfer});

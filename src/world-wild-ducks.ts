@@ -4,7 +4,7 @@ import type { FinalSurface } from "./final-surface.ts";
 import { macroLakes, macroSampleAt, type LakeRecipe } from "./macro-geography.ts";
 import { CANONICAL_PLANET_RADIUS, greatCircleDistance, lonLatToSource, type LonLat } from "./planet.ts";
 import { duckOffset, resolveWildDuckRaft, type DuckShore, type DuckShoreAnchor, type WildDuckRaft } from "./wild-duck-raft.ts";
-import { finalSurfaceAt, finalSurfaceLocalSlopeAt } from "./world-core.ts";
+import { finalSurfaceAt, finalSurfaceLocalSlopeAt, wildlifeLegOutsideIntercityRoad } from "./world-core.ts";
 
 type DuckSurface = Pick<FinalSurface, "water" | "groundHeight" | "reservedUse" |
   "groundMaterialOwnerId" | "deckHeight" | "walkable" | "traversal">;
@@ -40,7 +40,8 @@ export function worldDuckShoreAt(point: LonLat): DuckShore {
  * anchor discovery or main-game wiring; absent a registry anchor, spawn none. */
 export function worldWildDuckRaftAt(anchor: DuckShoreAnchor) {
   if (!macroLakes.some(lake => lake.code === anchor.lakeId)) return null;
-  return resolveWildDuckRaft(anchor, WORLD_SEED, WORLD_FOUNDATION_VERSION, worldDuckShoreAt);
+  return resolveWildDuckRaft(anchor, WORLD_SEED, WORLD_FOUNDATION_VERSION, worldDuckShoreAt, (a,b)=>wildlifeLegOutsideIntercityRoad(
+    lonLatToSource(a.lon,a.lat),lonLatToSource(b.lon,b.lat),1));
 }
 
 const SHORE_DIRECTIONS = 16;

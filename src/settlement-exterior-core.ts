@@ -1,4 +1,4 @@
-import { roads, roadDistanceAt, type Place, type Road } from "./geography.ts";
+import { cityLayoutRoadSnapshot, roads, roadDistanceAt, type Place, type Road } from "./geography.ts";
 import { politicalSettlementSiteById } from "./political-settlement-access.ts";
 import { lonLatToSource, wrapSourceX } from "./planet.ts";
 import { metresToSource, sourceUnitsPerMetreAt } from "./physical-scale.ts";
@@ -169,7 +169,7 @@ const ROAD_TIE_EPSILON = 1e-6;
 function closestRoad(place: Place) {
   let chosen: Road | undefined,
     distance = Infinity;
-  for (const road of roads) {
+  for (const road of place.kind === "city" ? cityLayoutRoadSnapshot() : roads) {
     const candidate = roadDistanceAt(place.x, place.z, road);
     // Several roads usually start at the settlement itself (distance ~0). JavaScript engines differ by
     // ~1e-12 there, so near-ties are decided by road code, never by float noise (else the town's axis,

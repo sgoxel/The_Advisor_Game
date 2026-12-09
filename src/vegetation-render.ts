@@ -127,11 +127,11 @@ class Builder {
     for(let i=0;i<3;i++){
       const a=angle+i*Math.PI/3+.14*Math.sin(angle*2+i*4.7),dx=Math.cos(a),dz=Math.sin(a),
         back=radius*(.83+(i%2)*.06),front=radius*(.88+i*.044),w=radius*(.50+i*.027),
-        h=height*(.72+i*.15),shift=radius*.09*Math.sin(angle+i);
+        h=height*(i===2?1.38+((variant>>>20)&31)/125:.70+i*.20),shift=radius*.09*Math.sin(angle+i);
       const p=(u:number,v:number,y:number):Point=>[dx*u-dz*(v+shift),y,dz*u+dx*(v+shift)];
       const tintAt=(gain:number)=>tint.map(n=>Math.min(255,Math.round(n*gain))) as unknown as RGB;
       this.foliage([p(-back,-w,.028+i*.025),p(-back,w,.045+i*.03),
-        p(front,w,h),p(front,-w,h*.76)],[0,1,2,0,2,3],tintAt(.90+i*.035),[0,1,0],tintAt(1.095+i*.035));
+        p(front,w,h),p(front,-w,h*.76)],[0,1,2,0,2,3],tintAt(.82+i*.065),[0,1,0],tintAt(1.11+i*.051));
       const uv=[grassAtlasUv(variant+i,0,0),grassAtlasUv(variant+i,0,1),
         grassAtlasUv(variant+i,1,1),grassAtlasUv(variant+i,1,0)].flat();
       for(let j=0;j<8;j++)this.uvs[this.uvs.length-8+j]=uv[j];
@@ -165,6 +165,7 @@ class Builder {
     }
   }
 
+  get vertices() { return this.positions.length / 3; }
   get triangles() { return this.indices.length / 3; }
 
   finish(): Geometry {
@@ -271,23 +272,31 @@ export function buildVegetationGeometry(tile: Tile): {
   let grassTufts = 0, shrubs = 0;
   const baseInstances=features.filter(f=>!f.family).length+cover.patches.length;
   const maxInstances=Math.max(telemetry.maxInstances,320);
+  const grass: typeof ground.plants = [];
+  let reservedTriangles = 0;
   for (const plant of ground.plants) {
     const cost = plant.kind === "grass" ? 6 : 36;
-    if (builder.triangles + cost > 8192 || baseInstances+grassTufts+shrubs >= maxInstances) break;
-    builder.placeAt(plant.x-originX,elevationToRenderY(plant.y),plant.z-originZ,plant.z);
-    const { radiusM:r, heightM:h } = plant, angle=variantAngle(plant.variant);
+    if (builder.triangles + reservedTriangles + cost > 8192 ||
+      baseInstances+grass.length+shrubs >= maxInstances) break;
     if (plant.kind === "grass") {
-      const climate=colorsAt(), distinct=vegetationTint("grass",climate,plant.variant);
-      const tint=distinct.map((n,i)=>Math.round(.64*n+.36*climate.baseColor[i])) as unknown as RGB;
-      builder.grass(r,h,angle,tint,plant.variant);
-      grassTufts++;
+      reservedTriangles += cost;
+      grass.push(plant);
     } else {
       shrubs++;
+      builder.placeAt(plant.x-originX,elevationToRenderY(plant.y),plant.z-originZ,plant.z);
       const tint=vegetationTint("shrub",colorsAt(),plant.variant);
-      builder.shrubLobe(0,0,r*.8,h,angle,tint);
+      builder.shrubLobe(0,0,plant.radiusM*.8,plant.heightM,variantAngle(plant.variant),tint);
     }
   }
-  const geometry = builder.finish(),
+  const solidPrefix={vertices:builder.vertices,indices:builder.triangles*3};
+  for (const plant of grass) {
+    builder.placeAt(plant.x-originX,elevationToRenderY(plant.y),plant.z-originZ,plant.z);
+    const climate=colorsAt(), distinct=vegetationTint("grass",climate,plant.variant);
+    const tint=distinct.map((n,i)=>Math.round(.64*n+.36*climate.baseColor[i])) as unknown as RGB;
+    builder.grass(plant.radiusM,plant.heightM,variantAngle(plant.variant),tint,plant.variant);
+    grassTufts++;
+  }
+  const geometry = { ...builder.finish(), ...(grass.length?{solidPrefix}:{}) },
     triangles = geometry.indices.length / 3,
     estimatedVertices = geometry.positions.length / 3,
     estimatedBytes =

@@ -1,9 +1,11 @@
+import {BUTCHER_ROOF,INN_ROOF} from "./inn-roof-layout.ts";
 import type {Place} from "./geography.ts";
 import {metresToSource,sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M,lonLatToSource,sourceToLonLat,wrapSourceX,type CanonicalPosition} from "./planet.ts";
 import {settlementExteriorFor} from "./settlement-exterior.ts";
 import {resolvePigeonFlock,type PigeonFlock,type PigeonRoost} from "./settlement-pigeons.ts";
 import {featuresFor,finalSurfaceAt,tileAt,tileForPosition} from "./world.ts";
+import {outsideIntercityWildlifeExclusion,wildlifeLegOutsideIntercityRoad} from "./world-core.ts";
 
 type Feature=ReturnType<typeof featuresFor>[number];
 type Footprint=Readonly<{halfWidthM:number;halfDepthM:number;heightM:number}>;
@@ -90,45 +92,76 @@ function collectFootprint(centre:Feature){
   return [...features.values()];
 }
 
-export function worldPigeonFlockForVillage(place:Place):PigeonFlock|null {
-  // Village wells only in this first registry. No streetside or city placeholder.
-  if(place.kind!=="village") return null;
-  const plan=settlementExteriorFor(place),plot=plan.plots.find(p=>p.kind==="well");
+function resolvedRoostFeature(place:Place,kind:"well"|"inn"|"butcher") {
+  const plot=settlementExteriorFor(place).plots.find(p=>kind==="well"?p.kind==="well":p.service===kind);
   if(!plot)return null;
   const seenTiles=new Set<string>();
-  let well:Feature|undefined;
   for(const p of plot.candidates){
     const tile=tileForPosition(p.x,p.z,STATIC_LEVEL);
     if(seenTiles.has(tile.key))continue;
     seenTiles.add(tile.key);
-    well=featuresFor(tile).find(f=>f.kind==="well"&&f.code.endsWith("/"+plot.id));
-    if(well)break;
+    const prop=featuresFor(tile).find(f=>f.code.endsWith("/"+plot.id)
+      && (kind==="well"?f.kind==="well":f.kind==="service"&&f.service===kind));
+    if(prop)return prop;
   }
-  if(!well)return null;
-  const footprint=collectFootprint(well);
+  return null;
+}
+
+function flockAtRoof(place:Place,roostFeature:Feature):PigeonFlock|null {
+  const inn=roostFeature.service==="inn",
+    layout=inn?INN_ROOF:roostFeature.service==="butcher"?BUTCHER_ROOF:null,
+    width=layout?(roostFeature.widthM??0)*layout.footprintScale:wellWidth,
+    depth=layout?(roostFeature.depthM??0)*layout.footprintScale:wellWidth,
+    height=layout?layout.bottomM+layout.thicknessM:wellTop;
+  if(!outsideIntercityWildlifeExclusion(roostFeature.x,roostFeature.z,.75))return null;
+  if(!(width>0&&depth>0))return null;
+  const footprint=collectFootprint(roostFeature);
   if(!footprint)return null;
-  const sample=compilePigeonObstacleColumns(footprint,well.code);
+  const sample=compilePigeonObstacleColumns(footprint,roostFeature.code);
   if(!sample)return null;
-  const origin={...sourceToLonLat(well.x,well.z),elevation:well.y+wellTop},
-    yawRad=well.yawRad??0,roof:Column={x:well.x,z:well.z,base:well.y,yaw:yawRad,
-      halfWidthM:wellWidth/2,halfDepthM:wellWidth/2,heightM:wellTop},
-    roost:PigeonRoost={origin,yawRad,placeCode:place.code,featureCode:well.code,widthM:wellWidth,depthM:wellWidth};
+  const {x,z,y,code}=roostFeature, yawRad=roostFeature.yawRad??0,
+    origin={...sourceToLonLat(x,z),elevation:y+height},
+    roof:Column={x,z,base:y,yaw:yawRad,halfWidthM:width/2,halfDepthM:depth/2,heightM:height},
+    roost:PigeonRoost={origin,yawRad,placeCode:place.code,featureCode:code,widthM:width,depthM:depth};
+  let chimney:Column|undefined;
+  if(inn){
+    const east=roostFeature.widthM!*INN_ROOF.chimneyXFraction,south=roostFeature.depthM!*INN_ROOF.chimneyZFraction,
+      units=sourceUnitsPerMetreAt(z),c=Math.cos(yawRad),s=Math.sin(yawRad);
+    chimney={x:wrapSourceX(x+(east*c+south*s)*units.x),z:z+(-east*s+south*c)*units.z,
+      base:y,yaw:yawRad,halfWidthM:INN_ROOF.chimneyWidthM/2,halfDepthM:INN_ROOF.chimneyWidthM/2,
+      heightM:INN_ROOF.chimneyBottomM+INN_ROOF.chimneyHeightM};
+  }
   const obstacleAt=(p:CanonicalPosition)=>{
-    const {x,z}=lonLatToSource(p.lon,p.lat),s=finalSurfaceAt(x,z);
-    // Do not certify unknown free-standing canopy outside the cleared village.
-    if(s.water.kind!=="none" || s.deckHeight!==null || s.vegetationDensityScale>0 ||
-        (s.reservedUse!==place.code && s.traversal!=="road"))return null;
-    const ground=matchColumn(roof,x,z,0)?origin.elevation:s.surfaceHeight;
-    return Math.max(ground,sample(x,z));
+    const q=lonLatToSource(p.lon,p.lat),s=finalSurfaceAt(q.x,q.z);
+    // Outside an emitted roof, unknown ground/canopy in a flight column fails closed.
+    const onRoof=matchColumn(roof,q.x,q.z,0);
+    if((!layout || !onRoof) && (s.water.kind!=="none" || s.deckHeight!==null || s.vegetationDensityScale>0 ||
+        (s.reservedUse!==place.code && s.traversal!=="road")))return null;
+    const ground=onRoof?origin.elevation:s.surfaceHeight;
+    const flue=chimney && matchColumn(chimney,q.x,q.z,margin)?chimney.base+chimney.heightM:-Infinity;
+    return Math.max(ground,flue,sample(q.x,q.z));
   };
-  return resolvePigeonFlock(roost,obstacleAt);
+  return resolvePigeonFlock(roost,obstacleAt,(a,b)=>wildlifeLegOutsideIntercityRoad(
+    lonLatToSource(a.lon,a.lat),lonLatToSource(b.lon,b.lat),.75));
+}
+
+export function worldPigeonFlockForSettlement(place:Place):PigeonFlock|null {
+  if(place.kind!=="village" && place.kind!=="city")return null;
+  // Fixed catalogue, not a focus-dependent search. Try the next emitted
+  // civic roof when the road/clearance proof rejects the previous one.
+  for(const kind of ["well","inn","butcher"] as const){
+    const prop=resolvedRoostFeature(place,kind);
+    const flock=prop?flockAtRoof(place,prop):null;
+    if(flock)return flock;
+  }
+  return null;
 }
 
 const cache=new Map<string,PigeonFlock|null>();
-export function seededPigeonFlockForVillage(place:Place):PigeonFlock|null{
-  if(place.kind!=="village")return null;
+export function seededPigeonFlockForSettlement(place:Place):PigeonFlock|null{
+  if(place.kind!=="village" && place.kind!=="city")return null;
   if(cache.has(place.code))return cache.get(place.code)!;
-  const flock=worldPigeonFlockForVillage(place);
+  const flock=worldPigeonFlockForSettlement(place);
   cache.set(place.code,flock);
   while(cache.size>CACHE_LIMIT)cache.delete(cache.keys().next().value!);
   return flock;
