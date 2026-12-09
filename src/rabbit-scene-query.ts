@@ -1,5 +1,6 @@
 import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
 import { canonicalCell, cubeFaceToUnit, greatCircleDistance, unitToLonLat, type LonLat } from "./planet.ts";
+import {rabbitForageStateAt,rabbitForageCertificate} from "./rabbit-forage-state.ts";
 import { RABBIT_TERRITORY_LEVEL, type RabbitWarren } from "./rabbit-warren.ts";
 
 const radiusM = 90;
@@ -48,6 +49,15 @@ export function createRabbitSceneQuery(resolve: (p: LonLat) => RabbitWarren | nu
     get revision() { return version; },
     request(focus: LonLat | null) { requested = focus ? rabbitTerritoriesNear(focus) : new Map(); },
     step,
+    get routesCertified(){return rabbitForageCertificate!==null},
+    visibleAt(focus:LonLat,tick:number) {
+      return [...requested.keys()].flatMap(id=>cache.get(id)?.rabbits??[])
+        .map(rabbit=>rabbitForageStateAt(rabbit,tick))
+        .map(rabbit=>({rabbit,distance:greatCircleDistance(focus,rabbit.position)}))
+        .filter(result=>result.distance<=radiusM)
+        .sort((a,b)=>a.distance-b.distance||(a.rabbit.code<b.rabbit.code?-1:1))
+        .slice(0,RABBIT_VISIBLE_LIMIT).map(result=>result.rabbit);
+    },
     visible(focus: LonLat) {
       return [...requested.keys()].flatMap(id => cache.get(id)?.rabbits ?? [])
         .map(rabbit => ({ rabbit, distance: greatCircleDistance(focus, rabbit.position) }))
