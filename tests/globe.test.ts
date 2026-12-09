@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { WORLD_SEED } from "../src/config.ts";
 import { buildGlobeSurface, globeSurfaceColor } from "../src/globe-surface.ts";
 import { terrainTint } from "../src/geometry.ts";
 import { continents } from "../src/geography.ts";
@@ -243,7 +244,8 @@ test("the globe worker answers with a transferred surface or an error", async ()
     scope.self = previous;
   }
   const [message, options] = sent[0];
-  assert.deepEqual(Object.keys(message), ["id", "width", "height", "pixels"]);
+  assert.deepEqual(Object.keys(message), ["id", "width", "height", "pixels", "seed"]);
+  assert.equal(message.seed, WORLD_SEED);
   assert.equal(message.id, 7);
   assert.deepEqual(
     message.pixels,
