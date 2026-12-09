@@ -223,7 +223,7 @@ function canonicalOffset(
 }
 
 /** Metres east/north of the settlement centre for a source-space point (inverse of canonicalOffset). */
-function offsetForSource(place: Place, x: number, z: number) {
+export function offsetForSource(place: Place, x: number, z: number) {
   const metrics = metricsFor(place), ll = sourceToLonLat(x, z);
   return {
     eastM: normalizeLongitude(ll.lon - place.canonicalPosition.lon) / metrics.radiansPerEastM,

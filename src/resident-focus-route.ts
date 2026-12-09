@@ -3,8 +3,40 @@ import {
   advanceFocusRoute, metricCursorAt, metricRoutePosition, OBSERVED_RESIDENT_WALK_MPS, prepareMetricRoute,
   type FocusFootprint, type MetricRouteCursor,
 } from "./focus-locomotion.ts";
-import { legalPosition, type ResidentRoutineLeg } from "./simulation.ts";
+import { legalPosition, offsetForSource, type ResidentRoutineLeg } from "./simulation.ts";
+import { CANONICAL_METRES_PER_SOURCE_UNIT } from "./planet.ts";
+import { cameraElevationForHalfHeight, type View } from "./world-core.ts";
 import type { Place } from "./geography.ts";
+
+/** Project the local camera's ground footprint into this resident's route
+ * frame before adding hysteresis. A caller handles close-view eligibility
+ * and chooses physically sufficient lead based on the bounded query cadence.
+ * Do not gate this on whether an actor sprite happened to be rendered. */
+export function residentFocusFootprintForView(
+  place: Place,
+  view: Pick<View, "x" | "z" | "yaw" | "halfHeight" | "aspect" | "elevationAngle" | "cameraSideReach">,
+  buffer: Pick<FocusFootprint, "entryBufferM" | "exitBufferM">,
+): FocusFootprint {
+  const pitch = view.elevationAngle ?? cameraElevationForHalfHeight(view.halfHeight);
+  const reach = view.cameraSideReach ?? 0;
+  if (![view.x, view.z, view.yaw, view.halfHeight, view.aspect, pitch, reach,
+      buffer.entryBufferM, buffer.exitBufferM].every(Number.isFinite) ||
+      view.halfHeight <= 0 || view.aspect <= 0 || pitch <= 0 || pitch > Math.PI / 2 ||
+      reach < 0 || buffer.entryBufferM < 0 || buffer.exitBufferM < buffer.entryBufferM)
+    throw new RangeError("Invalid camera footprint or locomotion buffer");
+  // The camera's facing side extends the ground footprint by its conservative
+  // relief reach. Source camera z increases south, opposite metric north.
+  const shiftM = reach * CANONICAL_METRES_PER_SOURCE_UNIT / 2;
+  const origin = offsetForSource(place, view.x, view.z);
+  return {
+    origin: { eastM: origin.eastM + Math.sin(view.yaw) * shiftM,
+      northM: origin.northM - Math.cos(view.yaw) * shiftM },
+    angleRad: view.yaw,
+    halfWidthM: view.halfHeight * view.aspect * CANONICAL_METRES_PER_SOURCE_UNIT,
+    halfDepthM: view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT / Math.sin(pitch) + shiftM,
+    ...buffer,
+  };
+}
 
 /** Reconstruct a carryable cursor for a routine leg certified by Simulation.
  * The initial distance is used once, not refreshed from the 24× baseline.

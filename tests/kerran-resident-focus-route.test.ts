@@ -9,7 +9,7 @@ test("Kerran ordinary commute consumes its authorized route at the two real rate
   const { villages } = await import("../src/geography.ts");
   const { tickAtLocalTime, TIME_SCALE } = await import("../src/clock.ts");
   const { residentAt } = await import("../src/simulation.ts");
-  const { residentFocusRoute, trackResidentRoutineWalk } = await import("../src/resident-focus-route.ts");
+  const { residentFocusRoute, trackResidentRoutineWalk, residentFocusFootprintForView } = await import("../src/resident-focus-route.ts");
   assert.equal(WORLD_SEED, "ADVISOR-0126-KERRAN");
   const place = villages[0], index = 1; // Source-verified garden→inn departure in the reference Kerran visit.
   const tick = tickAtLocalTime(2, 17 * 3600, place.canonicalPosition.lon);
@@ -26,12 +26,15 @@ test("Kerran ordinary commute consumes its authorized route at the two real rate
     assert.deepEqual(routine, residentAt(place, index, tick)); // Optional descriptor doesn't alter workers/snapshots.
     return found;
   })();
+  const { CANONICAL_METRES_PER_SOURCE_UNIT: mpu } = await import("../src/planet.ts");
   const walk = residentFocusRoute(place, leg), start = walk.at(walk.start);
   assert.equal(start.grounded, true);
   assert.equal(start.arrived, false);
-  const origin = leg.path[0], area = {
-    origin, angleRad: 0, halfWidthM: 12, halfDepthM: 12, entryBufferM: 18, exitBufferM: 24,
-  };
+  const area = residentFocusFootprintForView(place, {
+    x: start.x, z: start.z, yaw: .22, halfHeight: 10 / mpu, aspect: 780 / 520, cameraSideReach: 0,
+  }, { entryBufferM: 18, exitBufferM: 24 });
+  assert.ok(Math.hypot(area.origin.eastM - start.eastM, area.origin.northM - start.northM) < 1e-6);
+  assert.ok(Math.abs(area.halfWidthM - 15) < 1e-6);
   const observed = walk.advance(walk.start, 10, area);
   assert.equal(observed.blocked, false);
   assert.equal(observed.position.arrived, false);
