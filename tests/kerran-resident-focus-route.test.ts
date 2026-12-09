@@ -168,6 +168,8 @@ test("Kerran long tick interval replans at the due routine boundary, not at the 
   const { CANONICAL_METRES_PER_SOURCE_UNIT: mpu } = await import("../src/planet.ts");
   assert.equal(WORLD_SEED, "ADVISOR-0126-KERRAN");
   const place = villages[0], lon = place.canonicalPosition.lon;
+  const { createCampaign } = await import("../src/campaign.ts");
+  const campaign = createCampaign(Date.UTC(2026, 11, 9, 12));
   const departure = tickAtLocalTime(2, 39420, lon), change = tickAtLocalTime(2, 45000, lon);
   const initial = residentAt(place, 54, departure), { code } = initial;
   const area = { x: initial.x, z: initial.z, yaw: 0, halfHeight: 220 / mpu, aspect: 1.5, entryBufferM: 18, exitBufferM: 24 };
@@ -182,6 +184,7 @@ test("Kerran long tick interval replans at the due routine boundary, not at the 
   assert.equal(atChange.activity, "commute");
   assert.equal(atChange.indoors, false);
   assert.match(atChange.route, /RESIDENCE\/54\/ENTRANCE$/);
+  assert.equal(precise.residentFocusCheckpoint(campaign), null, "a retargeted leg cannot be silently omitted");
   assert.ok(atChange.travelProgress! < .000001, "new route starts at the actual feet when lunch becomes due");
   const a = offsetForSource(place, before.x, before.z), b = offsetForSource(place, atChange.x, atChange.z);
   assert.ok(Math.hypot(a.eastM - b.eastM, a.northM - b.northM) <= 0.556,
@@ -195,4 +198,63 @@ test("Kerran long tick interval replans at the due routine boundary, not at the 
   const c = offsetForSource(place, fromCoarse.x, fromCoarse.z), d = offsetForSource(place, reference.x, reference.z);
   assert.ok(Math.hypot(c.eastM - d.eastM, c.northM - d.northM) < .00001,
     "a long sample and a step exactly at the routine boundary reach the same lawful point");
+});
+
+test("Kerran same-leg campaign receipt restores actual feet and advances closed time at the distant rate", async () => {
+  const { WORLD_SEED } = await import("../src/config.ts");
+  const { createCampaign } = await import("../src/campaign.ts");
+  const { villages } = await import("../src/geography.ts");
+  const { tickAtLocalTime, TIME_SCALE } = await import("../src/clock.ts");
+  const { LazySimulation, residentAt } = await import("../src/simulation.ts");
+  const { CANONICAL_METRES_PER_SOURCE_UNIT: mpu } = await import("../src/planet.ts");
+  assert.equal(WORLD_SEED, "ADVISOR-0126-KERRAN");
+  const campaign = createCampaign(Date.UTC(2026, 11, 9, 12));
+  const place = villages[0], index = 1;
+  const start = tickAtLocalTime(2, 17 * 3600, place.canonicalPosition.lon);
+  const baseline = residentAt(place, index, start), { code } = baseline;
+  const camera = { x: baseline.x, z: baseline.z, yaw: .22,
+    halfHeight: 10 / mpu, aspect: 1.5, entryBufferM: 18, exitBufferM: 24 };
+  const run = new LazySimulation();
+  run.stepResidentFocus(start, camera, [code]);
+  const saved = start + 10 * TIME_SCALE;
+  run.stepResidentFocus(saved, camera);
+  const receipt = JSON.parse(JSON.stringify(run.residentFocusCheckpoint(campaign)));
+  assert.equal(receipt.walks.length, 1);
+  assert.deepEqual(Object.keys(receipt.walks[0]).sort(), ["code", "distanceM", "routeStamp", "tick"]);
+  const justOpened = new LazySimulation();
+  assert.equal(justOpened.restoreResidentFocusCheckpoint(campaign, receipt, saved), true);
+  assert.deepEqual(justOpened.projectedResidentByCode(code), run.projectedResidentByCode(code));
+  assert.equal(justOpened.carriesResidentFocusWalk(code), true);
+  const later = saved + TIME_SCALE;
+  run.stepResidentFocus(saved, undefined);
+  run.stepResidentFocus(later, undefined);
+  const reopened = new LazySimulation();
+  assert.equal(reopened.restoreResidentFocusCheckpoint(campaign, receipt, later), true);
+  assert.deepEqual(reopened.projectedResidentByCode(code), run.projectedResidentByCode(code));
+  assert.notDeepEqual(reopened.projectedResidentByCode(code)!.position, residentAt(place, index, later).position);
+  assert.ok(Math.abs(reopened.projectedResidentByCode(code)!.travelProgress! *
+    reopened.projectedResidentByCode(code)!.travelDistanceM! - (50 / 9 + TIME_SCALE)) < 1e-6);
+  const afterArrival = saved + 15 * TIME_SCALE;
+  const converged = new LazySimulation();
+  run.stepResidentFocus(afterArrival, undefined);
+  assert.equal(converged.restoreResidentFocusCheckpoint(campaign, receipt, afterArrival), true);
+  assert.equal(converged.residentFocusWalkCount, 0);
+  assert.deepEqual(converged.projectedResidentByCode(code), run.projectedResidentByCode(code));
+
+  for (const [record, data] of [
+    [createCampaign(campaign.createdAtMs + 1), receipt],
+    [{ ...campaign, seed: "ADVISOR-0126-ELSEWHERE" }, receipt],
+    [campaign, { ...receipt, tick: afterArrival + 1 }],
+    [campaign, { ...receipt, foundation: "unknown-foundation" }],
+    [campaign, { ...receipt, walks: [receipt.walks[0], receipt.walks[0]] }],
+    [campaign, { ...receipt, walks: [receipt.walks[0], { ...receipt.walks[0], code: "no-such-place/RESIDENT/1" }] }],
+    [campaign, { ...receipt, walks: [{ ...receipt.walks[0], routeStamp: 0 }] }],
+    [campaign, { ...receipt, walks: [{ ...receipt.walks[0], distanceM: -1 }] }],
+    [campaign, { ...receipt, walks: [{ ...receipt.walks[0], distanceM: 99999 }] }],
+  ] as const) {
+    const candidate = new LazySimulation();
+    assert.equal(candidate.restoreResidentFocusCheckpoint(record, data, afterArrival), false);
+    assert.equal(candidate.tick, 0);
+    assert.equal(candidate.residentFocusWalkCount, 0, "validation cannot partially publish a good earlier row");
+  }
 });
