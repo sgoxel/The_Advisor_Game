@@ -1,0 +1,20 @@
+{
+  "seed": "ADVISOR-0126-ALDERWICK",
+  "campaign": {
+    "version": "campaign-v1",
+    "id": "ceffc011af851299",
+    "seed": "ADVISOR-0126-ALDERWICK",
+    "createdAtMs": 1791362909000
+  },
+  "clockOffset": 42509,
+  "scale": 15.270299374405344,
+  "alderwick": {
+    "position": {
+      "lon": -1.1733040321097903,
+      "lat": -0.2784117286605879,
+      "elevation": 41.03591378955845
+    },
+    "code": "ADVISOR-0126-ALDERWICK/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/0/VILLAGE/0",
+    "flock": 4
+  }
+}

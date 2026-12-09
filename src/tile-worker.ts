@@ -1,3 +1,4 @@
+import type {WolfAuthorityJob} from "./wolf-authority-job.ts";
 import type { TileJob } from "./streaming-coverage.ts";
 import type { ResidentQueryJob } from "./resident-query.ts";
 
@@ -10,7 +11,17 @@ let residentSimulation: Promise<{
   endResidentRouteProbes: typeof import("./simulation.ts").endResidentRouteProbes;
 }> | undefined;
 let tileRendererReady: Promise<typeof import("./tile-render-worker.ts")> | undefined;
-self.onmessage = async (event: MessageEvent<TileJob | ResidentQueryJob>) => {
+self.onmessage = async (event: MessageEvent<TileJob | ResidentQueryJob | WolfAuthorityJob>) => {
+  if(event.data.kind==="wolf-authority"){
+    const task=event.data,started=performance.now();
+    try{
+      const {runWolfAuthority}=await import("./wolf-authority-worker-logic.ts");
+      self.postMessage(runWolfAuthority(task));
+    }catch(error){
+      self.postMessage({kind:"wolf-authority",ticket:task.ticket,seed:"",result:null,workerMs:performance.now()-started,error:String(error)});
+    }
+    return;
+  }
   if (event.data.kind === "residents") {
     const job = event.data, started = performance.now(), workerReceiveEpochMs = performance.timeOrigin + started;
     try {
