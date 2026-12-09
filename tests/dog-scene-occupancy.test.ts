@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { ASSET_URLS, assetMesh } from "../src/asset-meshes.ts";
-import { dogEmittedObstacleGuard, requiredDogSceneTiles, type DogSceneTile } from "../src/dog-scene-occupancy.ts";
+import { dogEmittedObstacleGuard, requiredDogSceneTiles, type DogSceneTile, type DogCollisionLayer } from "../src/dog-scene-occupancy.ts";
 import { withEmittedDogTerrainGrades } from "../src/dog-terrain-evidence.ts";
 import type { DogRouteSnapshot } from "../src/dog-route-certificate.ts";
-import type { Geometry, TileGeometry } from "../src/geometry-core.ts";
+import type { TileGeometry } from "../src/geometry-core.ts";
 import { villages } from "../src/geography.ts";
 import { sourceUnitsPerMetreAt } from "../src/physical-scale.ts";
 import { CANONICAL_METRES_PER_SOURCE_UNIT as SCALE, wrapSourceX } from "../src/planet.ts";
@@ -13,7 +13,7 @@ import { LocalRenderFrame } from "../src/render-frame.ts";
 import { featuresFor, finalSurfaceAt, resolvedSettlementHomeDoorFor, tileForPosition } from "../src/world.ts";
 import { certifiedDomesticDogWithEmittedClearance, seededDogHousehold } from "../src/world-domestic-dog.ts";
 
-function extraWall(g: Geometry, triangle: readonly number[]): Geometry {
+function extraWall(g: DogCollisionLayer, triangle: readonly number[]): DogCollisionLayer {
   const idx=g.positions.length/3;
   return {...g,positions:Float32Array.from([...g.positions,...triangle]),
     indices:Uint32Array.from([...g.indices,idx,idx+1,idx+2])};

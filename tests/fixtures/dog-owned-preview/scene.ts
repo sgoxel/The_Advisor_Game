@@ -3,7 +3,8 @@ import {createCampaign} from "../../../src/campaign.ts";
 import {localDayIndex,tickAtLocalTime} from "../../../src/clock.ts";
 import {dogCampaignRegistry} from "../../../src/dog-campaign-registry.ts";
 import {resolveOwnedDogPresentationLane} from "../../../src/dog-owned-lane.ts";
-import {requiredDogSceneTiles,type DogSceneTile} from "../../../src/dog-scene-occupancy.ts";
+import {requiredDogSceneTiles} from "../../../src/dog-scene-occupancy.ts";
+import {dogSurveyHalo,type DogTileSurvey} from "../../../src/dog-stream-survey.ts";
 import {domesticDogModel} from "../../../src/domestic-dog-model.ts";
 import {dogWalkStart,domesticDogAt} from "../../../src/domestic-dog.ts";
 import {createDomesticDogScene} from "../../../src/domestic-dog-scene.ts";
@@ -17,18 +18,19 @@ import {seededDogHousehold} from "../../../src/world-domestic-dog.ts";
 const place=villages[0],index=11, home=seededDogHousehold(place,index)!;
 const frame=new LocalRenderFrame(home.home.x,home.home.z);
 const worker=new Worker(new URL("./worker.ts",import.meta.url),{type:"module"});
-const surveyed:DogSceneTile[]=[];
+const surveyed:{tile:Tile;geometry:TileGeometry}[]=[], packed=new Map<string,DogTileSurvey>();
 try {
   for(const tile of requiredDogSceneTiles(home.home)){
-    const data=await new Promise<TileGeometry>((resolve,reject)=>{
-      worker.onmessage=({data:reply}:MessageEvent<{tile:Tile;data?:TileGeometry;error?:string}>)=>{
-        if(reply.tile.key!==tile.key||!reply.data)reject(new Error(reply.error??"wrong or empty worker tile"));
-        else resolve(reply.data);
+    const reply=await new Promise<{data:TileGeometry;dogSurvey:DogTileSurvey}>((resolve,reject)=>{
+      worker.onmessage=({data:reply}:MessageEvent<{tile:Tile;data?:TileGeometry;dogSurvey?:DogTileSurvey;error?:string}>)=>{
+        if(reply.tile.key!==tile.key||!reply.data||!reply.dogSurvey)reject(new Error(reply.error??"wrong or incomplete worker result"));
+        else resolve({data:reply.data,dogSurvey:reply.dogSurvey});
       };
       worker.onerror=event=>reject(new Error(event.message));
-      worker.postMessage({tile,kind:"detail"});
+      worker.postMessage({tile,kind:"detail",dogSurveyHomes:[home.home]});
     });
-    surveyed.push({tile,geometry:data});
+    surveyed.push({tile,geometry:reply.data});
+    packed.set(tile.key,reply.dogSurvey);
   }
 } finally {worker.terminate();}
 
@@ -37,7 +39,9 @@ const campaign=createCampaign(Date.UTC(2026,0,1)), registry=dogCampaignRegistry(
   lock:async()=>{throw Error("fixture must not register a dog");},
 });
 const features=featuresFor(tileForPosition(home.home.x,home.home.z,13));
-const supported=resolveOwnedDogPresentationLane(campaign,place.id,index,100000,features,surveyed,registry);
+const halo=dogSurveyHalo(home.home,packed);
+if(!halo)throw new Error("compact native survey halo rejected");
+const supported=resolveOwnedDogPresentationLane(campaign,place.id,index,100000,features,halo,registry);
 if(!supported)throw new Error("actual seeded dog route or visible support rejected");
 const {dog}=supported;
 const routes=[supported],localTick=(s:number)=>tickAtLocalTime(3,s,dog.lon),
@@ -129,7 +133,7 @@ function show(name:keyof typeof offsets="out",band:"hero"|"close"|"wide"|"far"="
     });
     return {modelLiftM:y,actualGapM:Number.isFinite(floor)?(r.projected.y-floor)*SCALE+y:null,sole};
   }):[];
-  return { device:device.deviceType,tick,nativeTiles:surveyed.length,laneM:dog!.lane.at(-1)!.distance,
+  return { device:device.deviceType,tick,nativeTiles:surveyed.length,surveyBytes:[...packed.values()].reduce((n,x)=>n+x.bytes,0),laneM:dog!.lane.at(-1)!.distance,
     state,...review,contact };
 }
 Object.assign(window,{showOwnedDog:show,dogFixtureResize:(w:number,h:number)=>app.resizeCanvas(w,h)});

@@ -6,9 +6,10 @@ import {createCampaign} from "../src/campaign.ts";
 import {localDayIndex,tickAtLocalTime} from "../src/clock.ts";
 import {dogCampaignRegistry} from "../src/dog-campaign-registry.ts";
 import {resolveOwnedDogLane,resolveOwnedDogPresentationLane} from "../src/dog-owned-lane.ts";
-import {dogEmittedObstacleGuard,dogEmittedSceneGuard,requiredDogSceneTiles,type DogSceneTile} from "../src/dog-scene-occupancy.ts";
+import {dogEmittedObstacleGuard,dogEmittedSceneGuard,requiredDogSceneTiles,type DogSceneTile,type DogCollisionLayer} from "../src/dog-scene-occupancy.ts";
+import {DOG_SURVEY_MAX_BYTES,dogSurveyHalo,dogSurveyTransfer,packDogTileSurvey,type DogTileSurvey} from "../src/dog-stream-survey.ts";
 import {dogWalkStart,domesticDogAt} from "../src/domestic-dog.ts";
-import type {Geometry,TileGeometry} from "../src/geometry-core.ts";
+import type {TileGeometry} from "../src/geometry-core.ts";
 import {villages} from "../src/geography.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE} from "../src/planet.ts";
 import {LocalRenderFrame} from "../src/render-frame.ts";
@@ -20,9 +21,13 @@ test("fixed Alderwick #11 SEED dog stops before the real detail obstruction and 
   const required=requiredDogSceneTiles(home.home);
   assert.equal(required.length,9);
   const previous=Object.getOwnPropertyDescriptor(globalThis,"self"),nativeFetch=globalThis.fetch;
-  let emitted:DogSceneTile|undefined, failure:string|undefined;
-  Object.defineProperty(globalThis,"self",{configurable:true,value:{postMessage(msg:{tile:DogSceneTile["tile"];data?:TileGeometry;error?:string}) {
+  let emitted:DogSceneTile|undefined, failure:string|undefined,packed:DogTileSurvey|undefined,
+    transfers:readonly Transferable[]=[];
+  let originalBytes=0;
+  Object.defineProperty(globalThis,"self",{configurable:true,value:{postMessage(msg:{tile:DogSceneTile["tile"];data?:TileGeometry;dogSurvey?:DogTileSurvey;error?:string},options?:{transfer:Transferable[]}) {
     failure=msg.error;emitted=msg.data?{tile:msg.tile,geometry:msg.data}:undefined;
+    packed=msg.dogSurvey;transfers=options?.transfer??[];
+    if(msg.data&&packed)originalBytes+=Object.values(msg.data).reduce((n,g)=>n+(g?.positions?.byteLength??0)+(g?.indices?.byteLength??0),0);
   }}});
   globalThis.fetch=async (input,init)=>{
     const url=typeof input==="string"?new URL(input):input instanceof URL?input:new URL(input.url);
@@ -34,13 +39,39 @@ test("fixed Alderwick #11 SEED dog stops before the real detail obstruction and 
     else Reflect.deleteProperty(globalThis,"self");
   });
   const {renderTileJob}=await import("../src/tile-render-worker.ts");
-  const tiles: DogSceneTile[]=[];
+  const tiles: DogSceneTile[]=[],surveys=new Map<string,DogTileSurvey>();
   for(const tile of required) {
-    await renderTileJob({tile,kind:"detail"},performance.now());
-    assert.ok(emitted,failure);
-    tiles.push(emitted);
+    await renderTileJob({tile,kind:"detail",dogSurveyHomes:[home.home]},performance.now());
+    assert.ok(emitted,failure);assert.ok(packed,"the native tile worker embeds the requested survey");
+    assert.ok(packed.bytes<=DOG_SURVEY_MAX_BYTES);
+    for(const buffer of dogSurveyTransfer(packed))assert.equal(transfers.filter(item=>item===buffer).length,1);
+    assert.ok(Object.values(packed.geometry).every(layer=>Object.keys(layer).length===2));
+    surveys.set(tile.key,packed);tiles.push(emitted);
   }
   assert.ok(Object.keys(ASSET_URLS).every(code=>assetMesh(code)),"use actual GLBs, not missing-asset procedural substitutions");
+  const compactBytes=[...surveys.values()].reduce((sum,x)=>sum+x.bytes,0);
+  assert.ok(compactBytes>0&&compactBytes<originalBytes/3);
+  const compact=dogSurveyHalo(home.home,surveys);
+  assert.ok(compact);
+  assert.equal(dogSurveyHalo({...home.home,x:home.home.x+.000001},surveys),null,"same tile IDs are not the same capture centre");
+  const missing=new Map(surveys);missing.delete(required[0].key);
+  assert.equal(dogSurveyHalo(home.home,missing),null);
+  const wrongBytes=new Map(surveys);wrongBytes.set(required[0].key,{...surveys.get(required[0].key)!,bytes:1});
+  assert.equal(dogSurveyHalo(home.home,wrongBytes),null);
+  assert.equal(packDogTileSurvey(required[0],tiles[0].geometry,Array.from({length:5},()=>home.home)),null);
+  assert.equal(packDogTileSurvey(required[0],tiles[0].geometry,[home.home,home.home]),null);
+  const local=surveys.get(required[4].key)!;
+  const near=local.geometry.terrain;
+  assert.ok(near.indices.length>=3);
+  const repeated=new Uint32Array(3*(Math.floor(DOG_SURVEY_MAX_BYTES/12)+1));
+  for(let i=0;i<repeated.length;i++)repeated[i]=near.indices[i%3];
+  assert.equal(packDogTileSurvey(local.tile,{...local.geometry,terrain:{positions:near.positions,indices:repeated}},[home.home]),null,
+    "over-budget transfer is rejected rather than silently truncating collision geometry");
+  await renderTileJob({tile:required[4],kind:"detail"},performance.now());
+  assert.ok(emitted,failure);assert.equal(packed,undefined,"unchanged worker path sends nothing without a request");
+  await renderTileJob({tile:required[4],kind:"coverage",dogSurveyHomes:[home.home]},performance.now());
+  assert.ok(emitted,failure);assert.equal(packed,undefined,"coarse coverage cannot certify a close route");
+  console.log(`Survey bytes ${compactBytes} vs native positions/indices ${originalBytes} over the same nine jobs`);
   const f=featuresFor(tileForPosition(home.home.x,home.home.z,13));
   const candidate=ownedDogFrontageLane(place,index,f);
   assert.ok(candidate,"real path yields exactly one inset candidate");
@@ -67,6 +98,8 @@ test("fixed Alderwick #11 SEED dog stops before the real detail obstruction and 
   assert.ok(view);
   assert.ok(Math.abs(view.supportOffsetM-.08)<.001);
   assert.deepEqual(view,reordered);
+  assert.deepEqual(resolveOwnedDogPresentationLane(campaign,place.id,index,100000,f,compact,registry),view,
+    "packed real route and support must remain exactly the same");
   assert.deepEqual(view.dog,dog,"render support must not modify clock, positions or ownership");
   assert.equal(resolveOwnedDogPresentationLane(campaign,place.id,index,100000,f,tiles.slice(1),registry),null);
 
@@ -75,7 +108,7 @@ test("fixed Alderwick #11 SEED dog stops before the real detail obstruction and 
   const frame=new LocalRenderFrame(home.home.x,home.home.z);
   const tile=tileForPosition(home.home.x,home.home.z),transform=frame.patchTransform(tile);
   const angle=transform.yawDegrees*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
-  const geometry=(original:Geometry,rects:readonly (readonly [number,number,number])[])=>{
+  const geometry=(original:DogCollisionLayer,rects:readonly (readonly [number,number,number])[])=>{
     const positions:number[]=[],indices:number[]=[];
     for(const [x0,x1,h] of rects){
       const j=positions.length/3;

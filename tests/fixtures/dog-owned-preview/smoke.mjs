@@ -28,7 +28,7 @@ try{
   const h=await capture("home","returned","hero",-1);
   const close=await capture("close","out","close");
   const wide=await capture("wide","out","wide"), far=await evalDog("out","far"), revisit=await evalDog("out","hero");
-  assert.equal(a.device,"webgl2");assert.equal(a.nativeTiles,9); assert.ok(a.laneM>5.5&&a.laneM<5.6);
+  assert.equal(a.device,"webgl2");assert.equal(a.nativeTiles,9);assert.ok(a.surveyBytes>0&&a.surveyBytes<9*256*1024); assert.ok(a.laneM>5.5&&a.laneM<5.6);
   assert.equal(a.visible.length,1);assert.equal(a.drawBatches,1);
   assert.ok(close.triangles<a.triangles&&close.triangles>0);
   assert.equal(a.state.action,"outbound");assert.equal(b.state.action,"outbound");assert.notEqual(a.visible[0].pose,b.visible[0].pose);

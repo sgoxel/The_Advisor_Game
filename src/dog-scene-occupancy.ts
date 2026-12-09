@@ -1,5 +1,5 @@
 import type { DogGround, DogHousehold, DogPoint } from "./domestic-dog.ts";
-import type { Geometry, TileGeometry } from "./geometry-core.ts";
+import type { Geometry } from "./geometry-core.ts";
 import { CANONICAL_METRES_PER_SOURCE_UNIT as SCALE } from "./planet.ts";
 import { LocalRenderFrame } from "./render-frame.ts";
 import { tileAt, tileForPosition, type Tile } from "./world.ts";
@@ -8,8 +8,13 @@ type Point = { x: number; y: number; z: number };
 type ElevatedDogPoint = DogPoint & Readonly<{elevation:number}>;
 type Bounds = { loX: number; hiX: number; loZ: number; hiZ: number };
 type Face = Bounds & { points: readonly Point[]; high: number; structure: boolean };
-export type DogSceneTile = Readonly<{ tile: Tile; geometry: TileGeometry }>;
-const MAX_PADS_M=12, MAX_TILES=9, MAX_TRIANGLES=750_000, WALKABLE_STEP_M=.09;
+export type DogCollisionLayer=Pick<Geometry,"positions"|"indices">;
+export type DogCollisionGeometry={
+  [K in "terrain"|"structures"|"detail"|"nature"]:DogCollisionLayer;
+}&{[K in "closeDetail"|"streetTrees"]?:DogCollisionLayer};
+export type DogSceneTile = Readonly<{ tile: Tile; geometry: DogCollisionGeometry; surveyHome?: DogPoint }>;
+export const DOG_SUPPORT_RADIUS_M=12;
+const MAX_PADS_M=DOG_SUPPORT_RADIUS_M, MAX_TILES=9, MAX_TRIANGLES=750_000, WALKABLE_STEP_M=.09;
 const layers = ["structures","detail","closeDetail","nature","streetTrees"] as const;
 const finite = (v: Point) => [v.x,v.y,v.z].every(Number.isFinite);
 
@@ -68,16 +73,18 @@ export function dogEmittedSceneGuard(home: DogHousehold, supplied: readonly DogS
   for(const tile of required){
     const pack=byKey.get(tile.key);
     if(!pack||pack.tile.level!==tile.level||pack.tile.size!==tile.size||pack.tile.minX!==tile.minX||pack.tile.minZ!==tile.minZ||!pack.geometry)return null;
+    const verifiedCentre=pack.surveyHome?.x===home.home.x&&pack.surveyHome?.z===home.home.z;
+    if(pack.surveyHome&&!verifiedCentre)return null;
     const base=frame.patchTransform(tile), yaw=base.yawDegrees*Math.PI/180, c=Math.cos(yaw),s=Math.sin(yaw);
     const convert=(p:Float32Array,i:number):Point=>({
       x:(base.x+c*p[i]+s*p[i+2])*SCALE,y:p[i+1]*SCALE,z:(base.z-s*p[i]+c*p[i+2])*SCALE,
     });
-    function ingest(g:Geometry|undefined,terrain:boolean,structure=false) {
+    function ingest(g:DogCollisionLayer|undefined,terrain:boolean,structure=false) {
       if(!g)return !terrain;
       const {indices,positions}=g;
       if(!(positions instanceof Float32Array)||!(indices instanceof Uint32Array)||positions.length%3||indices.length%3)return false;
       faceCount+=indices.length/3;
-      if(faceCount>MAX_TRIANGLES||terrain&&indices.length===0)return false;
+      if(faceCount>MAX_TRIANGLES||terrain&&indices.length===0&&!verifiedCentre)return false;
       for(let i=0;i<indices.length;i+=3){
         const a=indices[i]*3,b=indices[i+1]*3,d=indices[i+2]*3;
         if(Math.max(a,b,d)+2>=positions.length)return false;
