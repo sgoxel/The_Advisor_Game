@@ -1258,6 +1258,46 @@ test("time-bounded legal paths never jump to an unfinished endpoint", () => {
   assert.deepEqual(midway, replay);
 });
 
+test("three residents wait indoors only after completing their normal homebound walk", () => {
+  const place = villages[0], lon = place.canonicalPosition.lon,
+    at = (second: number) => tickAtLocalTime(1, second, lon),
+    day = localDayIndex(at(12 * HOUR), lon), weekday = localWeekday(at(12 * HOUR), lon);
+  // Independent real routines: an innkeeper, a farmer, and a butcher.
+  for (const index of [0, 3, 4]) {
+    const resident = residentFoundationAt(place, index), door = resolvedSettlementHomeDoorFor(place, index),
+      plan = dailyPlan(resident, resident.traits, day, weekday),
+      step = plan.findLastIndex((entry, i) => entry.kind === "commute" && entry.anchor === "home" &&
+        plan[i + 1]?.anchor === "home" && plan[i + 1]?.indoors);
+    assert.ok(door && step > 0, "fixture requires a real owned door and a planned indoor activity");
+    const depart = plan[step].start, next = plan[step + 1],
+      before = residentAt(place, index, at(depart + 1)),
+      halfway = residentAt(place, index, at(depart + Math.floor(before.travelDistanceM! / 2))),
+      waiting = residentAt(place, index, at(next.start - 60)),
+      later = residentAt(place, index, at(next.start - 1)),
+      arrivedActivity = residentAt(place, index, at(next.start));
+    for (const walking of [before, halfway]) {
+      assert.equal(walking.code, resident.code);
+      assert.equal(walking.activity, "commute");
+      assert.equal(walking.indoors, false, "a still-unfinished trip is not indoor occupancy");
+      assert.ok(walking.grounded && walking.travelProgress! < 1 && !walking.route.startsWith("BLOCKED:"));
+    }
+    assert.ok(greatCircleDistance(before.position, halfway.position) > 1, "the outdoor resident moves");
+    assert.ok(greatCircleDistance(halfway.position, sourceToLonLat(door.x, door.z)) > 1,
+      "an incomplete walk must remain outside");
+    for (const state of [waiting, later]) {
+      assert.equal(state.code, resident.code);
+      assert.ok(state.grounded && state.indoors);
+      assert.equal(state.route, resident.homeEntrance);
+      assert.equal(state.task, "At home");
+      assert.equal(state.activity, "rest");
+      assert.equal(state.travelProgress, undefined);
+    }
+    assert.equal(arrivedActivity.code, resident.code);
+    assert.equal(arrivedActivity.activity, next.kind, "dinner or sleep starts at its own scheduled time");
+    assert.ok(arrivedActivity.indoors && arrivedActivity.grounded);
+  }
+});
+
 test("same-door indoor work needs no invented street commute", () => {
   const point = { eastM: 8, northM: -3 }, stationary = [point, point],
     arrived = timedWalkOnPath(stationary, 0);

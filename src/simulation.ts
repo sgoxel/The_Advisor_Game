@@ -2107,13 +2107,21 @@ function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, 
   // anchor. Do not query, replay or validate yesterday's routes on camera
   // focus/inspection. Route legality is resolved for today's actual walk
   // requests and reused through the canonical resident path cache.
+  // A homebound commute is outdoors only while walking. After reaching
+  // the owned door, wait indoors if the next scheduled activity is also
+  // at home; do not start that activity ahead of its scheduled time.
+  const indoorsAtDestination = (step: number) => {
+    const entry = plan[step], next = plan[step + 1];
+    return entry.indoors || (entry.kind === "commute" && entry.anchor === "home" &&
+      next?.anchor === "home" && next.indoors);
+  };
   const initialAnchor: RoutineAnchor = plan[0].anchor,
     morning = standingSpot(place, foundation, initialAnchor,
       anchorOffset(place, foundation, initialAnchor), !plan[0].indoors);
   let offset = morning,
     actualAnchor: RoutineAnchor | "en route" = initialAnchor,
     actuallyIndoors = plan[0].indoors;
-  type Leg = { path: Offset[]; start: number; origin: RoutineAnchor | "en route"; destination: RoutineAnchor };
+  type Leg = { path: Offset[]; start: number; origin: RoutineAnchor | "en route"; destination: RoutineAnchor; indoorsOnArrival: boolean };
   let leg: Leg | undefined;
   let blocked: { origin: RoutineAnchor | "en route"; destination: RoutineAnchor } | undefined;
   const advance = (atSecond: number) => {
@@ -2122,7 +2130,7 @@ function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, 
     offset = moved.offset;
     if (moved.progress >= 1) {
       actualAnchor = leg.destination;
-      actuallyIndoors = false;
+      actuallyIndoors = leg.indoorsOnArrival;
       leg = undefined;
     } else {
       actualAnchor = "en route";
@@ -2133,7 +2141,7 @@ function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, 
     if (plan[step].anchor === plan[step - 1].anchor) continue;
     advance(plan[step].start);
     if (!leg && !blocked && actualAnchor === plan[step - 1].anchor)
-      actuallyIndoors = plan[step - 1].indoors;
+      actuallyIndoors = indoorsAtDestination(step - 1);
     const next = plan[step],
       destination = standingSpot(place, foundation, next.anchor, anchorOffset(place, foundation, next.anchor), !next.indoors),
       // advance() mutates actualAnchor in its closure. TypeScript cannot see
@@ -2146,7 +2154,7 @@ function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, 
       leg = undefined;
       blocked = { origin, destination: next.anchor };
     } else {
-      leg = { path, start: next.start, origin, destination: next.anchor };
+      leg = { path, start: next.start, origin, destination: next.anchor, indoorsOnArrival: indoorsAtDestination(step) };
       blocked = undefined;
     }
   }
@@ -2171,13 +2179,13 @@ function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, 
       walkAhead: undefined as Offset[] | undefined,
     };
   // A walk that arrived before the next step begins becomes waiting at the destination.
-  const arrived = activity.kind === "commute";
+  const arrived = activity.kind === "commute", indoors = indoorsAtDestination(index);
   return {
-    task: arrived ? `Waiting at ${activity.anchor === "work" ? "work" : activity.anchor === "home" ? "home" : `the ${activity.anchor}`}` :
+    task: arrived && indoors ? "At home" : arrived ? `Waiting at ${activity.anchor === "work" ? "work" : activity.anchor === "home" ? "home" : `the ${activity.anchor}`}` :
       activity.anchor === "work" && activity.kind === "work" && (foundation.workOffset as ActivitySite).label ? workTask(foundation) : activity.task,
     route: anchorRoute(place, foundation, activity.anchor), offset,
     activity: (arrived ? "rest" : activity.kind) as ActivityKind,
-    indoors: activity.indoors, mood, ...timing,
+    indoors, mood, ...timing,
     travelProgress: undefined as number | undefined, travelDistanceM: undefined as number | undefined,
     walkAhead: undefined as Offset[] | undefined,
   };
