@@ -1,4 +1,4 @@
-import { expandInformation } from "./information-panel.js";
+import { expandInformation, showRegionTab } from "./information-panel.js";
 import fs from 'node:fs';
 import fixtures from './zoom-fixtures.json' with { type: 'json' };
 import { selectTiles } from '../src/world.ts';
@@ -55,6 +55,10 @@ export function zoomTests(test, expect, webgl2) {
       pointer('pointerup',1,-25);
     });
     await assertPureZoom(beforePinch,'pinch');
+    await showRegionTab(page, 'layers');
+    await page.locator('#structures').uncheck();
+    await page.locator('#nature').uncheck();
+    await showRegionTab(page, 'place');
     // The ten owner-defined scale anchors are actual zoom controls, too:
     // changing the select cannot turn or recenter the current view.
     const beforeScale=await zoomSnapshot();
@@ -68,9 +72,6 @@ export function zoomTests(test, expect, webgl2) {
     await page.locator('#overview').click();
     await assertPureZoom(beforeRealm,'Realm view');
     await page.waitForFunction(()=>window.advisorWorld.state.globe.complete,null,{timeout:240000});
-    // Stable ground gate excludes genuinely new trees/buildings and DOM labels.
-    await page.locator('#structures').uncheck();
-    await page.locator('#nature').uncheck();
     await page.getByRole('button',{name:'Minimize map information',exact:true}).click();
     await page.addStyleTag({content: '#map-labels, #political-labels, #settlement-overview, #cartographic-roads, #route-overlay { visibility:hidden !important; }'});
     expect(await page.evaluate(()=>['map-labels','political-labels','settlement-overview','cartographic-roads'].every(id=>{

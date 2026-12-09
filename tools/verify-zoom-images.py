@@ -42,13 +42,41 @@ def contour(a):
 def expand(mask):
     return np.asarray(Image.fromarray((mask*255).astype(np.uint8)).filter(ImageFilter.MaxFilter(17)))>0
 
+def measure_pair(a, b):
+    d=np.linalg.norm(a-b,axis=2)
+    ca,cb=contour(a),contour(b)
+    near_a,near_b=expand(ca),expand(cb)
+    # Mask existing shore/relief/vector contours in the color gate, retaining
+    # the independent tests for new contour area and increased edge contrast.
+    stable=~near_a
+    stable_fraction=float(stable.mean())
+    mismatch=max(float((cb&~near_a).mean()),float((ca&~near_b).mean()))
+    new_edge=float(max(0,edges(b)-edges(a)))
+    result={'meanDeltaE76':None,'p95DeltaE76':None,'stableGroundFraction':stable_fraction,
+            'contourMismatchFraction':mismatch,'newEdgeContrast':new_edge,'passed':False}
+    if stable_fraction<0.4:
+        # Missing color evidence fails the gate, but preserve other pairs'
+        # metrics instead of aborting before writing the artifact.
+        return {**result,'failureReason':'insufficient-stable-ground'}
+    mean=float(d[stable].mean())
+    p95=float(np.percentile(d[stable],95))
+    return {**result,'meanDeltaE76':mean,'p95DeltaE76':p95,
+            'passed':mean<=2 and p95<=5 and new_edge<=3 and mismatch<=0.005}
+
 if sys.argv[1:] == ['--self-test']:
     rich=lab(np.full((40,40,3),[55,88,66],dtype=float))
     pale=lab(np.full((40,40,3),[155,168,125],dtype=float))
-    delta=float(np.linalg.norm(rich-pale,axis=2).mean())
     blocks=rich.copy(); blocks[:,20:]=pale[:,20:]
-    assert delta>20 and edges(blocks)-edges(rich)>3
-    print(json.dumps({'historicalPaletteFixtureDeltaE76':delta,'newBlockEdge':edges(blocks),'rejected':True}))
+    palette=measure_pair(rich,pale)
+    edge=measure_pair(rich,blocks)
+    dense=rich.copy(); dense[:,::2]=pale[:,::2]
+    unscorable=measure_pair(dense,dense)
+    assert palette['meanDeltaE76']>20 and not palette['passed']
+    assert edge['newEdgeContrast']>3 and not edge['passed']
+    assert unscorable['failureReason']=='insufficient-stable-ground' and not unscorable['passed']
+    assert unscorable['meanDeltaE76'] is None and measure_pair(rich,rich)['passed']
+    print(json.dumps({'historicalPaletteFixtureDeltaE76':palette['meanDeltaE76'],
+                      'newBlockEdge':edge['newEdgeContrast'],'rejected':True}))
     sys.exit(0)
 
 results=[]
@@ -58,26 +86,13 @@ for file in sys.argv[1:]:
             path=Path(frame['file'])
             retained=Path(file).parent/path.name
             return retained if retained.exists() else path
-        a,b=ground(retained_image(pair['before'])),ground(retained_image(pair['after']))
-        d=np.linalg.norm(a-b,axis=2)
-        ca,cb=contour(a),contour(b)
-        near_a,near_b=expand(ca),expand(cb)
-        # Existing shore/relief/vector contours are changing geometry, not stable
-        # ground. Mask their pre-existing neighbourhood for the color gate. Measure
-        # unmatched contours against the full crop area instead of the (sometimes
-        # tiny) contour population, so sparse dashed borders cannot turn a handful
-        # of moved pixels into a large percentage. Broad/new seams still fail this
-        # area gate and the independent new-edge-contrast gate.
-        stable=~near_a
-        if stable.mean()<0.4:
-            raise ValueError(f"Too little stable ground in {file}: {pair['fixture']} "
-                             f"at height {pair['before']['height']} "
-                             f"({stable.mean():.3%}, {retained_image(pair['before'])})")
-        mismatch=max(float((cb&~near_a).mean()),float((ca&~near_b).mean()))
-        result={'fixture':pair['fixture'],'height':pair['before']['height'],'meanDeltaE76':float(d[stable].mean()),'p95DeltaE76':float(np.percentile(d[stable],95)),'stableGroundFraction':float(stable.mean()),'contourMismatchFraction':mismatch,'newEdgeContrast':float(max(0,edges(b)-edges(a)))}
-        result['passed']=result['meanDeltaE76']<=2 and result['p95DeltaE76']<=5 and result['newEdgeContrast']<=3 and mismatch<=0.005
-        results.append(result)
+        before=retained_image(pair['before'])
+        after=retained_image(pair['after'])
+        result=measure_pair(ground(before),ground(after))
+        results.append({'fixture':pair['fixture'],'height':pair['before']['height'],
+                        'before':str(before),'after':str(after),**result})
 Path('test-results/zoom-metrics.json').write_text(json.dumps(results,indent=2))
 failed=[r for r in results if not r['passed']]
-print(json.dumps({'pairs':len(results),'failed':failed,'worstMean':max(r['meanDeltaE76'] for r in results)},indent=2))
-if failed: sys.exit(1)
+means=[r['meanDeltaE76'] for r in results if r['meanDeltaE76'] is not None]
+print(json.dumps({'pairs':len(results),'failed':failed,'worstMean':max(means,default=None)},indent=2))
+if failed or not results: sys.exit(1)
