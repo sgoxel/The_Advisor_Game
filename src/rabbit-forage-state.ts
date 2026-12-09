@@ -7,8 +7,10 @@ type Route=Readonly<{knots:readonly CanonicalPosition[];east:number;north:number
 export type RabbitForageCertificate=Readonly<{
   seed:string;foundation:string;code:string;route:Route;
 }>;
-declare const __RABBIT_NATIVE_ROUTE__: RabbitForageCertificate|null|undefined;
-export const rabbitForageCertificate=typeof __RABBIT_NATIVE_ROUTE__==="object"?__RABBIT_NATIVE_ROUTE__:null;
+declare const __RABBIT_NATIVE_ROUTES__: Readonly<Record<string,RabbitForageCertificate>>|undefined;
+const certificates=typeof __RABBIT_NATIVE_ROUTES__==="object"?__RABBIT_NATIVE_ROUTES__:{};
+export const hasRabbitForageCertificates=Object.keys(certificates).length>0;
+
 function legacyYaw(code:string){
   let h=0;for(let i=0;i<code.length;i++)h=(Math.imul(31,h)+code.charCodeAt(i))|0;
   return (h>>>0)%360;
@@ -21,7 +23,7 @@ function digest(value:string){
 function exact(a:CanonicalPosition,b:CanonicalPosition){
  return a.lon===b.lon&&a.lat===b.lat&&a.elevation===b.elevation;
 }
-export function rabbitForageStateAt(rabbit:Rabbit,tick:number,certificate=rabbitForageCertificate){
+export function rabbitForageStateAt(rabbit:Rabbit,tick:number,certificate:RabbitForageCertificate|null=certificates[rabbit.code]??null){
  const action=rabbitActionAt(rabbit,tick),world=certificate?.seed===WORLD_SEED&&certificate.foundation===WORLD_FOUNDATION_VERSION;
  const route=world&&certificate.code===rabbit.code&&certificate.route.knots.length===31&&
    exact(rabbit.position,certificate.route.knots[0])?certificate.route:null;

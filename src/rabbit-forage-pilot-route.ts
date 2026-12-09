@@ -2,11 +2,12 @@ import {WORLD_FOUNDATION_VERSION,WORLD_SEED} from "./config.ts";
 import {canonicalCell,enuToPosition,lonLatToSource, type CanonicalPosition} from "./planet.ts";
 import {isRabbitHabitat,RABBIT_TERRITORY_LEVEL,type Rabbit,type RabbitSite} from "./rabbit-warren.ts";
 
-/** Versioned one-corridor pilot; never changes canonical warren ownership.
- * The bound territory and existing slot are the witnessed owner only. Route
+/** Versioned bounded native-route pilot; never changes canonical warren ownership.
+ * The bound territory and existing slots are the witnessed owners only. Route
  * position/angle come from the current owner and #859's first SEED heading.
  */
 export const FORAGE_CERT_OWNER="ADVISOR-0126-ALDERWICK/PLANET/v5/F5/L12/2264/3655/WILD/rabbits/HERD/0/8";
+export const FORAGE_CERT_SIBLING=FORAGE_CERT_OWNER.replace(/\/8$/, "/3");
 const STEP=.25,STEPS=30,MAX_GRADE=Math.tan(25*Math.PI/180);
 export function rabbitForageDigest(value:string){
  let h=2166136261;
@@ -15,7 +16,7 @@ export function rabbitForageDigest(value:string){
 }
 export function deriveRabbitForagePilotRoute(rabbit:Rabbit, territory:string,sample:(p:CanonicalPosition)=>RabbitSite,
  road:(a:ReturnType<typeof lonLatToSource>,b:ReturnType<typeof lonLatToSource>)=>boolean){
- if(rabbit.code!==FORAGE_CERT_OWNER||!rabbit.code.startsWith(territory+"/WILD/")||!isRabbitHabitat(sample(rabbit.position)))return null;
+ if((rabbit.code!==FORAGE_CERT_OWNER&&rabbit.code!==FORAGE_CERT_SIBLING)||!rabbit.code.startsWith(territory+"/WILD/")||!isRabbitHabitat(sample(rabbit.position)))return null;
  const degrees=rabbitForageDigest(rabbit.code+"/FORAGE")%360, bearing=degrees*Math.PI/180;
  const e=Math.sin(bearing),n=Math.cos(bearing),knots:CanonicalPosition[]=[rabbit.position];
  for(let i=1;i<=STEPS;i++){
