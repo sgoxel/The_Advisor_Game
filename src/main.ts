@@ -1,3 +1,5 @@
+import type {startCampaignWolves} from "./wolf-game-boot.ts";
+import type {NativeEvidenceLease} from "./wolf-native-evidence-cache.ts";
 import {eagleSupportCertificateBytes} from "./eagle-native-support-packet.ts";
 import {atlasProof as eagleAtlasProof} from "./eagle-native-atlas.generated.ts";
 import type {createHighlandEagleScene,resolveFixedNativeAtlasEagle} from "./highland-eagle-scene.ts";
@@ -337,10 +339,27 @@ type CachedTile = {
   used: number;
   bytes: number;
   serial: number;
+  workerSeed?:string;
+  nativeAdaptive?:boolean;
   chimneyMouths?:readonly ChimneyMouth[];
 };
 const tileCache = new Map<string, CachedTile>();
 let dogGameFeed:ReturnType<typeof createDogGameFeed>|undefined;
+let wolfGame:ReturnType<typeof startCampaignWolves>|undefined;
+let wolfWork:{lease:NativeEvidenceLease;worker:Worker | null}|undefined;
+let wolfAuthorityWorker:Worker|undefined;
+const WOLF_READY_NATIVE_LIMIT=2*1024*1024;
+let wolfPreparedBytes=0, wolfForegroundReused=0, wolfPreparedEpoch="", wolfIdleView="", wolfIdleSince=0;
+const wolfPrepared=new Map<string,(typeof uploads)[number]>();
+const wolfRetainedBytes=()=>wolfPreparedBytes+(wolfGame?.controller.diagnostic().transport.bytes??0);
+function clearWolfPrepared(){wolfPrepared.clear();wolfPreparedBytes=0;wolfPreparedEpoch=""}
+function retainWolfPrepared(next:(typeof uploads)[number],worldEpoch:string){
+  if(worldEpoch!==campaignIdentity?.id)return;
+  if(wolfPreparedEpoch!==worldEpoch){clearWolfPrepared();wolfPreparedEpoch=worldEpoch}
+  const bytes=estimateGeometryBytes(next.data);
+  if(wolfPrepared.size>=24||wolfPreparedBytes+bytes>WOLF_READY_NATIVE_LIMIT)return;
+  wolfPrepared.set(next.jobKey,next);wolfPreparedBytes+=bytes;
+}
 /**
  * Occupancy-gated window glow, one merged mesh per rendered tile. `key` is the
  * sorted set of lit building codes currently baked into the mesh, so a rebuild
@@ -433,6 +452,8 @@ let captureStreamingQuiesced = false;
  // Camera-only label for a real validated SEED owned home; never a world actor or collision.
  let focusedOwnedDoorPin: OwnedDoorViewPin | undefined;
 const uploads: {
+  workerSeed?:string;
+  natural?:Readonly<{replaced:boolean}>;
   kind: TileJobKind;
   jobKey: string;
   tile: Tile;
@@ -1232,7 +1253,7 @@ function combinedResourcePressureBytes(): number {
   const surface = globe ? globe.stats.textureWidth * globe.stats.textureHeight * 4 : 0;
   const vram = measureDeviceVram();
   const assets = vram ? { textures: 0, meshes: 0 } : measureAssetBytes();
-  const cpu = cachedGeometryBytes + ready + continuityCpuBytes() + (dogGameFeed?.bytes??0) + (vram ? 0 : surface);
+  const cpu = cachedGeometryBytes + ready + continuityCpuBytes() + (dogGameFeed?.bytes??0)+wolfRetainedBytes() + (vram ? 0 : surface);
   const gpu = ready + (vram ? vram.total : cachedGeometryBytes + Math.ceil(surface * 4 / 3) + assets.textures + assets.meshes);
   return cpu + gpu;
 }
@@ -1273,11 +1294,19 @@ function warmSettlements() {
 function request(tile: Tile, kind: TileJobKind = "detail") {
   const job:TileJob = {tile,kind}, key = tileJobKey(job);
   if (tileCache.has(key) || pending.has(key)) return;
+  if(wolfPrepared.size&&wolfPreparedEpoch!==campaignIdentity?.id)clearWolfPrepared();
+  const prepared=kind==="detail"?wolfPrepared.get(key):undefined;
+  if(prepared){
+    // Move native evidence's optional ready copy into the normal uploader;
+    // do not rebuild its tile when the viewer later arrives.
+    wolfPrepared.delete(key);wolfPreparedBytes-=estimateGeometryBytes(prepared.data);
+    pending.add(key);uploads.push(prepared);wolfForegroundReused++;return;
+  }
   // Each idle worker takes one job; priorities are recomputed every frame, never queued FIFO.
   if (!idleWorkers.length || generationReadyInUse() >= generationLimit()) return;
   const surfaceBytes=globe?globe.stats.textureWidth*globe.stats.textureHeight*4:0,
     readyBytes=uploads.reduce((sum,job)=>sum+estimateGeometryBytes(job.data),0),
-    cpuBytes=cachedGeometryBytes+readyBytes+surfaceBytes+continuityCpuBytes()+(dogGameFeed?.bytes??0),
+    cpuBytes=cachedGeometryBytes+readyBytes+surfaceBytes+continuityCpuBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes(),
     gpuBytes=cachedGeometryBytes+Math.ceil(surfaceBytes*4/3);
   if(!streamingMemoryReservationFits(cpuBytes,gpuBytes,NATURAL_WORKER_SCRATCH_RESERVE_BYTES,streamingBudget))return;
   // Annotate only this already-admitted normal detail job; never force detail.
@@ -1292,6 +1321,59 @@ function request(tile: Tile, kind: TileJobKind = "detail") {
   const workerIndex = terrainWorkerIndexAvoidingWarmResident(
     idleWorkers.map(worker => workers.indexOf(worker)), warmedResidentWorkers);
   idleWorkers.splice(workerIndex, 1)[0].postMessage(job);
+}
+/** Bounded native evidence only after mandatory terrain/resident admission.
+ * Reuse an existing native demand or exact cached CPU geometry first.
+ * No selection based on the camera and never regenerate an already cached tile. */
+function tryWolfNative():boolean{
+  const game=wolfGame;
+  if(!game||wolfWork||wolfAuthorityWorker||(!game.authorityPending()&&!game.controller.diagnostic().transport.queued))return false;
+  if(combinedResourcePressureBytes()+NATURAL_WORKER_SCRATCH_RESERVE_BYTES+game.copyLimit+WOLF_READY_NATIVE_LIMIT>
+    streamingBudget.cacheTrimStartBytes*.85)return false;
+  const now=performance.now(),stamp=[view.x,view.z,view.halfHeight,view.yaw,view.elevationAngle,view.pixels,view.aspect].join("/");
+  if(stamp!==wolfIdleView){wolfIdleView=stamp;wolfIdleSince=now;return false}
+  // Newly moved cameras get first claim even after their urgent queue looks empty.
+  if(now-wolfIdleSince<900)return false;
+  if(game.authorityPending()){
+    const job=game.takeAuthority();
+    const index=terrainWorkerIndexAvoidingWarmResident(idleWorkers.map(w=>workers.indexOf(w)),warmedResidentWorkers);
+    const worker=idleWorkers.splice(index,1)[0];
+    if(!worker||!job)return false;
+    wolfAuthorityWorker=worker;inFlight++;
+    maxGenerationReadyObserved=Math.max(maxGenerationReadyObserved,generationReadyInUse());
+    worker.postMessage(job);
+    return true;
+  }
+  const lease=game.controller.takeNativeLease(now);
+  if(!lease)return false;
+  const tile=lease.job.tile,key=tile.key, warm=tileCache.get(key),
+    buffered=uploads.find(job=>job.kind==="detail"&&job.jobKey===key);
+  if(warm){
+    game.transport.warmReused++;
+    const data=game.readWarm(warm)??undefined;
+    game.receive(lease.ticket,{kind:"detail",jobKey:key,tile:warm.tile,data,
+      natural:{replaced:warm.nativeAdaptive===true}},now,warm.workerSeed);
+    return true;
+  }
+  if(buffered){
+    game.transport.bufferedReused++;
+    game.receive(lease.ticket,buffered,now,buffered.workerSeed);
+    return true;
+  }
+  if(pending.has(key)){
+    wolfWork={lease,worker:null};
+    game.transport.pendingReused++;
+    return true;
+  }
+  const index=terrainWorkerIndexAvoidingWarmResident(idleWorkers.map(w=>workers.indexOf(w)),warmedResidentWorkers);
+  const worker=idleWorkers.splice(index,1)[0];
+  if(!worker){game.controller.confirmNativeRetire(lease.ticket);return false}
+  wolfWork={lease,worker};
+  pending.add(key);inFlight++;detailGenerationJobs++;
+  maxGenerationReadyObserved=Math.max(maxGenerationReadyObserved,generationReadyInUse());
+  game.transport.dispatched++;
+  worker.postMessage(lease.job);
+  return true;
 }
 function refreshSelection() {
   // Reserve bounded capacity for old and incoming coverage during the 240 ms blend.
@@ -1403,6 +1485,8 @@ function processStreaming(material: pc.StandardMaterial) {
       bytes,
       serial: ++meshGroupUploads,
       chimneyMouths: next.data.chimneyMouths,
+      workerSeed:next.workerSeed,
+      nativeAdaptive:next.natural?.replaced===true,
     });
     cachedGeometryBytes += bytes;
     uploadsThisFrame++;
@@ -1490,9 +1574,12 @@ function processStreaming(material: pc.StandardMaterial) {
       const before=inFlight, job=nextStreamingJob(root,wanted,coverageTiles,cachedOrPending);
       if(job)request(job.tile,job.kind);
       // Nothing urgent left: keep warming the cache around the player in the background.
-      else if (ready && !lodTransition && measuredStreamingFps >= 30 &&
+      else if (ready && !lodTransition &&
         canPrefetchStreamingJob(inFlight+residentRunningWorkers(),uploads.length,idleWorkers.length,streamingBudget) &&
-        !residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready).inspect) prefetchNext(root);
+        !residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready).inspect) {
+        const wolfTaken=!residentQueries.busy&&residentBatches.size===0&&tryWolfNative();
+        if(!wolfTaken&&measuredStreamingFps>=30)prefetchNext(root);
+      }
       if(inFlight===before)break;
     }
   }
@@ -1507,6 +1594,7 @@ function processStreaming(material: pc.StandardMaterial) {
     peakCachePressureBytes = Math.max(peakCachePressureBytes, cachePressureBytes());
     const overCacheBudget = () =>
       shouldTrimCombinedBytes(cachePressureBytes(), streamingBudget, reservationBytes);
+    if(!captureStreamingQuiesced&&wolfPrepared.size&&overCacheBudget())clearWolfPrepared();
     if (!captureStreamingQuiesced && overCacheBudget()) {
       const beforeTrim = cachedGeometryBytes;
       const protect = new Set([
@@ -2564,6 +2652,13 @@ async function start() {
         idleWorkers.push(worker);
         return;
       }
+      if(event.data.kind==="wolf-authority"){
+        if(wolfAuthorityWorker!==worker)return;
+        wolfAuthorityWorker=undefined;inFlight--;idleWorkers.push(worker);
+        const claimed=workerSeeds.get(`tile-${workers.indexOf(worker)}`);
+        wolfGame?.acceptAuthority(event.data,typeof claimed==="string"?claimed:undefined);
+        return;
+      }
       if (event.data.kind === "resident-started") {
         residentPhaseTimings.recordStartNotice(event.data.mainSentEpochMs,
           performance.timeOrigin + performance.now());
@@ -2639,6 +2734,20 @@ async function start() {
       continuityBytesByWorker.set(worker, event.data.continuity?.cpuBytesEstimated || 0);
       continuityWorkerBytes = [...continuityBytesByWorker.values()].reduce((sum, bytes) => sum + bytes, 0);
       continuityWorkerState = event.data.continuity;
+      const workerSeed=workerSeeds.get(`tile-${workers.indexOf(worker)}`);
+      const provenance=typeof workerSeed==="string"?workerSeed:undefined;
+      const currentWolfWork=wolfWork;
+      if(currentWolfWork&&(currentWolfWork.worker===worker||currentWolfWork.worker===null&&currentWolfWork.lease.job.tile.key===event.data.jobKey)){
+        wolfWork=undefined;
+        const accepted=wolfGame?.receive(currentWolfWork.lease.ticket,event.data,performance.now(),provenance);
+        if(currentWolfWork.worker && (event.data.error||event.data.jobKey!==currentWolfWork.lease.job.tile.key||
+          !wanted.some(t=>t.key===event.data.jobKey))){
+          if(accepted==="partial"||accepted==="complete")
+            retainWolfPrepared({...event.data,workerSeed:provenance},currentWolfWork.lease.revision.worldEpoch);
+          pending.delete(currentWolfWork.lease.job.tile.key);
+          return; // Off-camera evidence is not a GPU upload or an ordinary display failure.
+        }
+      }
       if (event.data.error) {
         pending.delete(event.data.jobKey);
         fail(`Tile generation failed: ${event.data.error}`);
@@ -2658,8 +2767,8 @@ async function start() {
       if(event.data.dogSurvey){
         const {dogSurvey,...nativeTile}=event.data;
         if(nativeTile.kind==="detail"&&nativeTile.jobKey===dogSurvey.tile?.key)dogGameFeed?.accept(dogSurvey);
-        uploads.push(nativeTile);
-      }else uploads.push(event.data);
+        uploads.push({...nativeTile,workerSeed:provenance});
+      }else uploads.push({...event.data,workerSeed:provenance});
     };
     worker.onerror = (event) =>
       fail(`World worker could not start: ${event.message}`);
@@ -2669,6 +2778,15 @@ async function start() {
   updateCamera();
   simulation.setFocus(villages[0]);
   simulation.advance(effectiveTick(Date.now()));
+  if(campaignIdentity&&villages[0]){
+    const campaign=campaignIdentity,origin={x:villages[0].x,z:villages[0].z};
+    const boot=()=>{void import("./wolf-game-boot.ts").then(({startCampaignWolves})=>{
+      wolfGame=startCampaignWolves({app,parent:flatRoot,frame:renderFrame,campaign,origin});
+    }).catch(error=>console.warn("Wild wolf authority could not start",error))};
+    // The origin input above is a campaign's world anchor, not the current viewport.
+    if(typeof requestIdleCallback==="function")requestIdleCallback(boot,{timeout:2000});
+    else setTimeout(boot,60);
+  }
   // Saved history consists only of SEED identities, absolute ticks and edges.
   // Never hydrate a serialized actor position or validated boolean. Replay
   // runs full character/route/surface decisions; corrupted history is ignored.
@@ -3285,6 +3403,8 @@ async function start() {
     smokeScene?.update(smokeMouths,smokeSeconds);
     const rabbitHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       rabbitDetail = ready && layers.nature && projectionTransition <= 0.001 && rabbitHalfHeightM < 80;
+    wolfGame?.paint(rabbitDetail,view.x,view.z,rabbitHalfHeightM,simulationTick,
+      tile=>tileCache.get(tile.key)?.entity.enabled===true);
     if(ready&&!eagleRequested&&WORLD_SEED==="ADVISOR-0126-ALDERWICK"){
       eagleRequested=true;
       void import("./highland-eagle-scene.ts").then(({createHighlandEagleScene,resolveFixedNativeAtlasEagle})=>{
@@ -4096,6 +4216,7 @@ async function start() {
       seed: WORLD_SEED,
       workerSeeds: () => Object.fromEntries(workerSeeds),
       chimneySmoke:()=>({visible:!!smokeScene&&smokeMouths.length>0,mouths:smokeMouths,...smokeScene?.evidence()}),
+      wolfScene: () => wolfGame ? {...wolfGame.evidence(),foregroundReused:wolfForegroundReused,preparedBytes:wolfPreparedBytes}:null,
       eagleScene: () => eagleScene ? {...eagleScene.evidence(),nativeSupportMatches:eagleNativeSupportMatch}:null,
       rabbitScene: () => rabbitScene?.evidence() ?? null,
       duckScene: () => duckScene?.evidence() ?? null,
@@ -4615,7 +4736,7 @@ async function start() {
             readyUploadBytes: readyGeometryBytes,
             surfaceBytes,
             continuityCpuBytes: continuityRetainedBytes(),
-            transientCpuBytes: continuityTransientBytes()+(dogGameFeed?.bytes??0),
+            transientCpuBytes: continuityTransientBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes(),
             // Measured from the live asset registry, not estimated.
             assetTextureBytes: assetBytes.textures,
             assetMeshBytes: assetBytes.meshes,
