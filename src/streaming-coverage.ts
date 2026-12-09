@@ -1,7 +1,8 @@
 import type { Tile } from './world.ts';
+import type { DogPoint } from './domestic-dog.ts';
 
 export type TileJobKind = 'coverage' | 'detail';
-export type TileJob = { tile: Tile; kind: TileJobKind };
+export type TileJob = { tile: Tile; kind: TileJobKind; dogSurveyHomes?: readonly DogPoint[] };
 export const coverageKey = (tile: Tile) => `coverage/${tile.key}`;
 export const tileJobKey = ({tile,kind}: TileJob) => kind === 'coverage' ? coverageKey(tile) : tile.key;
 

@@ -289,7 +289,12 @@ const glslMainStart = (mode: SurfaceDetailMode) => `
       ? "if (sdKind > 2.5 && sdKind < 3.5) { sdPat = sdRock3D(sdP, sdFp); } else { sdPat = sdPattern(sdKind, sdUv, sdFp); }"
       : "sdPat = sdPattern(sdKind, sdUv, sdFp);"}
   }
+  float sdBeachMask = ${mode === "terrain" ? "smoothstep(0.015, 0.20, vVertexColor.a) * (1.0 - smoothstep(0.56, 0.66, vVertexColor.a))" : "0.0"};
   float sdFade = (1.0 - smoothstep(0.2, 0.45, sdFp)) * sdStrength;
+  if (sdBeachMask > 0.0 && sdFade > 0.0) {
+    vec4 bed = sdPattern(5.0, sdUv, sdFp);
+    sdPat = mix(sdPat, vec4(mix(vec3(1.0), bed.rgb, 0.28), bed.a * 0.16), sdBeachMask);
+  }
   sdMul = mix(vec3(1.0), sdPat.rgb, sdFade);
   float sdH = sdPat.a * sdFade;
   float sdDhx = dFdx(sdH); float sdDhy = dFdy(sdH);
@@ -325,7 +330,8 @@ const glslMainStart = (mode: SurfaceDetailMode) => `
   float sdGlintAmt = step(16.5, sdKind) * step(sdKind, 17.5) * smoothstep(0.58, 0.68, sdNoise(sdUv * 0.5)) * pow(sdSpecDot, 60.0) * 0.6
     + sdSnow * (pow(sdSpecDot, 20.0) * 0.18 + step(0.996, sdHash(floor(sdUv * 25.0))) * 0.5);
   sdGlint = vec3(1.0, 0.96, 0.88) * sdGlintAmt * sdDay * sdFade;
-  if (sdKind > 13.5 && sdKind < 14.5 && sdFade > 0.0) {
+  if (sdKind > 13.5 && sdKind < 14.5 && sdFade > 0.0 && sdBeachMask < 1.0) {
+    float sdWaterFade = sdFade * (1.0 - sdBeachMask);
     // Use the actual day/night blend, not the light elevation: the moon is also above the horizon.
     float day = sdSunDaylight;
     float mirror = max(dot(reflect(-sdL, sdN), sdV), 0.0);
@@ -338,11 +344,12 @@ const glslMainStart = (mode: SurfaceDetailMode) => `
     float pin = smoothstep(0.80, 0.965, blink) * facet * sdVis(0.56, sdFp);
     float facing = pow(mirror, 24.0);
     // Treat almost-white glints as reflected light, not blue-tinted water pigment.
-    sdMoonSparkle = vec3(0.78, 0.87, 1.0) * (0.0009 + pin * pin * 0.46) * facing * (1.0 - day) * sdFade;
-    sdGlint = vec3(1.0, 0.97, 0.91) * daylightGlint * day * sdFade;
-    sdMul = sdMul * mix(0.84, 1.0, day);
+    sdMoonSparkle = vec3(0.78, 0.87, 1.0) * (0.0009 + pin * pin * 0.46) * facing * (1.0 - day) * sdWaterFade;
+    sdGlint = vec3(1.0, 0.97, 0.91) * daylightGlint * day * sdWaterFade;
+    sdMul = sdMul * mix(mix(0.84, 1.0, day), 1.0, sdBeachMask);
     sdShade = mix(1.0, sdShade, mix(0.1, 0.48, day));
-  }` : ""}
+  }
+  sdShade = mix(sdShade, 1.0, sdBeachMask);` : ""}
 }
 #endif
 `;
@@ -557,7 +564,12 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
       ? "if (sdKind > 2.5 && sdKind < 3.5) { sdPat = sdRock3D(sdP, sdFp); } else { sdPat = sdPattern(sdKind, sdUv, sdFp); }"
       : "sdPat = sdPattern(sdKind, sdUv, sdFp);"}
   }
+  let sdBeachMask = ${mode === "terrain" ? "smoothstep(0.015, 0.20, vVertexColor.a) * (1.0 - smoothstep(0.56, 0.66, vVertexColor.a))" : "0.0"};
   let sdFade = (1.0 - smoothstep(0.2, 0.45, sdFp)) * uniform.sdStrength;
+  if (sdBeachMask > 0.0 && sdFade > 0.0) {
+    let bed = sdPattern(5.0, sdUv, sdFp);
+    sdPat = mix(sdPat, vec4f(mix(vec3f(1.0), bed.rgb, 0.28), bed.a * 0.16), sdBeachMask);
+  }
   sdMul = mix(vec3f(1.0), sdPat.rgb, sdFade);
   let sdH = sdPat.a * sdFade;
   let sdDhx = dpdx(sdH); let sdDhy = dpdy(sdH);
@@ -585,7 +597,8 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
   let sdGlintAmt = step(16.5, sdKind) * step(sdKind, 17.5) * smoothstep(0.58, 0.68, sdNoise(sdUv * 0.5)) * pow(sdSpecDot, 60.0) * 0.6
     + sdSnow * (pow(sdSpecDot, 20.0) * 0.18 + step(0.996, sdHash(floor(sdUv * 25.0))) * 0.5);
   sdGlint = vec3f(1.0, 0.96, 0.88) * sdGlintAmt * sdDay * sdFade;
-  if (sdKind > 13.5 && sdKind < 14.5 && sdFade > 0.0) {
+  if (sdKind > 13.5 && sdKind < 14.5 && sdFade > 0.0 && sdBeachMask < 1.0) {
+    let sdWaterFade = sdFade * (1.0 - sdBeachMask);
     // Use the actual day/night blend, not the light elevation: the moon is also above the horizon.
     let day = uniform.sdSunDaylight;
     let mirror = max(dot(reflect(-sdL, sdN), sdV), 0.0);
@@ -598,11 +611,12 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
     let pin = smoothstep(0.80, 0.965, blink) * facet * sdVis(0.56, sdFp);
     let facing = pow(mirror, 24.0);
     // Treat almost-white glints as reflected light, not blue-tinted water pigment.
-    sdMoonSparkle = vec3f(0.78, 0.87, 1.0) * (0.0009 + pin * pin * 0.46) * facing * (1.0 - day) * sdFade;
-    sdGlint = vec3f(1.0, 0.97, 0.91) * daylightGlint * day * sdFade;
-    sdMul = sdMul * mix(0.84, 1.0, day);
+    sdMoonSparkle = vec3f(0.78, 0.87, 1.0) * (0.0009 + pin * pin * 0.46) * facing * (1.0 - day) * sdWaterFade;
+    sdGlint = vec3f(1.0, 0.97, 0.91) * daylightGlint * day * sdWaterFade;
+    sdMul = sdMul * mix(mix(0.84, 1.0, day), 1.0, sdBeachMask);
     sdShade = mix(1.0, sdShade, mix(0.1, 0.48, day));
-  }` : ""}
+  }
+  sdShade = mix(sdShade, 1.0, sdBeachMask);` : ""}
 }
 #endif
 `;

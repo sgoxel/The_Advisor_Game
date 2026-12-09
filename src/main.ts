@@ -101,6 +101,8 @@ import {
 import { CampaignPanel } from "./campaign-panel.ts";
 import { startOverCampaign } from "./seed-dialog.ts";
 import { buildLedger } from "./memory-ledger.ts";
+import type { TileJob } from "./streaming-coverage.ts";
+import type { createDogGameFeed } from "./dog-game-feed.ts";
 import { describeDeviceLoss, describeRecovery, type PreservedState, type RebuildTarget, type RecoveryReport } from "./renderer-recovery.ts";
 import { LazySimulation, populationOf, guardCoverageAt, dutyGuardCodesNearView, residentOccupiesBuilding, residentInsideRenderedService, residentViewQuery, residentOrderFor, residentWalkableSurface, itemExchangeLegalBetween } from "./simulation.ts";
 import { FantasyClock } from "./clock.ts";
@@ -331,6 +333,7 @@ type CachedTile = {
   chimneyMouths?:readonly ChimneyMouth[];
 };
 const tileCache = new Map<string, CachedTile>();
+let dogGameFeed:ReturnType<typeof createDogGameFeed>|undefined;
 /**
  * Occupancy-gated window glow, one merged mesh per rendered tile. `key` is the
  * sorted set of lit building codes currently baked into the mesh, so a rebuild
@@ -1217,7 +1220,7 @@ function combinedResourcePressureBytes(): number {
   const surface = globe ? globe.stats.textureWidth * globe.stats.textureHeight * 4 : 0;
   const vram = measureDeviceVram();
   const assets = vram ? { textures: 0, meshes: 0 } : measureAssetBytes();
-  const cpu = cachedGeometryBytes + ready + continuityCpuBytes() + (vram ? 0 : surface);
+  const cpu = cachedGeometryBytes + ready + continuityCpuBytes() + (dogGameFeed?.bytes??0) + (vram ? 0 : surface);
   const gpu = ready + (vram ? vram.total : cachedGeometryBytes + Math.ceil(surface * 4 / 3) + assets.textures + assets.meshes);
   return cpu + gpu;
 }
@@ -1256,15 +1259,20 @@ function warmSettlements() {
   });
 }
 function request(tile: Tile, kind: TileJobKind = "detail") {
-  const job = {tile,kind}, key = tileJobKey(job);
+  const job:TileJob = {tile,kind}, key = tileJobKey(job);
   if (tileCache.has(key) || pending.has(key)) return;
   // Each idle worker takes one job; priorities are recomputed every frame, never queued FIFO.
   if (!idleWorkers.length || generationReadyInUse() >= generationLimit()) return;
   const surfaceBytes=globe?globe.stats.textureWidth*globe.stats.textureHeight*4:0,
     readyBytes=uploads.reduce((sum,job)=>sum+estimateGeometryBytes(job.data),0),
-    cpuBytes=cachedGeometryBytes+readyBytes+surfaceBytes+continuityCpuBytes(),
+    cpuBytes=cachedGeometryBytes+readyBytes+surfaceBytes+continuityCpuBytes()+(dogGameFeed?.bytes??0),
     gpuBytes=cachedGeometryBytes+Math.ceil(surfaceBytes*4/3);
   if(!streamingMemoryReservationFits(cpuBytes,gpuBytes,NATURAL_WORKER_SCRATCH_RESERVE_BYTES,streamingBudget))return;
+  // Annotate only this already-admitted normal detail job; never force detail.
+  if(kind==="detail"&&dogGameFeed&&streamingMemoryReservationFits(cpuBytes,gpuBytes,NATURAL_WORKER_SCRATCH_RESERVE_BYTES+256*1024,streamingBudget)){
+    const homes=dogGameFeed.homes(tile);
+    if(homes.length)job.dogSurveyHomes=homes;
+  }
   pending.add(key);
   inFlight++;
   maxGenerationReadyObserved = Math.max(maxGenerationReadyObserved, generationReadyInUse());
@@ -2306,6 +2314,9 @@ async function start() {
   const campaignLoad = resolveCampaign();
   campaignIdentity =
     campaignLoad.state === "resumed" || campaignLoad.state === "created" ? campaignLoad.record : undefined;
+  if(campaignIdentity)void import("./dog-game-feed.ts").then(({createDogGameFeed})=>{
+    dogGameFeed=createDogGameFeed(()=>campaignIdentity);
+  }).catch(error=>console.warn("Dog frontage evidence unavailable",error));
 
   // The seed dialog (bootstrap.ts) already made the player's choice explicit; only
   // a broken or unwritable campaign record needs the panel, and it never blocks play.
@@ -2395,6 +2406,11 @@ async function start() {
   let duckSceneRequested = false;
   let pigeonScene: ReturnType<typeof createPigeonScene> | undefined;
   let pigeonSceneRequested = false;
+  let gazelleScene: ReturnType<typeof import("./gazelle-scene.ts").createGazelleScene> | undefined;
+  let gazelleSceneRequested = false;
+  let dogScene:ReturnType<typeof import("./domestic-dog-scene.ts").createDomesticDogScene>|undefined;
+  let dogSceneRequested=false;
+  const emptyDogRoutes=[] as const;
   let frogScene: ReturnType<typeof createWildFrogScene> | undefined;
   let frogSceneRequested = false;
   globe = new GlobeView(app);
@@ -2602,7 +2618,11 @@ async function start() {
         fail(`Tile generation failed: ${event.data.error}`);
         return;
       }
-      uploads.push(event.data);
+      if(event.data.dogSurvey){
+        const {dogSurvey,...nativeTile}=event.data;
+        if(nativeTile.kind==="detail"&&nativeTile.jobKey===dogSurvey.tile?.key)dogGameFeed?.accept(dogSurvey);
+        uploads.push(nativeTile);
+      }else uploads.push(event.data);
     };
     worker.onerror = (event) =>
       fail(`World worker could not start: ${event.message}`);
@@ -3235,6 +3255,32 @@ async function start() {
         .catch(error => console.warn("Wild rabbits could not be displayed", error));
     }
     rabbitScene?.update(rabbitDetail, view.x, view.z, rabbitHalfHeightM, simulationTick);
+    const gazelleDetail = rabbitDetail && rabbitHalfHeightM < 70;
+    if (gazelleDetail && !gazelleSceneRequested) {
+      gazelleSceneRequested = true;
+      void import("./gazelle-scene.ts").then(({ createGazelleScene }) => {
+        gazelleScene = createGazelleScene(app,flatRoot,renderFrame);
+      }).catch(error => console.warn("Wild gazelles could not be displayed",error));
+    }
+    gazelleScene?.update(gazelleDetail,view.x,view.z,rabbitHalfHeightM,simulationTick);
+    // Feed may observe a close view while it is being prepared, but scene
+    // publication waits for normal terrain readiness and its presentation gate.
+    dogGameFeed?.focus(view.x,view.z,projectionTransition<=.001?rabbitHalfHeightM:Infinity,simulationTick);
+    if(rabbitDetail&&dogGameFeed&&!captureStreamingQuiesced)
+      dogGameFeed.recoverWarm(performance.now(),key=>tileCache.get(key),
+        ()=>combinedResourcePressureBytes()+1024*1024<streamingBudget.combinedBytes);
+    const dogRoutes=rabbitDetail?dogGameFeed?.routes:undefined;
+    if(dogRoutes?.length&&!dogSceneRequested){
+      dogSceneRequested=true;
+      void import("./domestic-dog-scene.ts").then(({createDomesticDogScene})=>{
+        dogScene=createDomesticDogScene(app,flatRoot,renderFrame);
+      }).catch(error=>console.warn("Owned dogs could not be displayed",error));
+    }
+    if(dogScene){
+      const scaled=Math.max(0,((now-clock.epoch)/1000)*TIME_SCALE);
+      const fraction=evidenceTickPinned===undefined?scaled-Math.floor(scaled):0;
+      dogScene.update(dogRoutes??emptyDogRoutes,view.x,view.z,rabbitHalfHeightM,simulationTick,fraction);
+    }
     const duckHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       duckDetail = ready && layers.nature && projectionTransition <= 0.001 && duckHalfHeightM < 80;
     if (duckDetail && !duckSceneRequested) {
@@ -4003,6 +4049,8 @@ async function start() {
       rabbitScene: () => rabbitScene?.evidence() ?? null,
       duckScene: () => duckScene?.evidence() ?? null,
       pigeonScene: () => pigeonScene?.evidence() ?? null,
+      gazelleScene: () => gazelleScene?.evidence() ?? null,
+      dogScene: () => ({scene:dogScene?.evidence()??null,feed:dogGameFeed?.evidence()??null}),
       frogScene: () => frogScene?.evidence() ?? null,
       campaign: () => campaignIdentity ? { id: campaignIdentity.id, seed: campaignIdentity.seed, createdAtMs: campaignIdentity.createdAtMs } : null,
       /**
@@ -4516,7 +4564,7 @@ async function start() {
             readyUploadBytes: readyGeometryBytes,
             surfaceBytes,
             continuityCpuBytes: continuityRetainedBytes(),
-            transientCpuBytes: continuityTransientBytes(),
+            transientCpuBytes: continuityTransientBytes()+(dogGameFeed?.bytes??0),
             // Measured from the live asset registry, not estimated.
             assetTextureBytes: assetBytes.textures,
             assetMeshBytes: assetBytes.meshes,

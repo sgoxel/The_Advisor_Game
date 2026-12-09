@@ -1,3 +1,4 @@
+import { INTERCITY_CITY_APPROACH_RESERVE_M, INTERCITY_FORK_MIN_DEGREES, cutAt, intercityRoutesShareFringe, roadArmOpening, sharedPolylineApproach } from "./intercity-approach.ts";
 import { roadWidthM } from "./road-dimensions.ts";
 import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
 import {
@@ -5,6 +6,7 @@ import {
   continuityCorridor,
   countries,
   countryAtPosition,
+  installCityLayoutRoadSnapshot,
   roadConnections as geographyRoadConnections,
   roadJunctions,
   roadNetworkTelemetry,
@@ -16,7 +18,7 @@ import {
   type Road,
 } from "./geography.ts";
 import extensionCache from "./generated/transport-extensions.json" with { type: "json" };
-import { freshwaterCrossingAt, freshwaterSegmentsAround } from "./hydrology.ts";
+import { freshwaterCrossingAt, freshwaterSegmentsAround, naturalSurfaceAt } from "./hydrology.ts";
 import { macroSampleAt } from "./macro-geography.ts";
 import {
   CANONICAL_PLANET_RADIUS,
@@ -61,7 +63,7 @@ export const TRANSPORT_LIMITS = Object.freeze({
 });
 
 export type TransportRoadClass = "main" | "regional" | "access" | "continuity";
-export type TransportNodeKind = "capital" | "city" | "village" | "junction" | "harbor" | "site";
+export type TransportNodeKind = "capital" | "city" | "village" | "junction" | "local-road-end" | "harbor" | "site";
 
 export type TransportNode = Readonly<{
   code: string;
@@ -183,7 +185,12 @@ type ExtensionBuild = Readonly<{
 const TAU = Math.PI * 2;
 const NETWORK_CODE = `${WORLD_SEED}/${WORLD_FOUNDATION_VERSION}/TRANSPORT`;
 const BASE_ROADS = Object.freeze([...geographyRoads]);
-const BASE_CONNECTION_COUNT = geographyRoadConnections.length;
+/** Keep a domestic anchor pool stable so extension junctions do not reseed landmarks. */
+export function transportSiteAnchorRoads(): readonly Road[] {
+  return BASE_ROADS;
+}
+const BASE_CONNECTIONS = [...geographyRoadConnections], BASE_JUNCTIONS = [...roadJunctions];
+const BASE_CONNECTION_COUNT = BASE_CONNECTIONS.length;
 const countriesByCode = new Map(countries.map((country) => [country.code, country]));
 const places = [...cities, ...villages];
 const placesById = new Map(places.map((place) => [place.id, place]));
@@ -728,15 +735,108 @@ export function networkDigest(nodes: readonly TransportNode[], roads: readonly T
   return digestNumber(pieces.join("\n")).toString(16).padStart(8, "0");
 }
 
-function installExtensions(extensions: ExtensionBuild) {
-  const installedRoadCodes = new Set(geographyRoads.map((road) => road.code)), installedNetworkIds = new Set(geographyRoads.map((road) => road.networkId));
-  for (const road of extensions.roads) {
-    if (!installedRoadCodes.has(road.code)) geographyRoads.push(road);
-    if (!installedNetworkIds.has(road.networkId)) {
-      geographyRoadConnections.push({ from: road.from, to: road.to, legs: [{ edgeId: road.networkId, reverse: false }] });
-      installedNetworkIds.add(road.networkId);
+/** Assemble one route graph for both startup and the pure transport rebuild.
+ * Leave crossings and unmodified route tails at their original coordinates. */
+function intercityRoadGraph(extensions: ExtensionBuild) {
+  const roads = new Map([...BASE_ROADS, ...extensions.roads].map(road => [road.networkId,road])),
+    connections = [...BASE_CONNECTIONS, ...extensions.roads.map(road => ({
+      from:road.from, to:road.to, legs:[{edgeId:road.networkId,reverse:false}],
+    }))], junctions = [...BASE_JUNCTIONS], localEnds: TransportNode[] = [],
+    participating = new Set(extensions.borderCrossings.map(crossing=>crossing.roadCode)),
+    starts = new Map<string,Set<string>>();
+  const add = (road:Road) => {
+    roads.set(road.networkId,road);
+    for (const endpoint of [road.from,road.to]) {
+      const ids=starts.get(endpoint)??new Set<string>();
+      ids.add(road.networkId); starts.set(endpoint,ids);
+    }
+  };
+  for (const road of roads.values()) add(road);
+  const remove = (road:Road) => {
+    starts.get(road.from)?.delete(road.networkId); starts.get(road.to)?.delete(road.networkId);
+  };
+  const pathAway = (road:Road, cityId:string):CanonicalPosition[] => {
+    const outward=(road.centerline??[]).map(point=>({...point.position,elevation:0}));
+    if(road.to===cityId) outward.reverse();
+    return outward.slice(1);
+  };
+  for(const city of cities){
+    const protectM=INTERCITY_CITY_APPROACH_RESERVE_M;
+    const hub=city.canonicalPosition, owner=countryAtPosition(hub);
+    if(!owner) continue;
+    const near=(a:CanonicalPosition,b:CanonicalPosition)=>{
+      const x=greatCircleDistance(a,b), n=Math.max(1,Math.ceil(x/4));
+      let y:number|undefined;
+      if(!(x>0))return false;
+      for(let i=0;i<=n;i++){
+        const p=interpolate(a,b,i/n);
+        if(!sameOwnedDryLand(p,owner))return false;
+        const xy=lonLatToSource(p.lon,p.lat),s=naturalSurfaceAt(xy.x,xy.z);
+        if(s.water.kind!=="none"||s.cliff||(y!==undefined&&Math.abs(s.groundHeight-y)*n/x>.16))return false;
+        y=s.groundHeight;
+      }
+      return true;
+    };
+    const eligible=(r:Road)=>r.networkKind!=="detour"&&!r.networkId.includes("CITY-ACCESS/")&&(r.centerline?.length??0)>1&&!r.networkId.includes("/HARBOR/");
+    const attach = (old:Road, stemId:string, jointId:string, path:CanonicalPosition[]) => {
+      const out=old.from===city.id,
+        trimmed=makeRoad(old.code,old.networkId,out?jointId:old.from,out?old.to:jointId,out?path:path.slice().reverse(),old.networkKind);
+      remove(old);
+      add({...trimmed,coarseFallback:old.coarseFallback});
+      for(let i=0;i<connections.length;i++){
+        const connection=connections[i];
+        if(!connection.legs.some(leg=>leg.edgeId===old.networkId))continue;
+        connections[i]={...connection,legs:connection.legs.flatMap(leg=>{
+          if(leg.edgeId!==old.networkId)return [leg];
+          const fromCity=out!==leg.reverse;
+          const common={edgeId:stemId,reverse:!fromCity};
+          return fromCity?[common,leg]:[leg,common];
+        })};
+      }
+    };
+    for(let slot=0;slot<8;slot++){
+      const arms=[...(starts.get(city.id)??[])].map(id=>roads.get(id)!).filter(eligible).map(road=>{
+        const path=pathAway(road,city.id),first=path.find(p=>greatCircleDistance(hub,p)>.05);
+        return {road,path,first};
+      }).filter(a=>a.first);
+      const pairs=arms.flatMap((a,i)=>arms.slice(i+1).flatMap(b=>{
+        if(!participating.has(a.road.code)&&!participating.has(b.road.code))return [];
+        const opening=roadArmOpening(hub,a.first!,b.first!);
+        return opening<=INTERCITY_FORK_MIN_DEGREES+1e-7&&intercityRoutesShareFringe(hub,a.path,b.path)?[{a,b,opening}]:[];
+      })).sort((p,q)=>p.opening-q.opening||compareCanonical(p.a.road.networkId,q.a.road.networkId)||compareCanonical(p.b.road.networkId,q.b.road.networkId));
+      let changed=false;
+      for(const {a,b} of pairs){
+        const proposal=sharedPolylineApproach(hub,a.path,b.path,16,near,protectM);
+        const protectedBranch=cutAt(hub,b.path,protectM);
+        if(!proposal||!protectedBranch||junctions.some(j=>greatCircleDistance(j.canonicalPosition,proposal.junction)<2)||
+          places.some(p=>p.id!==city.id&&greatCircleDistance(p.canonicalPosition,proposal.junction)<2))continue;
+        const jointId=`J/INTERCITY/${city.id}/${slot}`, stemId=`${city.id}~${jointId}`,
+          xy=lonLatToSource(proposal.junction.lon,proposal.junction.lat);
+        const stemCode=`${NETWORK_CODE}/ROAD/${a.road.code.includes("/ROAD/MAIN/")?"MAIN/":""}SHARED/${stemId}`;
+        const stem=makeRoad(stemCode,stemId,city.id,jointId,proposal.stem,a.road.networkKind);
+        for(const [arm,cut] of [[a,proposal.left],[b,proposal.right]] as const){
+          attach(arm.road,stemId,jointId,[proposal.junction,...cut.blend,...arm.path.slice(cut.nextIndex)]);
+        }
+        // Preserve the second former access as a real local road inside town.
+        // It remains walkable from the city, but is not a long-distance leg.
+        const stubNode=`END/CITY-ACCESS/${city.id}/${slot}`, stubId=`CITY-ACCESS/${city.id}/${slot}`;
+        const stubCode=b.road.code.includes("/ROAD/MAIN/")?`${NETWORK_CODE}/ROAD/MAIN/${stubId}`:`${NETWORK_CODE}/ROAD/${stubId}`;
+        const stub=makeRoad(stubCode,stubId,city.id,stubNode,[hub,...b.path.slice(0,protectedBranch.nextIndex),protectedBranch.position],b.road.networkKind);
+        add(stub);
+        localEnds.push(Object.freeze({
+          sourceId:stubNode,code:`${NETWORK_CODE}/NODE/${stubNode}`,continent:city.continent,countryCode:owner.code,
+          kind:"local-road-end",position:Object.freeze(protectedBranch.position),
+          ...lonLatToSource(protectedBranch.position.lon,protectedBranch.position.lat),
+        }));
+        add(stem); participating.add(stem.code);
+        junctions.push({id:jointId,code:`${NETWORK_CODE}/JUNCTION/${jointId}`,continent:city.continent,
+          country:city.country,kind:"junction",canonicalPosition:proposal.junction,...xy});
+        changed=true; break;
+      }
+      if(!changed)break;
     }
   }
+  return {roads:[...roads.values()],connections,junctions,localEnds};
 }
 
 /**
@@ -756,14 +856,21 @@ function cachedOrLiveExtensions(): ExtensionBuild {
 }
 function createTransportNetwork(install: boolean): TransportNetwork {
   const extensions = install ? cachedOrLiveExtensions() : buildExtensions();
-  if (install) installExtensions(extensions);
-  const allRoads = [...BASE_ROADS, ...extensions.roads], nodes = [
+  const graph = intercityRoadGraph(extensions);
+  if (install) {
+    installCityLayoutRoadSnapshot(Object.freeze([...BASE_ROADS,...extensions.roads]));
+    geographyRoads.splice(0,geographyRoads.length,...graph.roads);
+    geographyRoadConnections.splice(0,geographyRoadConnections.length,...graph.connections);
+    roadJunctions.splice(0,roadJunctions.length,...graph.junctions);
+  }
+  const nodes = [
     ...places.map(settlementNode),
-    ...roadJunctions.map(junctionNode),
+    ...graph.junctions.map(junctionNode),
+    ...graph.localEnds,
     ...extensions.harborNodes,
   ], nodeBySourceId = new Map(nodes.map((node) => [node.sourceId, node])),
     borderByRoad = new Map(extensions.borderCrossings.map((crossing) => [crossing.roadCode, crossing])),
-    roadEdges = allRoads.map((road) => wrapRoad(road, nodeBySourceId, borderByRoad));
+    roadEdges = graph.roads.map((road) => wrapRoad(road, nodeBySourceId, borderByRoad));
 
   const incident = new Map<string, string[]>();
   for (const edge of roadEdges) for (const nodeCode of [edge.from, edge.to]) {
@@ -900,10 +1007,14 @@ export function ensureTransportBridgeEvidence() {
 }
 
 export function transportGenerationTelemetry() {
+  const intercitySharedRoads=transportNetwork.roadEdges.filter(edge=>edge.code.includes("/ROAD/SHARED/")||edge.code.includes("/ROAD/MAIN/SHARED/")).length;
+  const intercityLocalApproaches=transportNetwork.roadEdges.filter(edge=>edge.code.includes("/CITY-ACCESS/")).length;
   return Object.freeze({
     domesticAuthority: roadNetworkTelemetry.version,
     baseRoads: BASE_ROADS.length,
-    extensionRoads: transportNetwork.roadEdges.length - BASE_ROADS.length,
+    extensionRoads: transportNetwork.roadEdges.length - BASE_ROADS.length - intercitySharedRoads - intercityLocalApproaches,
+    intercitySharedRoads,
+    intercityLocalApproaches,
     topologyRoads: transportNetwork.roadEdges.length,
     topologyNodes: transportNetwork.nodes.length,
     roadBuckets: transportBuckets.size,

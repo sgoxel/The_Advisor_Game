@@ -2072,18 +2072,34 @@ test("each continent is one land-road component before maritime transfer", () =>
 
 test("international main roads connect capitals through explicit canonical border crossings", () => {
   assert.equal(transportNetwork.borderCrossings.length, countries.length - new Set(countries.map((country) => country.continent)).size);
+  const servedCapitals = new Set<string>();
   for (const crossing of transportNetwork.borderCrossings) {
     const edge = transportNetwork.roadEdges.find((candidate) => candidate.code === crossing.roadCode);
     assert.ok(edge, crossing.code);
     assert.equal(edge!.roadClass, "main");
     assert.equal(edge!.countryCodes.length, 2);
     assert.deepEqual([...edge!.countryCodes].sort(), [...crossing.countries].sort());
-    const from = transportNetwork.nodes.find((node) => node.code === edge!.from)!,
-      to = transportNetwork.nodes.find((node) => node.code === edge!.to)!;
+    const physical = roads.find(road => road.code === edge.code);
+    assert.ok(physical, `${crossing.code} requires the real crossing road`);
+    assert.ok(roadDistanceAt(crossing.x, crossing.z, physical) <= 1,
+      `${crossing.code} must stay within one source unit of the real physical route`);
+    const route = roadConnections.find(connection => connection.legs.some(leg => leg.edgeId === physical.networkId));
+    assert.ok(route, `${crossing.code} requires a logical capital-to-capital road`);
+    const from = transportNetwork.nodes.find(node => node.sourceId === route.from)!,
+      to = transportNetwork.nodes.find(node => node.sourceId === route.to)!;
     assert.equal(from.kind, "capital", `${crossing.code} must start at a canonical capital`);
     assert.equal(to.kind, "capital", `${crossing.code} must end at a canonical capital`);
     assert.notEqual(from.countryCode, to.countryCode, `${crossing.code} must connect two countries`);
     assert.deepEqual([from.countryCode, to.countryCode].sort(), [...crossing.countries].sort());
+    servedCapitals.add(from.code); servedCapitals.add(to.code);
+    let endpoint = route.from;
+    for (const leg of route.legs) {
+      const road = roads.find(candidate => candidate.networkId === leg.edgeId);
+      assert.ok(road, `${crossing.code} requires physical leg ${leg.edgeId}`);
+      assert.equal(endpoint, leg.reverse ? road.to : road.from, `${crossing.code} has a disconnected approach`);
+      endpoint = leg.reverse ? road.from : road.to;
+    }
+    assert.equal(endpoint, route.to);
     const owner = countryAtPosition(crossing.position);
     assert.ok(owner && crossing.countries.includes(owner.code), `${crossing.code} must lie on one side of its canonical owner boundary`);
     assert.equal(from.continent, to.continent, `${crossing.code} cannot be an intercontinental walking road`);
@@ -2092,10 +2108,7 @@ test("international main roads connect capitals through explicit canonical borde
   for (const country of countries) {
     const capital = transportNetwork.nodes.find((node) => node.countryCode === country.code && node.kind === "capital");
     assert.ok(capital, `${country.code} needs a canonical capital node`);
-    const borderMainRoads = transportNetwork.roadEdges.filter(
-      (edge) => edge.borderCrossingCode && edge.roadClass === "main" && (edge.from === capital!.code || edge.to === capital!.code),
-    );
-    assert.ok(borderMainRoads.length >= 1, `${country.code} capital needs a direct international main-road link`);
+    assert.ok(servedCapitals.has(capital.code), `${country.code} capital needs an international main-road link`);
   }
 
   for (const edge of transportNetwork.roadEdges) {
