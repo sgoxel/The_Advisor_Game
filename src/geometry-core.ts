@@ -520,6 +520,47 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
       coverageQuad(x,z+half,half,depth+1);coverageQuad(x+half,z+half,half,depth+1);
     }else terrain.quadGradient(a,b,c,d,colours[0],colours[1],colours[2],colours[3]);
   };
+  // At the 2048→4096 handoff, refine pigment inside coarse dry
+  // conifer cells without changing their two original terrain planes.
+  // Cells near water and the outer tile seam retain the original tint.
+  const farForest = !options.terrainOnly && t.size === 4096;
+  const dryForestPoint = (x: number, z: number): boolean => {
+    const q = finalSurfaceRenderChannelsAt(x, z);
+    return q.water.kind === 'none' && q.groundHeight > 0 &&
+      q.groundMaterial !== 'Road' && q.vegetationDensityScale > .35 &&
+      climateSampleAt(sourceToLonLat(x, z)).forestFamily === 'conifer-boreal';
+  };
+  const eligibility = farForest ? Array.from({length: resolution}, (_, j) =>
+    Array.from({length: resolution}, (_, i) => {
+      const x = t.minX + i*step, z = t.minZ + j*step;
+      return [0, step/2, step].every(dx => [0, step/2, step].every(dz => dryForestPoint(x+dx,z+dz)));
+    })) : [];
+  const eligible = (i: number, j: number) => eligibility[j]?.[i] === true;
+  const linear = (x: number) => Math.pow(Math.trunc(x)/255, 2.2);
+  const refineDryCell = (i: number, j: number, a: Point,b: Point,c: Point,d: Point,
+    ca: RGB, cb: RGB, cc: RGB, cd: RGB) => {
+    const north = eligible(i,j-1), south = eligible(i,j+1),
+      west = eligible(i-1,j), east = eligible(i+1,j);
+    const corners = [ca,cb,cc,cd].map(color => color.map(linear));
+    const n = 4;
+    const grid = Array.from({length:n+1}, (_, q) => Array.from({length:n+1}, (_, r) => {
+      const u=r/n, v=q/n, w1=1-Math.max(u,v), w2=Math.abs(u-v), w3=Math.min(u,v),
+        side = u<=v ? b : d, col = u<=v ? corners[1] : corners[3];
+      const p: Point=[a[0]+u*step,a[1]*w1+side[1]*w2+c[1]*w3,a[2]+v*step];
+      const old = corners[0].map((ch,k) => ch*w1+col[k]*w2+corners[2][k]*w3);
+      const hasDiagonal = (r!==0&&r!==n)||(q!==0&&q!==n)||
+        eligible(i+(r===0?-1:1),j+(q===0?-1:1));
+      const fine = hasDiagonal && (r!==0||west) && (r!==n||east) &&
+        (q!==0||north) && (q!==n||south) && dryForestPoint(p[0],p[2]);
+      const tint = fine ? terrainTint(p[0],p[2],t.size,undefined,0,true) :
+        ([0,1,2] as const).map(k => Math.round(255*Math.pow(old[k],1/2.2))) as [number, number, number];
+      return {p,tint};
+    }));
+    for(let q=0;q<n;q++) for(let r=0;r<n;r++) {
+      const a=grid[q][r],b=grid[q+1][r],c=grid[q+1][r+1],d=grid[q][r+1];
+      terrain.quadGradient(a.p,b.p,c.p,d.p,a.tint,b.tint,c.tint,d.tint);
+    }
+  };
   for (let z = 0; z < resolution; z++)
     for (let x = 0; x < resolution; x++) {
       const ax = t.minX + x * step,
@@ -551,7 +592,8 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
           terrain.triangleGradient(b, c, middle, cb, cc, cm);
           terrain.triangleGradient(c, d, middle, cc, cd, cm);
           terrain.triangleGradient(d, a, middle, cd, ca, cm);
-        } else terrain.quadGradient(a, b, c, d, ca, cb, cc, cd);
+        } else if (eligible(x,z)) refineDryCell(x,z,a,b,c,d,ca,cb,cc,cd);
+        else terrain.quadGradient(a, b, c, d, ca, cb, cc, cd);
       }
       if (z === 0 && !options.terrainOnly)
         terrain.quad(
