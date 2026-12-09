@@ -2,7 +2,8 @@ import * as pc from "playcanvas";
 import { parseGlb, type AssetMesh } from "./asset-meshes.ts";
 import { greatCircleDistance, lonLatToSource, sourceToLonLat, type LonLat } from "./planet.ts";
 import { RABBIT_POSES, rabbitPoseMesh, type RabbitPose } from "./rabbit-pose.ts";
-import type {RabbitForageState} from "./rabbit-forage-state.ts";
+import {rabbitForageStateAt,type RabbitForageState} from "./rabbit-forage-state.ts";
+import type {Rabbit} from "./rabbit-warren.ts";
 import { createRabbitSceneQuery, RABBIT_VISIBLE_LIMIT } from "./rabbit-scene-query.ts";
 import { elevationToRenderY, type LocalRenderFrame } from "./render-frame.ts";
 import { seededRabbitWarrenAt } from "./world-rabbit-warrens.ts";
@@ -84,7 +85,7 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
     scale = new pc.Vec3(elevationToRenderY(1), elevationToRenderY(1), elevationToRenderY(1));
   let focus: LonLat | null = null, visible: readonly RabbitForageState[] = [], previousRevision = -1,
     rebase = -1, tier: Tier = "close", tick = -1, disposed = false,
-    actions: readonly RabbitPose[] = [];
+    actions: readonly RabbitPose[] = [], extraSignature="";
   app.once("destroy", () => {
     disposed = true;
     query.request(null);
@@ -96,21 +97,28 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
     material.destroy();
   });
   return {
-    update(enabled: boolean, sourceX: number, sourceZ: number, halfHeightM: number, fantasyTick: number) {
+    update(enabled: boolean, sourceX: number, sourceZ: number, halfHeightM: number, fantasyTick: number, supplemental:readonly Rabbit[]=[] ) {
       if (disposed) return;
       if (!enabled || halfHeightM >= 80) {
         if (focus) query.request(null);
-        focus = null; visible = []; actions = []; root.enabled = false;
+        focus = null; visible = []; actions = []; extraSignature=""; root.enabled = false;
         return;
       }
       const point = sourceToLonLat(sourceX, sourceZ), wanted: Tier = halfHeightM < 20 ? "hero" : "close",
+        nextExtraSignature=supplemental.map(r=>r.code).join("|"),
         moved = !focus || greatCircleDistance(focus, point) >= 2,
-        changed = moved || wanted !== tier || previousRevision !== query.revision || rebase !== frame.stats.rebases;
+        changed = moved || wanted !== tier || previousRevision !== query.revision || rebase !== frame.stats.rebases ||
+          nextExtraSignature!==extraSignature;
+      extraSignature=nextExtraSignature;
       if (moved) { focus = point; query.request(point); }
       query.step();
       if (!changed && fantasyTick === tick) return;
       tick = fantasyTick;
-      const current = query.visibleAt(point,tick);
+      const existing=query.visibleAt(point,tick);
+      const current=supplemental.length===0?existing:
+        [...new Map([...existing,...supplemental.map(r=>rabbitForageStateAt(r,tick,null))].map(r=>[r.code,r])).values()]
+          .map(r=>({r,d:greatCircleDistance(r.position,point)})).filter(q=>q.d<=90)
+          .sort((a,b)=>a.d-b.d||a.r.code.localeCompare(b.r.code)).slice(0,RABBIT_VISIBLE_LIMIT).map(q=>q.r);
       const next = current.map(rabbit=>rabbit.phase==="outbound"||rabbit.phase==="inbound"?"rest" as const:rabbit.action);
       const sameVisual=!changed&&current.length===visible.length&&current.every((r,i)=>{
         const p=visible[i];return p.code===r.code&&p.yaw===r.yaw&&p.position.lon===r.position.lon&&

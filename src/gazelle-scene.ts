@@ -59,11 +59,11 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
           if (data.id !== pending) return;
           if (data.seed !== WORLD_SEED) { stop(); return; }
           completedSeed = data.seed; pending = null; dirty = true;
-          selection.remember(data.id,!data.rejected ? data.herd : null);
+          selection.remember(data.id,!data.rejected ? data.herd : null,data.density);
         };
       }
       pending = id;
-      const message: GazelleLookup = { id, seed: WORLD_SEED, point };
+      const message: GazelleLookup = { id, seed: WORLD_SEED, point, includeDensity: true };
       worker.postMessage(message);
     } catch { stop(); }
   }
@@ -114,7 +114,8 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
         if(p.count)p.buffer.setData(p.matrix);
       }
     },
-    evidence:()=>({tier,fantasyTick:tick,territory:desired,seed:completedSeed,pending,
+    supplementalRabbits:selection.supplementalRabbits,
+    evidence:()=>({densityCells:selection.densityEvidence(),tier,fantasyTick:tick,territory:desired,seed:completedSeed,pending,
       registryKnown:desired!==null&&selection.known(desired),workerFailed,animals:animals.map(({contactAllowed,...animal})=>animal),
       contactInstances:root.enabled?(contact?.count??0):0,batches:parts.filter(p=>p.tier===tier)
       .map(p=>({pose:p.pose,triangles:p.triangles,count:root.enabled?p.count:0}))}),

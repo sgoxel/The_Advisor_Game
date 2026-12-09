@@ -168,3 +168,4 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S010-009-001 — Research SEED-faithful fauna identity, habitats, legal behavior & 3D mobile LOD ([#547](https://github.com/sgoxel/The_Advisor_Game/issues/547))
 - WP-S010-009-002 — Show the required animals in plausible habitats ([#548](https://github.com/sgoxel/The_Advisor_Game/issues/548))
 - WP-S010-009-003 — Add living dogs and wolves to the shared animal system ([#860](https://github.com/sgoxel/The_Advisor_Game/issues/860))
+- WP-S011-001-001 — Target 50 visible-world animal groups per km² ([#933](https://github.com/sgoxel/The_Advisor_Game/issues/933))
