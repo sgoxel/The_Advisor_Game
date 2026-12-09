@@ -8,13 +8,14 @@ import {
 
 const seed = "ADVISOR-0126-ALDERWICK";
 const startTick = 218641;
-const empty = createWildlifeChaseLedger(seed);
+const scope = {campaignId: "campaign/a", seed, foundation: "world/v5"};
+const empty = createWildlifeChaseLedger(scope);
 function proposal(i: number, changes: Partial<WildlifeChaseIdentity> = {}): WildlifeChaseDecision {
   const identity = { eventId: "test-window/" + i, predatorId: "wolf/1", preyId: "rabbit/1",
     homeId: "warren/1", startTick, ...changes };
   return { identity, tick: identity.startTick, phase: "encounter", routes: {
-    escape: { branch: "escape", event: identity, endTick: identity.startTick + 30, terminal: "original-home" },
-    caught: { branch: "caught", event: identity, endTick: identity.startTick + 4, terminal: "legal-contact" },
+    escape: { branch: "escape", event: identity, endTick: identity.startTick + 30, terminal: "original-home", ref: {version:"native-test-v1", id:identity.eventId+"/escape"} },
+    caught: { branch: "caught", event: identity, endTick: identity.startTick + 4, terminal: "legal-contact", ref: {version:"native-test-v1", id:identity.eventId+"/caught"} },
   } };
 }
 
@@ -85,19 +86,34 @@ test("save/reopen preserves one exact outcome; duplicate, altered and conflictin
   for (const i of [1, 2]) {
     const p = proposal(i), ledger = commitWildlifeChase(empty, p, passes);
     const snapshot = JSON.parse(JSON.stringify(ledger));
-    const reopened = restoreWildlifeChaseLedger(seed, snapshot);
+    const read = (_: typeof scope, ref: {version:string;id:string}) => Object.values(p.routes)
+      .find(r => r.ref.version === ref.version && r.ref.id === ref.id) ?? null;
+    const reopened = restoreWildlifeChaseLedger(scope, snapshot, read);
     assert.ok(reopened);
     assert.deepEqual(reopened, ledger);
     for (const replay of [p, proposal(i, { preyId: "candidate/2" }), proposal(i, { startTick: startTick + 500 })]) {
       assert.equal(commitWildlifeChase(reopened, replay, () => { throw new Error("may not reroll"); }), reopened);
     }
-    assert.equal(restoreWildlifeChaseLedger("different-world", snapshot), null);
+    assert.equal(restoreWildlifeChaseLedger({...scope, seed:"different-world"}, snapshot, read), null);
+    assert.equal(restoreWildlifeChaseLedger({...scope,campaignId:"campaign/b"}, snapshot, read), null);
+    assert.equal(restoreWildlifeChaseLedger({...scope,foundation:"world/v6"}, snapshot, read), null);
+    assert.equal(restoreWildlifeChaseLedger(scope, {...snapshot,version:1}, read), null);
     const outcome = snapshot.events[0];
-    assert.equal(restoreWildlifeChaseLedger(seed, { ...snapshot, events: [outcome, outcome] }), null);
-    assert.equal(restoreWildlifeChaseLedger(seed, { ...snapshot, events: [{
+    assert.equal(restoreWildlifeChaseLedger(scope, {...snapshot,events:[{...outcome,endTick:outcome.endTick+18000}]}, read), null);
+    for (const branch of ["escape","caught"] as const) {
+      const invalid = {...outcome,routeRefs:{...outcome.routeRefs,[branch]:{...outcome.routeRefs[branch],version:"unknown"}}};
+      assert.equal(restoreWildlifeChaseLedger(scope, {...snapshot,events:[invalid]}, read), null);
+    }
+    const remote = projectWildlifeChase(reopened, p.identity.preyId, startTick+2, 1300);
+    assert.equal(remote.detailedAnimation,false);
+    assert.deepEqual(remote.coarse,projectWildlifeChase(ledger,p.identity.preyId,startTick+2,30).coarse);
+    assert.deepEqual(projectWildlifeChase(reopened,p.identity.preyId,outcome.endTick,30),
+      projectWildlifeChase(ledger,p.identity.preyId,outcome.endTick,1300));
+    assert.equal(restoreWildlifeChaseLedger(scope, { ...snapshot, events: [outcome, outcome] }, read), null);
+    assert.equal(restoreWildlifeChaseLedger(scope, { ...snapshot, events: [{
       ...outcome, branch: i === 1 ? "caught" : "escape",
-    }] }), null);
-    assert.equal(restoreWildlifeChaseLedger(seed, { ...snapshot, events: [{ ...outcome, endTick: startTick }] }), null);
+    }] }, read), null);
+    assert.equal(restoreWildlifeChaseLedger(scope, { ...snapshot, events: [{ ...outcome, endTick: startTick }] }, read), null);
   }
 });
 
