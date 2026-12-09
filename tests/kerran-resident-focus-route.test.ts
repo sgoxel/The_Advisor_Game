@@ -72,3 +72,86 @@ test("Kerran ordinary commute consumes its authorized route at the two real rate
   assert.equal(resumed.position.arrived, false);
   assert.equal(resumed.tick, beforeReplan.tick);
 });
+
+test("Kerran Simulation carries unselected resident feet across worker lag, missing snapshots and focus loss", async () => {
+  const { WORLD_SEED } = await import("../src/config.ts");
+  const { villages } = await import("../src/geography.ts");
+  const { tickAtLocalTime, TIME_SCALE } = await import("../src/clock.ts");
+  const { LazySimulation, residentAt, offsetForSource } = await import("../src/simulation.ts");
+  const { CANONICAL_METRES_PER_SOURCE_UNIT: mpu } = await import("../src/planet.ts");
+  assert.equal(WORLD_SEED, "ADVISOR-0126-KERRAN");
+  const place = villages[0], index = 1;
+  const startTick = tickAtLocalTime(2, 17 * 3600, place.canonicalPosition.lon);
+  const baseline = residentAt(place, index, startTick), { code } = baseline;
+  const camera = { x: baseline.x, z: baseline.z, yaw: .22,
+    halfHeight: 10 / mpu, aspect: 1.5, entryBufferM: 18, exitBufferM: 24 };
+  const localQuery = { x: camera.x, z: camera.z, radius: 120 / mpu, limit: 4 };
+  const scene = new LazySimulation();
+  scene.stepResidentFocus(startTick, camera, ["invalid/RESIDENT/1234", code, code]);
+  assert.equal(scene.residentFocusWalkCount, 1);
+  const nearTick = startTick + 10 * TIME_SCALE;
+  scene.stepResidentFocus(nearTick, camera);
+  const slow = scene.projectedResidentByCode(code)!;
+  assert.equal(slow.activity, "commute");
+  assert.equal(slow.indoors, false);
+  assert.ok(Math.abs(slow.travelProgress! * slow.travelDistanceM! - 50 / 9) < 1e-6);
+  assert.equal(slow.walkAhead, undefined, "no stale 24x renderer window");
+  assert.notDeepEqual(slow.position, residentAt(place, index, nearTick).position);
+  assert.deepEqual(scene.projectResidentView([baseline], startTick, localQuery), [slow]);
+  assert.deepEqual(scene.projectResidentView([], startTick, localQuery), [slow], "a delayed route missing from worker results remains actual");
+  assert.deepEqual(scene.projectResidentView([], startTick, { ...localQuery, limit: 0 }), []);
+  assert.deepEqual(scene.projectResidentView([baseline], startTick, { ...localQuery, x: camera.x + 1000 / mpu }), []);
+  scene.stepResidentFocus(nearTick, undefined);
+  assert.deepEqual(scene.projectedResidentByCode(code)!.position, slow.position);
+  scene.stepResidentFocus(nearTick + TIME_SCALE, camera, [code]);
+  const far = scene.projectedResidentByCode(code)!;
+  assert.ok(Math.abs(far.travelProgress! * far.travelDistanceM! - (50 / 9 + TIME_SCALE)) < 1e-6);
+  const toOffset = (p: typeof slow) => offsetForSource(place, p.x, p.z);
+  const a = toOffset(slow), b = toOffset(far);
+  assert.ok(Math.hypot(a.eastM - b.eastM, a.northM - b.northM) <= TIME_SCALE + 1e-6);
+  scene.stepResidentFocus(nearTick + TIME_SCALE, undefined);
+  assert.deepEqual(scene.projectedResidentByCode(code)!.position, far.position);
+  assert.throws(() => scene.stepResidentFocus(startTick, camera), RangeError);
+  scene.stepResidentFocus(nearTick + 15 * TIME_SCALE, undefined);
+  const arrived = scene.projectedResidentByCode(code)!;
+  assert.notEqual(arrived.activity, "commute");
+  assert.equal(scene.residentFocusWalkCount, 0, "release only after genuine convergence");
+  assert.deepEqual(arrived, residentAt(place, index, scene.tick));
+});
+
+test("Kerran due breakfast does not put a delayed guard inside before reaching the home entrance", async () => {
+  const { WORLD_SEED } = await import("../src/config.ts");
+  const { villages } = await import("../src/geography.ts");
+  const { tickAtLocalTime, TIME_SCALE } = await import("../src/clock.ts");
+  const { LazySimulation, residentAt } = await import("../src/simulation.ts");
+  const { CANONICAL_METRES_PER_SOURCE_UNIT: mpu } = await import("../src/planet.ts");
+  assert.equal(WORLD_SEED, "ADVISOR-0126-KERRAN");
+  const place = villages[0], index = 7, lon = place.canonicalPosition.lon;
+  const departure = tickAtLocalTime(2, 6 * 3600, lon);
+  const breakfast = tickAtLocalTime(2, 6 * 3600 + 25 * 60, lon);
+  const baseline = residentAt(place, index, departure), { code } = baseline;
+  assert.equal(baseline.activity, "commute");
+  assert.equal(residentAt(place, index, breakfast).activity, "breakfast");
+  assert.equal(residentAt(place, index, breakfast).indoors, true);
+  const camera = { x: baseline.x, z: baseline.z, yaw: 0,
+    halfHeight: 45 / mpu, aspect: 1.5, entryBufferM: 18, exitBufferM: 24 };
+  const scene = new LazySimulation();
+  scene.stepResidentFocus(departure, camera, [code]);
+  // Regular fantasy-time samples; no arrival based on a deadline or snapshot.
+  for (let tick = departure + TIME_SCALE; tick < breakfast; tick += TIME_SCALE)
+    scene.stepResidentFocus(tick, camera);
+  scene.stepResidentFocus(breakfast, camera);
+  const delayed = scene.projectedResidentByCode(code)!;
+  assert.equal(delayed.grounded, true);
+  assert.equal(delayed.indoors, false);
+  assert.equal(delayed.activity, "commute");
+  assert.ok(Math.abs(delayed.travelProgress! * delayed.travelDistanceM! - 625 / 18) < 1e-6);
+  assert.equal(await scene.tryBeginSelfDirectedSiteVisit(code, { from: "", to: "", edgeCodes: [] }), null);
+  scene.stepResidentFocus(breakfast, undefined);
+  assert.deepEqual(scene.projectedResidentByCode(code)!.position, delayed.position);
+  scene.stepResidentFocus(breakfast + 15 * TIME_SCALE, undefined);
+  const home = scene.projectedResidentByCode(code)!;
+  assert.equal(home.indoors, true);
+  assert.equal(home.activity, "breakfast");
+  assert.equal(scene.residentFocusWalkCount, 0);
+});

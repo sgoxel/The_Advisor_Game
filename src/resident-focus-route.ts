@@ -8,6 +8,11 @@ import { CANONICAL_METRES_PER_SOURCE_UNIT } from "./planet.ts";
 import { cameraElevationForHalfHeight, type View } from "./world-core.ts";
 import type { Place } from "./geography.ts";
 
+export type ResidentFocusView = Readonly<
+  Pick<View, "x" | "z" | "yaw" | "halfHeight" | "aspect" | "elevationAngle" | "cameraSideReach"> &
+  Pick<FocusFootprint, "entryBufferM" | "exitBufferM">
+>;
+
 /** Project the local camera's ground footprint into this resident's route
  * frame before adding hysteresis. A caller handles close-view eligibility
  * and chooses physically sufficient lead based on the bounded query cadence.
@@ -78,22 +83,23 @@ export function trackResidentRoutineWalk(place: Place, initial: ResidentRoutineL
   if (!Number.isSafeInteger(tick) || tick < 0 || initial.startTick > tick)
     throw new RangeError("Invalid initial routine tick");
   const residentCode = initial.residentCode;
-  let legStartTick = initial.startTick, destination = initial.destination;
+  let legStartTick = initial.startTick, destination = initial.destination, lengthM = initial.lengthM;
   let walker = residentFocusRoute(place, initial), cursor = walker.start;
   if (!walker.at(cursor).grounded) throw new RangeError("Cannot track a resident from an ungrounded point");
   let reachedTick = tick, blocked = false;
   const read = () => ({
-    residentCode, legStartTick, destination,
+    residentCode, legStartTick, destination, lengthM,
     tick: reachedTick, cursor: { ...cursor }, position: walker.at(cursor), blocked,
   });
   return {
     read,
-    advanceTo(nextTick: number, priorFootprint?: FocusFootprint) {
+    advanceTo(nextTick: number, priorFootprint?: FocusFootprint, hold = false) {
       if (!Number.isSafeInteger(nextTick) || nextTick < reachedTick) throw new RangeError("Routine movement cannot rewind");
-      if (nextTick > reachedTick) {
+      if (nextTick > reachedTick && !hold) {
         const step = walker.advance(cursor, (nextTick - reachedTick) / TIME_SCALE, priorFootprint);
-        cursor = step.cursor; reachedTick = nextTick; blocked = step.blocked;
+        cursor = step.cursor; blocked = step.blocked;
       }
+      reachedTick = nextTick;
       return read();
     },
     /** Adopt only a new valid anchored route, not a fresh worker snapshot or
@@ -105,7 +111,7 @@ export function trackResidentRoutineWalk(place: Place, initial: ResidentRoutineL
       const from = proposed.at(proposed.start), at = walker.at(cursor);
       if (!from.grounded || !at.grounded ||
           Math.hypot(from.eastM - at.eastM, from.northM - at.northM) > 1e-7) return false;
-      legStartTick = next.startTick; destination = next.destination; walker = proposed;
+      legStartTick = next.startTick; destination = next.destination; lengthM = next.lengthM; walker = proposed;
       cursor = { ...walker.start, insideFocus: cursor.insideFocus }; blocked = false;
       return true;
     },

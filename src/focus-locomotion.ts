@@ -86,6 +86,21 @@ function validateFootprint(r: FocusFootprint): void {
     throw new RangeError("Expected nested finite focus footprints");
 }
 
+function localFocusPoint(point: MetricRoutePoint, focus: FocusFootprint,
+  c = Math.cos(focus.angleRad), s = Math.sin(focus.angleRad)): FocusPoint {
+  const dx = point.eastM - focus.origin.eastM, dy = point.northM - focus.origin.northM;
+  return { x: c * dx + s * dy, y: c * dy - s * dx };
+}
+
+/** A conservative admission halo around the entry area; the halo itself
+ * never changes movement speed. Normal walking uses swept crossings below. */
+export function inFocusAdmissionArea(point: MetricRoutePoint, focus: FocusFootprint, leadM: number): boolean {
+  validateFootprint(focus);
+  if (!Number.isFinite(leadM) || leadM < 0) throw new RangeError("Invalid focus admission lead");
+  const { x, y } = localFocusPoint(point, focus), pad = focus.entryBufferM + leadM;
+  return Math.abs(x) <= focus.halfWidthM + pad && Math.abs(y) <= focus.halfDepthM + pad;
+}
+
 /** Distances along one straight segment inside the rotated bounding box. */
 function clipSegment(a: FocusPoint, b: FocusPoint, width: number, depth: number, length: number): Clip | undefined {
   let lo = 0, hi = 1;
@@ -117,16 +132,12 @@ export function advanceFocusRoute(
   if (focus) validateFootprint(focus);
   if (elapsedRealSeconds === 0 || at.segment === route.segmentLengthsM.length) return at;
   const c = Math.cos(focus?.angleRad ?? 0), s = Math.sin(focus?.angleRad ?? 0);
-  const toLocal = (p: MetricRoutePoint, f: FocusFootprint): FocusPoint => {
-    const dx = p.eastM - f.origin.eastM, dy = p.northM - f.origin.northM;
-    return { x: c * dx + s * dy, y: c * dy - s * dx };
-  };
   let segment = at.segment, distance = at.segmentDistanceM, near = at.insideFocus, remaining = elapsedRealSeconds;
   for (; segment < route.segmentLengthsM.length && remaining > 0; segment++, distance = 0) {
     const length = route.segmentLengthsM[segment];
     let entry: Clip | undefined, exit: Clip | undefined;
     if (focus) {
-      const a = toLocal(route.points[segment], focus), b = toLocal(route.points[segment + 1], focus);
+      const a = localFocusPoint(route.points[segment], focus, c, s), b = localFocusPoint(route.points[segment + 1], focus, c, s);
       entry = clipSegment(a, b, focus.halfWidthM + focus.entryBufferM, focus.halfDepthM + focus.entryBufferM, length);
       exit = clipSegment(a, b, focus.halfWidthM + focus.exitBufferM, focus.halfDepthM + focus.exitBufferM, length);
     }
