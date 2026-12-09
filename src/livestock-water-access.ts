@@ -2,7 +2,7 @@ import { greatCircleDistance, type CanonicalPosition } from "./planet.ts";
 
 export const LIVESTOCK_WATER_LIMIT_M = Object.freeze({ horse: 200, goat: 180, sheep: 160 });
 export type LivestockWaterSpecies = keyof typeof LIVESTOCK_WATER_LIMIT_M;
-export type LivestockWaterSource = Readonly<{ id: string; kind: "lake" | "well"; approach: CanonicalPosition }>;
+export type LivestockWaterSource = Readonly<{ id: string; kind: "lake" | "river" | "well"; approach: CanonicalPosition }>;
 export type LivestockWaterRoute = Readonly<{ source: LivestockWaterSource; path: readonly CanonicalPosition[] }>;
 export type LivestockWaterAccess = Readonly<{
   sourceId: string; kind: LivestockWaterSource["kind"]; origin: CanonicalPosition; distanceM: number;

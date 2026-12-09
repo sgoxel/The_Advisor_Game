@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { enuToPosition, lonLatToSource, positionToEnu, sourceToLonLat, type CanonicalPosition } from "../src/planet.ts";
+import { enuToPosition, lonLatToSource, positionToEnu, sourceToLonLat, wrapSourceX, greatCircleDistance, type CanonicalPosition } from "../src/planet.ts";
 import { villages } from "../src/geography.ts";
 import { settlementExteriorFor } from "../src/settlement-exterior.ts";
 import { featuresFor, finalSurfaceAt, resolvedHorsePaddocksFor, tileForPosition } from "../src/world.ts";
-import { freshwaterAccessAt } from "../src/hydrology.ts";
+import { drainageRecipes, freshwaterAccessAt } from "../src/hydrology.ts";
 import { livestockWaterDistance, resolveLivestockWaterAccess } from "../src/livestock-water-access.ts";
-import { seededLakeDrinkingPoint, suppliedVillageWellPoint } from "../src/world-livestock-water.ts";
+import { seededLakeDrinkingPoint, seededRiverDrinkingPoint, suppliedVillageWellPoint } from "../src/world-livestock-water.ts";
 import { livestockCorridorCertificate, type LivestockGroundSurvey } from "../src/livestock-route-corridor.ts";
 import { emittedTerrainGradeCells, withLivestockTerrainGrades, withLivestockTerrainWitnesses } from "../src/livestock-terrain-evidence.ts";
 import { sourceUnitsPerMetreAt } from "../src/physical-scale.ts";
@@ -121,6 +121,30 @@ test("the fixed lake 2 steep edge is not drinkable and the original Deep Sablewe
   const p=resolvedHorsePaddocksFor(place).find(p=>p.id.endsWith("/PLOT/FIELD/0"))!;
   assert.ok(freshwaterAccessAt(sourceToLonLat(p.centre.x,p.centre.z)).distanceM>200);
   assert.equal(horseSiteAt(p,p.centre.x,p.centre.z).waterM,Infinity);
+});
+
+test("the existing pinned inland river gives only a reachable dry stance for the actual drainage", () => {
+  // Same default-SEED middle station used by the existing dry-frontage river fixture.
+  const river = drainageRecipes[0], i = Math.floor(river.points.length / 2), a = river.points[i - 1], b = river.points[i];
+  const dx = wrapSourceX(b.x - a.x), dz = b.z - a.z, length = Math.hypot(dx, dz);
+  const x = wrapSourceX(a.x + dx / 2), z = (a.z + b.z) / 2;
+  const cross = (d: number) => sourceToLonLat(wrapSourceX(x - dz / length * d), z + dx / length * d);
+  const bank = cross(river.width + .08), wet = cross(river.width - .015);
+  const source = seededRiverDrinkingPoint(river.code, bank, wet);
+  assert.ok(source);
+  assert.equal(source.kind, "river");
+  assert.equal(source.id, river.code);
+  assert.ok(greatCircleDistance(bank, wet) < 1.6);
+  assert.equal(seededRiverDrinkingPoint(river.code, cross(river.width + .05), wet), null, "steep stance");
+  assert.equal(seededRiverDrinkingPoint(river.code, cross(river.width + .12), wet), null, "out of reach");
+  assert.equal(seededRiverDrinkingPoint(river.code, wet, bank), null, "reversed samples");
+  assert.equal(seededRiverDrinkingPoint("another-drainage", bank, wet), null);
+  assert.equal(seededRiverDrinkingPoint(river.code, bank, cross(river.width + .10)), null, "dry probe");
+  const origin = { ...cross(river.width + .24), elevation: source.approach.elevation };
+  const routes = [{ source, path: [origin, source.approach] }];
+  assert.equal(resolveLivestockWaterAccess("horse", origin, routes, () => false), null, "not a route authority");
+  assert.equal(resolveLivestockWaterAccess("goat", origin, routes, () => true)?.kind, "river");
+  assert.equal(resolveLivestockWaterAccess("sheep", origin, routes, () => true)?.kind, "river");
 });
 
 test("diagonal swept-cell test rejects touching corners, not the whole bounding box",()=>{
