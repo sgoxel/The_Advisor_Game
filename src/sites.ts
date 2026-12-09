@@ -1,5 +1,5 @@
 import { canonicalRoadBucketX } from "./road-spatial-index.ts";
-import "./transport-network.ts";
+import { transportSiteAnchorRoads } from "./transport-network.ts";
 import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
 import {
   countries,
@@ -201,7 +201,7 @@ function accessIsLegal(country: Country, site: CanonicalPosition, access: Canoni
 }
 // Country ownership comes from canonical endpoints, never a historical road-code prefix.
 const countryRoadIndex = new Map<string, Road[]>();
-for (const road of roads) {
+for (const road of transportSiteAnchorRoads()) {
   if (!road.from.startsWith("J/") && !road.to.startsWith("J/")) continue;
   const fromOwner = countryAtPosition(road.fromPosition), toOwner = countryAtPosition(road.toPosition);
   if (!fromOwner || fromOwner.code !== toOwner?.code) continue;

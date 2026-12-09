@@ -203,7 +203,18 @@ function continentScore(continent: ContinentRecipe, point: Unit): number {
   }
   return score;
 }
-function smallFeatureScore(feature: IslandRecipe, point: Unit): number {
+/** Metre-scale bays and points, fixed to this lake rather than tiles or camera.
+ * Integer circumferential frequencies make the wave continuous across the angular wrap. */
+export function lakeShoreBendM(angle: number, approximateRadiusM: number, phase: number): number {
+  const broad = Math.max(3, Math.round(2 * Math.PI * approximateRadiusM / 47)),
+    medium = Math.max(5, Math.round(2 * Math.PI * approximateRadiusM / 29)),
+    short = Math.max(7, Math.round(2 * Math.PI * approximateRadiusM / 16));
+  const t = broad * angle + phase + .44 * Math.sin(Math.round(broad / 3) * angle - phase);
+  return 4.4 * Math.sin(t) + 2.2 * Math.sin(medium * angle - phase * 1.7) +
+    .9 * Math.sin(short * angle + phase * 2.31);
+}
+
+function smallFeatureScore(feature: IslandRecipe, point: Unit, shoreBends = false): number {
   const local = project(feature.basis, point);
   if (local.up < Math.cos(0.14)) return -10;
   const c = Math.cos(feature.orientationRad),
@@ -214,7 +225,12 @@ function smallFeatureScore(feature: IslandRecipe, point: Unit): number {
     y = -s * local.east + c * local.north,
     wx = x + radiusEast * 0.065 * Math.sin((4 * y) / radiusNorth + feature.phase),
     wy = y + radiusNorth * 0.055 * Math.sin((3 * x) / radiusEast - feature.phase);
-  return 1 - Math.hypot(wx / radiusEast, wy / radiusNorth);
+  const ex=wx/radiusEast, ey=wy/radiusNorth,
+    score = 1 - Math.hypot(ex, ey);
+  if (!shoreBends) return score;
+  const radiusM = CANONICAL_PLANET_RADIUS * Math.min(radiusEast,radiusNorth);
+  if (Math.abs(score) * radiusM > 8 || radiusM < 130) return score;
+  return score + lakeShoreBendM(Math.atan2(ey,ex),radiusM,feature.phase) / radiusM;
 }
 function segmentDistance(
   px: number,
@@ -682,7 +698,7 @@ export function macroSampleAt(position: LonLat, plan = MACRO_PLAN): MacroSample 
     let bestLake: { recipe: LakeRecipe; score: number } | undefined;
     for (const lake of plan.lakes) {
       if (lake.continent !== continentId) continue;
-      const candidate = smallFeatureScore(lake, point);
+      const candidate = smallFeatureScore(lake, point, true);
       if (!bestLake || candidate > bestLake.score) bestLake = { recipe: lake, score: candidate };
     }
     if (bestLake && bestLake.score > 0) {

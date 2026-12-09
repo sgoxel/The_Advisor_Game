@@ -1,5 +1,5 @@
 import { chromium } from "@playwright/test";
-import webgpu from "../playwright.webgpu.config.js";
+import webgpu from "../tests/config/playwright.webgpu.config.js";
 const url = process.argv[2] || "https://sgoxel.github.io/The_Advisor_Game/";
 const browser = await chromium.launch(webgpu.use.launchOptions);
 try {

@@ -43,7 +43,7 @@ jobs:
           python3 -m venv .venv-evidence
           .venv-evidence/bin/python -m pip install playwright==1.63.0
       - name: Verify site interaction on WebGL2
-        run: npx playwright test site.spec.js --config playwright.fallback.config.js
+        run: npx playwright test site.spec.js --config tests/config/playwright.fallback.config.js
       - name: Capture WebGL2 critical-place evidence
         run: |
           npm run preview -- --port 4174 > /tmp/advisor-preview.log 2>&1 &
@@ -80,7 +80,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: python3 -m pip install playwright==1.63.0
       - name: Verify site interaction on WebGPU
-        run: npx playwright test site.spec.js --config playwright.webgpu.config.js
+        run: npx playwright test site.spec.js --config tests/config/playwright.webgpu.config.js
       - name: Capture WebGPU critical-place evidence
         run: |
           npm run preview -- --port 4174 > /tmp/advisor-preview.log 2>&1 &

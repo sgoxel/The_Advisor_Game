@@ -262,6 +262,7 @@ const ROAD_SUPPORT_RADIUS = MAX_ROAD_SUPPORT_M / CANONICAL_METRES_PER_SOURCE_UNI
 // Keep local walking samples from scanning roads across an entire province.
 const ROAD_BUCKET_SIZE = 128;
 const surfaceRoadBuckets = new Map<string, Road[]>();
+const intercityRoads = new Set(roads);
 const roadBucketKey = (bx: number, bz: number) => `${canonicalRoadBucketX(bx,ROAD_BUCKET_SIZE,WORLD_SIZE)}/${bz}`;
 let surfaceRoadReferences=0;
 for (const road of [...roads, ...siteAccessRoads]) {
@@ -281,7 +282,7 @@ const surfaceRoadIndexBytesEstimated=(surfaceRoadBuckets.size+surfaceRoadReferen
 for (const bucket of surfaceRoadBuckets.values())
   bucket.sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
 
-function surfaceRoadAt(x: number, z: number, clearance = ROAD_SUPPORT_RADIUS) {
+function surfaceRoadAt(x: number, z: number, clearance = ROAD_SUPPORT_RADIUS, intercityOnly = false) {
   const wrappedX = wrapSourceX(x),
     bx = Math.floor(wrappedX / ROAD_BUCKET_SIZE),
     bz = Math.floor(z / ROAD_BUCKET_SIZE),
@@ -298,6 +299,7 @@ function surfaceRoadAt(x: number, z: number, clearance = ROAD_SUPPORT_RADIUS) {
   let road: Road | undefined,
     distance = clearance;
   for (const candidate of bucket) {
+    if (intercityOnly && !intercityRoads.has(candidate)) continue;
     // Once a nearer road wins, no more-distant candidate can replace it.
     // Preserve the original 1e-8 tie window (including endpoint priority),
     // but let the road-segment Z/X bounds reject irrelevant long polylines.
@@ -318,6 +320,38 @@ function surfaceRoadAt(x: number, z: number, clearance = ROAD_SUPPORT_RADIUS) {
   // A search bound is not a measured distance to a road. Returning the bound
   // here rejected every house/field whose clearance was >= that bound.
   return { road, distance: road ? distance : Infinity, candidateCount: bucket.length };
+}
+
+/** Default habitat exclusion from both the road and a conservative verge.
+ * Units are metres from the maximum existing road/shoulder edge. This is a
+ * provisional world-design margin, not a presentation or spawn radius. */
+export const WILD_INTERCITY_VERGE_M = 30;
+
+function wildlifeSafeRoadProbe(x:number,z:number,paddingM:number){
+  return !surfaceRoadAt(x,z,ROAD_SUPPORT_RADIUS +
+    (WILD_INTERCITY_VERGE_M + paddingM) / CANONICAL_METRES_PER_SOURCE_UNIT, true).road;
+}
+
+export function outsideIntercityWildlifeExclusion(x:number,z:number,footprintM=0){
+  return [x,z,footprintM].every(Number.isFinite) && Math.abs(z)<WORLD_SIZE/4 &&
+    footprintM>=0 && footprintM<=5 && wildlifeSafeRoadProbe(x,z,footprintM);
+}
+
+/** Covers the entire small source-space leg, including between samples and
+ * across the longitude seam. Because the road metric cannot exceed source
+ * displacement times M, expanding every sample by half a sample interval
+ * covers any possible point on the leg. Long/unknown legs fail closed. */
+export function wildlifeLegOutsideIntercityRoad(
+  a: Readonly<{x:number;z:number}>, b: Readonly<{x:number;z:number}>, footprintM=0,
+){
+  if (![a.x,a.z,b.x,b.z,footprintM].every(Number.isFinite)
+    || Math.max(Math.abs(a.z),Math.abs(b.z))>=WORLD_SIZE/4 || footprintM<0 || footprintM>5) return false;
+  const dx=wrapSourceX(b.x-a.x), dz=b.z-a.z, lengthM=Math.hypot(dx,dz)*CANONICAL_METRES_PER_SOURCE_UNIT;
+  if (lengthM>250) return false;
+  const steps=Math.max(1,Math.ceil(lengthM/5)), margin=lengthM/(steps*2)+footprintM+1e-6;
+  for(let n=0;n<=steps;n++)
+    if(!wildlifeSafeRoadProbe(wrapSourceX(a.x+dx*n/steps),a.z+dz*n/steps,margin))return false;
+  return true;
 }
 
 const settlementTerraceHeights = new Map<string, number>();
@@ -647,9 +681,38 @@ export function finalSurfaceAt(x: number, z: number): FinalSurface {
  * metre-grade probes that cannot affect ground height, material or water.
  * Never use this query for collision, picking, routing or Simulation.
  * Full finalSurfaceAt remains authoritative; do not cache partial verdicts. */
-export function finalSurfaceRenderChannelsAt(x: number, z: number):
-  Pick<FinalSurface, "groundHeight" | "groundMaterial" | "water" | "vegetationDensityScale"> {
-  return finalSurfaceCache.get(surfaceCacheKey(x, z)) ?? composePointAt(x, z).final;
+type SurfaceRenderChannels = Pick<FinalSurface,
+  "groundHeight" | "groundMaterial" | "water" | "vegetationDensityScale"> & {
+  /** Natural terrain pigment can continue through broad building reservations. */
+  forestPigmentDensityScale?: number;
+};
+
+export function finalSurfaceRenderChannelsAt(x: number, z: number): SurfaceRenderChannels {
+  const cached = finalSurfaceCache.get(surfaceCacheKey(x, z));
+  const point = cached ? undefined : composePointAt(x, z);
+  const final = cached ?? point!.final;
+  if (final.water.kind !== "none" || final.deckHeight !== null || final.vegetationDensityScale > 0 ||
+      !final.contributingModifierIds.some(id => id.endsWith("/PAD"))) return final;
+
+  const composed = point ?? composePointAt(x, z);
+  // The broad city/village reserve legitimately keeps tree meshes out of
+  // streets and plots, but is not a painted surface boundary. Other modifier
+  // owners (roads, bridges and real critical-site pads) keep their exclusions.
+  const isSettlementReserve = (modifier: SurfaceModifier) =>
+    modifier.id.endsWith("/PAD") && (modifier.priority === WORLD_BUILDING_PRIORITIES.city ||
+      modifier.priority === WORLD_BUILDING_PRIORITIES.village);
+  if (!composed.modifiers.some(isSettlementReserve)) return final;
+
+  let forestPigmentDensityScale = clamp01(composed.base.vegetationDensityScale);
+  for (const modifier of composed.modifiers) {
+    if (!isSettlementReserve(modifier) && modifier.vegetationDensityScale !== undefined &&
+        clamp01(modifier.weight ?? 1) > 0) {
+      forestPigmentDensityScale = Math.min(forestPigmentDensityScale, clamp01(modifier.vegetationDensityScale));
+    }
+  }
+  return forestPigmentDensityScale === final.vegetationDensityScale
+    ? final
+    : { ...final, forestPigmentDensityScale };
 }
 
 /** Material-only canonical query for bounded presentation-boundary refinement.

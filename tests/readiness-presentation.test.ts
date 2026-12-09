@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { terrainProgressText, terrainLoadingMessage, residentFactSuffix, terrainDetailLabel, initialWorldReady } from "../src/readiness-presentation.ts";
+import { terrainProgressText, terrainLoadingMessage, residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus, zoomPreparationLabel } from "../src/readiness-presentation.ts";
 
 test("terrain percentage never asserts resident or full interaction readiness", () => {
   assert.equal(terrainProgressText(0), "Terrain 0%");
@@ -49,4 +49,27 @@ test("a bounded resident answer is never labelled as a settled population", () =
   assert.equal(residentFactSuffix(true, false, true), " · residents pending",
     "a bounded marker never turns an unfinished query into a ready one");
   assert.equal(residentFactSuffix(false, true, true), "");
+});
+
+test("the startup timeout names only outstanding work and never marks unfinished terrain complete", () => {
+  assert.deepEqual(initialLoadingTimeoutStatus(false, false), {
+    terrainPercent: 99,
+    message: "Opening the map while terrain detail loads…",
+  });
+  assert.deepEqual(initialLoadingTimeoutStatus(false, true), {
+    terrainPercent: 99,
+    message: "Opening the map while terrain detail and resident information load…",
+  });
+  assert.deepEqual(initialLoadingTimeoutStatus(true, true), {
+    terrainPercent: 100,
+    message: "Opening the map while resident information loads…",
+  });
+});
+
+test("a zoom handoff reports which requested terrain is still being prepared", () => {
+  assert.equal(zoomPreparationLabel(1, 0, false), "Preparing local map…");
+  assert.equal(zoomPreparationLabel(0, 1, false), "Preparing globe view…");
+  assert.equal(zoomPreparationLabel(0.6, 0, true), undefined);
+  assert.equal(zoomPreparationLabel(1, 1, false), undefined, "no false handoff after reversing");
+  assert.equal(zoomPreparationLabel(0.8, 0.8005, false), undefined);
 });

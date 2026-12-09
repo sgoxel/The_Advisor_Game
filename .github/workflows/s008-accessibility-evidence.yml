@@ -35,7 +35,7 @@ jobs:
       - run: python -m pip install playwright==1.63.0 mss==10.1.0 pillow==11.3.0
       - name: Seven responsive viewports and canonical focus-return task
         if: matrix.renderer == 'webgl2' && matrix.profile == 'fullhd-landscape'
-        run: xvfb-run -a npx playwright test tests/browser/accessibility.spec.js --config playwright.navigation.config.js --workers=1 --reporter=line
+        run: xvfb-run -a npx playwright test tests/browser/accessibility.spec.js --config tests/config/playwright.navigation.config.js --workers=1 --reporter=line
       - name: Capture genuine S008 UI on the selected backend and orientation
         run: |
           npm run preview -- --port 4174 > /tmp/s008-preview.log 2>&1 &
