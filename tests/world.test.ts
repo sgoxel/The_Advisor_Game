@@ -1,3 +1,5 @@
+import { forestCoarseWeight, forestDetailZoomBand } from "../src/forest-detail-zoom.ts";
+import { estimateGeometryBytes } from "../src/streaming.ts";
 import { detailTerrainResolution } from "../src/geometry-core.ts";
 import { test } from "node:test";
 import { ResidentQueryQueue } from "../src/resident-query.ts";
@@ -1063,4 +1065,36 @@ test("S009 bounded road polyline rejects only impossible Z extents, preserving e
           }
     }
   }
+});
+
+const nearForestView = {x:-43690.66666666662,z:47331.55555555556,halfHeight:42.77591692293144,pixels:844,aspect:390/844,yaw:-.22};
+
+test("near forest fades the coarse pigment between real camera handoffs", () => {
+  const band = forestDetailZoomBand(nearForestView,44);
+  assert.equal(forestCoarseWeight(42.861554394248614, band),0);
+  assert.equal(forestCoarseWeight(94.09409562913704, band),1);
+  assert.equal(forestCoarseWeight(94.28247219696314, band),1);
+  assert.ok(forestCoarseWeight(64,band)>0);
+  assert.ok(forestCoarseWeight(72,band)<1);
+  let last=0;
+  for(let h=42;h<=95;h+=.05){
+    const weight=forestCoarseWeight(h,band);
+    assert.ok(weight>=last && weight-last<.01);
+    last=weight;
+  }
+});
+
+test("only dry near conifer detail adds an accounted bounded secondary tint buffer", () => {
+  const tile = tileForPosition(nearForestView.x,nearForestView.z,12);
+  const mesh = buildTile(tile).terrain;
+  const coarse = mesh.forestCoarseTint;
+  assert.ok(coarse);
+  assert.equal(coarse.length,mesh.colors.length);
+  assert.ok(coarse.byteLength <= (32*32*6+32*4*6)*4);
+  const {forestCoarseTint,...old}=mesh;
+  assert.equal(estimateGeometryBytes({mesh})-estimateGeometryBytes({old}),coarse.byteLength);
+  assert.ok(mesh.colors.some((c,i)=>i%4!==3 && c!==coarse[i]));
+  assert.equal(buildTile(tile,{terrainOnly:true}).terrain.forestCoarseTint,undefined);
+  assert.equal(buildTile(tileForPosition(nearForestView.x,nearForestView.z,11)).terrain.forestCoarseTint,undefined);
+  assert.equal(buildTile(tileForPosition(0,0,12)).terrain.forestCoarseTint,undefined);
 });

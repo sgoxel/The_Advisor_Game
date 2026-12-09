@@ -27,6 +27,7 @@ export type Geometry = {
   colors: Uint8Array;
   indices: Uint32Array;
   uvs?: Float32Array;
+  forestCoarseTint?: Uint8Array;
 };
 export type TileGeometry = {
   terrain: Geometry;
@@ -436,6 +437,7 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
   // Detail workers replace this coarse mesh with the complete canonical adaptive
   // natural surface. Skip only the disposable terrain pass; retain all sites,
   // structures, canonical registration and other layers unmodified.
+  let forestCoarseTint: Uint8Array | undefined;
   if (!options.skipBaseTerrain) {
   // Prepared-surface refinement is owned by the common worker adapter.
   // Original WebGL2 forest evidence also shows a visible 128→256 LOD
@@ -452,8 +454,18 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
     return surface.water.kind === "none" && surface.vegetationDensityScale > 0.35 &&
       !!climateSampleAt(sourceToLonLat(x, z)).forestFamily;
   };
+  // Only ordinary wholly dry conifer tiles receive the bounded second tint.
+  // Adaptive shore and feature surfaces never enter this base-mesh path.
+  const migratingForest = !options.terrainOnly && t.size === 64 &&
+    [0, 32, 64].every(dx => [0, 32, 64].every(dz => {
+      const x = t.minX + dx, z = t.minZ + dz;
+      const s = finalSurfaceRenderChannelsAt(x, z);
+      return s.water.kind === "none" && s.groundHeight > 0 &&
+        s.vegetationDensityScale > .35 &&
+        climateSampleAt(sourceToLonLat(x, z)).forestFamily === "conifer-boreal";
+    }));
   const resolution = options.terrainOnly ? Math.min(8, t.size / 2)
-      : retainsForestGrid() ? 32 : detailTerrainResolution(t.size),
+      : (migratingForest || retainsForestGrid()) ? 32 : detailTerrainResolution(t.size),
     step = t.size / resolution;
   // Each emitted grid coordinate has one exact SEED surface and one pigment.
   // The cache lives only for this tile build, with at most the bounded grid's
@@ -607,6 +619,26 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
         waterTint(t.minX + t.size, t.minZ + t.size),
         waterTint(t.minX + t.size, t.minZ),
       );
+    }
+  }
+  if (migratingForest && !requiresWaterUnderlay) {
+    // Reconstruct the old four-unit triangle colors at the new two-unit
+    // vertices. Interpolate in the same linear color space as the shader.
+    forestCoarseTint = new Uint8Array(terrain.c.length);
+    const coarseAt = (x: number, z: number) => tintAt(point(x,z)).map(c =>
+      Math.pow(Math.trunc(c) / 255, 2.2));
+    const coarseGrid = Array.from({ length: 17 }, (_, j) =>
+      Array.from({ length: 17 }, (_, k) => coarseAt(t.minX+4*k,t.minZ+4*j)));
+    for(let i=0,v=0;i<terrain.p.length;i+=3,v+=4){
+      const x=(terrain.p[i]-t.minX)/4, z=(terrain.p[i+2]-t.minZ)/4;
+      const j=Math.min(15,Math.floor(z)),k=Math.min(15,Math.floor(x)),u=x-k,w=z-j;
+      const a=coarseGrid[j][k],c=coarseGrid[j+1][k+1],
+        b=u<=w?coarseGrid[j+1][k]:coarseGrid[j][k+1];
+      for(let channel=0;channel<3;channel++){
+        const value=a[channel]*(1-Math.max(u,w))+b[channel]*Math.abs(u-w)+c[channel]*Math.min(u,w);
+        forestCoarseTint[v+channel]=Math.round(255*Math.pow(value,1/2.2));
+      }
+      forestCoarseTint[v+3]=255;
     }
   }
   }
@@ -848,7 +880,7 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
   for (const builder of [terrain, structures, nature, detail])
     builder.relativeTo(originX, originZ);
   return {
-    terrain: { ...terrain.finish(), uvs },
+    terrain: { ...terrain.finish(), uvs, ...(forestCoarseTint ? { forestCoarseTint } : {}) },
     structures: structures.finish(),
     nature: nature.finish(),
     detail: detail.finish(),

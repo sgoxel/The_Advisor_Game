@@ -66,7 +66,7 @@ export function installLodCoverage(material: pc.StandardMaterial, detail?: Surfa
 }
 
 /** Both sources are decoded display RGB. Detail is interpolated in linear light. */
-export function createTerrainMaterial(surface: pc.Texture): pc.StandardMaterial {
+export function createTerrainMaterial(surface: pc.Texture, forestBlend = false): pc.StandardMaterial {
   const material = new pc.StandardMaterial();
   material.name = "Canonical surface";
   material.diffuse.set(0, 0, 0);
@@ -174,6 +174,17 @@ export function createTerrainMaterial(surface: pc.Texture): pc.StandardMaterial 
     }
     fn getWorldPosition() -> vec3f { return dPositionW; }
   `);
+  if (forestBlend) {
+    material.name = "Canonical near forest surface";
+    material.setAttribute("vertex_forestCoarseTint", pc.SEMANTIC_ATTR8);
+    material.setParameter("forestCoarseWeight", 0);
+    const glsl = material.getShaderChunks(pc.SHADERLANGUAGE_GLSL);
+    glsl.set("litUserDeclarationVS", "attribute vec4 vertex_forestCoarseTint; uniform float forestCoarseWeight;");
+    glsl.set("litUserMainEndVS", "vVertexColor.rgb = mix(vVertexColor.rgb, pow(vertex_forestCoarseTint.rgb, vec3(2.2)), forestCoarseWeight);");
+    const wgsl = material.getShaderChunks(pc.SHADERLANGUAGE_WGSL);
+    wgsl.set("litUserDeclarationVS", "attribute vertex_forestCoarseTint: vec4f; uniform forestCoarseWeight: f32;");
+    wgsl.set("litUserMainEndVS", "output.vVertexColor = vec4f(mix(output.vVertexColor.rgb, pow(input.vertex_forestCoarseTint.rgb, vec3f(2.2)), uniform.forestCoarseWeight), output.vVertexColor.a);");
+  }
   material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("emissivePS", `
     uniform float surfaceDetailWeight;
     uniform float surfaceRoadVisibility;

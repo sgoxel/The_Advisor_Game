@@ -151,7 +151,12 @@ function mergeGeometry(base: Geometry, extra: ExtraGeometry): Geometry {
     combined.set(addedUvs, baseUvs.length);
     uvs = combined;
   }
-  return { positions, normals, colors, indices, uvs };
+  const forestCoarseTint = base.forestCoarseTint ? new Uint8Array(colors.length) : undefined;
+  if (forestCoarseTint && base.forestCoarseTint) {
+    forestCoarseTint.set(base.forestCoarseTint);
+    forestCoarseTint.set(extra.colors,base.colors.length);
+  }
+  return { positions, normals, colors, indices, uvs, ...(forestCoarseTint ? { forestCoarseTint } : {}) };
 }
 
 function isLegacyBridgeTriangle(geometry: Geometry, triangleOffset: number) {
