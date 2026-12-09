@@ -1,3 +1,6 @@
+import {eagleSupportCertificateBytes} from "./eagle-native-support-packet.ts";
+import {atlasProof as eagleAtlasProof} from "./eagle-native-atlas.generated.ts";
+import type {createHighlandEagleScene,resolveFixedNativeAtlasEagle} from "./highland-eagle-scene.ts";
 import {CHIMNEY_SMOKE_LIMITS,chimneyMouthsInView,type ChimneyMouth} from "./chimney-smoke.ts";
 import type {createChimneySmokeScene} from "./chimney-smoke-scene.ts";
 import { residentFootRingGeometry } from "./resident-foot-ring.ts";
@@ -2418,6 +2421,10 @@ async function start() {
   app.root.addChild(flatRoot);
   let smokeScene: ReturnType<typeof createChimneySmokeScene>|undefined, smokeRequested=false,
     smokeMouths:readonly ChimneyMouth[]=[],lastSmokeSelection=-1;
+  let eagleScene: ReturnType<typeof createHighlandEagleScene> | undefined;
+  let eagleAuthority: ReturnType<typeof resolveFixedNativeAtlasEagle> = null;
+  let eagleRequested = false;
+  let eagleNativeSupportMatch: boolean | null = null, eagleSupportReplyRevision=0;
   let rabbitScene: Awaited<ReturnType<typeof createRabbitScene>> | undefined;
   let rabbitSceneRequested = false;
   let duckScene: ReturnType<typeof createWildDuckScene> | undefined;
@@ -2636,6 +2643,17 @@ async function start() {
         pending.delete(event.data.jobKey);
         fail(`Tile generation failed: ${event.data.error}`);
         return;
+      }
+      if(WORLD_SEED===eagleAtlasProof.seed&&event.data.kind==="detail"&&event.data.tile?.key===eagleAtlasProof.supportTile){
+        const revision=++eagleSupportReplyRevision, local=eagleSupportCertificateBytes(event.data);
+        eagleNativeSupportMatch=null;
+        if(!local||!globalThis.crypto?.subtle)eagleNativeSupportMatch=false;
+        else{
+          void crypto.subtle.digest("SHA-256",local).then(hash=>{
+            if(revision===eagleSupportReplyRevision)eagleNativeSupportMatch=
+              Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("")===eagleAtlasProof.supportHash;
+          }).catch(()=>{if(revision===eagleSupportReplyRevision)eagleNativeSupportMatch=false;});
+        }
       }
       if(event.data.dogSurvey){
         const {dogSurvey,...nativeTile}=event.data;
@@ -3267,6 +3285,19 @@ async function start() {
     smokeScene?.update(smokeMouths,smokeSeconds);
     const rabbitHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       rabbitDetail = ready && layers.nature && projectionTransition <= 0.001 && rabbitHalfHeightM < 80;
+    if(ready&&!eagleRequested&&WORLD_SEED==="ADVISOR-0126-ALDERWICK"){
+      eagleRequested=true;
+      void import("./highland-eagle-scene.ts").then(({createHighlandEagleScene,resolveFixedNativeAtlasEagle})=>{
+        eagleAuthority=resolveFixedNativeAtlasEagle(WORLD_SEED);
+        if(eagleAuthority)eagleScene=createHighlandEagleScene(app,flatRoot,renderFrame,eagleAuthority);
+      }).catch(error=>console.warn("Highland eagle could not be displayed",error));
+    }
+    if(eagleScene&&eagleAuthority){
+      const rim=eagleAuthority.cliff.rim, p=renderFrame.sourceToRender(rim.x,rim.z), q=renderFrame.sourceToRender(view.x,view.z),
+        within=Math.hypot(p.x-q.x,p.z-q.z)*CANONICAL_METRES_PER_SOURCE_UNIT;
+      const show=rabbitDetail&&within<100&&eagleNativeSupportMatch===true&&tileCache.has(eagleAuthority.supportKey);
+      eagleScene.update(show,rabbitHalfHeightM<=10?"hero":"close",simulationTick);
+    }
     if (rabbitDetail && !rabbitSceneRequested) {
       rabbitSceneRequested = true;
       void import("./rabbit-scene.ts").then(({ createRabbitScene }) => createRabbitScene(app, flatRoot, renderFrame))
@@ -4065,6 +4096,7 @@ async function start() {
       seed: WORLD_SEED,
       workerSeeds: () => Object.fromEntries(workerSeeds),
       chimneySmoke:()=>({visible:!!smokeScene&&smokeMouths.length>0,mouths:smokeMouths,...smokeScene?.evidence()}),
+      eagleScene: () => eagleScene ? {...eagleScene.evidence(),nativeSupportMatches:eagleNativeSupportMatch}:null,
       rabbitScene: () => rabbitScene?.evidence() ?? null,
       duckScene: () => duckScene?.evidence() ?? null,
       pigeonScene: () => pigeonScene?.evidence() ?? null,
