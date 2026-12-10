@@ -625,7 +625,7 @@ const simulation = new LazySimulation();
 const inspectionInputSupported = typeof canvas.requestPointerLock === "function" &&
   matchMedia("(pointer:fine) and (hover:hover)").matches;
 const phoneInspectionSupported=touchInspectionPhone(matchMedia("(pointer:coarse)").matches,
-  navigator.maxTouchPoints,screen.width,screen.height);
+  navigator.maxTouchPoints,screen.width,screen.height,"ontouchstart" in window);
 const phoneLandscape=matchMedia("(orientation:landscape)");
 const inspectionDetail = inspectionInputSupported||phoneInspectionSupported ? createInspectionDetailCache() : undefined;
 const touchInspectionInput=createTouchInspectionInput();

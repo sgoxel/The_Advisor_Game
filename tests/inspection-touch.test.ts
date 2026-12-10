@@ -7,6 +7,8 @@ test("touch-primary phones only, independent of rotation and pointer lock",()=>{
   for(const [w,h] of [[412,915],[915,412],[390,844],[844,390]])assert(touchInspectionPhone(true,5,w,h));
   assert(!touchInspectionPhone(false,10,390,844));
   assert(!touchInspectionPhone(true,0,390,844));
+  assert(touchInspectionPhone(true,0,390,844,true),"WebKit Touch Events with zero reported touch points");
+  assert(!touchInspectionPhone(false,0,390,844,true),"fine-pointer desktop remains excluded");
   assert(!touchInspectionPhone(true,10,768,1024));
   assert(!touchInspectionPhone(true,10,0,1024));
 });

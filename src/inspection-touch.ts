@@ -1,8 +1,10 @@
 import type {InspectionKeys} from "./inspection-locomotion.ts";
 
-export function touchInspectionPhone(coarse: boolean, points: number, screenWidth: number, screenHeight: number) {
+export function touchInspectionPhone(coarse: boolean, points: number, screenWidth: number, screenHeight: number, touchEvents = false) {
   const shortSide = Math.min(screenWidth, screenHeight);
-  return coarse && points > 0 && shortSide > 0 && shortSide <= 600;
+  // Some WebKit touch surfaces expose Touch Events and a coarse pointer
+  // while reporting zero maxTouchPoints. Primary coarse remains required.
+  return coarse && (points > 0 || touchEvents) && shortSide > 0 && shortSide <= 600;
 }
 
 type Action = "sprint" | "jump" | "crouch";
