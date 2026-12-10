@@ -1,9 +1,11 @@
-import {beginInspection,INSPECTION_BODY,type InspectionCollision,type InspectionPose} from "./inspection-locomotion.ts";
+import {beginInspection,INSPECTION_BODY,INSPECTION_CROUCH,type InspectionCollision,type InspectionPose} from "./inspection-locomotion.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE,SOURCE_PRESENTATION_POLE_DISTANCE as POLE} from "./planet.ts";
 import {LocalRenderFrame} from "./render-frame.ts";
 import {tileAt,tileForPosition,type Tile} from "./world.ts";
 
-export const INSPECTION_LENS = Object.freeze({nearM:.08, farM:60, fov:62});
+// PlayCanvas uses the vertical angle for this camera. Keep the FPS-only
+// lens separate from the top-down camera settings.
+export const INSPECTION_LENS = Object.freeze({nearM:.08, farM:60, fov:124});
 const offsets:ReadonlyArray<readonly [number,number]>=[[0,0],[-.5,0],[.5,0],[0,-.5],[0,.5],
   [-.8,-.8],[.8,-.8],[-.8,.8],[.8,.8]];
 export function inspectionEntry(yaw:number,world:InspectionCollision):InspectionPose|undefined {
@@ -39,11 +41,12 @@ export function inspectionNearCandidates(frame:LocalRenderFrame,pose:InspectionP
   return [...out.values()];
 }
 export function inspectionViewLine(frame:LocalRenderFrame,pose:InspectionPose) {
+  const eyeHeightM=pose.crouched?INSPECTION_CROUCH.eyeHeightM:INSPECTION_BODY.eyeHeightM;
   return {
     eye:inspectionViewPoint(frame,pose),
     look:inspectionViewPoint(frame,pose,Math.cos(pose.pitch)*4),
-    eyeM:pose.feet.y+INSPECTION_BODY.eyeHeightM,
-    lookM:pose.feet.y+INSPECTION_BODY.eyeHeightM+Math.sin(pose.pitch)*4,
+    eyeM:pose.feet.y+eyeHeightM,
+    lookM:pose.feet.y+eyeHeightM+Math.sin(pose.pitch)*4,
   };
 }
 // Some browsers report the unlocked cursor's recenter as a large first
