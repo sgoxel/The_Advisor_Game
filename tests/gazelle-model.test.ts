@@ -28,3 +28,30 @@ test("gazelle LODs fit the metric and vertex budget, keep the hoof soles, and lo
   }
   assert.ok(gazelleModel("close","upright").triangles<gazelleModel("hero","upright").triangles);
 });
+
+test("focus walk reuses topology and alternates just one lifted hoof", async () => {
+  const {gazelleWalkPose}=await import("../src/gazelle-model.ts");
+  assert.equal(gazelleWalkPose(0),gazelleWalkPose(.64));
+  assert.equal(gazelleWalkPose(.32),gazelleWalkPose(.96));
+  const frames = Array.from({length:8},(_,i)=>gazelleWalkPose((i+.5)*.08));
+  assert.equal(new Set(frames).size,8);
+  for(const tier of ["hero","close"] as const){
+    const upright=gazelleModel(tier,"upright");
+    const lifts:string[]=[];
+    for(const pose of frames){
+      const step=gazelleModel(tier,pose);
+      assert.equal(step.triangles,upright.triangles);
+      assert.deepEqual(step.colors,upright.colors);
+      for(let i=0;i<step.positions.length;i+=3){
+        if(step.positions[i+1]>.8)assert.deepEqual(step.positions.subarray(i,i+3),upright.positions.subarray(i,i+3));
+      }
+      const supports=new Set<string>();
+      for(let i=0;i<step.positions.length;i+=3){
+        if(step.positions[i+1]===0)supports.add(`${Math.sign(step.positions[i])}/${Math.sign(step.positions[i+2])}`);
+      }
+      assert.equal(supports.size,3);
+      lifts.push(["-1/-1","-1/1","1/-1","1/1"].find(foot=>!supports.has(foot))!);
+    }
+    assert.deepEqual(lifts,["-1/-1","-1/-1","-1/1","-1/1","1/-1","1/-1","1/1","1/1"]);
+  }
+});
