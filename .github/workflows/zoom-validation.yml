@@ -24,6 +24,7 @@ on:
       - 'tests/browser/zoom.spec.js'
       - 'tests/webgpu/zoom.spec.js'
       - 'tools/verify-zoom-images.py'
+      - 'tools/verify-zoom-parts.py'
       - '.github/workflows/zoom-validation.yml'
 permissions:
   contents: read
@@ -46,12 +47,16 @@ jobs:
           cache: npm
       - run: npm ci
       - run: timeout --signal=TERM --kill-after=30s 45m npm test
-  zoom:
+  zoom-evidence:
     if: github.event.action != 'closed'
     strategy:
-      fail-fast: true
+      fail-fast: false
+      max-parallel: 2
       matrix:
         backend: [webgpu, webgl2]
+        part: [forest, coast, grassland, desert, snow, warm]
+    env:
+      ADVISOR_ZOOM_EVIDENCE_PART: ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
@@ -62,7 +67,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Bounded PR release invariants
-        if: github.event_name == 'pull_request' && matrix.backend == 'webgpu'
+        if: github.event_name == 'pull_request' && matrix.backend == 'webgpu' && matrix.part == 'warm'
         run: timeout --signal=TERM --kill-after=30s 12m npm run test:release
       - run: npm run build
       - run: npx playwright install --with-deps chromium
@@ -73,11 +78,8 @@ jobs:
       - name: WebGL2 browser suite
         if: matrix.backend == 'webgl2'
         run: timeout --signal=TERM --kill-after=30s 31m xvfb-run -a npx playwright test --config tests/config/playwright.fallback.config.js zoom.spec.js
-      - name: Perceptual palette and block boundary gate
-        run: |
-          python tools/verify-zoom-images.py --self-test
-          python tools/verify-zoom-images.py test-results/zoom-${{ matrix.backend }}/pairs.json
       - name: Named owner Country regression captures
+        if: matrix.part == 'forest'
         run: |
           npm run preview -- --port 4174 > /tmp/zoom-preview.log 2>&1 &
           PREVIEW_PID=$!
@@ -86,5 +88,33 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: zoom-evidence-${{ matrix.backend }}
+          name: zoom-evidence-${{ matrix.backend }}-${{ matrix.part }}
           path: test-results/
+
+  zoom:
+    if: always() && github.event.action != 'closed'
+    needs: zoom-evidence
+    strategy:
+      matrix:
+        backend: [webgpu, webgl2]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # GitHub treats skipped jobs differently from failed checks. Always
+      # report an actual failure when any required evidence producer failed.
+      - name: Fail closed if a browser, build or named capture did not pass
+        if: needs.zoom-evidence.result != 'success'
+        run: exit 1
+      - uses: actions/checkout@v4
+      - run: python -m pip install pillow numpy
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: zoom-evidence-${{ matrix.backend }}-*
+          path: zoom-parts
+      - name: Require complete visual evidence and unchanged pixel gate
+        run: python tools/verify-zoom-parts.py zoom-parts ${{ matrix.backend }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zoom-metrics-${{ matrix.backend }}
+          path: test-results/zoom-metrics.json

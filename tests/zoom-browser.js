@@ -8,6 +8,15 @@ export function zoomTests(test, expect, webgl2) {
     test.setTimeout(1800000);
     await page.setViewportSize({width:390,height:844});
     if(webgl2) await page.addInitScript(() => Object.defineProperty(navigator,'gpu',{value:undefined,configurable:true}));
+    const fixturePart=process.env.ADVISOR_ZOOM_EVIDENCE_PART||'legacy';
+    expect([...Object.keys(fixtures),'warm','legacy']).toContain(fixturePart);
+    const visualSlice=Object.hasOwn(fixtures,fixturePart);
+    const warm=fixturePart==='warm';
+    // Visual WebGPU only: hold one genuine painted frame during compositor
+    // readback. All continuous rendering, adaptive scale and memory admission
+    // still run normally through each full warm traversal.
+    const holdFrame=visualSlice&&!webgl2;
+    if(holdFrame)await page.addInitScript(()=>Object.defineProperty(window,'__advisorCaptureMode',{value:true}));
     const errors=[];
     page.on('pageerror', e=>errors.push(e.message));
     page.on('console', m=>{if(m.type()==='error')errors.push(m.text());});
@@ -81,35 +90,67 @@ export function zoomTests(test, expect, webgl2) {
     await page.waitForFunction(()=>window.advisorWorld.state.globe.complete,null,{timeout:240000});
     // Stable ground gate also excludes DOM labels.
     await page.getByRole('button',{name:'Minimize map information',exact:true}).click();
-    await page.addStyleTag({content: '#map-labels, #political-labels, #settlement-overview, #cartographic-roads, #route-overlay { visibility:hidden !important; }'});
-    expect(await page.evaluate(()=>['map-labels','political-labels','settlement-overview','cartographic-roads'].every(id=>{
+    const overlayIds=['map-labels','political-labels','settlement-overview','cartographic-roads','route-overlay'];
+    if(visualSlice) overlayIds.push('critical-site-layer','critical-site-access','wilderness-labels');
+    await page.addStyleTag({content:overlayIds.map(id=>'#'+id).join(',')+' { visibility:hidden !important; }'});
+    expect(await page.evaluate(ids=>ids.every(id=>{
       const layer=document.getElementById(id);
       return layer && getComputedStyle(layer).visibility==='hidden';
-    }))).toBeTruthy();
+    }),overlayIds)).toBeTruthy();
     const backend=webgl2?'webgl2':'webgpu', out=`test-results/zoom-${backend}`;
     fs.mkdirSync(out,{recursive:true});
-    const records=[];
+    const records=[], anchorsCaptured=[];
+    if(holdFrame)expect(await page.evaluate(()=>window.advisorWorld.setEvidenceRenderScale(1))).toBe(true);
     const capture=async(name,height)=>{
       await page.evaluate(h=>window.advisorWorld.setHalfHeight(h),height);
       // `settled` becomes true at the end of the LOD blend; cache reclamation runs
       // on the immediately following update. Require both conditions so the gate
       // measures the stable view, while still failing if reclamation never succeeds.
-      await page.waitForFunction(()=>{
+      await page.waitForFunction(needPaint=>{
         const state=window.advisorWorld.state;
-        return state.settled && state.performance.withinBudget;
-      },null,{timeout:180000});
+        return state.settled && state.performance.withinBudget &&
+          (!needPaint || state.performance.renderScale===1&&state.performance.drawCalls>0);
+      },holdFrame,{timeout:180000});
       const state=await page.evaluate(()=>{
         const w=window.advisorWorld,s=w.state,f=s.navigation.focus;
-        return {focus:f, sample:w.surface.sample(f.lon,f.lat), surface:s.surface, levels:s.levels, footprint:s.canonicalFootprintM, handoff:s.handoff, performance:s.performance};
+        return {focus:f, sample:w.surface.sample(f.lon,f.lat), surface:s.surface, levels:s.levels, footprint:s.canonicalFootprintM, handoff:s.handoff, performance:s.performance,displayTime:document.getElementById('fantasy-time')?.textContent};
       });
       expect(state.performance.withinBudget).toBeTruthy();
       expect(state.performance.canonicalKeysUnique).toBeTruthy();
       const file=`${out}/${name}.png`;
-      await page.screenshot({path:file});
+      if(!warm&&!holdFrame)await page.screenshot({path:file});
+      if(holdFrame){
+        let token=0;
+        try {
+          const held=await page.waitForFunction(()=>window.advisorWorld.capturePresentation?.quiesceStreaming(true)||0,null,{polling:250,timeout:20000});
+          token=await held.jsonValue();
+          await page.waitForFunction(token=>window.advisorWorld.capturePresentation.paintedToken===token,token,{timeout:20000});
+          console.log(`capturing genuine WebGPU viewport: ${name} at ${height}`);
+          await page.screenshot({path:file,timeout:45000});
+          const post=await page.evaluate(()=>{
+            const s=window.advisorWorld.state,p=s.performance;
+            return {focus:s.navigation.focus,height:s.view.halfHeight,canonicalKeys:p.activeCanonicalKeys,
+              renderScale:p.renderScale,withinBudget:p.withinBudget,time:document.getElementById('fantasy-time')?.textContent};
+          });
+          expect(post.focus).toEqual(state.focus);
+          expect(post.height).toBe(height);
+          expect(post.canonicalKeys).toEqual(state.performance.activeCanonicalKeys);
+          expect(post.renderScale).toBe(1);
+          expect(post.withinBudget).toBe(true);
+          expect(post.time).toBe(state.displayTime);
+        } finally {
+          if(token)await page.evaluate(()=>window.advisorWorld.capturePresentation.resumeStreaming());
+        }
+      }
       return {file,height,...state};
     };
     for(const [name,fixture] of Object.entries(fixtures)) {
+      if(visualSlice&&name!==fixturePart)continue;
       await page.evaluate(f=>window.advisorWorld.navigation.setFocus(f.lon,f.lat),fixture);
+      if(visualSlice){
+        const realmHour=name==='forest'?23+7/60:12;
+        expect(await page.evaluate(hour=>window.advisorWorld.setEvidenceTick(hour),realmHour)).toBe(true);
+      }
       const identity=await page.evaluate(()=>{const w=window.advisorWorld,f=w.state.navigation.focus;return w.surface.sample(f.lon,f.lat);});
       expect(identity.materialId).toBe(fixture.materialId);
       // Every possible local mesh-size boundary (2..4096 source units), plus
@@ -140,6 +181,11 @@ export function zoomTests(test, expect, webgl2) {
       for(const [index,height] of [...new Set(heights)].sort((a,b)=>a-b).entries()) {
         const before=await capture(`${name}-${index}-before`,height*0.999);
         const after=await capture(`${name}-${index}-after`,height*1.001);
+        if(visualSlice){
+          expect(before.displayTime).toBeTruthy();
+          expect(after.displayTime).toBe(before.displayTime);
+          if(name==='forest')expect(before.displayTime).toContain('04:07');
+        }
         expect(after.focus).toEqual(before.focus);
         expect(after.sample).toEqual(identity);
         expect(before.sample).toEqual(identity);
@@ -153,13 +199,20 @@ export function zoomTests(test, expect, webgl2) {
         fs.writeFileSync(`${out}/pairs.json`,JSON.stringify(records,null,2));
       }
     }
+    if(!visualSlice||fixturePart==='forest'){
     for(const [name,lon,lat] of [['wrap-west',-Math.PI+0.00001,0.4],['wrap-east',Math.PI+0.00001,0.4],['north',0.4,Math.PI/2],['south',0.4,-Math.PI/2]]) {
       await page.evaluate(({lon,lat})=>window.advisorWorld.navigation.setFocus(lon,lat),{lon,lat});
-      await capture(name,4172.151340188181);
+      const frame=await capture(name,4172.151340188181);
+      anchorsCaptured.push(warm?name:frame.file);
     }
     await page.setViewportSize({width:1440,height:900});
     await page.evaluate(()=>window.advisorWorld.navigation.setFocus(-69.7953*Math.PI/180,-10.3192*Math.PI/180));
-    for(const [name,h] of [['country-before',4168],['country-after',4176],['handoff',4700],['globe',11000]]) await capture(`desktop-${name}`,h);
+    for(const [name,h] of [['country-before',4168],['country-after',4176],['handoff',4700],['globe',11000]]){
+      const anchor=`desktop-${name}`,frame=await capture(anchor,h);
+      anchorsCaptured.push(warm?anchor:frame.file);
+    }
+    }
     expect(errors).toEqual([]);
+    if(fixturePart!=='legacy')fs.writeFileSync(`${out}/part.json`,JSON.stringify({backend,fixturePart,count:records.length,anchors:anchorsCaptured},null,2));
   });
 }
