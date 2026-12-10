@@ -24,7 +24,7 @@ try{
   const until=(fn,arg=null,timeout=125000,polling=120)=>page.waitForFunction(fn,arg,{timeout,polling});
   const state=()=>page.evaluate(()=>({...advisorWorld.inspectionEvidence(),pointer:document.pointerLockElement?.id??null,
     journal:advisorWorld.campaignJournal()}));
-  await page.goto(base+"/?renderer=webgl2&fps-inspection=1",{waitUntil:"domcontentloaded",timeout:90000});
+  await page.goto(base+"/?renderer=webgl2",{waitUntil:"domcontentloaded",timeout:90000});
   await until(()=>window.advisorWorld?.state.ready&&document.getElementById("loading")?.classList.contains("done"),null,220000);
   assert.equal(await page.evaluate(()=>advisorWorld.seed),campaign.seed);
   const focus=async (position)=>page.evaluate(({lon,lat})=>{advisorWorld.navigation.setFocus(lon,lat);advisorWorld.setHalfHeight(.18);

@@ -625,9 +625,11 @@ const focusPreviewEnv = (import.meta as ImportMeta & {
 // The public build exposes the tested behavior by explicit opt-in while its
 // known saved-history edge cases are still being worked through. The regular
 // game keeps its current timing and never reads the preview position store.
-const inspectionPreviewRequested = new URLSearchParams(globalThis.location?.search).get("fps-inspection") === "1" &&
-  typeof canvas.requestPointerLock === "function" && matchMedia("(pointer:fine) and (hover:hover)").matches;
-const inspectionDetail = inspectionPreviewRequested ? createInspectionDetailCache() : undefined;
+// First person is the last zoom step on compatible desktop inputs. Touch and
+// browsers without pointer lock preserve the ordinary top-down map.
+const inspectionInputSupported = typeof canvas.requestPointerLock === "function" &&
+  matchMedia("(pointer:fine) and (hover:hover)").matches;
+const inspectionDetail = inspectionInputSupported ? createInspectionDetailCache() : undefined;
 let inspectionCachedSourceBytes=0;
 const inspectionBytes=()=>inspectionCachedSourceBytes+(inspectionDetail?.indexedBytes??0);
 const inspectionProtectedTiles = new Set<string>();

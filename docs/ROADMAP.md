@@ -128,6 +128,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 ### Development camera
 
 - WP-S010-003-004 — Add development-only first-person keyboard and mouse exploration ([#924](https://github.com/sgoxel/The_Advisor_Game/issues/924))
+- WP-S010-003-005 — Open first-person inspection from the ordinary desktop game URL ([#984](https://github.com/sgoxel/The_Advisor_Game/issues/984))
 
 ## STAGE S009 — Performance, Stability & Release Verification
 
