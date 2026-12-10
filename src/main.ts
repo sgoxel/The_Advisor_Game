@@ -1,3 +1,4 @@
+import { movementReleaseSettings } from "./movement-release-settings.ts";
 import {createInspectionInput} from "./inspection-input.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
@@ -618,14 +619,6 @@ let forestBodiesVisible = forestBodiesVisibleAtScale(scaleValueForHalfHeight(vie
 let closeLightingVisible = closeLightingEnabled(scaleValueForHalfHeight(view.halfHeight));
 const pressed = new Set<string>();
 const simulation = new LazySimulation();
-// Branch preview only. Disabled in an ordinary production build until camera,
-// worker, save continuity and every player-facing Kerran check are verified.
-const focusPreviewEnv = (import.meta as ImportMeta & {
-  env: { VITE_ADVISOR_FOCUS_PREVIEW?: string; VITE_ADVISOR_FOCUS_SAVE_PREVIEW?: string };
-}).env;
-// The public build exposes the tested behavior by explicit opt-in while its
-// known saved-history edge cases are still being worked through. The regular
-// game keeps its current timing and never reads the preview position store.
 // First person is the last zoom step on compatible desktop inputs. Touch and
 // browsers without pointer lock preserve the ordinary top-down map.
 const inspectionInputSupported = typeof canvas.requestPointerLock === "function" &&
@@ -708,11 +701,10 @@ function prepareInspectionFrame(dt:number){
   }
 }
 
-const residentFocusPublicPreview = new URLSearchParams(globalThis.location?.search).get("resident-focus") === "1";
-const residentFocusPreview = residentFocusPublicPreview || focusPreviewEnv.VITE_ADVISOR_FOCUS_PREVIEW === "1";
-const residentFocusSavePreview = residentFocusPreview &&
-  (residentFocusPublicPreview || focusPreviewEnv.VITE_ADVISOR_FOCUS_SAVE_PREVIEW === "1");
-const animalFocusPreview = new URLSearchParams(globalThis.location?.search).get("animal-focus") === "1";
+const { residentFocus: residentFocusPreview, animalFocus: animalFocusPreview } =
+  movementReleaseSettings(globalThis.location?.search);
+// Keep the same validated, exclusive campaign checkpoint path used by the public preview.
+const residentFocusSavePreview = residentFocusPreview;
 const movementFocusBuffer = { entryBufferM: 18, exitBufferM: 24 };
 let focusLastCandidateSecond = -1, focusLastCandidateSnapshot = "";
 
