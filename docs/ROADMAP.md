@@ -103,6 +103,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S007-004-001 — Show grass and shrubs at the closest map zoom ([#905](https://github.com/sgoxel/The_Advisor_Game/issues/905))
 - WP-S007-004-002 — Add gentle wind motion to grass, shrubs, and trees ([#922](https://github.com/sgoxel/The_Advisor_Game/issues/922))
 - WP-S007-004-003 — Keep the near forest pattern stable during the 32-to-64 tile zoom switch ([#923](https://github.com/sgoxel/The_Advisor_Game/issues/923))
+- WP-S007-004-004 — Compare wider shrubs at lower instance density ([#966](https://github.com/sgoxel/The_Advisor_Game/issues/966))
+- WP-S007-004-005 — Restore natural grass scale and blade silhouettes ([#968](https://github.com/sgoxel/The_Advisor_Game/issues/968))
 
 ### Ambient details
 
@@ -145,6 +147,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S009-005-001 — Preserve map focus and readiness while zooming ([#105](https://github.com/sgoxel/The_Advisor_Game/issues/105))
 - WP-S009-005-002 — Report unfinished terrain honestly when the opening map times out ([#886](https://github.com/sgoxel/The_Advisor_Game/issues/886))
 - WP-S009-005-003 — Show that the local map is loading after zooming in from the globe ([#897](https://github.com/sgoxel/The_Advisor_Game/issues/897))
+- WP-S009-005-004 — Warm nearby grass and shrubs ahead of camera movement ([#965](https://github.com/sgoxel/The_Advisor_Game/issues/965))
+- WP-S009-005-005 — Apply one foreground-first policy to nearby world loading ([#967](https://github.com/sgoxel/The_Advisor_Game/issues/967))
 
 ## STAGE S010 — Advisor Gameplay, Interiors & Campaign Persistence
 

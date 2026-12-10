@@ -1,5 +1,6 @@
 /** Decorative billboard placements and biome tint. No tile, fauna or resident
  * simulation writes. Never use these sprites as solid features. */
+import {BILLBOARD_REQUEST_MAX_BYTES,BILLBOARD_ROOT_LIMIT} from "./ground-billboard-worker-budget.ts";
 import {WORLD_SEED} from "./config.ts";
 import {terrainTint} from "./geometry-core.ts";
 import {makeBillboardPlacementGuard} from "./billboard-placement-guard.ts";
@@ -20,11 +21,11 @@ function build(q:GroundBillboardRequest):GroundBillboardResult|null{
  if(t.size!==2||t.level!==17||!Number.isSafeInteger(t.minX)||!Number.isSafeInteger(t.minZ)||
    !(positions instanceof Float32Array)||!(indices instanceof Uint32Array)||!(colors instanceof Uint8Array)||
    !indices.length||indices.length%3||positions.length%3||colors.length*3!==positions.length*4||
-   positions.byteLength+indices.byteLength+colors.byteLength>512*1024)return null;
+   positions.byteLength+indices.byteLength+colors.byteLength>BILLBOARD_REQUEST_MAX_BYTES)return null;
  const native=tileForPosition(t.minX+t.size/2,t.minZ+t.size/2);
  if(native.key!==t.key||native.minX!==t.minX||native.minZ!==t.minZ)return null;
  const guard=makeBillboardPlacementGuard(t);
- const roots=heroGroundCoverForTile(t,undefined,guard.blocked,guard.settlementCoverAt).plants.slice(0,720)
+ const roots=heroGroundCoverForTile(t,undefined,guard.blocked,guard.settlementCoverAt).plants.slice(0,BILLBOARD_ROOT_LIMIT)
   .map(plant=>({...plant,rgb:terrainTint(plant.x,plant.z,t.size,plant.y,0,true)}));
  const origin=tilePatchOrigin(t);
  return paletteBillboardRoots(roots,t,q.terrain,root=>{

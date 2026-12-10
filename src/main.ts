@@ -1,3 +1,5 @@
+import {billboardWarmReservationFits} from "./ground-billboard-worker-budget.ts";
+import {billboardAdjacentTiles} from "./ground-billboard-prefetch.ts";
 import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
 import {urgentTerrainTrimPressure} from "./urgent-terrain-pressure.ts";
 import type {createGroundBillboardDriver,BillboardInput} from "./ground-billboard-driver.ts";
@@ -1257,6 +1259,29 @@ let prefetchQueue: Tile[] = [], prefetchFingerprint = "", prefetched = 0;
 // Idle-only scene warming must yield to playable current-view rendering.
 // Measured frame cadence is presentation scheduling, never SEED/Simulation truth.
 let measuredStreamingFps = 0;
+let heroPrefetchKey:string|undefined, heroPrefetchSignature="", heroPrefetchRing:Tile[]=[];
+let heroPrefetchFocus:{x:number;z:number}|undefined, heroPrefetchHeading={x:0,z:0};
+function prefetchHeroRim(){
+  if(heroPrefetchKey&&pending.has(heroPrefetchKey))return;
+  heroPrefetchKey=undefined;
+  const detail=wanted.filter(t=>t.size===2);
+  if(!detail.length)return;
+  const signature=`${detail.map(t=>t.key).join(",")}/${Math.floor(view.x)}/${Math.floor(view.z)}`;
+  if(signature!==heroPrefetchSignature){
+    heroPrefetchSignature=signature;
+    const dx=heroPrefetchFocus?wrapSourceX(view.x-heroPrefetchFocus.x):0,
+      dz=heroPrefetchFocus?view.z-heroPrefetchFocus.z:0, step=Math.hypot(dx,dz);
+    if(step>.01)heroPrefetchHeading={x:dx/step,z:dz/step};
+    heroPrefetchFocus={x:view.x,z:view.z};
+    heroPrefetchRing=billboardAdjacentTiles(detail.map(tile=>({tile,serial:tile.z*2**tile.level+tile.x})),
+       (level,x,z)=>({tile:tileAt(level,x,z),serial:z*2**level+x}),view,heroPrefetchHeading).map(x=>x.tile);
+  }
+  const tile=heroPrefetchRing.find(t=>!tileCache.has(t.key)&&!pending.has(t.key));
+  if(tile&&combinedResourcePressureBytes()+NATURAL_WORKER_SCRATCH_RESERVE_BYTES<streamingBudget.cacheTrimStartBytes*.85){
+    request(tile,"detail");
+    if(pending.has(tile.key)){heroPrefetchKey=tile.key;prefetched++;}
+  }
+}
 function prefetchCandidates(): Tile[] {
   const seen = new Set<string>(), out: { tile: Tile; distance: number }[] = [],
     push = (tile: Tile | undefined, weight = 1) => {
@@ -1283,10 +1308,11 @@ function prefetchCandidates(): Tile[] {
   return out.sort((a, b) => a.distance - b.distance).map((entry) => entry.tile).slice(0, 96);
 }
 /** Portable, conservative pressure basis used to admit terrain workers. */
+let billboardRetainedBytes=()=>0;
 function terrainAdmissionEstimate(){
   const surfaceBytes=globe?globe.stats.textureWidth*globe.stats.textureHeight*4:0,
     readyBytes=uploads.reduce((sum,job)=>sum+estimateGeometryBytes(job.data),0),
-    cpuBytes=cachedGeometryBytes+readyBytes+surfaceBytes+continuityCpuBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes(),
+    cpuBytes=cachedGeometryBytes+readyBytes+surfaceBytes+continuityCpuBytes()+billboardRetainedBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes(),
     gpuBytes=cachedGeometryBytes+Math.ceil(surfaceBytes*4/3);
   return {cpuBytes,gpuBytes};
 }
@@ -1303,7 +1329,7 @@ function combinedResourcePressureBytes(): number {
   const surface = globe ? globe.stats.textureWidth * globe.stats.textureHeight * 4 : 0;
   const vram = measureDeviceVram();
   const assets = vram ? { textures: 0, meshes: 0 } : measureAssetBytes();
-  const cpu = cachedGeometryBytes + ready + continuityCpuBytes() + (dogGameFeed?.bytes??0)+wolfRetainedBytes() + (vram ? 0 : surface);
+  const cpu = cachedGeometryBytes + ready + continuityCpuBytes()+billboardRetainedBytes() + (dogGameFeed?.bytes??0)+wolfRetainedBytes() + (vram ? 0 : surface);
   const gpu = ready + (vram ? vram.total : cachedGeometryBytes + Math.ceil(surface * 4 / 3) + assets.textures + assets.meshes);
   return cpu + gpu;
 }
@@ -1650,10 +1676,14 @@ function processStreaming(material: pc.StandardMaterial) {
       if(job)request(job.tile,job.kind);
       // Nothing urgent left: keep warming the cache around the player in the background.
       else if (ready && !lodTransition &&
-        canPrefetchStreamingJob(inFlight+residentRunningWorkers(),uploads.length,idleWorkers.length,streamingBudget) &&
-        !residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready).inspect) {
-        const wolfTaken=!residentQueries.busy&&residentBatches.size===0&&tryWolfNative();
-        if(!wolfTaken&&measuredStreamingFps>=30)prefetchNext(root);
+        canPrefetchStreamingJob(inFlight+residentRunningWorkers(),uploads.length,idleWorkers.length,streamingBudget)) {
+        if(!residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready).inspect){
+          const wolfTaken=!residentQueries.busy&&residentBatches.size===0&&tryWolfNative();
+          if(!wolfTaken&&measuredStreamingFps>=30)prefetchNext(root);
+        }else if(coverageComplete && layers.nature && isHeroScale(view.halfHeight) && !bridgeInspectionAngle &&
+          !residentInspectorIsOpen() && !residentQueries.busy && residentBatches.size===0){
+          prefetchHeroRim();
+        }
       }
       if(inFlight===before)break;
     }
@@ -3532,6 +3562,8 @@ async function start() {
     fps = 0;
   let resolutionFrames = 0, resolutionSeconds = 0;
   let cpuFrameStartedAt = 0;
+  let billboardWarmKey="", billboardWarmTiles:readonly BillboardInput[]=[],
+    billboardLastFocus:{x:number;z:number}|undefined, billboardHeading={x:0,z:0};
   let groundBillboards:ReturnType<typeof createGroundBillboardDriver>|undefined, groundBillboardRequested=false;
   let billboardSelectionKey="", billboardTiles:readonly BillboardInput[]=[];
   app.on("update", (dt: number) => {
@@ -3588,9 +3620,24 @@ async function start() {
       groundBillboardRequested=true;
       void import("./ground-billboard-driver.ts").then(({createGroundBillboardDriver})=>{
         groundBillboards=createGroundBillboardDriver(app,flatRoot,renderFrame);
+        billboardRetainedBytes=()=>groundBillboards?.retainedBytes??0;
       }).catch(error=>console.warn("Decorative vegetation could not be displayed",error));
     }
-    groundBillboards?.update(spritesVisible,billboardTiles,camera,performance.now()/1000,daylightTintUniform,{x:view.x,z:view.z});
+    // Reuse cached terrain receipts, not a new mesh or simulation job.
+    const warmKey=spritesVisible?`${billboardKey}/${meshGroupUploads}/${tileCache.size}/${Math.floor(view.x)}/${Math.floor(view.z)}`:"";
+    if(warmKey!==billboardWarmKey){
+      billboardWarmKey=warmKey;
+      const dx=billboardLastFocus?wrapSourceX(view.x-billboardLastFocus.x):0,
+        dz=billboardLastFocus?view.z-billboardLastFocus.z:0, length=Math.hypot(dx,dz);
+      if(length>.01)billboardHeading={x:dx/length,z:dz/length};
+      billboardLastFocus=spritesVisible?{x:view.x,z:view.z}:undefined;
+      billboardWarmTiles=spritesVisible?billboardAdjacentTiles(billboardTiles,(level,x,z)=>
+        tileCache.get(tileAt(level,x,z).key)?.billboardInput,{x:view.x,z:view.z},billboardHeading):[];
+    }
+    groundBillboards?.update(spritesVisible,billboardTiles,camera,performance.now()/1000,daylightTintUniform,{x:view.x,z:view.z},
+      billboardWarmTiles,()=>!captureStreamingQuiesced&&!selectionDirty&&!lodTransition&&coverageComplete&&
+        canPrefetchStreamingJob(inFlight+residentRunningWorkers(),uploads.length,idleWorkers.length,streamingBudget)&&
+        billboardWarmReservationFits(combinedResourcePressureBytes(),streamingBudget.cacheTrimStartBytes));
 
     wolfGame?.paint(rabbitDetail,view.x,view.z,rabbitHalfHeightM,simulationTick,
       tile=>tileCache.get(tile.key)?.entity.enabled===true);
@@ -4983,7 +5030,7 @@ async function start() {
             readyUploadBytes: readyGeometryBytes,
             surfaceBytes,
             continuityCpuBytes: continuityRetainedBytes(),
-            transientCpuBytes: continuityTransientBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes(),
+            transientCpuBytes: continuityTransientBytes()+billboardRetainedBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes(),
             // Measured from the live asset registry, not estimated.
             assetTextureBytes: assetBytes.textures,
             assetMeshBytes: assetBytes.meshes,
