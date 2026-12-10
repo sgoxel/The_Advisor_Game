@@ -36,10 +36,10 @@ export function createWildFrogPreview(app:pc.AppBase,parent:pc.Entity,frame:Loca
   function project(s:FrogState){return {...s,...frogRenderPlacement(frame,s)};}
   app.once("destroy",()=>{disposed=true;root.destroy();for(const mesh of meshes.values())mesh.destroy();material.destroy();});
   return {
-    update(chorus:WildFrogChorus|null,focused:boolean,tick:number,tier:FrogTier) {
+    update(chorus:WildFrogChorus|null,focused:boolean,tick:number,tier:FrogTier,actual?:readonly FrogState[]) {
       if(disposed)return;
       if(!chorus||!focused){root.enabled=false;entries=[];return;}
-      entries=wildFrogsAt(chorus,tick).map(project);
+      entries=(actual??wildFrogsAt(chorus,tick)).map(project);
       const ids=new Set(entries.map(e=>e.code));
       for(const [id,slot] of slots)if(!ids.has(id)){slot.entity.destroy();slots.delete(id);}
       for(const e of entries){
