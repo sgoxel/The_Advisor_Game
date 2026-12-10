@@ -673,6 +673,87 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
       );
     }
   }
+  // Mixed dry conifer enters the next scale with the 1024-parent pigment, not
+  // a geometry rebuild. Protect tile edges, banks, roads and the lower zoom.
+  if (!options.terrainOnly && t.size === 512 && !middleForest && !requiresWaterUnderlay) {
+    const cs = 64, side = t.size/cs;
+    const alternative=new Uint8Array(terrain.c);
+    let changed=false;
+    const safeCell = new Map<number,boolean>();
+    const dry=(x:number,z:number)=>{
+      const p=point(x,z),s=gridSamples.get(`${x}/${z}`)!.surface;
+      return p[1]>0 && s.water.kind==='none' &&
+        s.groundMaterial!=='Road' && s.groundMaterial!=='Riverbank' && s.groundMaterial!=='Sandy beach';
+    };
+    for(let i=0,v=0;i<terrain.p.length;i+=3,v+=4){
+      alternative[v+3]=160; // tag outside legacy 0..140 wet/sand and 255 road ranges
+      const x=terrain.p[i],z=terrain.p[i+2],u=(x-t.minX)/cs,w=(z-t.minZ)/cs;
+      if(u<=0||w<=0||u>=side||w>=side||(Number.isInteger(u)&&Number.isInteger(w)))continue;
+      if(!dry(x,z)||climateSampleAt(sourceToLonLat(x,z)).forestFamily!=='conifer-boreal')continue;
+      const col=Math.floor(u),row=Math.floor(w),key=row*side+col;
+      const ax=t.minX+col*cs,az=t.minZ+row*cs;
+      if(!safeCell.has(key))safeCell.set(key,[0,32,64].every(dx=>[0,32,64].every(dz=>dry(ax+dx,az+dz))));
+      if(!safeCell.get(key))continue;
+      // Where the vertex is shared with another parent cell, require its dry status too.
+      if(Number.isInteger(u)&&![0,32,64].every(dz=>dry(ax-32,az+dz)))continue;
+      if(Number.isInteger(w)&&![0,32,64].every(dx=>dry(ax+dx,az-32)))continue;
+      const sx=u-col,sz=w-row,a=tintAt(point(ax,az)),c=tintAt(point(ax+cs,az+cs)),
+        b=sx<=sz?tintAt(point(ax,az+cs)):tintAt(point(ax+cs,az));
+      for(let k=0;k<3;k++){
+        const mixed=linear(a[k])*(1-Math.max(sx,sz))+linear(b[k])*Math.abs(sx-sz)+linear(c[k])*Math.min(sx,sz);
+        const value=Math.round(255*Math.pow(mixed,1/2.2));
+        changed ||= alternative[v+k]!==value;
+        alternative[v+k]=value;
+      }
+    }
+    if(changed)forestCoarseTint=alternative;
+  }
+  // Lower handoff: a 256-unit layer has a much finer pigment lattice than
+  // the ordinary 512-unit parent. Pre-select only dry, mixed forest cells.
+  if (!options.terrainOnly && t.size === 256 && !requiresWaterUnderlay) {
+    const cs=32, cells=t.size/cs, parentX=Math.floor(t.minX/512)*512, parentZ=Math.floor(t.minZ/512)*512;
+    const alreadyRefined=[0,256,512].every(dx=>[0,256,512].every(dz=>{
+      const x=parentX+dx,z=parentZ+dz,s=finalSurfaceRenderChannelsAt(x,z);
+      return s.water.kind==='none'&&s.groundHeight>0&&s.vegetationDensityScale>.35&&
+        climateSampleAt(sourceToLonLat(x,z)).forestFamily==='conifer-boreal';
+    }));
+    if(!alreadyRefined){
+      const dry=(x:number,z:number)=>{
+        const p=point(x,z),s=gridSamples.get(`${x}/${z}`)!.surface;
+        return p[1]>0&&s.water.kind==='none'&&!['Road','Riverbank','Sandy beach'].includes(s.groundMaterial);
+      };
+      const conifer=(x:number,z:number)=>climateSampleAt(sourceToLonLat(x,z)).forestFamily==='conifer-boreal';
+      const eligible=new Set<number>(), probes=[0,16,32];
+      for(let j=0;j<cells;j++)for(let i=0;i<cells;i++){
+        const x=t.minX+i*cs,z=t.minZ+j*cs;
+        if(probes.some(dx=>probes.some(dz=>conifer(x+dx,z+dz))) &&
+            probes.every(dx=>probes.every(dz=>dry(x+dx,z+dz)))) eligible.add(j*cells+i);
+      }
+      if(eligible.size){
+        const alternative=new Uint8Array(terrain.c), tints=new Map<string,RGB|null>();
+        let changed=false;
+        for(let i=0,v=0;i<terrain.p.length;i+=3,v+=4){
+          alternative[v+3]=160;
+          const x=terrain.p[i],z=terrain.p[i+2],u=(x-t.minX)/cs,w=(z-t.minZ)/cs;
+          if(u<=0||w<=0||u>=cells||w>=cells||(Number.isInteger(u)&&Number.isInteger(w)))continue;
+          const col=Math.floor(u),row=Math.floor(w),key=row*cells+col;
+          if(!eligible.has(key) || (Number.isInteger(u)&&!eligible.has(key-1)) || (Number.isInteger(w)&&!eligible.has(key-cells)))continue;
+          const key2=`${x}/${z}`;
+          if(!tints.has(key2)){
+            if(!dry(x,z)){ tints.set(key2,null); continue; }
+            const ax=t.minX+col*cs,az=t.minZ+row*cs,sx=u-col,sz=w-row,
+              a=tintAt(point(ax,az)),c=tintAt(point(ax+cs,az+cs)),
+              b=sx<=sz?tintAt(point(ax,az+cs)):tintAt(point(ax+cs,az));
+            tints.set(key2,a.map((v,k)=>Math.round(255*Math.pow(
+              linear(v)*(1-Math.max(sx,sz))+linear(b[k])*Math.abs(sx-sz)+linear(c[k])*Math.min(sx,sz),1/2.2))) as [number,number,number]);
+          }
+          const C=tints.get(key2);
+          if(C)for(let k=0;k<3;k++){changed ||= alternative[v+k]!==C[k];alternative[v+k]=C[k];}
+        }
+        if(changed)forestCoarseTint=alternative;
+      }
+    }
+  }
   if ((migratingForest || middleForest) && !requiresWaterUnderlay) {
     // Reconstruct the previous triangle color at the extra fine vertices
     // in the same linear color space as the shader.

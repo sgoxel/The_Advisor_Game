@@ -1,3 +1,4 @@
+import {urgentTerrainTrimPressure} from "../src/urgent-terrain-pressure.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { WORLD_FOUNDATION_VERSION } from "../src/config.ts";
@@ -247,4 +248,19 @@ test("camera-side relief reach widens fine selection only toward the camera", ()
   // Away from the camera nothing is added: far-side tiles are unchanged.
   const maxBack = (tiles: ReturnType<typeof selectTiles>) => Math.min(...tiles.map((t) => t.minZ));
   assert.equal(maxBack(widened), maxBack(selectTiles(view, 190, limit)));
+});
+
+
+test("idle urgent terrain reclaim also meets the worker admission estimate", () => {
+  // This was the blocked state in an isolated pressure fixture; production cap is unchanged.
+  const policy=streamingBudgetForViewport(390,844);
+  const testBudget={...policy,cacheTrimStartBytes:470_000_000,combinedBytes:470_000_000};
+  const cpu=377_552_668,gpu=59_329_567,ledger=428_432_384,worker=33_554_432;
+  assert.equal(streamingMemoryReservationFits(cpu,gpu,worker,testBudget),false);
+  assert.equal(shouldTrimCombinedBytes(ledger,testBudget,worker),false);
+  assert.equal(shouldTrimCombinedBytes(urgentTerrainTrimPressure(ledger,cpu+gpu),testBudget,worker),true);
+  assert.equal(streamingMemoryReservationFits(cpu-436_667,gpu,worker,testBudget),true);
+  assert.equal(shouldTrimCombinedBytes(urgentTerrainTrimPressure(ledger-436_667,cpu+gpu-436_667),testBudget,worker),false);
+  assert.equal(urgentTerrainTrimPressure(951_703_374,949_000_000),951_703_374);
+  assert.equal(policy.combinedBytes,1_000_000_000);
 });
