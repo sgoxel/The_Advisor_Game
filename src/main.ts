@@ -1,3 +1,4 @@
+import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
 import {urgentTerrainTrimPressure} from "./urgent-terrain-pressure.ts";
 import type {createGroundBillboardDriver,BillboardInput} from "./ground-billboard-driver.ts";
 import type {startCampaignWolves} from "./wolf-game-boot.ts";
@@ -622,6 +623,8 @@ const residentFocusPublicPreview = new URLSearchParams(globalThis.location?.sear
 const residentFocusPreview = residentFocusPublicPreview || focusPreviewEnv.VITE_ADVISOR_FOCUS_PREVIEW === "1";
 const residentFocusSavePreview = residentFocusPreview &&
   (residentFocusPublicPreview || focusPreviewEnv.VITE_ADVISOR_FOCUS_SAVE_PREVIEW === "1");
+const animalFocusPreview = new URLSearchParams(globalThis.location?.search).get("animal-focus") === "1";
+const movementFocusBuffer = { entryBufferM: 18, exitBufferM: 24 };
 let focusLastCandidateSecond = -1, focusLastCandidateSnapshot = "";
 
 const clock = new FantasyClock();
@@ -3388,6 +3391,9 @@ async function start() {
     focusLastCandidateSnapshot = "";
     if (document.hidden && (hadCarriedFocus || simulation.residentFocusWalkCount)) writeFocusSave?.();
   });
+  if (animalFocusPreview) document.addEventListener("visibilitychange", () => {
+    duckScene?.clearFocus(effectiveTick(Date.now()));
+  });
   if (residentFocusSavePreview) addEventListener("pagehide", () => {
     if (!writeFocusSave || (!hadCarriedFocus && !simulation.residentFocusWalkCount)) return;
     simulation.stepResidentFocus(Math.max(simulation.tick, clock.tickAt(Date.now())), undefined);
@@ -3650,13 +3656,22 @@ async function start() {
     }
     const duckHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       duckDetail = ready && layers.nature && projectionTransition <= 0.001 && duckHalfHeightM < 80;
-    if (duckDetail && !duckSceneRequested) {
+    // Once the close camera is ready, the geometric margin counts even if
+    // scenery hides the raft or the nature layer is switched off.
+    const duckFocus = animalFocusPreview && !document.hidden && ready &&
+      !handoffWaitingForDestination && projectionTransition <= .001 && duckHalfHeightM < 80
+      ? (() => {
+          const { shiftM, shape } = cameraFocusGeometry(view, movementFocusBuffer);
+          const shift = shiftM / CANONICAL_METRES_PER_SOURCE_UNIT;
+          return { x: view.x + Math.sin(view.yaw) * shift, z: view.z + Math.cos(view.yaw) * shift, shape };
+        })() : undefined;
+    if ((duckDetail || duckFocus) && !duckSceneRequested) {
       duckSceneRequested = true;
       void import("./wild-duck-scene.ts").then(({ createWildDuckScene }) => {
         duckScene = createWildDuckScene(app, flatRoot, renderFrame);
       }).catch(error => console.warn("Wild ducks could not be displayed", error));
     }
-    duckScene?.update(duckDetail, view.x, view.z, duckHalfHeightM, simulationTick);
+    duckScene?.update(duckDetail, view.x, view.z, duckHalfHeightM, simulationTick, duckFocus);
     const pigeonHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       pigeonDetail = ready && layers.nature && layers.structures && projectionTransition <= 0.001 && pigeonHalfHeightM < PIGEON_DETAIL_LIMIT_M;
     if (pigeonDetail && !pigeonSceneRequested) {
@@ -3691,7 +3706,7 @@ async function start() {
         focusLastCandidateSnapshot = revision;
       }
       simulation.stepResidentFocus(Math.max(simulation.tick, simulationTick), close
-        ? { ...view, entryBufferM: 18, exitBufferM: 24 } : undefined, candidateCodes);
+        ? { ...view, ...movementFocusBuffer } : undefined, candidateCodes);
       const carried = simulation.residentFocusWalkCount > 0;
       if (writeFocusSave && ((hadCarriedFocus && !carried) ||
           (carried && !document.hidden && now >= nextFocusSaveMs))) writeFocusSave();

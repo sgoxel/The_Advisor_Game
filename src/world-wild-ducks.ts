@@ -116,3 +116,20 @@ export function wildDuckRaftNearFocus(focus: LonLat, halfHeightM:number) {
   }
   return best;
 }
+
+
+// Buffered observation may include rafts outside the normal presentation
+// radius. Return canonical candidates only; the scene applies the exact
+// rotated footprint to every wet lane rather than changing their placement.
+export function wildDuckRaftsInMotionRange(focus: LonLat, distanceM: number): WildDuckRaft[] {
+  const result: WildDuckRaft[] = [];
+  // Every current certified lane is within 12 + 6 + 2.5 m of its shore.
+  const limit = distanceM + 21;
+  for (const lake of macroLakes) {
+    const bound = lake.radiusRad * Math.max(1, lake.aspect) * 1.8 * CANONICAL_PLANET_RADIUS;
+    if (greatCircleDistance(focus, lake.center) > bound + limit + 4) continue;
+    const raft = seededWildDuckRaftForLake(lake.code);
+    if (raft && greatCircleDistance(focus, raft.shore) <= limit) result.push(raft);
+  }
+  return result;
+}
