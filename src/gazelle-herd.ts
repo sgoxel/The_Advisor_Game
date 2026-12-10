@@ -11,7 +11,8 @@ const MAX_SLOPE = Math.tan(20 * Math.PI / 180);
 const MIN_HERD = 5, MAX_FIRST_HERD = 8, GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 export type GazelleSite = Readonly<{ terrain: TerrainClass; dryNaturalGround: boolean;
   outsideSettlement: boolean; freshwaterM: number; gradient: number; elevation: number }>;
-const WALK_KNOTS = 6, WALK_SECONDS = 4, FEED_SECONDS = 300, CYCLE_SECONDS = 420;
+export const GAZELLE_NATIVE_WALK_SECONDS = 4;
+const WALK_KNOTS = 6, WALK_SECONDS = GAZELLE_NATIVE_WALK_SECONDS, FEED_SECONDS = 300, CYCLE_SECONDS = 420;
 const CENTRE_CLEARANCE_M = 1.6;
 type ForageWalk = Readonly<{ east: number; north: number; yaw: number; heights: readonly number[]; maxGrade: number }>;
 export type Gazelle = Readonly<{ code: string; position: Readonly<CanonicalPosition>; yaw: number; groundGrade?: number;
@@ -100,13 +101,15 @@ export function gazelleCanUseContact(member: Gazelle) {
   return Number.isFinite(grade) && grade>=0 && grade<=.02;
 }
 
-/** Analytic state, independent of camera, frame rate and read order. Cycle
- * boundaries never truncate a return trip, including the end of daylight windows. */
-export function gazelleStateAt(member: Gazelle, tick: number) {
+type GazelleAction = "walk" | "graze" | "rest";
+type GazelleIntent = Readonly<{portion:number; destination:0|1; action:GazelleAction; yaw:number; onLane:boolean}>;
+
+/** Fantasy time chooses an intent, not a physical arrival for focused movers. */
+export function gazelleForageIntentAt(member:Gazelle, tick:number):GazelleIntent {
   if (!Number.isSafeInteger(tick) || tick < 0) throw new RangeError("Expected a non-negative Fantasy tick");
   const second = localSecondOfDay(tick, member.position.lon), stagger = digest(`${member.code}/GRAZE`) % CYCLE_SECONDS,
     start = second < 9 * 3600 ? 5 * 3600 : 16 * 3600, end = start + 4 * 3600, active = second >= start && second < end;
-  const atBase = {position:member.position,yaw:member.yaw,
+  const atBase = {portion:0,destination:0 as const,onLane:false,yaw:member.yaw,
     action: active && (second + stagger) % CYCLE_SECONDS < FEED_SECONDS ? "graze" as const : "rest" as const};
   const route = member.forageWalk, elapsed = second - start - stagger;
   if (!route || !active || elapsed < 0) return atBase;
@@ -114,8 +117,22 @@ export function gazelleStateAt(member: Gazelle, tick: number) {
   if (second - phase + FEED_SECONDS + WALK_SECONDS > end || phase >= FEED_SECONDS + WALK_SECONDS) return atBase;
   const outbound = phase < WALK_SECONDS, inbound = phase >= FEED_SECONDS;
   const portion = outbound ? phase / WALK_SECONDS : inbound ? (FEED_SECONDS + WALK_SECONDS - phase) / WALK_SECONDS : 1;
+  return {portion,destination:inbound?0:1,onLane:true,
+    yaw:inbound ? (route.yaw+180)%360 : route.yaw, action:outbound || inbound ? "walk" : "graze"};
+}
+
+/** Ground projection uses only the certified lane and its terrain samples. */
+export function gazelleAtLanePortion(member:Gazelle, portion:number, yaw:number, action:GazelleAction) {
+  const route=member.forageWalk;
+  if(!route) return {position:member.position,yaw,action};
   const point = enuToPosition({east:route.east*portion,north:route.north*portion,up:0},member.position),
     index = Math.min(WALK_KNOTS - 1,Math.floor(portion * WALK_KNOTS)), t = portion * WALK_KNOTS - index;
-  return {position:{lon:point.lon,lat:point.lat,elevation:route.heights[index]*(1-t)+route.heights[index+1]*t},
-    yaw:inbound ? (route.yaw+180)%360 : route.yaw, action:outbound || inbound ? "walk" as const : "graze" as const};
+  return {position:{lon:point.lon,lat:point.lat,elevation:route.heights[index]*(1-t)+route.heights[index+1]*t},yaw,action};
+}
+
+/** Native state remains independent of camera, frame rate and read order. */
+export function gazelleStateAt(member: Gazelle, tick: number) {
+  const intent=gazelleForageIntentAt(member,tick);
+  return intent.onLane?gazelleAtLanePortion(member,intent.portion,intent.yaw,intent.action)
+    :{position:member.position,yaw:intent.yaw,action:intent.action};
 }

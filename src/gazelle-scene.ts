@@ -3,9 +3,24 @@ import { WORLD_SEED, workerNameForSeed } from "./config.ts";
 import { createGazelleSceneQuery, gazelleCellAt, GAZELLE_VISIBLE_LIMIT } from "./gazelle-scene-query.ts";
 import { createGazelleContact } from "./gazelle-contact.ts";
 import { gazelleModel, type GazellePose, type GazelleTier } from "./gazelle-model.ts";
-import { greatCircleDistance, lonLatToSource, sourceToLonLat, type LonLat } from "./planet.ts";
+import { CANONICAL_METRES_PER_SOURCE_UNIT, greatCircleDistance, lonLatToSource, sourceToLonLat, wrapSourceX, type LonLat } from "./planet.ts";
 import { elevationToRenderY, type LocalRenderFrame } from "./render-frame.ts";
 import type { GazelleLookup, GazelleLookupResult } from "./gazelle-worker.ts";
+import { inFocusAdmissionArea, type FocusFootprint } from "./focus-locomotion.ts";
+import { trackGazelleWalk } from "./gazelle-focus.ts";
+
+type Observation = Readonly<{x:number;z:number;shape:Omit<FocusFootprint,"origin">}>;
+type Carry = { origin:{x:number;z:number}; walk:NonNullable<ReturnType<typeof trackGazelleWalk>> };
+const metre=CANONICAL_METRES_PER_SOURCE_UNIT;
+const project=(position:{x:number;z:number},origin:{x:number;z:number})=>({
+  eastM:wrapSourceX(position.x-origin.x)*metre,northM:(origin.z-position.z)*metre,
+});
+function areaFor(camera:Observation|undefined, carried:Carry) {
+  if(!camera) return;
+  const area={...camera.shape,origin:project(camera,carried.origin)};
+  const margin=area.exitBufferM-area.entryBufferM+carried.walk.extentM;
+  return inFocusAdmissionArea({eastM:0,northM:0},area,margin)?area:undefined;
+}
 
 const LIMIT = GAZELLE_VISIBLE_LIMIT;
 const modelKeys = (["hero","close"] as const).flatMap(tier => (["upright","graze"] as const).map(pose => ({tier,pose})));
@@ -39,10 +54,21 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
 
   let desired: string | null = null, worker: Worker | undefined,
     pending: string | null = null, workerFailed = false, dirty = false, completedSeed: string | null = null,
-    x0 = NaN, z0 = NaN, lookup: LonLat | null = null,
+    x0 = NaN, z0 = NaN, lastRadius = NaN, lookup: LonLat | null = null,
     focusBefore: LonLat | null = null, loaded = false, tick = -1, revision = -1, tier: GazelleTier = "close",
     contact: ReturnType<typeof createGazelleContact> | undefined,
     parts: ReturnType<typeof part>[] = [], animals: ReturnType<typeof selection.visible> = [];
+  let previousCamera:Observation|undefined, movementTick=0;
+  const movement=new Map<string,Carry>();
+  function advance(nextTick:number,focus?:Observation) {
+    movementTick=Math.max(movementTick,nextTick);
+    // Query eviction and draw culling do not own a walking position.
+    for(const [code,carried] of movement) {
+      carried.walk.step(movementTick,areaFor(previousCamera,carried));
+      if(!areaFor(focus,carried)&&carried.walk.matchesNative())movement.delete(code);
+    }
+    previousCamera=focus;
+  }
   function stop() {
     workerFailed = true; pending = null; worker?.terminate(); worker = undefined;
   }
@@ -75,23 +101,38 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
     material.destroy();
   });
   return {
-    update(enabled: boolean,x: number,z: number,halfHeightM: number,fantasyTick: number) {
-      if(!enabled || halfHeightM >= 70){
+    clearFocus(fantasyTick:number) { advance(fantasyTick); },
+    update(enabled: boolean,x: number,z: number,halfHeightM: number,fantasyTick: number,focusArea?:Observation) {
+      advance(fantasyTick,focusArea);
+      if((!enabled && !focusArea) || halfHeightM >= 70){
         if (desired!==null) selection.request(null);
         desired=null; focusBefore=null; root.enabled=false; animals=[];
         return;
       }
-      if (!desired || !lookup || x!==x0 || z!==z0) {
-        x0=x;z0=z;lookup=sourceToLonLat(x,z);
+      const radius=focusArea?Math.hypot(focusArea.shape.halfWidthM+focusArea.shape.exitBufferM,
+        focusArea.shape.halfDepthM+focusArea.shape.exitBufferM):0;
+      const queryRadius=focusArea?radius+Math.hypot(wrapSourceX(focusArea.x-x)*metre,(focusArea.z-z)*metre)+2:0;
+      if (!desired || !lookup || x!==x0 || z!==z0 || queryRadius!==lastRadius) {
+        x0=x;z0=z;lastRadius=queryRadius;lookup=sourceToLonLat(x,z);
         const id=gazelleCellAt(lookup).id;
         if (desired!==id) focusBefore=null;
-        desired=id; selection.request(lookup);
+        desired=id; selection.request(lookup,queryRadius);
       }
       const focus=lookup!, wanted:GazelleTier=halfHeightM<20?"hero":"close";
       request();
+      if(focusArea) {
+        const center=sourceToLonLat(focusArea.x,focusArea.z);
+        for(const member of selection.members()) {
+          if(!member.forageWalk||movement.has(member.code)||greatCircleDistance(center,member.position)>radius+2)continue;
+          const origin=lonLatToSource(member.position.lon,member.position.lat);
+          const walk=trackGazelleWalk(member,movementTick,p=>project(lonLatToSource(p.lon,p.lat),origin));
+          if(walk&&areaFor(focusArea,{origin,walk})) movement.set(member.code,{origin,walk});
+        }
+      }
+      if(!enabled) {root.enabled=false;animals=[];focusBefore=null;return;}
       if(!dirty&&focusBefore&&greatCircleDistance(focusBefore,focus)<.5&&tick===fantasyTick&&revision===frame.stats.rebases&&tier===wanted)return;
       dirty=false; focusBefore=focus; tick=fantasyTick; tier=wanted; revision=frame.stats.rebases;
-      animals=selection.visible(focus,tick);
+      animals=selection.visible(focus,tick,member=>movement.get(member.code)?.walk.read());
       if(animals.length&&!loaded){parts=modelKeys.map(k=>part(k.tier,k.pose));contact=createGazelleContact(device,root);loaded=true;}
       contact?.begin();
       for(const p of parts)p.count=0;
