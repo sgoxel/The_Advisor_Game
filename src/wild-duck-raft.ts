@@ -9,6 +9,9 @@ const BANK_SLOPE = Math.tan(8 * Math.PI / 180);
 const MIN_SWIM_DEPTH_M = 0.2;
 const PERIOD_SECONDS = 120;
 export const LEG_SECONDS = 24;
+export const DUCK_SWIM_START_TICK = 25;
+export const DUCK_RETURN_TICK = 76;
+export const DUCK_DABBLE_TICKS = DUCK_RETURN_TICK - DUCK_SWIM_START_TICK - LEG_SECONDS;
 
 export type DuckShore = Readonly<{
   terrain: TerrainClass;
@@ -94,20 +97,22 @@ export type WildDuckState = Readonly<{
   bearing: number;
 }>;
 
+export function duckSwimCycleAt(raft:WildDuckRaft,code:string,tick:number) {
+  const second=localSecondOfDay(tick,raft.shore.lon),day=localDayIndex(tick,raft.shore.lon);
+  return (second + digest(`${code}/${day}/SWIM`) % 25) % PERIOD_SECONDS;
+}
+
 /** Continuous out-and-back, with a bankward idle phase aligned across each local-day boundary. Query order and camera visibility are not simulation inputs. */
 export function wildDucksAt(raft: WildDuckRaft, fantasyTick: number): WildDuckState[] {
   if (!Number.isSafeInteger(fantasyTick) || fantasyTick < 0) throw new RangeError("Expected a non-negative Fantasy tick");
-  const seconds = localSecondOfDay(fantasyTick, raft.shore.lon),
-    day = localDayIndex(fantasyTick, raft.shore.lon);
   return raft.members.map(member => {
-    const stagger = digest(`${member.code}/${day}/SWIM`) % 25,
-      phase = (seconds + stagger) % PERIOD_SECONDS;
-    const [fraction, action] = (phase < 25 ? [0, "preen"] :
-      phase < 25 + LEG_SECONDS ? [(phase - 25) / LEG_SECONDS, "swim"] :
-      phase < 76 ? [1, "dabble"] :
-      phase < 76 + LEG_SECONDS ? [1 - (phase - 76) / LEG_SECONDS, "swim"] : [0, "preen"]) as [number, WildDuckState["action"]];
+    const phase=duckSwimCycleAt(raft,member.code,fantasyTick);
+    const [fraction, action] = (phase < DUCK_SWIM_START_TICK ? [0, "preen"] :
+      phase < DUCK_SWIM_START_TICK + LEG_SECONDS ? [(phase - DUCK_SWIM_START_TICK) / LEG_SECONDS, "swim"] :
+      phase < DUCK_RETURN_TICK ? [1, "dabble"] :
+      phase < DUCK_RETURN_TICK + LEG_SECONDS ? [1 - (phase - DUCK_RETURN_TICK) / LEG_SECONDS, "swim"] : [0, "preen"]) as [number, WildDuckState["action"]];
     const point = duckOffset(member.bankward, raft.inwardBearing, raft.firstWetOffsetM + fraction * SWIM_LEG_M);
-    const bearing = raft.inwardBearing + (phase >= 76 && phase < 76 + LEG_SECONDS ? Math.PI : 0);
+    const bearing = raft.inwardBearing + (phase >= DUCK_RETURN_TICK && phase < DUCK_RETURN_TICK + LEG_SECONDS ? Math.PI : 0);
     return { code: member.code, action, bearing, position: { ...point, elevation: raft.waterElevation } };
   });
 }
