@@ -1,6 +1,6 @@
 import type {HeroGroundCover} from "./hero-ground-cover.ts";
 import type {Tile} from "./world.ts";
-export type BillboardRoot=HeroGroundCover&{rgb:readonly [number,number,number]};
+export type BillboardRoot=HeroGroundCover&{rgb:readonly [number,number,number];wideGrassSafe?:boolean};
 export type BillboardGround={positions:Float32Array;indices:Uint32Array;colors:Uint8Array};
 const terrainLinear=Float32Array.from({length:256},(_,v)=>(v/255)**2.2);
 /** Match the terrain material’s linear-light interpolation, then return display RGB.
@@ -48,4 +48,29 @@ export function billboardCardDimensions(plant:Pick<BillboardRoot,"kind"|"radiusM
 export function billboardGuardRadius(plant:Pick<BillboardRoot,"kind"|"radiusM"|"heightM">){
  const {width,height}=billboardCardDimensions(plant);
  return Math.hypot(width*.5+height*.105,Math.max(height,width*1.04))+.10;
+}
+
+
+// 15,000 cards × 4 vertices remains below the unsigned short index limit.
+export const BILLBOARD_BASE_CARD_LIMIT=12_000;
+export const BILLBOARD_CARD_CAP=15_000;
+export const BILLBOARD_STAGING_BYTES_PER_CARD=188;
+
+/** Keep previous card slots and shrubs; add only certified surplus grass. */
+export function selectBillboardCards<T extends Pick<BillboardRoot,"kind"|"wideGrassSafe">>(slots:readonly T[]):T[]{
+ const roots=slots.slice(0,BILLBOARD_BASE_CARD_LIMIT);
+ const more=Math.min(BILLBOARD_CARD_CAP-roots.length,Math.round(roots.filter(r=>r.kind==="grass").length*.25));
+ for(let i=BILLBOARD_BASE_CARD_LIMIT,added=0;i<slots.length&&added<more;i++){
+  const r=slots[i];
+  if(r.kind==="grass"&&r.wideGrassSafe){roots.push(r);added++;}
+ }
+ return roots;
+}
+
+export function wideGrassGuardRadius(plant:Pick<BillboardRoot,"kind"|"radiusM"|"heightM">){
+ const {width,height}=billboardCardDimensions(plant);
+ const w=Math.max(.90,Math.min(1.25,width*.62));
+ const h=Math.max(.20,Math.min(.35,height*.5));
+ // The in-plane turn preserves the card diagonal.
+ return Math.hypot(w+h*.105,Math.max(h,w*.78))+.10;
 }

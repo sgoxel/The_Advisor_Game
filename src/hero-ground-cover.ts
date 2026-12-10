@@ -39,6 +39,30 @@ function coverPatchAt(x: number, z: number) {
   return ((1-u)*c(0,0) + u*c(1,0))*(1-v) + ((1-u)*c(0,1) + u*c(1,1))*v;
 }
 
+/** Recheck the actual horizontal footprint without moving its SEED root.
+ * The overhead depth stays based on the original narrow billboard. */
+export function billboardFitsGround(plant:HeroGroundCover,widthScale:number,surfaceAt:SurfaceAt=finalSurfaceAt,
+  reservedAt:(x:number,z:number,radiusM:number)=>boolean=()=>false,
+  settlementCoverAt?:(x:number,z:number,padM:number)=>boolean,centre=surfaceAt(wrapSourceX(plant.x),plant.z),padOverride?:number){
+  const {x,z}=plant,local=sourceUnitsPerMetreAt(z),wrapped=wrapSourceX(x);
+  const settlement=settlementCoverAt!==undefined&&centre.groundMaterial==="Settlement"&&centre.walkable&&
+    centre.traversal==="open"&&centre.water.kind==="none"&&centre.deckHeight===null;
+  if(!settlement&&!permitsCover(centre))return false;
+  const pad=padOverride??billboardGuardRadius(plant,widthScale);
+  if(reservedAt(wrapped,z,pad)||(settlement&&!settlementCoverAt!(wrapped,z,pad)))return false;
+  const fails=(dx:number,dz:number)=>{
+    const p=surfaceAt(wrapSourceX(x+dx*pad*local.x),z+dz*pad*local.z);
+    const settled=p.groundMaterial==="Settlement"&&p.water.kind==="none"&&p.deckHeight===null&&
+      p.traversal==="open"&&p.walkable&&p.reservedUse===centre.reservedUse;
+    return !(settlement?settled:permitsCover(p))||Math.abs(p.groundHeight-centre.groundHeight)>.24;
+  };
+  for(let dir=0;dir<8;dir++){
+    const a=dir*Math.PI/4,dx=Math.cos(a),dz=Math.sin(a);
+    if(fails(dx,dz)||fails(dx*.5,dz*.5))return false;
+  }
+  return true;
+}
+
 /** Presentation-only micro-scatter at the finest terrain detail. Each row's
  * wrapped grid keeps approximately the same spacing in metres across latitudes. */
 export function heroGroundCoverForTile(tile: Pick<Tile,"size"|"minX"|"minZ">,
@@ -76,27 +100,13 @@ export function heroGroundCoverForTile(tile: Pick<Tile,"size"|"minX"|"minZ">,
       const radiusM = kind === "shrub" ? .71 + .28*fraction(1075) : .82 + .34*fraction(1075) + .22*patch;
       const heightM = kind === "shrub" ? .48 + .36*fraction(1076) : .19 + .23*fraction(1076) + .12*patch;
       const plant={x,z,y:centre.groundHeight,kind,variant:hash(1077),radiusM,heightM} as const;
-      const local=sourceUnitsPerMetreAt(z);
       // Keep the root and its variant stable. Near an edge, shrink the actual
       // card and verify its new full footprint, or omit it entirely.
       for(const shrink of [1,.76,.52]){
         const out={...plant,radiusM:plant.radiusM*shrink,heightM:plant.heightM*shrink};
-        const pad=billboardGuardRadius(out),wrapped=wrapSourceX(x);
-        if(reservedAt(wrapped,z,pad)||(settlement&&!settlementCoverAt!(wrapped,z,pad)))continue;
-        const fails=(dx:number,dz:number)=>{
-          const p=surfaceAt(wrapSourceX(x+dx*pad*local.x),z+dz*pad*local.z);
-          const s=p.groundMaterial==="Settlement"&&p.water.kind==="none"&&p.deckHeight===null&&
-            p.traversal==="open"&&p.walkable&&p.reservedUse===centre.reservedUse;
-          return !(settlement?s:permitsCover(p)) || Math.abs(p.groundHeight-centre.groundHeight)>.24;
-        };
-        // Cardinal plus diagonal samples and a second half-radius ring.
-        // Polygon and street intersections are also checked continuously by the caller.
-        let blocks=false;
-        for(let dir=0;dir<8&&!blocks;dir++){
-          const a=dir*Math.PI/4,dx=Math.cos(a),dz=Math.sin(a);
-          blocks=fails(dx,dz)||fails(dx*.5,dz*.5);
+        if(billboardFitsGround(out,1,surfaceAt,reservedAt,settlementCoverAt,centre)){
+          plants.push(Object.freeze(out));break;
         }
-        if(!blocks){plants.push(Object.freeze(out));break;}
       }
     }
   }

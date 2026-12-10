@@ -3,8 +3,8 @@
 import {WORLD_SEED} from "./config.ts";
 import {terrainTint} from "./geometry-core.ts";
 import {makeBillboardPlacementGuard} from "./billboard-placement-guard.ts";
-import {heroGroundCoverForTile} from "./hero-ground-cover.ts";
-import {paletteBillboardRoots,type BillboardGround} from "./ground-billboard-data.ts";
+import {billboardFitsGround,heroGroundCoverForTile} from "./hero-ground-cover.ts";
+import {billboardGuardRadius,paletteBillboardRoots,wideGrassGuardRadius,type BillboardGround} from "./ground-billboard-data.ts";
 import {tileForPosition,type Tile} from "./world.ts";
 import {tilePatchOrigin} from "./render-frame.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M,positionToEnu,sourceToLonLat} from "./planet.ts";
@@ -25,7 +25,14 @@ function build(q:GroundBillboardRequest):GroundBillboardResult|null{
  if(native.key!==t.key||native.minX!==t.minX||native.minZ!==t.minZ)return null;
  const guard=makeBillboardPlacementGuard(t);
  const roots=heroGroundCoverForTile(t,undefined,guard.blocked,guard.settlementCoverAt).plants.slice(0,720)
-  .map(plant=>({...plant,rgb:terrainTint(plant.x,plant.z,t.size,plant.y,0,true)}));
+  .map(plant=>{
+   const rgb=terrainTint(plant.x,plant.z,t.size,plant.y,0,true);
+   if(plant.kind!=="grass")return {...plant,rgb};
+   const radius=wideGrassGuardRadius(plant);
+   const wideGrassSafe=radius<=billboardGuardRadius(plant)||
+    billboardFitsGround(plant,1,undefined,guard.blocked,guard.settlementCoverAt,undefined,radius);
+   return {...plant,rgb,wideGrassSafe};
+  });
  const origin=tilePatchOrigin(t);
  return paletteBillboardRoots(roots,t,q.terrain,root=>{
   const ll=sourceToLonLat(root.x,root.z), enu=positionToEnu({...ll,elevation:0},origin);

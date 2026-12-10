@@ -1,3 +1,4 @@
+import {BILLBOARD_CARD_CAP,BILLBOARD_STAGING_BYTES_PER_CARD,selectBillboardCards} from "../src/ground-billboard-data.ts";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {billboardRisingAxis,paletteBillboardRoots} from "../src/ground-billboard-data.ts";
@@ -30,4 +31,25 @@ test("seeded shrubs retain the local yellow or brown palette instead of a global
  const r=paletteBillboardRoots([base,{...base,x:1.4,z:1.3}],tile,g);
  assert.equal(r.sampled,2);
  assert.deepEqual(r.roots.map(p=>p.rgb),[[169,145,64],[99,79,53]]);
+});
+
+test("approved extra grass fills only safe surplus, without replacing any shrub or base root",()=>{
+ const roots=Array.from({length:19_000},(_,i)=>({
+  kind:(i<302||i===12_001?"shrub":"grass") as "shrub"|"grass",
+  wideGrassSafe:i!==12_000,i
+ }));
+ const chosen=selectBillboardCards(roots);
+ assert.equal(chosen.length,14_925);
+ assert.deepEqual(chosen.slice(0,12_000),roots.slice(0,12_000));
+ assert(chosen.slice(12_000).every(r=>r.kind==="grass"&&r.wideGrassSafe));
+ assert.equal(new Set(chosen.map(r=>r.i)).size,chosen.length);
+ assert.equal(chosen.filter(r=>r.kind==="shrub").length,302);
+});
+test("dense grass stays under the unsigned short cap and stages bounded arrays",()=>{
+ const roots=Array.from({length:50_000},()=>({kind:"grass" as const,wideGrassSafe:true}));
+ assert.equal(selectBillboardCards(roots).length,BILLBOARD_CARD_CAP);
+ assert.equal(BILLBOARD_CARD_CAP,15_000);
+ assert(BILLBOARD_CARD_CAP*4-1<=65535);
+ assert.equal((14925-12000)*BILLBOARD_STAGING_BYTES_PER_CARD,549900);
+ assert.equal(selectBillboardCards(roots.slice(0,9000)).length,9000);
 });
