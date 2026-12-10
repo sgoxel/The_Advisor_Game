@@ -42,19 +42,35 @@ export function registerNativeWolfResidency(cellX:number,cellZ:number,tiles:read
   const survey=wolfNativeCorridor(plan.territory.centre,plan.candidate,tiles);
   if(!survey)return {status:"incomplete-native" as const};
   const u=sourceUnitsPerMetreAt(plan.territory.centre.z);
-  const pack=wildWolfPackForCell(cellX,cellZ,plan.territory,(a,b,r)=>{
-    if(!wildlifeLegOutsideIntercityRoad(a,b,r)||!survey.certifies(a,b,r))return false;
-    // Extra authority probes on the pad edge and midline. Full continuous
-    // physical coverage comes from clipped emitted triangles, not these point probes.
-    for(const p of [a,b,{x:(a.x+b.x)/2,z:(a.z+b.z)/2}])for(const dx of [-r,0,r])for(const dz of [-r,0,r]){
-      const s=finalSurfaceAt(p.x+dx*u.x,p.z+dz*u.z);
-      if(s.water.kind!=="none"||!s.walkable||s.deckHeight!==null||s.reservedUse!==null||s.groundMaterialOwnerId!==null||
-        s.traversal!=="open"&&s.traversal!=="difficult")return false;
+  const prove=(territory:WolfTerritory,corridor:NonNullable<typeof survey>)=>
+    wildWolfPackForCell(cellX,cellZ,territory,(a,b,r)=>{
+      if(!wildlifeLegOutsideIntercityRoad(a,b,r)||!corridor.certifies(a,b,r))return false;
+      // Extra authority probes on the pad edge and midline. Full continuous
+      // physical coverage comes from clipped emitted triangles, not these point probes.
+      for(const p of [a,b,{x:(a.x+b.x)/2,z:(a.z+b.z)/2}])for(const dx of [-r,0,r])for(const dz of [-r,0,r]){
+        const s=finalSurfaceAt(p.x+dx*u.x,p.z+dz*u.z);
+        if(s.water.kind!=="none"||!s.walkable||s.deckHeight!==null||s.reservedUse!==null||s.groundMaterialOwnerId!==null||
+          s.traversal!=="open"&&s.traversal!=="difficult")return false;
+      }
+      return true;
+    });
+  const measured=(s:NonNullable<typeof survey>)=>({...s.checked,triangles:s.triangles,
+    renderOnlySkirtTriangles:s.renderOnlySkirtTriangles,tileCount:s.tileCount});
+  const registered=(territory:WolfTerritory,pack:NonNullable<ReturnType<typeof prove>>,corridor:NonNullable<typeof survey>)=>
+    ({status:"registered" as const,evidence:measured(corridor),seed:plan.seed,foundation:plan.foundation,territory,pack,
+      at(tick:number){return wildWolfPackAt(pack,tick)}});
+  const full=prove(plan.territory,survey);
+  if(full)return registered(plan.territory,full,survey);
+  // The only alternate is a shorter prefix of the same three lanes,
+  // with the same starts, direction and terrain evidence. No retry on
+  // missing/invalid proof, a road restriction, or non-vegetation solids.
+  if(survey.vegetationOnlyBlock){
+    const territory={...plan.territory,distanceM:15};
+    const shortSurvey=wolfNativeCorridor(plan.territory.centre,plan.candidate,tiles);
+    if(shortSurvey){
+      const prefix=prove(territory,shortSurvey);
+      if(prefix)return registered(territory,prefix,shortSurvey);
     }
-    return true;
-  });
-  const evidence={...survey.checked,triangles:survey.triangles,renderOnlySkirtTriangles:survey.renderOnlySkirtTriangles,tileCount:survey.tileCount};
-  if(!pack)return {status:"blocked" as const,evidence};
-  return {status:"registered" as const,evidence,seed:plan.seed,foundation:plan.foundation,territory:plan.territory,pack,
-    at(tick:number){return wildWolfPackAt(pack,tick)}};
+  }
+  return {status:"blocked" as const,evidence:measured(survey)};
 }
