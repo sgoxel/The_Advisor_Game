@@ -19,7 +19,7 @@ export async function renderTileJob(job: TileJob, started: number) {
   const tile = job.tile, jobKey = tileJobKey(job);
   try {
     let base: ReturnType<typeof buildTile>, natural = {
-      replaced:false,leaves:0,samples:0,cpuScratchBytesEstimated:0,
+      replaced:false,leaves:0,samples:0,surfaceVertices:0,cpuScratchBytesEstimated:0,
       waterBoundary4: undefined as boolean | undefined,
     };
     let baseMs: number;
@@ -79,7 +79,8 @@ export async function renderTileJob(job: TileJob, started: number) {
       ...(dogSurvey?{dogSurvey}:{}),
       timing:{baseMs,groundRefinementMs:groundDone-started-baseMs,naturalMs,surfaceRefinementMs,
         decorationMs:performance.now()-groundDone,totalMs:performance.now()-started},
-      natural:{replaced:natural.replaced,leaves:natural.leaves,samples:natural.samples,cpuScratchBytesEstimated:natural.cpuScratchBytesEstimated}}, {transfer});
+      natural:{replaced:natural.replaced,leaves:natural.leaves,samples:natural.samples,
+        surfaceVertices:natural.surfaceVertices,cpuScratchBytesEstimated:natural.cpuScratchBytesEstimated}}, {transfer});
   } catch(error){self.postMessage({tile,kind:job.kind,jobKey,error:String(error)});}
 }
 

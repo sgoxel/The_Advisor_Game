@@ -1,0 +1,134 @@
+// Development-only inspection movement in physical metres. This module has no
+// DOM, renderer, campaign, persistence, protagonist or NPC dependencies.
+export const INSPECTION_BODY = Object.freeze({
+  radiusM: 0.26,
+  eyeHeightM: 1.68,
+  heightM: 1.78,
+  maxStepM: 0.30,
+  maxSlopeDeg: 35,
+  speedMps: 3.2,
+  gravityMps2: 9.81,
+  maxFallSpeedMps: 12,
+} as const);
+const SLOPE = Math.tan(INSPECTION_BODY.maxSlopeDeg * Math.PI / 180);
+const ONE_FRAME = 1 / 15;
+const ONE_STEP = 1 / 120;
+const SEAM_TOLERANCE_M = .012;
+
+export type InspectionPoint = Readonly<{ x: number; z: number; y: number }>;
+export type InspectionPose = Readonly<{
+  feet: InspectionPoint; yaw: number; pitch: number; verticalMps: number; grounded: boolean;
+}>;
+export type InspectionKeys = Readonly<{ forward: boolean; back: boolean; left: boolean; right: boolean }>;
+export type InspectionGround = Readonly<{ heightM: number; slope: number; walkable: boolean }>;
+export type InspectionCollision = {
+  // Unknown tiles and holes MUST produce undefined. Return the surface under
+  // this capsule, not an occluding roof picked from the camera.
+  ground(x: number, z: number, radiusM: number): InspectionGround | undefined;
+  // Conservative swept capsule/column. Undefined means unverified geometry.
+  clear(from: InspectionPoint, to: InspectionPoint, body: typeof INSPECTION_BODY): boolean | undefined;
+};
+
+export function inspectionWheelAction(mode: 'disabled' | 'map' | 'immersive', atCloseLimit: boolean,
+  deltaY: number, browserGesture: boolean): 'map' | 'enter' | 'exit-current' | 'hold' {
+  if (browserGesture || !Number.isFinite(deltaY) || deltaY === 0)
+    return mode === 'immersive' ? 'hold' : 'map';
+  if (mode === 'immersive') return deltaY > 0 ? 'exit-current' : 'hold';
+  return mode === 'map' && atCloseLimit && deltaY < 0 ? 'enter' : 'map';
+}
+
+export function lookInspection(pose: InspectionPose, dx: number, dy: number): InspectionPose {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return pose;
+  const tau = Math.PI * 2, limit = Math.PI * (85 / 180), gain = .0022;
+  // Bound single-event spikes such as browser recentering or a suspended frame.
+  const delta = (n: number) => Math.max(-96, Math.min(96, n)) * gain;
+  const yaw = (((pose.yaw + delta(dx) + Math.PI) % tau) + tau) % tau - Math.PI;
+  const pitch = Math.max(-limit, Math.min(limit, pose.pitch - delta(dy)));
+  return {...pose, yaw, pitch};
+}
+
+const acceptable = (floor: InspectionGround | undefined): floor is InspectionGround =>
+  !!floor && floor.walkable && Number.isFinite(floor.heightM) &&
+  Number.isFinite(floor.slope) && floor.slope >= 0 && floor.slope <= SLOPE;
+
+export function beginInspection(x: number, z: number, yaw: number,
+  world: InspectionCollision): InspectionPose | undefined {
+  if (![x, z, yaw].every(Number.isFinite)) return;
+  const floor = world.ground(x, z, INSPECTION_BODY.radiusM);
+  if (!acceptable(floor)) return;
+  const feet = {x, y: floor.heightM, z};
+  if (world.clear(feet, feet, INSPECTION_BODY) !== true) return;
+  return {feet, yaw, pitch: 0, verticalMps: 0, grounded: true};
+}
+
+export function stepInspection(pose: InspectionPose, keys: InspectionKeys, rawSeconds: number,
+  world: InspectionCollision): InspectionPose {
+  if (!Number.isFinite(rawSeconds) || rawSeconds <= 0) return pose;
+  let power = Number(keys.forward) - Number(keys.back);
+  let strafe = Number(keys.right) - Number(keys.left);
+  const inputLength = Math.hypot(power, strafe);
+  if (inputLength > 1) { power /= inputLength; strafe /= inputLength; }
+  const sn = Math.sin(pose.yaw), cs = Math.cos(pose.yaw);
+  const vx = (sn * power + cs * strafe) * INSPECTION_BODY.speedMps;
+  const vz = (-cs * power + sn * strafe) * INSPECTION_BODY.speedMps;
+  const elapsed = Math.min(ONE_FRAME, rawSeconds);
+  const steps = Math.ceil(elapsed / ONE_STEP), dt = elapsed / steps;
+  let {feet, verticalMps, grounded} = pose;
+
+  for (let i = 0; i < steps; i++) {
+    const groundHere = world.ground(feet.x, feet.z, INSPECTION_BODY.radiusM);
+    // Losing coverage does not become fall-through, penetration or a respawn.
+    if (!acceptable(groundHere)) return {...pose, feet, verticalMps: 0, grounded};
+    const move = (dx: number, dz: number): boolean => {
+      if (dx === 0 && dz === 0) return false;
+      const x = feet.x + dx, z = feet.z + dz;
+      const ground = world.ground(x, z, INSPECTION_BODY.radiusM);
+      if (!acceptable(ground)) return false;
+      const rise = ground.heightM - feet.y;
+      if (rise > (grounded ? INSPECTION_BODY.maxStepM : SEAM_TOLERANCE_M)) return false;
+      if (rise > SEAM_TOLERANCE_M) {
+        // Check the full lifted capsule before moving it across the step, in
+        // addition to checking the swept horizontal passage. No head tunnelling.
+        const raised = {...feet, y: ground.heightM};
+        const landed = {x, z, y: raised.y};
+        if (world.clear(feet, raised, INSPECTION_BODY) !== true ||
+            world.clear(raised, landed, INSPECTION_BODY) !== true) return false;
+        feet = landed;
+      } else {
+        const target = {x, z, y: Math.max(feet.y, ground.heightM)};
+        if (world.clear(feet, target, INSPECTION_BODY) !== true) return false;
+        feet = target;
+      }
+      return true;
+    };
+    if (!move(vx * dt, vz * dt) && vx !== 0 && vz !== 0) {
+      // On blocked diagonals, slide along one wall axis without increasing speed.
+      if (Math.abs(vx) >= Math.abs(vz)) {
+        if (!move(vx * dt, 0)) move(0, vz * dt);
+      } else if (!move(0, vz * dt)) move(vx * dt, 0);
+    }
+
+    const ground = world.ground(feet.x, feet.z, INSPECTION_BODY.radiusM);
+    if (!acceptable(ground)) return {...pose, feet, verticalMps: 0, grounded};
+    if (feet.y <= ground.heightM + SEAM_TOLERANCE_M && verticalMps <= 0) {
+      const settled = {...feet, y: ground.heightM};
+      if (world.clear(feet, settled, INSPECTION_BODY) === true) {
+        feet = settled;
+        grounded = true;
+        verticalMps = 0;
+        continue;
+      }
+    }
+    verticalMps = Math.max(-INSPECTION_BODY.maxFallSpeedMps, verticalMps - INSPECTION_BODY.gravityMps2 * dt);
+    const lower = {...feet, y: Math.max(ground.heightM, feet.y + verticalMps * dt)};
+    if (world.clear(feet, lower, INSPECTION_BODY) === true) {
+      feet = lower;
+      grounded = lower.y <= ground.heightM;
+      if (grounded) verticalMps = 0;
+    } else {
+      verticalMps = 0;
+      grounded = false;
+    }
+  }
+  return {...pose, feet, verticalMps, grounded};
+}

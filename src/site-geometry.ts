@@ -15,6 +15,7 @@ export class SiteBuilder {
   private readonly n: number[] = [];
   private readonly c: number[] = [];
   private readonly i: number[] = [];
+  get indexCount(){return this.i.length;}
 
   private triangle(a: Point, b: Point, c: Point, tint: Tint) {
     const start = this.p.length / 3;
