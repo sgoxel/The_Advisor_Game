@@ -7,21 +7,24 @@ const browser=await chromium.launch({executablePath:process.env.ADVISOR_CHROMIUM
   args:["--no-sandbox","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
 const snapshots=[];
 try{
-  for(const [mode,options,flag] of [
-    ["desktop-default",{viewport:{width:1000,height:700}},""],
-    ["mobile-opt-in",devices["Pixel 7"],"&fps-inspection=1"],
+  for(const [mode,options] of [
+    ["desktop-without-pointer-lock",{viewport:{width:1000,height:700}}],
+    ["mobile-default",devices["Pixel 7"]],
   ]){
     const ctx=await browser.newContext(options);
     try{
       const page=await ctx.newPage(),errors=[];
       await page.route("https://fonts.googleapis.com/**",r=>r.fulfill({contentType:"text/css",body:""}));
       page.on("pageerror",e=>errors.push(e.message));
-      await page.addInitScript(c=>{
+      await page.addInitScript(({c, mode})=>{
+        if (mode === "desktop-without-pointer-lock") Object.defineProperty(HTMLCanvasElement.prototype,"requestPointerLock",{value:undefined,configurable:true});
         localStorage.setItem("advisor.campaign.v1",JSON.stringify(c));
         Object.defineProperty(navigator,"hardwareConcurrency",{get:()=>4,configurable:true});
         Date.now=()=>c.createdAtMs+Math.ceil(218623*1000/24);
-      },campaign.campaign);
-      await page.goto(base+"/?renderer=webgl2"+flag,{waitUntil:"domcontentloaded",timeout:90000});
+      },{c:campaign.campaign,mode});
+      const entry = new URL(base);
+      assert.equal(entry.search, "");
+      await page.goto(entry.href,{waitUntil:"domcontentloaded",timeout:90000});
       await page.waitForFunction(()=>window.advisorWorld?.state.ready&&document.getElementById("loading")?.classList.contains("done"),
         null,{timeout:220000,polling:500});
       await page.evaluate(()=>advisorWorld.setHalfHeight(.18));
@@ -39,7 +42,7 @@ try{
         pointer:document.pointerLockElement?.id??null,
         fineHover:matchMedia("(pointer:fine) and (hover:hover)").matches
       }));
-      assert.equal(observed.fineHover,mode==="desktop-default");
+      assert.equal(observed.fineHover,mode==="desktop-without-pointer-lock");
       assert.equal(observed.enabled,false);
       assert.equal(observed.map.halfHeight,.18);
       assert.equal(observed.projection,"orthographic");

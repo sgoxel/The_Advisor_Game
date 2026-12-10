@@ -18,7 +18,9 @@ try{
     Object.defineProperty(navigator,"hardwareConcurrency",{get:()=>4,configurable:true});
     Date.now=()=>campaign.createdAtMs+Math.ceil(218623*1000/24);
   },{campaign:campaign.campaign});
-  await page.goto(base+"/?renderer=webgl2&fps-inspection=1",{waitUntil:"domcontentloaded",timeout:90000});
+  const entry = new URL(base);
+  assert.equal(entry.search, "", "test the ordinary no-query game address");
+  await page.goto(entry.href,{waitUntil:"domcontentloaded",timeout:90000});
   await page.waitForFunction(()=>window.advisorWorld?.state.ready&&document.getElementById("loading")?.classList.contains("done"),
     null,{timeout:220000,polling:500});
   assert.equal(await page.evaluate(()=>advisorWorld.seed),"ADVISOR-0126-ALDERWICK");
@@ -125,7 +127,7 @@ try{
   assert.deepEqual(esc.map,mapBeforeEsc.map);
   assert.deepEqual(esc.campaign,starting.campaign);
   assert.deepEqual(errors,[]);
-  const result={starting,entered,settled,movement,after,back,esc,errors};
+  const result={entry:entry.href,backend:await page.evaluate(()=>advisorWorld.renderer.backend),starting,entered,settled,movement,after,back,esc,errors};
   if(out)await writeFile(out+"/evidence.json",JSON.stringify(result,null,2)+"\n");
   console.log(JSON.stringify(result));
 }finally{await browser.close();}
