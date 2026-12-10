@@ -4,7 +4,7 @@ import type { wildWolfPackAt } from "./wild-wolf-pack.ts";
 export type WolfTier = "hero" | "close";
 export type WolfPose = "stand" | "watch" | "walk-a" | "walk-b" | "run-a" | "run-b";
 type PatrolState = ReturnType<typeof wildWolfPackAt>[number];
-export type WolfVisualState = Omit<PatrolState,"action"> & Readonly<{action:PatrolState["action"]|"pursue"|"recover"}>;
+export type WolfVisualState = Omit<PatrolState,"action"> & Readonly<{action:PatrolState["action"]|"pursue"|"recover";walkDistanceM?:number}>;
 type V = readonly [number, number, number];
 type RGB = readonly [number, number, number];
 type Ring = readonly [z: number, y: number, width: number, height: number];
@@ -12,10 +12,11 @@ const saddle: RGB = [82, 83, 82], gray: RGB = [140, 132, 119], silver: RGB = [16
   cream: RGB = [191, 181, 158], leg: RGB = [120, 105, 89], coal: RGB = [53, 51, 47],
   shadow: RGB = [102, 100, 94], iris: RGB = [190, 137, 61];
 
-export function wolfPoseForState(state: Pick<WolfVisualState, "action" | "code">, tick: number): WolfPose {
+export function wolfPoseForState(state: Pick<WolfVisualState, "action" | "code" | "walkDistanceM">, tick: number): WolfPose {
   if (state.action === "rest") return "stand";
   if (state.action === "watch") return "watch";
-  const phase = (tick + state.code.charCodeAt(state.code.length - 1)) % 2 ? "a" : "b";
+  const stridePhase=state.walkDistanceM===undefined?tick:Math.floor(state.walkDistanceM/.6);
+  const phase = (stridePhase + state.code.charCodeAt(state.code.length - 1)) % 2 ? "a" : "b";
   return state.action === "pursue" ? `run-${phase}` : `walk-${phase}`;
 }
 
