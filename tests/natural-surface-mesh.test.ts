@@ -9,6 +9,7 @@ import {
   dryReliefMidpointNeeded,
   dryCellReliefMidpointNeeded,
 } from "../src/natural-surface-mesh.ts";
+import { buildInspectionNativeIndex } from "../src/inspection-native-index.ts";
 import { buildTile } from "../src/geometry.ts";
 import { convertTileGeometryToEnu } from "../src/render-frame.ts";
 import { CANONICAL_METRES_PER_SOURCE_UNIT } from "../src/planet.ts";
@@ -236,18 +237,44 @@ test("an adaptive 2048 forest uses the ordinary 1024 grid in its dry ordinary ch
 });
 
 
+test("Alderwick fine terrain gives continuous native support through the old road-cut cracks",()=>{
+  const witnesses=[{x:-48947.357,z:11612.017},{x:-48945.967,z:11612.207}];
+  const empty={positions:new Float32Array(),normals:new Float32Array(),
+    colors:new Uint8Array(),indices:new Uint32Array()};
+  for(const point of witnesses){
+    const tile=tileForPosition(point.x,point.z), out=rebuildNaturalSurface(tile,empty);
+    assert.ok(out.replaced);
+    const native=buildInspectionNativeIndex(out.geometry,out.surfaceVertices,[],1);
+    assert.ok(native);
+    const center={x:tile.minX+tile.size/2,z:tile.minZ+tile.size/2};
+    for(let j=-5;j<=5;j++)for(let i=-5;i<=5;i++){
+      const x=point.x+i*.002,z=point.z+j*.002,s=finalSurfaceAt(x,z);
+      assert.ok(s.walkable&&s.water.kind==="none"&&s.deckHeight===null,"these are dry canonical footings");
+      assert.ok(native.support(x-center.x,z-center.z),`missing real top triangle at ${x},${z}`);
+    }
+  }
+});
+
 test("starting-village streets survive inland replacement and remain distinct from the pad", () => {
   const place= villages[0], tile=tileForPosition(place.x,place.z,10);
   const result=rebuildNaturalSurface(tile,buildTile(tile).terrain);
   assert.ok(result.replaced,'inland prepared surfaces need the same bounded refinement as natural shores');
   let streetVertices=0, padVertices=0;
+  const {positions, colors}=result.geometry;
+  const coverageByPosition=new Map<string,Set<number>>();
+  const vertexKey=(i:number)=>positions[i*3]+"/"+positions[i*3+1]+"/"+positions[i*3+2];
+  for(let i=0;i<result.surfaceVertices;i++){
+    const key=vertexKey(i), set=coverageByPosition.get(key)??new Set();
+    set.add(colors[i*4+3]);coverageByPosition.set(key,set);
+  }
   const ox=tile.minX+tile.size/2,oz=tile.minZ+tile.size/2;
   for(let v=0;v<result.surfaceVertices;v++) {
     const x=ox+result.geometry.positions[v*3],z=oz+result.geometry.positions[v*3+2];
     const surface=finalSurfaceAt(x,z);
     if(surface.groundMaterial==='Road') {
       streetVertices++;
-      assert.equal(result.geometry.colors[v*4+3],255,"road coverage is encoded independently from natural soil RGB");
+      assert.ok(colors[v*4+3]===255||coverageByPosition.get(vertexKey(v))?.has(255),
+        "only a coincident road-cut pigment vertex may use soil coverage on the road boundary");
     }
     if(surface.groundMaterial==='Settlement') padVertices++;
   }
@@ -260,6 +287,8 @@ test("starting-village streets survive inland replacement and remain distinct fr
   }
   assert.ok(streetVertices>20,'narrow streets must survive the interior mesh');
   assert.ok(padVertices>20,'the settlement must coexist with its streets');
+  assert.ok([...coverageByPosition.values()].some(set=>set.has(0)&&set.has(255)),
+    "road and soil keep their own pigment while sharing the exact X, Y and Z of the seam");
   assert.ok(result.leaves<=NATURAL_MESH_LIMITS.leaves);
 });
 

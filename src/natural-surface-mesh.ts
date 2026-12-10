@@ -499,6 +499,9 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
       throw new RangeError("Natural road material cut cap exceeded");
     // Locate the canonical road/material boundary instead of interpolating a
     // binary vertex tint over the full adaptive triangle (a jagged shoulder).
+    // Always bisect from the same end, even when adjacent triangles or
+    // tiles encounter this edge in opposite winding.
+    if (a.x > b.x || (a.x === b.x && a.z > b.z)) [a, b] = [b, a];
     const wasRoad = onRoad(a);
     let lo = 0, hi = 1;
     for (let i = 0; i < 5; i++) {
@@ -511,9 +514,17 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
     }
     const before = sample(a.x + (b.x - a.x) * lo, a.z + (b.z - a.z) * lo);
     const after = sample(a.x + (b.x - a.x) * hi, a.z + (b.z - a.z) * hi);
+    // Distinct pigment vertices, one exact physical edge. Keeping the
+    // bracket endpoints as geometry left open strips between the two meshes
+    // (a visible crack and a missing floor sample for FPS). Do not bridge
+    // wet banks; roadTriangle only calls this on dry triangles.
+    const join = {x:(before.x + after.x) / 2, y:(before.y + after.y) / 2,
+      z:(before.z + after.z) / 2};
+    const copy = (side: Sample): Sample => ({...join, material:side.material,
+      wet:side.wet, surface:side.surface, tint:tint(side)});
     const result = onRoad(before)
-      ? { road: before, ground: after }
-      : { road: after, ground: before };
+      ? { road: copy(before), ground: copy(after) }
+      : { road: copy(after), ground: copy(before) };
     roadCuts.set(key, result);
     return result;
   };
@@ -851,6 +862,6 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
         8 +
       (forestCoarseTint?.byteLength ?? 0) + (dryPigmentVertex?.length ?? 0) * 8 +
       sampleCount * 200 + sampleRows.size * 128 +
-      skirtVertexIndices.size * 96 + (cuts.size + roadCuts.size) * 256 + bankFaces.length * 64,
+      skirtVertexIndices.size * 96 + cuts.size * 256 + roadCuts.size * 512 + bankFaces.length * 64,
   };
 }
