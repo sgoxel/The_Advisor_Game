@@ -276,6 +276,8 @@ let sunLight: pc.LightComponent | undefined;
 let terrainMaterial: pc.StandardMaterial | undefined;
 let forestTerrainMaterial: pc.StandardMaterial | undefined;
 let midForestTerrainMaterial: pc.StandardMaterial | undefined;
+let lowerFringeBandKey = "";
+let lowerFringeBand: readonly [number,number] = [0,0];
 let midForestBandKey = "";
 let midForestBand: readonly [number, number] = [0, 0];
 let forestBandKey = "";
@@ -1438,7 +1440,21 @@ function refreshSelection() {
       midForestBand = forestDetailZoomBand(view, limit, 512);
     }
   }
+  if (wanted.some(tile => tile.size === 256)) {
+    const limit=Math.floor(streamingBudget.activePatches/2);
+    const key=[Math.round(view.x/8),Math.round(view.z/8),view.yaw,view.elevationAngle,view.pixels,view.aspect,limit].join("/");
+    if(key!==lowerFringeBandKey){
+      lowerFringeBandKey=key;
+      lowerFringeBand=forestDetailZoomBand(view,limit,256);
+    }
+  }
+  const [lowerFringeMin,lowerFringeMax]=lowerFringeBand;
+  forestTerrainMaterial?.setParameter("forestParentWeight", lowerFringeMax<=lowerFringeMin?0:
+    forestCoarseWeight(view.halfHeight,[lowerFringeMax-(lowerFringeMax-lowerFringeMin)*.25,lowerFringeMax]));
   midForestTerrainMaterial?.setParameter("forestCoarseWeight", forestCoarseWeight(view.halfHeight, midForestBand));
+  const [forestBandLow,forestBandHigh]=midForestBand;
+  midForestTerrainMaterial?.setParameter("forestParentWeight", forestBandHigh<=forestBandLow?0:
+    forestCoarseWeight(view.halfHeight,[forestBandHigh-(forestBandHigh-forestBandLow)*.25,forestBandHigh]));
   coverageTiles = selectTiles(view, Math.max(512,view.pixels*.75), 16);
   coverageComplete = false; coverageStartedAt = performance.now(); coverageDurationMs = 0;
   const nextWantedKeys = new Set(wanted.map((tile) => tile.key));
