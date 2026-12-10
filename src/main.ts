@@ -1,6 +1,9 @@
+import {urgentTerrainTrimPressure} from "./urgent-terrain-pressure.ts";
 import type {createGroundBillboardDriver,BillboardInput} from "./ground-billboard-driver.ts";
 import type {startCampaignWolves} from "./wolf-game-boot.ts";
 import type {NativeEvidenceLease} from "./wolf-native-evidence-cache.ts";
+import {crowAtlasProof} from "./conifer-crow-atlas.generated.ts";
+import {createCrowReceiptTracker} from "./conifer-crow-receipt.ts";
 import {eagleSupportCertificateBytes} from "./eagle-native-support-packet.ts";
 import {atlasProof as eagleAtlasProof} from "./eagle-native-atlas.generated.ts";
 import type {createHighlandEagleScene,resolveFixedNativeAtlasEagle} from "./highland-eagle-scene.ts";
@@ -128,6 +131,7 @@ import {
   canonicalFootprintForHalfHeight,
   flatToLonLat,
   lonLatToFlat,
+  lonLatToSource,
   sourceToLonLat,
   wrapX,
   halfHeightForCanonicalFootprint,
@@ -1249,6 +1253,14 @@ function prefetchCandidates(): Tile[] {
     for (const tile of selectTiles({ ...view, cameraSideReach: 0, x: destination.x, z: destination.z, halfHeight: Math.min(view.halfHeight, destination.halfHeight) }, 190, 6)) push(tile, 1.5);
   return out.sort((a, b) => a.distance - b.distance).map((entry) => entry.tile).slice(0, 96);
 }
+/** Portable, conservative pressure basis used to admit terrain workers. */
+function terrainAdmissionEstimate(){
+  const surfaceBytes=globe?globe.stats.textureWidth*globe.stats.textureHeight*4:0,
+    readyBytes=uploads.reduce((sum,job)=>sum+estimateGeometryBytes(job.data),0),
+    cpuBytes=cachedGeometryBytes+readyBytes+surfaceBytes+continuityCpuBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes(),
+    gpuBytes=cachedGeometryBytes+Math.ceil(surfaceBytes*4/3);
+  return {cpuBytes,gpuBytes};
+}
 /**
  * Combined CPU+GPU pressure for the single admission/trim ceiling, computed on
  * the SAME basis as the resource ledger so the two can never disagree about
@@ -1313,10 +1325,7 @@ function request(tile: Tile, kind: TileJobKind = "detail") {
   }
   // Each idle worker takes one job; priorities are recomputed every frame, never queued FIFO.
   if (!idleWorkers.length || generationReadyInUse() >= generationLimit()) return;
-  const surfaceBytes=globe?globe.stats.textureWidth*globe.stats.textureHeight*4:0,
-    readyBytes=uploads.reduce((sum,job)=>sum+estimateGeometryBytes(job.data),0),
-    cpuBytes=cachedGeometryBytes+readyBytes+surfaceBytes+continuityCpuBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes(),
-    gpuBytes=cachedGeometryBytes+Math.ceil(surfaceBytes*4/3);
+  const {cpuBytes,gpuBytes}=terrainAdmissionEstimate();
   if(!streamingMemoryReservationFits(cpuBytes,gpuBytes,NATURAL_WORKER_SCRATCH_RESERVE_BYTES,streamingBudget))return;
   // Annotate only this already-admitted normal detail job; never force detail.
   if(kind==="detail"&&dogGameFeed&&streamingMemoryReservationFits(cpuBytes,gpuBytes,NATURAL_WORKER_SCRATCH_RESERVE_BYTES+256*1024,streamingBudget)){
@@ -1609,12 +1618,20 @@ function processStreaming(material: pc.StandardMaterial) {
   {
     const readyBytes = () => uploads.reduce((sum, job) => sum + estimateGeometryBytes(job.data), 0);
     // Only urgent generation/upload may make room below the ceiling. Optional prefetch cannot evict reusable data.
-    const reservationBytes = readyBytes() + (inFlight === 0 && uploads.length === 0 && nextStreamingJob(root,wanted,coverageTiles,cachedKeys) ? NATURAL_WORKER_SCRATCH_RESERVE_BYTES : 0);
-    // The trim trigger uses the ledger's own combined basis, so the reported
-    // budget and the eviction policy can never disagree.
-    const cachePressureBytes = () => combinedResourcePressureBytes();
-    // The high-water mark is observational only; it never feeds a decision.
-    peakCachePressureBytes = Math.max(peakCachePressureBytes, cachePressureBytes());
+    const waitingForUrgentJob = inFlight===0&&uploads.length===0&&
+      Boolean(nextStreamingJob(root,wanted,coverageTiles,cachedKeys));
+    const reservationBytes = readyBytes() + (waitingForUrgentJob ? NATURAL_WORKER_SCRATCH_RESERVE_BYTES : 0);
+    const cachePressureBytes = () => {
+      const ledger=combinedResourcePressureBytes();
+      if(!waitingForUrgentJob)return ledger;
+      // Urgent request() can be more conservative than reported device VRAM.
+      // In idle recovery satisfy both views, without changing the ceiling or
+      // evicting wanted/current coverage for optional prefetch.
+      const {cpuBytes,gpuBytes}=terrainAdmissionEstimate();
+      return urgentTerrainTrimPressure(ledger,cpuBytes+gpuBytes);
+    };
+    // Observed ledger high-water stays distinct from conservative admission.
+    peakCachePressureBytes = Math.max(peakCachePressureBytes, combinedResourcePressureBytes());
     const overCacheBudget = () =>
       shouldTrimCombinedBytes(cachePressureBytes(), streamingBudget, reservationBytes);
     if(!captureStreamingQuiesced&&wolfPrepared.size&&overCacheBudget())clearWolfPrepared();
@@ -2536,6 +2553,13 @@ async function start() {
   let eagleAuthority: ReturnType<typeof resolveFixedNativeAtlasEagle> = null;
   let eagleRequested = false;
   let eagleNativeSupportMatch: boolean | null = null, eagleSupportReplyRevision=0;
+  const {x:crowCenterX,z:crowCenterZ}=lonLatToSource(crowAtlasProof.center.lon,crowAtlasProof.center.lat);
+  let crowScene: ReturnType<typeof import("./conifer-crow-scene.ts").createConiferCrowScene> | undefined;
+  let crowAuthority: ReturnType<typeof import("./conifer-crow-atlas.ts").resolveConiferCrowAtlas> = null, crowRequested=false;
+  const crowReceipts = WORLD_SEED===crowAtlasProof.seed?createCrowReceiptTracker(crowAtlasProof.receiptHash,async bytes=>{
+    const hash=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
+    return Array.from(hash,b=>b.toString(16).padStart(2,"0")).join("");
+  }):null;
   let rabbitScene: Awaited<ReturnType<typeof createRabbitScene>> | undefined;
   let rabbitSceneRequested = false;
   let duckScene: ReturnType<typeof createWildDuckScene> | undefined;
@@ -2788,6 +2812,8 @@ async function start() {
           }).catch(()=>{if(revision===eagleSupportReplyRevision)eagleNativeSupportMatch=false;});
         }
       }
+      if(event.data.kind==="detail"&&typeof event.data.jobKey==="string"&&crowReceipts?.observes(event.data.jobKey))
+        crowReceipts.observe(event.data.jobKey,event.data,provenance===WORLD_SEED);
       if(event.data.dogSurvey){
         const {dogSurvey,...nativeTile}=event.data;
         if(nativeTile.kind==="detail"&&nativeTile.jobKey===dogSurvey.tile?.key)dogGameFeed?.accept(dogSurvey);
@@ -3461,6 +3487,24 @@ async function start() {
       const show=rabbitDetail&&within<100&&eagleNativeSupportMatch===true&&tileCache.has(eagleAuthority.supportKey);
       eagleScene.update(show,rabbitHalfHeightM<=10?"hero":"close",simulationTick);
     }
+    const crowNear=rabbitDetail&&crowReceipts!==null&&
+      Math.hypot(view.x-crowCenterX,view.z-crowCenterZ)*CANONICAL_METRES_PER_SOURCE_UNIT<135;
+    if(crowNear&&!crowRequested){
+      crowRequested=true;
+      void Promise.all([import("./conifer-crow-atlas.ts"),import("./conifer-crow-scene.ts")])
+        .then(([atlas,scene])=>{
+          crowAuthority=atlas.resolveConiferCrowAtlas(WORLD_SEED);
+          if(crowAuthority)crowScene=scene.createConiferCrowScene(app,flatRoot,renderFrame,WORLD_SEED,crowAuthority.routes);
+        }).catch(error=>console.warn("Conifer crow scene could not be displayed",error));
+    }
+    if(crowScene)crowScene.update(crowNear,rabbitHalfHeightM<=10?"hero":"close",simulationTick,p=>{
+      const {x,z}=lonLatToSource(p.lon,p.lat);
+      // Finest *enabled* owner at this zoom. Both 2- and 4-unit
+      // native detail meshes are separately covered by the atlas.
+      const fine=tileForPosition(x,z), parent=tileForPosition(x,z,16);
+      const shown=tileCache.get(fine.key)?.entity.enabled?fine:parent;
+      return tileCache.get(shown.key)?.entity.enabled===true&&crowReceipts?.allows(shown.key)===true;
+    });
     if (rabbitDetail && !rabbitSceneRequested) {
       rabbitSceneRequested = true;
       void import("./rabbit-scene.ts").then(({ createRabbitScene }) => createRabbitScene(app, flatRoot, renderFrame))
@@ -4261,6 +4305,7 @@ async function start() {
       workerSeeds: () => Object.fromEntries(workerSeeds),
       chimneySmoke:()=>({visible:!!smokeScene&&smokeMouths.length>0,mouths:smokeMouths,...smokeScene?.evidence()}),
       wolfScene: () => wolfGame ? {...wolfGame.evidence(),foregroundReused:wolfForegroundReused,preparedBytes:wolfPreparedBytes}:null,
+      crowScene: () => crowScene ? {...crowScene.evidence(),nativeReceipts:crowReceipts?.evidence()}:null,
       eagleScene: () => eagleScene ? {...eagleScene.evidence(),nativeSupportMatches:eagleNativeSupportMatch}:null,
       rabbitScene: () => rabbitScene?.evidence() ?? null,
       duckScene: () => duckScene?.evidence() ?? null,
