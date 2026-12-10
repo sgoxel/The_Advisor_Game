@@ -9,7 +9,16 @@ export const INSPECTION_BODY = Object.freeze({
   speedMps: 3.2,
   gravityMps2: 9.81,
   maxFallSpeedMps: 12,
+  sprintSpeedMps: 5.5,
+  jumpSpeedMps: 4.0,
 } as const);
+export const INSPECTION_CROUCH = Object.freeze({
+  radiusM: INSPECTION_BODY.radiusM,
+  heightM: 1.16,
+  eyeHeightM: 1.06,
+  speedMps: 1.65,
+} as const);
+type InspectionBodyShape = Readonly<{radiusM: number; heightM: number}>;
 const SLOPE = Math.tan(INSPECTION_BODY.maxSlopeDeg * Math.PI / 180);
 const ONE_FRAME = 1 / 15;
 const ONE_STEP = 1 / 120;
@@ -17,16 +26,20 @@ const SEAM_TOLERANCE_M = .012;
 
 export type InspectionPoint = Readonly<{ x: number; z: number; y: number }>;
 export type InspectionPose = Readonly<{
-  feet: InspectionPoint; yaw: number; pitch: number; verticalMps: number; grounded: boolean;
+  feet: InspectionPoint; yaw: number; pitch: number; verticalMps: number; grounded: boolean; crouched?: boolean;
 }>;
-export type InspectionKeys = Readonly<{ forward: boolean; back: boolean; left: boolean; right: boolean }>;
+export type InspectionKeys = Readonly<{ forward: boolean; back: boolean; left: boolean; right: boolean;
+  sprint?: boolean; crouch?: boolean;
+  // A key-down edge, not a held button: the input accumulator consumes it once.
+  jumpPressed?: boolean;
+}>;
 export type InspectionGround = Readonly<{ heightM: number; slope: number; walkable: boolean }>;
 export type InspectionCollision = {
   // Unknown tiles and holes MUST produce undefined. Return the surface under
   // this capsule, not an occluding roof picked from the camera.
   ground(x: number, z: number, radiusM: number): InspectionGround | undefined;
   // Conservative swept capsule/column. Undefined means unverified geometry.
-  clear(from: InspectionPoint, to: InspectionPoint, body: typeof INSPECTION_BODY): boolean | undefined;
+  clear(from: InspectionPoint, to: InspectionPoint, body: InspectionBodyShape): boolean | undefined;
 };
 
 export function inspectionWheelAction(mode: 'disabled' | 'map' | 'immersive', atCloseLimit: boolean,
@@ -61,24 +74,38 @@ export function beginInspection(x: number, z: number, yaw: number,
   return {feet, yaw, pitch: 0, verticalMps: 0, grounded: true};
 }
 
+export const inspectionStepDuration = (seconds:number) =>
+  Number.isFinite(seconds) && seconds > 0 ? Math.min(ONE_FRAME, seconds) : 0;
+
 export function stepInspection(pose: InspectionPose, keys: InspectionKeys, rawSeconds: number,
   world: InspectionCollision): InspectionPose {
-  if (!Number.isFinite(rawSeconds) || rawSeconds <= 0) return pose;
+  const elapsed = inspectionStepDuration(rawSeconds);
+  if (elapsed === 0) return pose;
   let power = Number(keys.forward) - Number(keys.back);
   let strafe = Number(keys.right) - Number(keys.left);
   const inputLength = Math.hypot(power, strafe);
   if (inputLength > 1) { power /= inputLength; strafe /= inputLength; }
   const sn = Math.sin(pose.yaw), cs = Math.cos(pose.yaw);
-  const vx = (sn * power + cs * strafe) * INSPECTION_BODY.speedMps;
-  const vz = (-cs * power + sn * strafe) * INSPECTION_BODY.speedMps;
-  const elapsed = Math.min(ONE_FRAME, rawSeconds);
   const steps = Math.ceil(elapsed / ONE_STEP), dt = elapsed / steps;
-  let {feet, verticalMps, grounded} = pose;
+  let {feet, verticalMps, grounded, crouched = false} = pose;
 
   for (let i = 0; i < steps; i++) {
     const groundHere = world.ground(feet.x, feet.z, INSPECTION_BODY.radiusM);
     // Losing coverage does not become fall-through, penetration or a respawn.
-    if (!acceptable(groundHere)) return {...pose, feet, verticalMps: 0, grounded};
+    if (!acceptable(groundHere)) return {...pose, feet, verticalMps: 0, grounded, crouched};
+    // A held crouch reduces the standing profile; release is a new full-
+    // height clearance query, not an expansion through a ceiling or unknown.
+    if (keys.crouch) crouched = true;
+    else if (crouched && world.clear(feet, feet, INSPECTION_BODY) === true) crouched = false;
+    const body = crouched ? INSPECTION_CROUCH : INSPECTION_BODY;
+    const speed = crouched ? INSPECTION_CROUCH.speedMps :
+      keys.sprint ? INSPECTION_BODY.sprintSpeedMps : INSPECTION_BODY.speedMps;
+    const vx = (sn * power + cs * strafe) * speed;
+    const vz = (-cs * power + sn * strafe) * speed;
+    if (i === 0 && keys.jumpPressed && grounded) {
+      verticalMps = INSPECTION_BODY.jumpSpeedMps;
+      grounded = false;
+    }
     const move = (dx: number, dz: number): boolean => {
       if (dx === 0 && dz === 0) return false;
       const x = feet.x + dx, z = feet.z + dz;
@@ -91,12 +118,12 @@ export function stepInspection(pose: InspectionPose, keys: InspectionKeys, rawSe
         // addition to checking the swept horizontal passage. No head tunnelling.
         const raised = {...feet, y: ground.heightM};
         const landed = {x, z, y: raised.y};
-        if (world.clear(feet, raised, INSPECTION_BODY) !== true ||
-            world.clear(raised, landed, INSPECTION_BODY) !== true) return false;
+        if (world.clear(feet, raised, body) !== true ||
+            world.clear(raised, landed, body) !== true) return false;
         feet = landed;
       } else {
         const target = {x, z, y: Math.max(feet.y, ground.heightM)};
-        if (world.clear(feet, target, INSPECTION_BODY) !== true) return false;
+        if (world.clear(feet, target, body) !== true) return false;
         feet = target;
       }
       return true;
@@ -109,10 +136,10 @@ export function stepInspection(pose: InspectionPose, keys: InspectionKeys, rawSe
     }
 
     const ground = world.ground(feet.x, feet.z, INSPECTION_BODY.radiusM);
-    if (!acceptable(ground)) return {...pose, feet, verticalMps: 0, grounded};
+    if (!acceptable(ground)) return {...pose, feet, verticalMps: 0, grounded, crouched};
     if (feet.y <= ground.heightM + SEAM_TOLERANCE_M && verticalMps <= 0) {
       const settled = {...feet, y: ground.heightM};
-      if (world.clear(feet, settled, INSPECTION_BODY) === true) {
+      if (world.clear(feet, settled, body) === true) {
         feet = settled;
         grounded = true;
         verticalMps = 0;
@@ -120,15 +147,15 @@ export function stepInspection(pose: InspectionPose, keys: InspectionKeys, rawSe
       }
     }
     verticalMps = Math.max(-INSPECTION_BODY.maxFallSpeedMps, verticalMps - INSPECTION_BODY.gravityMps2 * dt);
-    const lower = {...feet, y: Math.max(ground.heightM, feet.y + verticalMps * dt)};
-    if (world.clear(feet, lower, INSPECTION_BODY) === true) {
-      feet = lower;
-      grounded = lower.y <= ground.heightM;
+    const verticalTarget = {...feet, y: Math.max(ground.heightM, feet.y + verticalMps * dt)};
+    if (world.clear(feet, verticalTarget, body) === true) {
+      feet = verticalTarget;
+      grounded = verticalTarget.y <= ground.heightM;
       if (grounded) verticalMps = 0;
     } else {
       verticalMps = 0;
       grounded = false;
     }
   }
-  return {...pose, feet, verticalMps, grounded};
+  return {...pose, feet, verticalMps, grounded, crouched};
 }

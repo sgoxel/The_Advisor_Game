@@ -34,6 +34,7 @@ try{
         return null;
       });
       assert(target);
+      const beforeFov=await page.evaluate(()=>advisorWorld.inspectionEvidence().fovDeg);
       await page.mouse.move(target.x,target.y);
       await page.mouse.wheel(0,-94);
       await page.waitForTimeout(750);
@@ -46,6 +47,8 @@ try{
       assert.equal(observed.enabled,false);
       assert.equal(observed.map.halfHeight,.18);
       assert.equal(observed.projection,"orthographic");
+      assert.equal(observed.fovDeg,beforeFov);
+      assert.equal(observed.verticalFovDeg,null);
       assert.equal(observed.pointer,null);
       assert.equal(observed.tiles,0);
       assert.deepEqual(errors,[]);

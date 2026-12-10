@@ -1,6 +1,7 @@
+import {createInspectionInput} from "./inspection-input.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
-import {inspectionWheelAction,lookInspection,stepInspection,type InspectionCollision,type InspectionPose} from "./inspection-locomotion.ts";
+import {inspectionWheelAction,lookInspection,stepInspection,inspectionStepDuration,type InspectionCollision,type InspectionPose} from "./inspection-locomotion.ts";
 import {inspectionEntry,inspectionHalo,inspectionNearCandidates,inspectionRecenterMotion,inspectionStreamRefresh,inspectionTile,inspectionViewLine,inspectionViewPoint,INSPECTION_LENS} from "./inspection-view.ts";
 import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
 import {captureInspectionTileSource,createInspectionDetailCache,type InspectionTileSource} from "./inspection-detail-cache.ts";
@@ -633,12 +634,12 @@ const inspectionDetail = inspectionInputSupported ? createInspectionDetailCache(
 let inspectionCachedSourceBytes=0;
 const inspectionBytes=()=>inspectionCachedSourceBytes+(inspectionDetail?.indexedBytes??0);
 const inspectionProtectedTiles = new Set<string>();
-type InspectionSession={frame:LocalRenderFrame;world:InspectionCollision;pose:InspectionPose};
+type InspectionSession={frame:LocalRenderFrame;world:InspectionCollision;pose:InspectionPose;motionSeconds:number;movementSeconds:number};
 let inspection:InspectionSession|undefined, inspectionPending:InspectionSession|undefined;
 let inspectionPlanAnchor:InspectionPose|undefined, inspectionArmed=false, inspectionLookSamples=0;
 let inspectionLock:ReturnType<typeof createInspectionLock>|undefined;
 let inspectionHint:HTMLElement|undefined;
-const inspectionKeys=new Set<string>();
+const inspectionInput=createInspectionInput();
 let inspectionFocusKeys:string[]=[];
 const inspectionAtLimit=()=>view.halfHeight<=MIN_HALF_HEIGHT+1e-8&&!bridgeInspectionAngle&&projectionTransition<=.001;
 function showInspectionHint(text:string){
@@ -672,7 +673,7 @@ function offerInspection(){
   });
   const pose=inspectionEntry(view.yaw,world);
   if(!pose){showInspectionHint("No safe footing here. Scroll out or press Escape.");return;}
-  inspectionPending={frame,world,pose};
+  inspectionPending={frame,world,pose,motionSeconds:0,movementSeconds:0};
   pressed.clear();
   canvas.focus({preventScroll:true});
   showInspectionHint("Entering first-person inspection…");
@@ -696,8 +697,13 @@ function prepareInspectionFrame(dt:number){
   if(!inspection)return;
   if(document.activeElement===canvas&&document.pointerLockElement===canvas){
     const p=inspection.pose;
-    if(inspectionKeys.size||!p.grounded)inspection.pose=stepInspection(p,{forward:inspectionKeys.has("KeyW"),
-      back:inspectionKeys.has("KeyS"),left:inspectionKeys.has("KeyA"),right:inspectionKeys.has("KeyD")},dt,inspection.world);
+    const seconds=inspectionStepDuration(dt);
+    if(seconds>0&&(inspectionInput.active||!p.grounded||p.crouched)){
+      const keys=inspectionInput.sample();
+      inspection.pose=stepInspection(p,keys,seconds,inspection.world);
+      inspection.motionSeconds+=seconds;
+      if(keys.forward!==keys.back||keys.left!==keys.right)inspection.movementSeconds+=seconds;
+    }
     if(inspectionStreamRefresh(inspectionPlanAnchor,inspection.pose))selectionDirty=true;
   }
 }
@@ -2318,17 +2324,17 @@ function setupControls() {
           inspectionLock?.leave("previous-map");return;
         }
         inspection=inspectionPending;inspectionPending=undefined;inspectionArmed=false;inspectionLookSamples=0;residentPickGeneration++;
-        pressed.clear();inspectionKeys.clear();
+        pressed.clear();inspectionInput.clear();
         savedFov=camera.camera!.fov;
         document.body.classList.add("inspection-mode");
-        showInspectionHint("Inspection mode · WASD and mouse · Scroll out or Esc");
+        showInspectionHint("Inspection mode · WASD / mouse · Shift sprint · Space jump · Alt crouch · Scroll out or Esc");
         updateCamera();
       },
       finished(destination){
         const previous=inspection;
         inspection=undefined;inspectionPending=undefined;inspectionPlanAnchor=undefined;
         if(savedFov!==undefined){camera.camera!.fov=savedFov;savedFov=undefined;}
-        pressed.clear();inspectionKeys.clear();clearInspectionEntry();navigationFingerprint="";
+        pressed.clear();inspectionInput.clear();clearInspectionEntry();navigationFingerprint="";
         document.body.classList.remove("inspection-mode");
         if(previous&&destination==="inspect-location"){
           const p=inspectionViewPoint(previous.frame,previous.pose);
@@ -2349,9 +2355,9 @@ function setupControls() {
         inspection.pose=lookInspection(inspection.pose,event.movementX,event.movementY);
       }
     });
-    canvas.addEventListener("blur",()=>{inspectionKeys.clear();});
+    canvas.addEventListener("blur",()=>{inspectionInput.clear();});
     window.addEventListener("blur",()=>{
-      inspectionKeys.clear();inspectionLock?.leave("previous-map");clearInspectionEntry();
+      inspectionInput.clear();inspectionLock?.leave("previous-map");clearInspectionEntry();
     });
   }
   $<HTMLSelectElement>("map-scale").replaceChildren(
@@ -2576,8 +2582,13 @@ function setupControls() {
     }
     if (document.activeElement !== canvas) return;
     if(inspection||inspectionLock?.phase==="requesting"){
-      if(!event.ctrlKey&&!event.metaKey&&!event.altKey){
-        if(inspection&&/^Key[WASD]$/.test(event.code))inspectionKeys.add(event.code);
+      if(!event.ctrlKey&&!event.metaKey&&!event.getModifierState("AltGraph")){
+        // Alt itself and Alt+WASD are legitimate inspection controls, but an
+        // arbitrary Alt shortcut should not be captured by the game.
+        if(inspection&&document.pointerLockElement===canvas&&inspectionInput.down(event.code,event.repeat)){
+          event.preventDefault();return;
+        }
+        if(event.altKey)return;
         // Keep map shortcuts and arrow scrolling out of the locked canvas; Tab
         // can still move focus to an overlay, which clears the movement keys.
         if(event.key.length===1||/^Arrow/.test(event.key)||event.key==="Enter")event.preventDefault();
@@ -2617,7 +2628,7 @@ function setupControls() {
       event.preventDefault();
     }
   }));
-  window.addEventListener("keyup", measureInput<KeyboardEvent>((event) => {pressed.delete(event.key);inspectionKeys.delete(event.code);}));
+  window.addEventListener("keyup", measureInput<KeyboardEvent>((event) => {pressed.delete(event.key);inspectionInput.up(event.code);}));
   window.addEventListener("blur", () => pressed.clear());
   window.addEventListener("resize", () => {
     app.resizeCanvas();
@@ -4670,6 +4681,8 @@ async function start() {
       inspectionEvidence:()=>({
         enabled:!!inspectionDetail, mode:inspectionLock?.phase??"map", armed:inspectionArmed,
         projection:camera.camera!.projection===pc.PROJECTION_PERSPECTIVE?"perspective":"orthographic",
+        fovDeg:camera.camera!.fov,
+        verticalFovDeg:inspection?2*Math.atan(1/camera.camera!.projectionMatrix.data[5])*180/Math.PI:null,
         map:{x:view.x,z:view.z,halfHeight:view.halfHeight,yaw:view.yaw},
         pose:inspection?.pose??null, source:inspection&&inspectionViewPoint(inspection.frame,inspection.pose),
         eyeM:inspection?inspectionViewLine(inspection.frame,inspection.pose).eyeM:null,
@@ -4681,6 +4694,7 @@ async function start() {
           return row?.entity.enabled&&inspectionDetail?.get(key,row.serial);
         }).length,
         bytes:inspectionDetail?.bytes??0, receipts:inspectionCachedSourceBytes,
+        motionSeconds:inspection?.motionSeconds??0, movementSeconds:inspection?.movementSeconds??0,
       }),
       groundBillboards:()=>groundBillboards?.evidence()??null,
       workerSeeds: () => Object.fromEntries(workerSeeds),
