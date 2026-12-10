@@ -2,7 +2,13 @@
 export const GAZELLE_PALETTE = [
   [183, 119, 66], [236, 209, 165], [83, 52, 37], [47, 36, 29], [161, 96, 79],
 ] as const;
-export type GazellePose = "upright" | "graze";
+const gazelleWalkPoses = ["walk-0","walk-1","walk-2","walk-3","walk-4","walk-5","walk-6","walk-7"] as const;
+type GazelleWalkPose = typeof gazelleWalkPoses[number];
+export type GazellePose = "upright" | "graze" | GazelleWalkPose;
+const STRIDE_M = .64;
+export function gazelleWalkPose(distanceM: number): GazelleWalkPose {
+  return gazelleWalkPoses[Math.floor(Math.max(0,distanceM) / STRIDE_M * gazelleWalkPoses.length) % gazelleWalkPoses.length];
+}
 export type GazelleTier = "hero" | "close";
 type Point = readonly [number, number, number];
 
@@ -47,13 +53,21 @@ export function gazelleModel(tier: GazelleTier, pose: GazellePose) {
   tube([[[0,.665,-.51],.075,.085],[[0,.68,-.40],.135,.128],[[0,.69,-.20],.118,.141],
     [[0,.70,.12],.124,.154],[[0,.704,.35],.126,.137],[[0,.716,.43],.071,.077]],sides,0,bodyProfile);
   tube([[[0,.70,-.46],.035,.026],[[0,.63,-.56],.022,.022],[[0,.58,-.61],.008,.008]],5,2);
+  const walkFrame = pose === "upright" || pose === "graze" ? -1 : gazelleWalkPoses.indexOf(pose);
   for (const side of [-1,1]) {
     const x=side*.104;
     for(const front of [true,false]) {
       const z = front ? .31 : -.375, knee = z+(front ? .025 : -.055), hoof = z+(front ? .016 : .015);
-      tube([[[x,0.023,hoof],.030,.027],[[x,.085,hoof-.01],.023,.021]],5,3);
-      tube([[[x,.052,hoof-.01],.019,.019],[[x,.285,knee],.020,.022],
-        [[x,.473,z+(front ? 0 : .065)],.034,.032],
+      // A four-beat walk: rear-left, front-left, rear-right, front-right.
+      // At most one leg swings; the other three support the body at root height.
+      const beat = (side === -1 ? 0 : 2) + (front ? 1 : 0);
+      const phase = walkFrame < 0 ? -1 : ((walkFrame + .5 - beat * 2 + 8) % 8) / 8;
+      const swinging = phase >= 0 && phase < .25;
+      const lift = swinging ? .085 * Math.sin(Math.PI * phase / .25) : 0;
+      const travel = phase < 0 ? 0 : swinging ? .48 * (phase / .25 - .5) : .48 * (.5 - (phase - .25) / .75);
+      tube([[[x,.023+lift,hoof+travel],.030,.027],[[x,.085+lift,hoof+travel-.01],.023,.021]],5,3);
+      tube([[[x,.052+lift,hoof+travel-.01],.019,.019],[[x,.285+lift*.55,knee+travel*.58],.020,.022],
+        [[x,.473,z+(front ? 0 : .065)+travel*.24],.034,.032],
         [[x*.82,.697,z],front ? .054 : .073,.063]],sides,0);
     }
   }

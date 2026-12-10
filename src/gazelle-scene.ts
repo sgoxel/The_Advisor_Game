@@ -2,7 +2,7 @@ import * as pc from "playcanvas";
 import { WORLD_SEED, workerNameForSeed } from "./config.ts";
 import { createGazelleSceneQuery, gazelleCellAt, GAZELLE_VISIBLE_LIMIT } from "./gazelle-scene-query.ts";
 import { createGazelleContact } from "./gazelle-contact.ts";
-import { gazelleModel, type GazellePose, type GazelleTier } from "./gazelle-model.ts";
+import { gazelleModel, gazelleWalkPose, type GazellePose, type GazelleTier } from "./gazelle-model.ts";
 import { CANONICAL_METRES_PER_SOURCE_UNIT, greatCircleDistance, lonLatToSource, sourceToLonLat, wrapSourceX, type LonLat } from "./planet.ts";
 import { elevationToRenderY, type LocalRenderFrame } from "./render-frame.ts";
 import type { GazelleLookup, GazelleLookupResult } from "./gazelle-worker.ts";
@@ -69,6 +69,10 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
     }
     previousCamera=focus;
   }
+  const poseFor=(animal:(typeof animals)[number]):GazellePose=>{
+    const travelled=animal.action==="walk"?movement.get(animal.code)?.walk.walkDistanceM():undefined;
+    return travelled!==undefined?gazelleWalkPose(travelled):animal.action==="graze"?"graze":"upright";
+  };
   function stop() {
     workerFailed = true; pending = null; worker?.terminate(); worker = undefined;
   }
@@ -137,8 +141,9 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
       contact?.begin();
       for(const p of parts)p.count=0;
       for(const animal of animals){
-        const batch=parts.find(p=>p.tier===tier&&p.pose===(animal.action==="graze"?"graze":"upright"));
-        if(!batch)continue;
+        const pose=poseFor(animal);
+        let batch=parts.find(p=>p.tier===tier&&p.pose===pose);
+        if(!batch){batch=part(tier,pose);parts.push(batch);}
         const source=lonLatToSource(animal.position.lon,animal.position.lat),
           ground=frame.sourceToRender(source.x,source.z,animal.position.elevation);
         pos.set(ground.x,ground.y,ground.z);
@@ -157,7 +162,10 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
     },
     supplementalRabbits:selection.supplementalRabbits,
     evidence:()=>({densityCells:selection.densityEvidence(),tier,fantasyTick:tick,territory:desired,seed:completedSeed,pending,
-      registryKnown:desired!==null&&selection.known(desired),workerFailed,animals:animals.map(({contactAllowed,...animal})=>animal),
+      registryKnown:desired!==null&&selection.known(desired),workerFailed,animals:animals.map(({contactAllowed,...animal})=>{
+        const pose=poseFor({...animal,contactAllowed});
+        return pose.startsWith("walk-")?{...animal,walkPose:pose}:animal;
+      }),
       contactInstances:root.enabled?(contact?.count??0):0,batches:parts.filter(p=>p.tier===tier)
       .map(p=>({pose:p.pose,triangles:p.triangles,count:root.enabled?p.count:0}))}),
   };

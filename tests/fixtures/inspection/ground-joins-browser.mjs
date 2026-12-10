@@ -46,6 +46,10 @@ try{
     await page.mouse.wheel(0,-94);
     try{await wait(()=>advisorWorld.inspectionEvidence().projection==="perspective",null,3500);}
     catch{await page.mouse.click(...target);await wait(()=>advisorWorld.inspectionEvidence().projection==="perspective",null,12000);}
+    // Chrome can emit an asynchronous pointer-lock recenter event. Do not
+    // steer the diagnostic route before normal game input has settled.
+    await wait(()=>advisorWorld.inspectionEvidence().coherent,null,80000);
+    await page.waitForTimeout(800);
     const pre=await state();assert.equal(pre.pointer,"world");
     assert.ok(Math.hypot(pre.pose.feet.x,pre.pose.feet.z)<1e-7,"must begin at the controlled footing, not a fallback");
     const f=new LocalRenderFrame(...a),dest=f.sourceToRender(...z),x=dest.x*SCALE,y=dest.z*SCALE,
@@ -59,7 +63,10 @@ try{
         document.dispatchEvent(new MouseEvent("mousemove",{movementX:dx,movementY:0,bubbles:true}));
       }
     },delta);
-    assert.ok(Math.abs(Math.sin((await state()).pose.yaw-desired))<.02);
+    await page.waitForTimeout(400);
+    const aimed=await state(),angle=v=>Math.abs(Math.atan2(Math.sin(v-desired),Math.cos(v-desired)));
+    assert.ok(angle(aimed.pose.yaw)<.008,"fixture heading must settle before judging lateral physics");
+    console.log("ground route heading",JSON.stringify({name,actual:aimed.pose.yaw,desired}));
     for(const [key,goal,direction] of [["KeyW",length-.12,"out"],["KeyS",.20,"back"]]){
       await page.keyboard.down(key);
       try {
@@ -70,7 +77,8 @@ try{
         },{x,y,length,goal,direction},35000);
       } finally { await page.keyboard.up(key); }
       const s=await state(),pos=s.pose.feet,cross=Math.abs(pos.x*y-pos.z*x)/length;
-      assert.ok(cross<.10,"the ground swap must not throw the capsule off the crossing");
+      assert.ok(angle(s.pose.yaw)<.008,"the test heading must remain stable through the crossing");
+      assert.ok(cross<.10,`the ground swap must not throw the capsule off the crossing: ${name} / ${direction} / ${cross} m`);
       assert.equal(s.pointer,"world");
       results.push({name,direction,source:s.source,progressM:(pos.x*x+pos.z*y)/length,lateralM:cross,backend:s.backend});
       if(out&&direction==="out")await page.screenshot({path:`${out}/${name}.png`,timeout:50000});

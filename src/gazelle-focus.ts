@@ -16,7 +16,7 @@ export function trackGazelleWalk(member:Gazelle, initialTick:number, project:(p:
   const laneYaw=lane.yaw;
   const from=project(member.position), end=project(gazelleAtLanePortion(member,1,lane.yaw,"walk").position);
   const outward=prepareMetricRoute([from,end]), inward=prepareMetricRoute([end,from]);
-  const scale=outward.lengthM/Math.hypot(lane.east,lane.north);
+  const physicalLengthM=Math.hypot(lane.east,lane.north), scale=outward.lengthM/physicalLengthM;
   if(!Number.isFinite(scale)||scale<=0) return null;
   const pace={nearMps:OBSERVED_GAZELLE_WALK_MPS*scale,farMps:outward.lengthM/GAZELLE_NATIVE_WALK_SECONDS*TIME_SCALE};
   let tick=initialTick, intent=gazelleForageIntentAt(member,tick), portion=intent.portion, insideFocus=false;
@@ -31,6 +31,7 @@ export function trackGazelleWalk(member:Gazelle, initialTick:number, project:(p:
   }
   return {
     extentM:Math.max(Math.hypot(from.eastM,from.northM),Math.hypot(end.eastM,end.northM)),read,matchesNative,
+    walkDistanceM:()=>walking()?(intent.destination===1?portion:1-portion)*physicalLengthM:undefined,
     step(nextTick:number,area?:FocusFootprint) {
       if(!Number.isSafeInteger(nextTick)||nextTick<tick)throw new RangeError("Gazelle walk cannot rewind");
       while(tick<nextTick&&(area||!matchesNative())) {
