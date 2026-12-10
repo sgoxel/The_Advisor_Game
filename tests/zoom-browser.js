@@ -5,7 +5,9 @@ import { selectTiles } from '../src/world.ts';
 
 export function zoomTests(test, expect, webgl2) {
   test('same-focus mobile Country palette, every local LOD, handoff and seam/poles', async ({ page }) => {
-    test.setTimeout(1800000);
+    // Full unpinned traversal keeps the original per-view deadline. Only the
+    // aggregate budget grows on software runners; the viewport cannot skip.
+    test.setTimeout(process.env.ADVISOR_ZOOM_EVIDENCE_PART==='warm' ? 42*60_000 : 30*60_000);
     await page.setViewportSize({width:390,height:844});
     if(webgl2) await page.addInitScript(() => Object.defineProperty(navigator,'gpu',{value:undefined,configurable:true}));
     const fixturePart=process.env.ADVISOR_ZOOM_EVIDENCE_PART||'legacy';
@@ -106,11 +108,52 @@ export function zoomTests(test, expect, webgl2) {
       // `settled` becomes true at the end of the LOD blend; cache reclamation runs
       // on the immediately following update. Require both conditions so the gate
       // measures the stable view, while still failing if reclamation never succeeds.
-      await page.waitForFunction(needPaint=>{
-        const state=window.advisorWorld.state;
-        return state.settled && state.performance.withinBudget &&
-          (!needPaint || state.performance.renderScale===1&&state.performance.drawCalls>0);
-      },holdFrame,{timeout:180000});
+      const desktop=holdFrame&&name.startsWith('desktop-');
+      const readinessDeadline=Date.now()+180000;
+      try {
+        if(desktop){
+          // Let the ordinary adaptive renderer stream the resized desktop
+          // viewport. Native resolution is for the painted evidence only.
+          await page.waitForFunction(height=>{
+            const s=window.advisorWorld.state;
+            return s.view.halfHeight===height && Math.abs(s.view.aspect-1440/900)<1e-6 &&
+              innerWidth===1440 && innerHeight===900 && s.settled && s.performance.withinBudget;
+          },height,{timeout:Math.max(1,readinessDeadline-Date.now())});
+          expect(await page.evaluate(()=>window.advisorWorld.setEvidenceRenderScale(1))).toBe(true);
+        }
+        await page.waitForFunction(({needPaint,desktop})=>{
+          const s=window.advisorWorld.state;
+          const canvas=document.getElementById('world');
+          const desktopNative=!desktop || s.view.aspect===1440/900 &&
+            canvas?.width===Math.round(1440*devicePixelRatio) &&
+            canvas?.height===Math.round(900*devicePixelRatio);
+          return s.settled && s.performance.withinBudget && desktopNative &&
+            (!needPaint || s.performance.renderScale===1&&s.performance.drawCalls>0);
+        },{needPaint:holdFrame,desktop},{timeout:Math.max(1,readinessDeadline-Date.now())});
+      } catch (error) {
+        const diagnostics=await page.evaluate(()=>{
+          const s=window.advisorWorld.state,p=s.performance;
+          const wanted=p.wantedCanonicalKeys, active=p.activeCanonicalKeys;
+          return {
+            focus:s.navigation.focus, view:s.view, ready:s.ready, settled:s.settled, pending:s.pending,
+            withinBudget:p.withinBudget, renderScale:p.renderScale, drawCalls:p.drawCalls,
+            nativePixelRatio:window.devicePixelRatio, budget:p.budget,
+            cpu:p.cpuResourceBytesEstimated,gpu:p.gpuResourceBytesEstimated,
+            combined:p.combinedResourceBytesEstimated,largestPressure:p.peakCachePressureBytes,
+            resourceCategories:p.resourceLedgerCategories, activeCount:active.length,
+            cached:s.cached, wantedCount:wanted.length, missing:wanted.filter(key=>!active.includes(key)),
+            generation:p.pendingGeneration, readyUploads:p.readyUploads,
+            coarse:{complete:s.coverage.complete,wanted:s.coverage.wanted,prepared:s.coverage.prepared},
+            globeComplete:s.globe.complete,handoff:s.handoff,simulation:s.simulation,
+            renderer:window.advisorRenderer, viewport:[innerWidth,innerHeight],
+          };
+        }).catch(cause=>({diagnosticsFailed:String(cause)}));
+        const report={name,height,backend,holdFrame,...diagnostics};
+        fs.writeFileSync(`${out}/readiness-timeout.json`,JSON.stringify(report,null,2));
+        console.error('Zoom render readiness timeout: '+JSON.stringify(report));
+        if(desktop)await page.evaluate(()=>window.advisorWorld.setEvidenceRenderScale(undefined)).catch(()=>{});
+        throw error;
+      }
       const state=await page.evaluate(()=>{
         const w=window.advisorWorld,s=w.state,f=s.navigation.focus;
         return {focus:f, sample:w.surface.sample(f.lon,f.lat), surface:s.surface, levels:s.levels, footprint:s.canonicalFootprintM, handoff:s.handoff, performance:s.performance,displayTime:document.getElementById('fantasy-time')?.textContent};
@@ -140,6 +183,7 @@ export function zoomTests(test, expect, webgl2) {
           expect(post.time).toBe(state.displayTime);
         } finally {
           if(token)await page.evaluate(()=>window.advisorWorld.capturePresentation.resumeStreaming());
+          if(desktop)await page.evaluate(()=>window.advisorWorld.setEvidenceRenderScale(undefined));
         }
       }
       return {file,height,...state};
@@ -205,6 +249,7 @@ export function zoomTests(test, expect, webgl2) {
       const frame=await capture(name,4172.151340188181);
       anchorsCaptured.push(warm?name:frame.file);
     }
+    if(holdFrame)expect(await page.evaluate(()=>window.advisorWorld.setEvidenceRenderScale(undefined))).toBe(true);
     await page.setViewportSize({width:1440,height:900});
     await page.evaluate(()=>window.advisorWorld.navigation.setFocus(-69.7953*Math.PI/180,-10.3192*Math.PI/180));
     for(const [name,h] of [['country-before',4168],['country-after',4176],['handoff',4700],['globe',11000]]){
