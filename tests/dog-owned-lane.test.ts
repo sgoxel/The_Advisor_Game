@@ -129,6 +129,7 @@ test("fixed Alderwick #11 SEED dog stops before the real detail obstruction and 
   };
   assert.equal(rectangleSupport([]),0,"native bare ground does not receive a lift");
   assert.equal(rectangleSupport([[-.6,0,.08]]),null,"partial upper surface is not continuous support");
+  assert.equal(rectangleSupport([[-.6,-.01,.08],[.01,.6,.08]]),null,"a two-centimetre gap through the swept footprint still fails");
   assert.equal(rectangleSupport([[-.6,0,.08],[0,.6,.05]]),null,"do not combine footprints at different levels");
   assert.equal(rectangleSupport([[-.6,.6,.65]]),null,"a roof or high block cannot become support");
   assert.equal(rectangleSupport([[-.6,.6,.08],[-.6,.6,.08]]),null,"duplicate coverage is not a certified floor");
