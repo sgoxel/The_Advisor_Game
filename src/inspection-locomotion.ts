@@ -30,6 +30,7 @@ export type InspectionPose = Readonly<{
 }>;
 export type InspectionKeys = Readonly<{ forward: boolean; back: boolean; left: boolean; right: boolean;
   sprint?: boolean; crouch?: boolean;
+  analog?: Readonly<{forward:number;strafe:number}>;
   // A key-down edge, not a held button: the input accumulator consumes it once.
   jumpPressed?: boolean;
 }>;
@@ -81,8 +82,8 @@ export function stepInspection(pose: InspectionPose, keys: InspectionKeys, rawSe
   world: InspectionCollision): InspectionPose {
   const elapsed = inspectionStepDuration(rawSeconds);
   if (elapsed === 0) return pose;
-  let power = Number(keys.forward) - Number(keys.back);
-  let strafe = Number(keys.right) - Number(keys.left);
+  let power = keys.analog?.forward ?? (Number(keys.forward) - Number(keys.back));
+  let strafe = keys.analog?.strafe ?? (Number(keys.right) - Number(keys.left));
   const inputLength = Math.hypot(power, strafe);
   if (inputLength > 1) { power /= inputLength; strafe /= inputLength; }
   const sn = Math.sin(pose.yaw), cs = Math.cos(pose.yaw);

@@ -1,3 +1,4 @@
+import {createTouchInspectionInput,mountTouchInspection,touchInspectionPhone} from "./inspection-touch.ts";
 import { movementReleaseSettings } from "./movement-release-settings.ts";
 import {createInspectionInput} from "./inspection-input.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
@@ -619,15 +620,28 @@ let forestBodiesVisible = forestBodiesVisibleAtScale(scaleValueForHalfHeight(vie
 let closeLightingVisible = closeLightingEnabled(scaleValueForHalfHeight(view.halfHeight));
 const pressed = new Set<string>();
 const simulation = new LazySimulation();
-// First person is the last zoom step on compatible desktop inputs. Touch and
-// browsers without pointer lock preserve the ordinary top-down map.
+// Desktop enters from the last zoom step. A touch-primary phone has an
+// independent landscape path that never requests pointer lock.
 const inspectionInputSupported = typeof canvas.requestPointerLock === "function" &&
   matchMedia("(pointer:fine) and (hover:hover)").matches;
-const inspectionDetail = inspectionInputSupported ? createInspectionDetailCache() : undefined;
+const phoneInspectionSupported=touchInspectionPhone(matchMedia("(pointer:coarse)").matches,
+  navigator.maxTouchPoints,screen.width,screen.height,"ontouchstart" in window);
+const phoneLandscape=matchMedia("(orientation:landscape)");
+const inspectionDetail = inspectionInputSupported||phoneInspectionSupported ? createInspectionDetailCache() : undefined;
+const touchInspectionInput=createTouchInspectionInput();
+let touchInspectionHud:ReturnType<typeof mountTouchInspection>|undefined;
+let touchInspectionRequested=false, touchRetryAt=0, touchInspectionFov:number|undefined;
+function touchInspectionBlocked(){
+  return document.hidden||!!document.querySelector('dialog[open],[aria-modal="true"]:not([hidden])');
+}
+function touchInspectionPermitted(){
+  return phoneInspectionSupported&&phoneLandscape.matches&&touchInspectionRequested&&!touchInspectionBlocked()&&
+    rendererState.phase!=="lost";
+}
 let inspectionCachedSourceBytes=0;
 const inspectionBytes=()=>inspectionCachedSourceBytes+(inspectionDetail?.indexedBytes??0);
 const inspectionProtectedTiles = new Set<string>();
-type InspectionSession={frame:LocalRenderFrame;world:InspectionCollision;pose:InspectionPose;motionSeconds:number;movementSeconds:number};
+type InspectionSession={touch?:boolean;frame:LocalRenderFrame;world:InspectionCollision;pose:InspectionPose;motionSeconds:number;movementSeconds:number};
 let inspection:InspectionSession|undefined, inspectionPending:InspectionSession|undefined;
 let inspectionPlanAnchor:InspectionPose|undefined, inspectionArmed=false, inspectionLookSamples=0;
 let inspectionLock:ReturnType<typeof createInspectionLock>|undefined;
@@ -643,12 +657,13 @@ function clearInspectionEntry(){
   inspectionPending=undefined;
   showInspectionHint("");
 }
-function offerInspection(){
-  if(!inspectionDetail||!inspectionLock||inspectionLock.phase!=="map"||!inspectionAtLimit())return;
-  inspectionArmed=true;
+function offerInspection(touch=false){
+  if(!inspectionDetail||inspection||!inspectionAtLimit()||
+    (touch?!touchInspectionPermitted():!inspectionLock||inspectionLock.phase!=="map"))return;
+  if(!touch)inspectionArmed=true;
   if(!ready||!inspectionFocusKeys.length||
       inspectionFocusKeys.some(key=>{const row=tileCache.get(key);return !row?.entity.enabled||!inspectionDetail.get(key,row.serial);})) {
-    showInspectionHint("Preparing nearby ground… Click the map to enter when ready.");
+    showInspectionHint(touch?"Preparing nearby ground…":"Preparing nearby ground… Click the map to enter when ready.");
     return;
   }
   const frame=new LocalRenderFrame(view.x,view.z);
@@ -665,12 +680,33 @@ function offerInspection(){
     },
   });
   const pose=inspectionEntry(view.yaw,world);
-  if(!pose){showInspectionHint("No safe footing here. Scroll out or press Escape.");return;}
+  if(!pose){showInspectionHint(touch?"No safe footing here. Pan the map to dry open ground.":"No safe footing here. Scroll out or press Escape.");return;}
+  if(touch){
+    inspection={touch:true,frame,world,pose,motionSeconds:0,movementSeconds:0};
+    touchInspectionFov=camera.camera!.fov;
+    residentPickGeneration++;pressed.clear();inspectionInput.clear();
+    document.body.classList.add("inspection-mode","inspection-touch-mode");
+    touchInspectionHud?.show(true);showInspectionHint("");updateCamera();return;
+  }
+  if(!inspectionLock)return;
   inspectionPending={frame,world,pose,motionSeconds:0,movementSeconds:0};
   pressed.clear();
   canvas.focus({preventScroll:true});
   showInspectionHint("Entering first-person inspection…");
   if(!inspectionLock.attempt()){inspectionPending=undefined;showInspectionHint("Click the map to enter first-person inspection.");}
+}
+function endTouchInspection(keepPosition:boolean){
+  const previous=inspection?.touch?inspection:undefined;
+  touchInspectionHud?.show(false);
+  if(!previous)return;
+  inspection=undefined;inspectionPlanAnchor=undefined;
+  if(touchInspectionFov!==undefined){camera.camera!.fov=touchInspectionFov;touchInspectionFov=undefined;}
+  document.body.classList.remove("inspection-mode","inspection-touch-mode");
+  pressed.clear();showInspectionHint("");navigationFingerprint="";
+  if(keepPosition){
+    const p=inspectionViewPoint(previous.frame,previous.pose);
+    navigate(p.x,p.z,MIN_HALF_HEIGHT);
+  }else updateCamera();
 }
 function prepareInspectionFrame(dt:number){
   if(!inspectionDetail)return;
@@ -687,12 +723,21 @@ function prepareInspectionFrame(dt:number){
     }
     inspectionDetail.prepareOne(inspectionFocusKeys);
   }
+  if(!inspection&&touchInspectionPermitted()&&performance.now()>=touchRetryAt){
+    touchRetryAt=performance.now()+250;
+    if(view.halfHeight>MIN_HALF_HEIGHT+1e-8||bridgeInspectionAngle){
+      if(bridgeInspectionAngle)setTerrainReliefView(false,false);
+      navigate(view.x,view.z,MIN_HALF_HEIGHT);
+    }else offerInspection(true);
+  }
   if(!inspection)return;
-  if(document.activeElement===canvas&&document.pointerLockElement===canvas){
+  if(inspection.touch&&touchInspectionBlocked()){touchInspectionHud?.clear();return;}
+  if(inspection.touch||(document.activeElement===canvas&&document.pointerLockElement===canvas)){
+    const input=inspection.touch?touchInspectionInput:inspectionInput;
     const p=inspection.pose;
     const seconds=inspectionStepDuration(dt);
-    if(seconds>0&&(inspectionInput.active||!p.grounded||p.crouched)){
-      const keys=inspectionInput.sample();
+    if(seconds>0&&(input.active||!p.grounded||p.crouched)){
+      const keys=input.sample();
       inspection.pose=stepInspection(p,keys,seconds,inspection.world);
       inspection.motionSeconds+=seconds;
       if(keys.forward!==keys.back||keys.left!==keys.right)inspection.movementSeconds+=seconds;
@@ -1283,6 +1328,7 @@ function notePoleLimit(side: "north" | "south") {
   poleStopCount++;
 }
 function navigate(x: number, z: number, height = view.halfHeight) {
+  if(inspection?.touch)endTouchInspection(false);
   if(inspectionLock?.phase==="immersive"||inspectionLock?.phase==="requesting")inspectionLock.leave("previous-map");
   if(inspectionArmed)clearInspectionEntry();
   view.halfHeight = Math.max(
@@ -1529,7 +1575,7 @@ function refreshSelection() {
   wanted=selectTiles(localView,190,limit);
   inspectionFocusKeys=[];
   inspectionProtectedTiles.clear();
-  if(inspectionDetail&&inspectionAtLimit()){
+  if(inspectionDetail&&(inspectionInputSupported||touchInspectionRequested)&&inspectionAtLimit()){
     const near=inspectionTile(localView.x,localView.z), ring=near&&inspectionHalo(near);
     if(ring&&ring.length<=limit){
       const preferred=new Map(ring.map(t=>[t.key,t]));
@@ -2279,6 +2325,7 @@ function inspectCell(screenX: number, screenY: number) {
  * the extra visible valley/crest is actually streamed, not an empty border. */
 function setTerrainReliefView(enabled: boolean, updateNow = true) {
   if(enabled){
+    if(inspection?.touch)return;
     if(inspectionLock?.phase==="immersive"||inspectionLock?.phase==="requesting")inspectionLock.leave("previous-map");
     if(inspectionArmed)clearInspectionEntry();
   }
@@ -2306,6 +2353,8 @@ function setupControls() {
     Object.assign(status.style,{position:"fixed",bottom:"94px",left:"50%",transform:"translateX(-50%)",zIndex:"30",
       padding:"8px 12px",color:"#fff",background:"#191914e8",borderRadius:"6px",font:"14px system-ui",pointerEvents:"none"});
     status.hidden=true;document.body.append(status);inspectionHint=status;
+  }
+  if(inspectionInputSupported){
     let savedFov:number|undefined;
     inspectionLock=createInspectionLock({
       owns:()=>document.pointerLockElement===canvas,
@@ -2351,6 +2400,20 @@ function setupControls() {
     window.addEventListener("blur",()=>{
       inspectionInput.clear();inspectionLock?.leave("previous-map");clearInspectionEntry();
     });
+  }
+  if(phoneInspectionSupported){
+    touchInspectionHud=mountTouchInspection(canvas,touchInspectionInput,
+      ()=>!!inspection?.touch&&!touchInspectionBlocked()&&phoneLandscape.matches,
+      (dx,dy)=>{if(inspection?.touch)inspection.pose=lookInspection(inspection.pose,dx,dy);});
+    const syncPhoneOrientation=()=>{
+      touchInspectionRequested=phoneLandscape.matches;
+      touchRetryAt=0;selectionDirty=true;
+      if(!touchInspectionRequested){endTouchInspection(true);showInspectionHint("");}
+    };
+    phoneLandscape.addEventListener("change",syncPhoneOrientation);
+    window.addEventListener("blur",()=>touchInspectionHud?.clear());
+    document.addEventListener("visibilitychange",()=>{if(document.hidden)touchInspectionHud?.clear();});
+    syncPhoneOrientation();
   }
   $<HTMLSelectElement>("map-scale").replaceChildren(
     ...SCALE_LADDER.map((value) => {
@@ -2465,7 +2528,8 @@ function setupControls() {
     "wheel",
     measureInput<WheelEvent>((event) => {
       event.preventDefault();
-      const action=inspectionWheelAction(inspection?"immersive":inspectionDetail?"map":"disabled",
+      if(inspection?.touch)return;
+      const action=inspectionWheelAction(inspection?"immersive":inspectionInputSupported?"map":"disabled",
         inspectionAtLimit()&&!pointers.size,event.deltaY,event.ctrlKey||event.metaKey);
       if(action==="exit-current"){inspectionLock?.leave("inspect-location");return;}
       if(action==="enter"){offerInspection();return;}
@@ -2569,6 +2633,7 @@ function setupControls() {
       setLayers();
     };
   window.addEventListener("keydown", measureInput<KeyboardEvent>((event) => {
+    if(event.key==="Escape"&&inspection?.touch){touchInspectionRequested=false;endTouchInspection(true);event.preventDefault();return;}
     if(event.key==="Escape"&&(inspection||inspectionArmed||inspectionLock?.phase==="requesting")){
       inspectionLock?.leave("previous-map");clearInspectionEntry();event.preventDefault();return;
     }
@@ -2742,6 +2807,7 @@ async function start() {
   device.on("devicelost", () => {
     rendererLossCount++;
     rendererState.phase = "lost";
+    if(inspection?.touch)endTouchInspection(true);
     inspectionLock?.leave("previous-map");
     clearInspectionEntry();
     // Truthful message: recovery is automatic if the device returns, so never
@@ -4671,7 +4737,7 @@ async function start() {
     value: {
       seed: WORLD_SEED,
       inspectionEvidence:()=>({
-        enabled:!!inspectionDetail, mode:inspectionLock?.phase??"map", armed:inspectionArmed,
+        enabled:inspectionInputSupported||phoneInspectionSupported&&phoneLandscape.matches, mode:inspection?.touch?"immersive":inspectionLock?.phase??"map", armed:inspectionArmed,
         projection:camera.camera!.projection===pc.PROJECTION_PERSPECTIVE?"perspective":"orthographic",
         fovDeg:camera.camera!.fov,
         verticalFovDeg:inspection?2*Math.atan(1/camera.camera!.projectionMatrix.data[5])*180/Math.PI:null,
