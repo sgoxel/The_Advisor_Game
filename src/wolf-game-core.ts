@@ -6,6 +6,7 @@ import type {Geometry,TileGeometry} from "./geometry-core.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE,lonLatToSource,sourceToLonLat} from "./planet.ts";
 import type {LocalRenderFrame} from "./render-frame.ts";
 import {tileForPosition,type Tile} from "./world.ts";
+import type {WolfFocusCamera} from "./wild-wolf-focus.ts";
 import {createWildWolfPreview} from "./wild-wolf-preview.ts";
 import type {createWolfRuntimeController} from "./wolf-runtime-controller.ts";
 import type {NativeEvidenceReply} from "./wolf-native-evidence-cache.ts";
@@ -64,7 +65,8 @@ export function createWolfGameCore(input:WolfBootInput,controller:WolfController
       try{return controller.acceptNative(ticket,{...data,workerRevision:{...revision,seed:workerSeed??""}},now)}
       finally{transport.maxNativeReducerMs=Math.max(transport.maxNativeReducerMs,performance.now()-started)}
     },
-    paint(enabled:boolean,x:number,z:number,halfHeightM:number,tick:number,terrainReady:(tile:Tile)=>boolean){
+    paint(enabled:boolean,x:number,z:number,halfHeightM:number,tick:number,terrainReady:(tile:Tile)=>boolean,focus?:WolfFocusCamera){
+      controller.stepFocus(tick,focus);
       if(!scene&&!controller.diagnostic().registered)return;
       const draw=controller.view(tick,{focus:sourceToLonLat(x,z),halfHeightM,enabled});
       const animals=draw.animals.filter(p=>{

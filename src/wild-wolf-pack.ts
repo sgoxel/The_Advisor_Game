@@ -19,7 +19,8 @@ export type WildWolfPack = Readonly<{
 }>;
 
 const starts = { dawn: 5 * 3600 + 1800, dusk: 17 * 3600 + 1800 } as const;
-const speedMps = 1.65, standSeconds = 12, separationM = 1.8;
+export const WOLF_WALK_MPS = 1.65, WOLF_WATCH_TICKS = 12;
+const separationM = 1.8;
 export const WOLF_ROUTE_RADIUS_M = .65;
 const maxGrade = Math.tan(22 * Math.PI / 180);
 const coreHabitat = new Set<TerrainClass>(["temperate-forest", "conifer-forest", "dry-woodland"]);
@@ -80,7 +81,7 @@ export function resolveWildWolfPack(habitat: WolfHabitat, territory: WolfTerrito
 export function wolfPatrolStart(pack: WildWolfPack, day: number, window: keyof typeof starts) {
   return starts[window] + digest(`${pack.code}/PATROL/${day}/${window}`) % 180;
 }
-export const wolfPatrolLegSeconds = (pack: Pick<WildWolfPack, "distanceM">) => Math.ceil(pack.distanceM / speedMps);
+export const wolfPatrolLegSeconds = (pack: Pick<WildWolfPack, "distanceM">) => Math.ceil(pack.distanceM / WOLF_WALK_MPS);
 
 /** Interpolate within the same certified polyline used by patrol and pursuit. */
 export function wolfLanePointAt(lane: readonly Node[], fraction: number): Node {
@@ -103,9 +104,9 @@ export function wildWolfPackAt(pack: WildWolfPack, tick: number) {
     const t = second - start - wolf.delay;
     let f = 0, action: "rest" | "roam" | "watch" | "return" = "rest";
     if (t >= 0 && t < leg) { action = "roam"; f = t / leg; }
-    else if (t >= leg && t < leg + standSeconds) { action = "watch"; f = 1; }
-    else if (t >= leg + standSeconds && t < 2 * leg + standSeconds) {
-      action = "return"; f = (2 * leg + standSeconds - t) / leg;
+    else if (t >= leg && t < leg + WOLF_WATCH_TICKS) { action = "watch"; f = 1; }
+    else if (t >= leg + WOLF_WATCH_TICKS && t < 2 * leg + WOLF_WATCH_TICKS) {
+      action = "return"; f = (2 * leg + WOLF_WATCH_TICKS - t) / leg;
     }
     const p = wolfLanePointAt(wolf.lane, f);
     const angle = pack.bearing + (action === "return" ? Math.PI : 0);

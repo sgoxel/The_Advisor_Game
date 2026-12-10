@@ -80,6 +80,43 @@ test("Kerran keeps its elected three wolves on the clear prefix; unknown ground 
   const day=localDayIndex(localTime(54000),pack.lon),seconds=wolfPatrolStart(pack,day,"dusk"),tick=localTime(seconds);
   assert.equal(accepted.at(tick+wolfPatrolLegSeconds(pack))[0].action,"watch");
   assert.deepEqual(accepted.at(tick-1),accepted.at(tick+60));
+  const {createWolfFocusPatrol,wolfFocusArea}=await import("../src/wild-wolf-focus.ts");
+  const {greatCircleDistance}=await import("../src/planet.ts");
+  const focus={...pack.members[0].lane[15],shape:{angleRad:0,halfWidthM:24,halfDepthM:12,entryBufferM:8,exitBufferM:13}};
+  const area=wolfFocusArea(pack,focus)!;
+  assert.ok(area);
+  const opening=accepted.at(tick),preview=createWolfFocusPatrol(pack,tick-2);
+  const positions=(at:ReturnType<typeof preview.read>)=>at.map((x,i)=>greatCircleDistance(x.position,opening[i].position));
+  preview.step(tick+48,area);
+  const twoSeconds=preview.read();
+  assert.deepEqual(twoSeconds.map(x=>x.code),opening.map(x=>x.code));
+  assert.deepEqual(twoSeconds.map(x=>x.action),["roam","roam","roam"]);
+  for(const [i,m] of positions(twoSeconds).entries())
+    assert.ok(Math.abs(m-(48-pack.members[i].delay)*1.65/24)<.006);
+  assert.equal(accepted.at(tick+48)[0].action,"rest");
+  const resume=createWolfFocusPatrol(pack,tick-2);
+  resume.step(tick+48,area);
+  assert.equal(wolfFocusArea(pack,{...focus,x:focus.x+20}),undefined);
+  resume.step(tick+48);
+  assert.deepEqual(resume.read(),twoSeconds); // swapping focus spends no time
+  resume.step(tick+49);
+  assert.ok(Math.abs(positions(resume.read())[0]-3.3-1.5)<.006); // first far tick, no position jump
+  resume.step(tick+50,area);
+  assert.ok(Math.abs(positions(resume.read())[0]-4.8-1.65/24)<.006);
+  resume.step(tick+10000);
+  assert.ok(resume.matchesNative());
+  assert.deepEqual(resume.read().map(x=>x.position),opening.map(x=>x.position));
+  preview.step(tick+218,area);
+  assert.equal(preview.read()[0].action,"roam");
+  assert.ok(positions(preview.read())[0]<15);
+  preview.step(tick+219,area);
+  assert.equal(preview.read()[0].action,"watch");
+  assert.ok(Math.abs(positions(preview.read())[0]-15)<.006);
+  preview.step(tick+231,area);
+  assert.equal(preview.read()[0].action,"return");
+  preview.step(tick+460,area);
+  assert.deepEqual(preview.read().map(x=>x.action),["rest","rest","rest"]);
+  assert.deepEqual(preview.read().map(x=>x.position),opening.map(x=>x.position));
   console.log("KERRAN CLEAR WOLF PATROL",JSON.stringify({seed,tick,seconds,coverage:accepted.evidence.covered,
     pack:pack.code,delay:pack.members.map(m=>m.delay)}));
 });

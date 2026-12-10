@@ -1,4 +1,5 @@
 import type {WolfAuthorityProof} from "./wolf-authority-job.ts";
+import {createWolfFocusPatrol,wolfFocusArea,type WolfFocusCamera} from "./wild-wolf-focus.ts";
 import {wildWolfPackAt} from "./wild-wolf-pack.ts";
 import {WORLD_SEED,WORLD_FOUNDATION_VERSION} from "./config.ts";
 import {greatCircleDistance,type LonLat} from "./planet.ts";
@@ -25,6 +26,22 @@ export function bindWolfRuntimeController(initial:Revision,ingress:Ingress,verif
   let revisionKey=fingerprint(initial),issued:ReturnType<Ingress["leaseNext"]>=null;
   const registry=new Map<string,Entry>();
   const rejects=new Map<string,string>();
+  const carried=new Map<string,{pack:Resident["pack"];patrol:ReturnType<typeof createWolfFocusPatrol>}>();
+  let focusTick=-1,previousCamera:WolfFocusCamera|undefined;
+  function stepFocus(tick:number,camera?:WolfFocusCamera){
+    if(!Number.isSafeInteger(tick)||tick<0)return;
+    if(tick<focusTick){carried.clear();previousCamera=undefined;}
+    for(const [id,record] of carried){
+      record.patrol.step(tick,wolfFocusArea(record.pack,previousCamera));
+      if(!wolfFocusArea(record.pack,camera)&&record.patrol.matchesNative())carried.delete(id);
+    }
+    if(camera)for(const [id,entry] of registry){
+      const pack=entry.resident?.pack;
+      if(pack&&!carried.has(id)&&wolfFocusArea(pack,camera))
+        carried.set(id,{pack,patrol:createWolfFocusPatrol(pack,tick)});
+    }
+    previousCamera=camera;focusTick=tick;
+  }
   const addressKey=(x:number,z:number)=>`${x}/${z}`;
   function rememberRejection(id:string,reason:string){
     if(rejects.size>=WORLD_LIMIT){
@@ -85,8 +102,8 @@ export function bindWolfRuntimeController(initial:Revision,ingress:Ingress,verif
   function factsAt(tick:number){
     if(!Number.isSafeInteger(tick)||tick<0)return [];
     // Stable world order, independent of arrival, request and viewport order.
-    return [...registry].sort(([a],[b])=>a<b?-1:a>b?1:0).flatMap(([,e])=>
-      e.resident?[{territory:e.resident.territory.id,pack:e.resident.pack.code,animals:e.resident.at(tick)}]:[]);
+    return [...registry].sort(([a],[b])=>a<b?-1:a>b?1:0).flatMap(([id,e])=>
+      e.resident?[{territory:e.resident.territory.id,pack:e.resident.pack.code,animals:(tick===focusTick?carried.get(id)?.patrol.read():undefined)??e.resident.at(tick)}]:[]);
   }
   function view(tick:number,camera:Readonly<{focus:LonLat;halfHeightM:number;enabled:boolean}>){
     if(!camera.enabled||camera.halfHeightM<=0||camera.halfHeightM>=DETAIL_HALF_HEIGHT_M||
@@ -119,12 +136,12 @@ export function bindWolfRuntimeController(initial:Revision,ingress:Ingress,verif
     changeWorldRevision(next:Revision){
       const ok=ingress.replaceRevision(next);
       if(ok&&fingerprint(next)!==revisionKey){
-        revisionKey=fingerprint(next);registry.clear();rejects.clear();
+        revisionKey=fingerprint(next);registry.clear();rejects.clear();carried.clear();previousCamera=undefined;focusTick=-1;
         // The transport retains the old physical lease until acknowledged.
       }
       return ok;
     },
-    factsAt,view,
+    factsAt,view,stepFocus,
     diagnostic:()=>({worldAddresses:registry.size,registered:[...registry.values()].filter(e=>e.resident).length,
       recentRejections:[...rejects.entries()],transport:ingress.stats()}),
   };

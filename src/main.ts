@@ -3609,6 +3609,7 @@ async function start() {
     pigeonScene?.clearFocus(tick);
     rabbitScene?.clearFocus(tick);
     dogScene?.clearFocus(tick);
+    wolfGame?.controller.stepFocus(tick);
   });
   if (residentFocusSavePreview) addEventListener("pagehide", () => {
     if (!writeFocusSave || (!hadCarriedFocus && !simulation.residentFocusWalkCount)) return;
@@ -3805,8 +3806,17 @@ async function start() {
     }
     groundBillboards?.update(spritesVisible,billboardTiles,camera,performance.now()/1000,daylightTintUniform,inspection?inspectionViewPoint(inspection.frame,inspection.pose):{x:view.x,z:view.z});
 
+    // Once the close camera is ready, the geometric margin counts even if
+    // scenery hides an animal or the nature layer is switched off.
+    const animalFocus = animalFocusPreview && !document.hidden && ready &&
+      !handoffWaitingForDestination && projectionTransition <= .001 && rabbitHalfHeightM < 80
+      ? (() => {
+          const { shiftM, shape } = cameraFocusGeometry(view, movementFocusBuffer);
+          const shift = shiftM / CANONICAL_METRES_PER_SOURCE_UNIT;
+          return { x: view.x + Math.sin(view.yaw) * shift, z: view.z + Math.cos(view.yaw) * shift, shape };
+        })() : undefined;
     wolfGame?.paint(rabbitDetail,view.x,view.z,rabbitHalfHeightM,simulationTick,
-      tile=>tileCache.get(tile.key)?.entity.enabled===true);
+      tile=>tileCache.get(tile.key)?.entity.enabled===true,animalFocus);
     if(ready&&!eagleRequested&&WORLD_SEED==="ADVISOR-0126-ALDERWICK"){
       eagleRequested=true;
       void import("./highland-eagle-scene.ts").then(({createHighlandEagleScene,resolveFixedNativeAtlasEagle})=>{
@@ -3838,15 +3848,6 @@ async function start() {
       const shown=tileCache.get(fine.key)?.entity.enabled?fine:parent;
       return tileCache.get(shown.key)?.entity.enabled===true&&crowReceipts?.allows(shown.key)===true;
     });
-    // Once the close camera is ready, the geometric margin counts even if
-    // scenery hides an animal or the nature layer is switched off.
-    const animalFocus = animalFocusPreview && !document.hidden && ready &&
-      !handoffWaitingForDestination && projectionTransition <= .001 && rabbitHalfHeightM < 80
-      ? (() => {
-          const { shiftM, shape } = cameraFocusGeometry(view, movementFocusBuffer);
-          const shift = shiftM / CANONICAL_METRES_PER_SOURCE_UNIT;
-          return { x: view.x + Math.sin(view.yaw) * shift, z: view.z + Math.cos(view.yaw) * shift, shape };
-        })() : undefined;
     if ((rabbitDetail || animalFocus) && !rabbitSceneRequested) {
       rabbitSceneRequested = true;
       void import("./rabbit-scene.ts").then(({ createRabbitScene }) => createRabbitScene(app, flatRoot, renderFrame, animalFocusPreview))
