@@ -1,12 +1,24 @@
 import * as pc from "playcanvas";
 import { domesticDogModel, dogPoseForAction, type DogPose, type DogTier } from "./domestic-dog-model.ts";
 import { domesticDogPresentationAt } from "./domestic-dog.ts";
+import { trackDogWalk } from "./domestic-dog-focus.ts";
+import { inFocusAdmissionArea, type FocusFootprint } from "./focus-locomotion.ts";
 import type { DogPresentationLane } from "./dog-owned-lane.ts";
-import { enuToPosition, greatCircleDistance, lonLatToSource, sourceToLonLat, type CanonicalPosition } from "./planet.ts";
+import { CANONICAL_METRES_PER_SOURCE_UNIT, wrapSourceX, enuToPosition, greatCircleDistance, lonLatToSource, sourceToLonLat, type CanonicalPosition } from "./planet.ts";
 import { elevationToRenderY, type LocalRenderFrame } from "./render-frame.ts";
 
 export const DOG_SCENE_LIMIT=4;
 const maxInputs=32, detailRadiusM=62, strideDegrees=180/Math.PI;
+type Observation = Readonly<{x:number;z:number;shape:Omit<FocusFootprint,"origin">}>;
+type Carry = {origin:{x:number;z:number};walk:NonNullable<ReturnType<typeof trackDogWalk>>};
+const projectFocus=(p:{x:number;z:number},o:{x:number;z:number})=>({
+  eastM:wrapSourceX(p.x-o.x)*CANONICAL_METRES_PER_SOURCE_UNIT,northM:(o.z-p.z)*CANONICAL_METRES_PER_SOURCE_UNIT,
+});
+function areaFor(camera:Observation|undefined,carry:Carry) {
+  if(!camera)return;
+  const area={...camera.shape,origin:projectFocus(camera,carry.origin)};
+  return inFocusAdmissionArea({eastM:0,northM:0},area,area.exitBufferM-area.entryBufferM+carry.walk.extentM)?area:undefined;
+}
 type Projection = ReturnType<LocalRenderFrame["sourceToRender"]>;
 type PresentedDog = ReturnType<typeof domesticDogPresentationAt>["state"] & {
   pose:DogPose; yaw:number; projected:Projection; travelM:number;
@@ -37,6 +49,17 @@ export function createDomesticDogScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
     unit=elevationToRenderY(1),scale=new pc.Vec3(unit,unit,unit);
   let visible:PresentedDog[]=[], tier:DogTier="hero", previous:readonly DogPresentationLane[]|null=null, tick=-1,
     x0=NaN,z0=NaN,phase=-1,revision=-1,disposed=false;
+  let previousCamera:Observation|undefined, movementTick=-1;
+  const movement=new Map<string,Carry>();
+  function advance(nextTick:number,focus?:Observation) {
+    if(nextTick<movementTick){movement.clear();previousCamera=undefined;}
+    movementTick=nextTick;
+    for(const [code,carry] of movement){
+      carry.walk.step(nextTick,areaFor(previousCamera,carry));
+      if(!areaFor(focus,carry)&&carry.walk.matchesNative())movement.delete(code);
+    }
+    previousCamera=focus;
+  }
   function clear(){root.enabled=false;visible=[];previous=null;}
   const project=(state:CanonicalPosition)=>{
     const q=lonLatToSource(state.lon,state.lat);
@@ -44,17 +67,26 @@ export function createDomesticDogScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   };
   function destroy() {
     if(disposed)return;
-    disposed=true;app.off("destroy",destroy);clear();root.destroy();
+    disposed=true;app.off("destroy",destroy);clear();movement.clear();root.destroy();
     for(const b of batches.values()){b.mesh.destroy();b.buffer.destroy();}
     batches.clear();material.destroy();
   }
   app.once("destroy",destroy);
   return {
-    update(routes:readonly DogPresentationLane[],focusX:number,focusZ:number,halfHeightM:number,fantasyTick:number,fraction=0) {
+    clearFocus(fantasyTick:number){if(!disposed)advance(fantasyTick);},
+    update(routes:readonly DogPresentationLane[],focusX:number,focusZ:number,halfHeightM:number,fantasyTick:number,fraction=0,
+      focusArea?:Observation,enabled=true) {
       if(disposed)return;
-      if(!routes.length){if(previous)clear();return;}
+      if(!Number.isSafeInteger(fantasyTick)||fantasyTick<0){clear();return;}
+      advance(fantasyTick,focusArea);
       if(![focusX,focusZ,halfHeightM,fraction].every(Number.isFinite)||halfHeightM<=0||halfHeightM>=70||routes.length>maxInputs
-        ||fraction<0||fraction>=1||!Number.isSafeInteger(fantasyTick)||fantasyTick<0){clear();return;}
+        ||fraction<0||fraction>=1){clear();return;}
+      if(focusArea)for(const {dog,supportOffsetM} of routes){
+        if(movement.has(dog.code)||!Number.isFinite(supportOffsetM)||supportOffsetM<0||supportOffsetM>.09)continue;
+        const origin=dog.lane[0],walk=trackDogWalk(dog,fantasyTick,p=>projectFocus(p,origin));
+        if(walk&&areaFor(focusArea,{origin,walk}))movement.set(dog.code,{origin,walk});
+      }
+      if(!enabled||!routes.length){if(previous)clear();return;}
       const wanted=halfHeightM<20?"hero":"close", rev=frame.stats.rebases;
       if(previous===routes&&x0===focusX&&z0===focusZ&&tick===fantasyTick&&phase===fraction&&tier===wanted&&revision===rev)return;
       const focus=sourceToLonLat(focusX,focusZ), codes=new Set<string>();
@@ -63,7 +95,7 @@ export function createDomesticDogScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
         if(!Number.isFinite(supportOffsetM)||supportOffsetM<0||supportOffsetM>.09)return [];
         if(codes.has(route.code))return [];
         codes.add(route.code);
-        const {state,travelM}=domesticDogPresentationAt(route,tick,phase),distance=greatCircleDistance(focus,state.position);
+        const {state,travelM}=movement.get(route.code)?.walk.read()??domesticDogPresentationAt(route,tick,phase),distance=greatCircleDistance(focus,state.position);
         return distance<=detailRadiusM?[{state,distance,supportOffsetM,travelM}]:[];
       }).sort((a,b)=>a.distance-b.distance||(a.state.code<b.state.code?-1:a.state.code>b.state.code?1:0)).slice(0,DOG_SCENE_LIMIT);
       for(const b of batches.values())b.count=0;

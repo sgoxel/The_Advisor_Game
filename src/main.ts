@@ -3398,6 +3398,7 @@ async function start() {
     gazelleScene?.clearFocus(tick);
     pigeonScene?.clearFocus(tick);
     rabbitScene?.clearFocus(tick);
+    dogScene?.clearFocus(tick);
   });
   if (residentFocusSavePreview) addEventListener("pagehide", () => {
     if (!writeFocusSave || (!hadCarriedFocus && !simulation.residentFocusWalkCount)) return;
@@ -3654,10 +3655,11 @@ async function start() {
     // Feed may observe a close view while it is being prepared, but scene
     // publication waits for normal terrain readiness and its presentation gate.
     dogGameFeed?.focus(view.x,view.z,projectionTransition<=.001?rabbitHalfHeightM:Infinity,simulationTick);
-    if(rabbitDetail&&dogGameFeed&&!captureStreamingQuiesced)
+    const dogFocus=rabbitHalfHeightM<35?animalFocus:undefined;
+    if((rabbitDetail||dogFocus)&&dogGameFeed&&!captureStreamingQuiesced)
       dogGameFeed.recoverWarm(performance.now(),key=>tileCache.get(key),
         ()=>combinedResourcePressureBytes()+1024*1024<streamingBudget.combinedBytes);
-    const dogRoutes=rabbitDetail?dogGameFeed?.routes:undefined;
+    const dogRoutes=(rabbitDetail||dogFocus)?dogGameFeed?.routes:undefined;
     if(dogRoutes?.length&&!dogSceneRequested){
       dogSceneRequested=true;
       void import("./domestic-dog-scene.ts").then(({createDomesticDogScene})=>{
@@ -3666,8 +3668,8 @@ async function start() {
     }
     if(dogScene){
       const scaled=Math.max(0,((now-clock.epoch)/1000)*TIME_SCALE);
-      const fraction=evidenceTickPinned===undefined?scaled-Math.floor(scaled):0;
-      dogScene.update(dogRoutes??emptyDogRoutes,view.x,view.z,rabbitHalfHeightM,simulationTick,fraction);
+      const fraction=evidenceTickPinned===undefined&&!animalFocusPreview?scaled-Math.floor(scaled):0;
+      dogScene.update(dogRoutes??emptyDogRoutes,view.x,view.z,rabbitHalfHeightM,simulationTick,fraction,dogFocus,rabbitDetail);
     }
     const duckHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       duckDetail = ready && layers.nature && projectionTransition <= 0.001 && duckHalfHeightM < 80;
