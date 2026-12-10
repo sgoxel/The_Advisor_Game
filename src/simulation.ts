@@ -3263,15 +3263,25 @@ export class LazySimulation {
         savedTick < 0 || savedTick > resumeTick || !Array.isArray(receipt.walks) ||
         receipt.walks.length > RESIDENT_ACTOR_SCAN_BUDGET) return false;
     const restored = new Map<string, FocusedRoutineWalk>();
+    const seen = new Set<string>();
     let replanCount = 0;
     for (const row of receipt.walks) {
       if (!row || typeof row !== "object" || typeof row.code !== "string" || row.code.length > 256 ||
           !Number.isSafeInteger(row.tick) || row.tick < 0 || row.tick > savedTick ||
           !Number.isSafeInteger(row.routeStamp) || !Array.isArray(row.replans) ||
           row.replans.length > MAX_RESIDENT_FOCUS_REPLANS ||
-          restored.has(row.code) || this.siteVisitJournal?.eventFor(row.code)) return false;
+          seen.has(row.code)) return false;
+      seen.add(row.code);
       replanCount += row.replans.length;
       if (replanCount > MAX_CHECKPOINT_FOCUS_REPLANS) return false;
+      const accepted = this.siteVisitJournal?.eventFor(row.code);
+      // The separately verified journey can have been committed before the
+      // browser had time to save the removal of the old routine cursor.
+      // Do not revive that old walk or discard other residents' saved feet.
+      if (accepted) {
+        if (accepted.decidedTick < savedTick) return false;
+        continue;
+      }
       const actor = this.routineResidentIdentity(row.code);
       if (!actor) return false;
       let leg: ResidentRoutineLeg | undefined;
@@ -3442,10 +3452,25 @@ export class LazySimulation {
     residentCode: string,
     route: Readonly<{ from: string; to: string; edgeCodes: readonly string[] }>,
   ) {
-    // A carried local walk cannot start a journey anchored to its old analytic
-    // position. Keep existing journal decisions and historical replay intact.
-    return this.restoringSiteVisits || this.focusedRoutineWalks.has(residentCode) ? null :
-      this.verifySiteVisitAt(residentCode, route, this.tick);
+    return this.restoringSiteVisits ? null : this.verifySiteVisitAt(residentCode, route, this.tick);
+  }
+
+  /** A journal visit must reproduce its decision and first physical station
+   * from the independently certified routine at the recorded tick. A carried
+   * resident can hand off only when their actual outdoor facts agree. */
+  private siteVisitDepartureAt(code: string, tick: number): Resident | undefined {
+    const canonical = this.residentByCode(code, tick);
+    if (this.restoringSiteVisits) return canonical;
+    const carried = this.focusedRoutineWalks.get(code);
+    if (!carried) return canonical;
+    if (carried.walk.read().tick !== tick) return undefined;
+    const actual = carried.projected;
+    if (!canonical || !actual.grounded || !canonical.grounded || actual.indoors || canonical.indoors ||
+        actual.activity !== canonical.activity || actual.route !== canonical.route ||
+        !["stroll", "errand", "socialise"].includes(actual.activity) ||
+        sourceDistance(actual.x, actual.z, canonical.x, canonical.z) * CANONICAL_METRES_PER_SOURCE_UNIT > 1e-6)
+      return undefined;
+    return canonical;
   }
 
   /** Same strict physical and character decision replay at the SAVED Fantasy
@@ -3455,8 +3480,9 @@ export class LazySimulation {
     route: Readonly<{ from: string; to: string; edgeCodes: readonly string[] }>,
     tick: number,
   ) {
-    const currentTick = this.tick, actor = this.residentByCode(residentCode, tick);
-    if (!Number.isSafeInteger(tick) || tick < 0 || tick > currentTick) return null;
+    if (!Number.isSafeInteger(tick) || tick < 0 || tick > this.tick ||
+        (!this.restoringSiteVisits && tick !== this.tick)) return null;
+    const actor = this.siteVisitDepartureAt(residentCode, tick);
     if (!actor || !actor.grounded || actor.indoors ||
         route.edgeCodes.length < 2 || route.edgeCodes.length > 12) return null;
     const place = places.find(entry => entry.id === actor.settlement);
@@ -3470,8 +3496,8 @@ export class LazySimulation {
     // A stale async candidate never starts a journey at a superseded tick.
     // Live offers cannot be backdated; persisted past events replay against
     // their original Fantasy ticks even while present time keeps advancing.
-    if (!this.restoringSiteVisits && ((tick === currentTick && this.tick !== currentTick) ||
-        this.focusedRoutineWalks.has(residentCode))) return null;
+    if (!this.restoringSiteVisits && (this.tick !== tick || !this.siteVisitDepartureAt(residentCode, tick)))
+      return null;
     const nodes = new Map(siteTransportNetwork.nodes.map(node => [node.code, node])),
       origin = nodes.get(route.from), destination = nodes.get(route.to);
     if (!origin || origin.sourceId !== place.id ||
@@ -3485,10 +3511,12 @@ export class LazySimulation {
       (this.siteVisitJournal ??= new ResidentSiteVisitJournal(
         (code, atTick) => this.residentByCode(code, atTick),
       ));
-    return journal.tryStart(residentCode, tick, route, roads, nodes,
+    const event = journal.tryStart(residentCode, tick, route, roads, nodes,
       index.adjacency, siteTransportNetwork.bridges,
       (resident, gate) => residentLocalTransportApproach(place, resident, gate),
       (from, to) => residentLocalTransportSegmentLegal(place, from, to));
+    if (event && !this.restoringSiteVisits) this.focusedRoutineWalks.delete(residentCode);
+    return event;
   }
 
   /**
@@ -3510,13 +3538,15 @@ export class LazySimulation {
   }> {
     if (this.restoringSiteVisits)
       return { started: false, message: "Saved journeys are being revalidated; no new advice has been applied." };
-    const tick = this.tick, actor = this.residentByCode(residentCode, tick);
+    const tick = this.tick, actor = this.projectedResidentByCode(residentCode, tick);
     if (!actor || actor.code !== residentCode)
       return { started: false, message: "No canonical resident is available to consider this advice." };
     if (this.siteVisitJournal?.eventFor(residentCode))
       return this.considerAdvisorHomeReturn(residentCode);
     if (!actor.grounded || actor.indoors || actor.route.startsWith("BLOCKED:"))
       return { started: false, message: "The resident cannot leave a legally grounded outdoor position." };
+    if (actor.activity === "commute" && this.carriesResidentFocusWalk(residentCode))
+      return { started: false, message: "The resident is still walking to their current destination." };
     if (!["stroll", "errand", "socialise"].includes(actor.activity)) {
       // A trusted Advisor may persuade the character to set work aside once.
       // This is still a single validated journey, not a routine rewrite.
@@ -3532,7 +3562,9 @@ export class LazySimulation {
     // the await. Re-resolve the actor at the CURRENT tick instead of dropping a
     // legitimate request; tryBeginSelfDirectedSiteVisit validates at this.tick
     // anyway, so a stale tick can never leak into the journey.
-    const freshActor = this.residentByCode(residentCode, this.tick);
+    const freshActor = this.projectedResidentByCode(residentCode, this.tick);
+    if (freshActor?.activity === "commute" && this.carriesResidentFocusWalk(residentCode))
+      return { started: false, message: "The resident is still walking to their current destination." };
     if (!freshActor || !freshActor.grounded || freshActor.indoors || freshActor.route.startsWith("BLOCKED:"))
       return { started: false, message: "The resident's situation changed before the advice was evaluated." };
     const candidates = siteVisitCorridors(siteTransportNetwork, actor.settlement);

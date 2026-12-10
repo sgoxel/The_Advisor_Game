@@ -151,6 +151,10 @@ test("Kerran due breakfast does not put a delayed guard inside before reaching t
   assert.equal(delayed.activity, "commute");
   assert.ok(Math.abs(delayed.travelProgress! * delayed.travelDistanceM! - 625 / 18) < 1e-6);
   assert.equal(await scene.tryBeginSelfDirectedSiteVisit(code, { from: "", to: "", edgeCodes: [] }), null);
+  assert.deepEqual(await scene.considerAdvisorSiteVisit(code), {
+    started: false, message: "The resident is still walking to their current destination.",
+  }, "the player is told what the actual resident is doing, not the already-indoors schedule");
+  assert.equal(scene.preparedSiteVisitFor(code), undefined);
   scene.stepResidentFocus(breakfast, undefined);
   assert.deepEqual(scene.projectedResidentByCode(code)!.position, delayed.position);
   scene.stepResidentFocus(breakfast + 15 * TIME_SCALE, undefined);
@@ -270,6 +274,22 @@ test("Kerran same-leg campaign receipt restores actual feet and advances closed 
   assert.equal(converged.restoreResidentFocusCheckpoint(campaign, receipt, afterArrival), true);
   assert.equal(converged.residentFocusWalkCount, 0);
   assert.deepEqual(converged.projectedResidentByCode(code), run.projectedResidentByCode(code));
+
+  // Verify precedence at the two independent-save boundary. A minimal
+  // journal port stands for an ALREADY revalidated event; this test does not
+  // claim that Kerran offers a lawful macro bridge journey at this location.
+  const withRestoredJournal = (decidedTick: number) => {
+    const reopened = new LazySimulation();
+    Object.assign(reopened, { siteVisitJournal: {
+      eventFor: (subject: string) => subject === code ? { decidedTick } : undefined,
+    } });
+    return reopened;
+  };
+  const afterAccepted = withRestoredJournal(saved);
+  assert.equal(afterAccepted.restoreResidentFocusCheckpoint(campaign, receipt, later), true);
+  assert.equal(afterAccepted.carriesResidentFocusWalk(code), false, "a committed journey wins over the preceding walk");
+  assert.equal(withRestoredJournal(saved - 1).restoreResidentFocusCheckpoint(campaign, receipt, later), false,
+    "a later routine receipt contradicts a journey already accepted before it");
 
   for (const [record, data] of [
     [createCampaign(campaign.createdAtMs + 1), receipt],
