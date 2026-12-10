@@ -129,6 +129,9 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 - WP-S010-003-004 — Add development-only first-person keyboard and mouse exploration ([#924](https://github.com/sgoxel/The_Advisor_Game/issues/924))
 - WP-S010-003-005 — Open first-person inspection from the ordinary desktop game URL ([#984](https://github.com/sgoxel/The_Advisor_Game/issues/984))
+- WP-S010-003-006 — Double the desktop first-person field of view ([#986](https://github.com/sgoxel/The_Advisor_Game/issues/986))
+- WP-S010-003-007 — Let FPS inspection cross sidewalks, roads and grass ([#987](https://github.com/sgoxel/The_Advisor_Game/issues/987))
+- WP-S010-003-008 — Add sprint, jump and crouch to FPS inspection ([#988](https://github.com/sgoxel/The_Advisor_Game/issues/988))
 
 ## STAGE S009 — Performance, Stability & Release Verification
 

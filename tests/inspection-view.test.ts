@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {inspectionEntry,inspectionHalo,inspectionRecenterMotion,inspectionStreamRefresh,inspectionViewLine} from "../src/inspection-view.ts";
+import {INSPECTION_LENS,inspectionEntry,inspectionHalo,inspectionRecenterMotion,inspectionStreamRefresh,inspectionViewLine} from "../src/inspection-view.ts";
 import {LocalRenderFrame} from "../src/render-frame.ts";
 import {tileAt} from "../src/world.ts";
 import type {InspectionCollision,InspectionPose} from "../src/inspection-locomotion.ts";
@@ -13,6 +13,12 @@ test("nearest certified entry is deterministic and does not change the map camer
   };
   assert.deepEqual(inspectionEntry(.4,near)?.feet,{x:-.5,z:0,y:30});
   assert.equal(inspectionEntry(0,{...near,clear:()=>undefined}),undefined);
+});
+
+test("only the first-person lens doubles its original vertical field of view",()=>{
+  assert.equal(INSPECTION_LENS.fov,2*62);
+  assert.equal(INSPECTION_LENS.nearM,.08);
+  assert.equal(INSPECTION_LENS.farM,60);
 });
 
 test("inspection uses a normal eye-height and a presentation-only stream threshold",()=>{

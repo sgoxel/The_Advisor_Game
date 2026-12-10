@@ -68,6 +68,8 @@ try{
     }
     const state=await read();
     assert.equal(state.pointer,"world");
+    assert.equal(state.fovDeg,124);
+    assert.ok(Math.abs(state.verticalFovDeg-124)<1e-4,"the actual perspective projection doubles the original 62° vertical angle");
     assert.ok(Math.abs(state.eyeM-state.pose.feet.y-1.68)<1e-7);
     return state;
   }
@@ -111,6 +113,7 @@ try{
   await page.mouse.wheel(0,94);
   await until(()=>!document.pointerLockElement&&advisorWorld.inspectionEvidence().projection==="orthographic");
   const back=await read();
+  assert.equal(back.fovDeg,starting.fovDeg,"wheel-out restores the pre-FPS map lens");
   assert.ok(Math.hypot(back.map.x-after.source.x,back.map.z-after.source.z)<.0001);
   await page.mouse.wheel(0,94);
   await until(()=>advisorWorld.inspectionEvidence().map.halfHeight>.18);
@@ -124,6 +127,7 @@ try{
   await page.keyboard.press("Escape");
   await until(()=>!document.pointerLockElement&&advisorWorld.inspectionEvidence().projection==="orthographic");
   const esc=await read();
+  assert.equal(esc.fovDeg,mapBeforeEsc.fovDeg,"Escape restores the pre-FPS map lens");
   assert.deepEqual(esc.map,mapBeforeEsc.map);
   assert.deepEqual(esc.campaign,starting.campaign);
   assert.deepEqual(errors,[]);
