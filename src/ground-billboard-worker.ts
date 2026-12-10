@@ -30,7 +30,7 @@ function build(q:GroundBillboardRequest):GroundBillboardResult|null{
    if(plant.kind!=="grass")return {...plant,rgb};
    const radius=wideGrassGuardRadius(plant);
    const wideGrassSafe=radius<=billboardGuardRadius(plant)||
-    billboardFitsGround(plant,1,undefined,guard.blocked,guard.settlementCoverAt,undefined,radius);
+    billboardFitsGround(plant,undefined,guard.blocked,guard.settlementCoverAt,undefined,radius);
    return {...plant,rgb,wideGrassSafe};
   });
  const origin=tilePatchOrigin(t);

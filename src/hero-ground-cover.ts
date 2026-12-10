@@ -41,14 +41,14 @@ function coverPatchAt(x: number, z: number) {
 
 /** Recheck the actual horizontal footprint without moving its SEED root.
  * The overhead depth stays based on the original narrow billboard. */
-export function billboardFitsGround(plant:HeroGroundCover,widthScale:number,surfaceAt:SurfaceAt=finalSurfaceAt,
+export function billboardFitsGround(plant:HeroGroundCover,surfaceAt:SurfaceAt=finalSurfaceAt,
   reservedAt:(x:number,z:number,radiusM:number)=>boolean=()=>false,
   settlementCoverAt?:(x:number,z:number,padM:number)=>boolean,centre=surfaceAt(wrapSourceX(plant.x),plant.z),padOverride?:number){
   const {x,z}=plant,local=sourceUnitsPerMetreAt(z),wrapped=wrapSourceX(x);
   const settlement=settlementCoverAt!==undefined&&centre.groundMaterial==="Settlement"&&centre.walkable&&
     centre.traversal==="open"&&centre.water.kind==="none"&&centre.deckHeight===null;
   if(!settlement&&!permitsCover(centre))return false;
-  const pad=padOverride??billboardGuardRadius(plant,widthScale);
+  const pad=padOverride??billboardGuardRadius(plant);
   if(reservedAt(wrapped,z,pad)||(settlement&&!settlementCoverAt!(wrapped,z,pad)))return false;
   const fails=(dx:number,dz:number)=>{
     const p=surfaceAt(wrapSourceX(x+dx*pad*local.x),z+dz*pad*local.z);
@@ -104,7 +104,7 @@ export function heroGroundCoverForTile(tile: Pick<Tile,"size"|"minX"|"minZ">,
       // card and verify its new full footprint, or omit it entirely.
       for(const shrink of [1,.76,.52]){
         const out={...plant,radiusM:plant.radiusM*shrink,heightM:plant.heightM*shrink};
-        if(billboardFitsGround(out,1,surfaceAt,reservedAt,settlementCoverAt,centre)){
+        if(billboardFitsGround(out,surfaceAt,reservedAt,settlementCoverAt,centre)){
           plants.push(Object.freeze(out));break;
         }
       }
