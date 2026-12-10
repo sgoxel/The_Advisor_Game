@@ -1,3 +1,4 @@
+import {groundBillboardWindPhase} from "./ground-billboard-wind.ts";
 import * as pc from "playcanvas";
 import type {BillboardRoot} from "./ground-billboard-data.ts";
 import {billboardRisingAxis,billboardCardDimensions,BILLBOARD_BASE_CARD_LIMIT,BILLBOARD_CARD_CAP,selectBillboardCards,BILLBOARD_STAGING_BYTES_PER_CARD} from "./ground-billboard-data.ts";
@@ -74,7 +75,7 @@ const vs=/* glsl */`
  uniform vec3 foliageUp;
  uniform float foliageOverhead;
  uniform vec4 grassNaturalBounds;
- uniform float foliageTime;
+ uniform float foliageWindPhase;
  varying vec2 spriteUV;
  varying vec3 groundColor;
  varying float bladeV;
@@ -92,7 +93,7 @@ const vs=/* glsl */`
   float h=mix(nominalH,depth,foliageOverhead);
   float width=shrub?vertex_texCoord1.x:grassW*(vertex_texCoord1.x>0.?2.:1.);
   float y=vertex_normal.y;
-  float gust=sin(foliageTime*1.24+vertex_normal.z)*y*y*nominalH*.105;
+  float gust=sin(foliageWindPhase+vertex_normal.z)*y*y*nominalH*.105;
   // Seeded orientation inside the camera-facing plane; the root, width and height are unchanged.
   vec2 card=vec2(vertex_normal.x*width,y*h);
   if(!shrub){
@@ -129,7 +130,7 @@ const vwg=/* wgsl */`
  uniform foliageUp: vec3f;
  uniform foliageOverhead: f32;
  uniform grassNaturalBounds: vec4f;
- uniform foliageTime: f32;
+ uniform foliageWindPhase: f32;
  varying spriteUV: vec2f;
  varying groundColor: vec3f;
  varying bladeV: f32;
@@ -148,7 +149,7 @@ const vwg=/* wgsl */`
   let h=mix(nominalH,depth,uniform.foliageOverhead);
   let width=select(grassW*select(1.0,2.0,i.vertex_texCoord1.x>0.),i.vertex_texCoord1.x,shrub);
   let y=i.vertex_normal.y;
-  let gust=sin(uniform.foliageTime*1.24+i.vertex_normal.z)*y*y*nominalH*.105;
+  let gust=sin(uniform.foliageWindPhase+i.vertex_normal.z)*y*y*nominalH*.105;
   var card=vec2f(i.vertex_normal.x*width,y*h);
   if(!shrub){
    let a=(2.*fract(i.vertex_normal.z*17.231)-1.)*0.15707963267948966;
@@ -231,7 +232,7 @@ export function createGroundBillboards(app:pc.AppBase,parent:pc.Entity,frame:Loc
     const right=camera.right,up=camera.up,rise=billboardRisingAxis([up.x,up.y,up.z]);
     rightUniform.set([right.x,right.y,right.z]);upUniform.set(rise);lightUniform.set(light);
     over=Math.max(0,Math.min(1,(1.0-Math.abs(up.y))/.74));over=over*over*(3-2*over);
-    mat.setParameter("foliageOverhead",over);mat.setParameter("foliageTime",time%600);
+    mat.setParameter("foliageOverhead",over);mat.setParameter("foliageWindPhase",groundBillboardWindPhase(time));
   },
   evidence(){return {count:entity.enabled?count:0,shrubCount:entity.enabled?shrubCount:0,grassCount:entity.enabled?count-shrubCount:0,triangles:entity.enabled?count*2:0,sampled,batches,draws:entity.enabled&&mesh?1:0,wideGrassCount,grassWidthMultiplier:2,grassTiltDegrees:9,cardCap:BILLBOARD_CARD_CAP,stagingBytes:entity.enabled?count*BILLBOARD_STAGING_BYTES_PER_CARD:0,
     overhead:over,right:[...rightUniform],up:[...upUniform]};}
