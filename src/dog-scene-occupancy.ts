@@ -46,6 +46,26 @@ function clip(points: readonly Point[], distance: (p:Point)=>number) {
 const intersects = (a:Bounds,b:Bounds) => a.loX<=b.hiX&&a.hiX>=b.loX&&a.loZ<=b.hiZ&&a.hiZ>=b.loZ;
 const cut = (points:readonly Point[],b:Bounds) =>
   clip(clip(clip(clip(points,p=>p.x-b.loX),p=>b.hiX-p.x),p=>p.z-b.loZ),p=>b.hiZ-p.z);
+/** Hull of circumscribed endpoint disks contains the full physical sweep.
+ * This is not a reduced body radius or an allowed gap in floor coverage. */
+function sweptPad(a:Point,b:Point,pad:number) {
+  const n=16,r=pad/Math.cos(Math.PI/n),points:Point[]=[];
+  for(const p of [a,b])for(let i=0;i<n;i++){
+    const angle=2*Math.PI*i/n;
+    points.push({x:p.x+r*Math.cos(angle),y:0,z:p.z+r*Math.sin(angle)});
+  }
+  points.sort((p,q)=>p.x-q.x||p.z-q.z);
+  const cross=(a:Point,b:Point,p:Point)=>(b.x-a.x)*(p.z-a.z)-(b.z-a.z)*(p.x-a.x);
+  const chain=(seq:Point[])=>{
+    const result:Point[]=[];
+    for(const p of seq){
+      while(result.length>=2&&cross(result.at(-2)!,result.at(-1)!,p)<=0)result.pop();
+      result.push(p);
+    }
+    return result.slice(0,-1);
+  };
+  return [...chain(points),...chain(points.slice().reverse())];
+}
 const projectedArea = (points:readonly Point[]) => {
   if(points.length<3)return 0;
   const a=points[0];let area=0;
@@ -112,14 +132,14 @@ export function dogEmittedSceneGuard(home: DogHousehold, supplied: readonly DogS
     return area.loX < -MAX_PADS_M || area.hiX > MAX_PADS_M || area.loZ < -MAX_PADS_M || area.hiZ > MAX_PADS_M
       ? null : area;
   }
-  function baseFor(area:Bounds) {
+  function baseFor(area:Bounds,outline?:Point[]) {
     let low=Infinity,high=-Infinity,covered=0;
     for(const f of floors)if(intersects(f,area)){
-      const inside=cut(f.points,area);
+      const inside=outline?intersectProjected(f.points,outline):cut(f.points,area);
       covered+=projectedArea(inside);
       for(const v of inside){low=Math.min(low,v.y);high=Math.max(high,v.y);}
     }
-    const expected=(area.hiX-area.loX)*(area.hiZ-area.loZ);
+    const expected=outline?projectedArea(outline):(area.hiX-area.loX)*(area.hiZ-area.loZ);
     // Missing top faces or excessive overlap are not evidence of a floor.
     return Number.isFinite(low)&&Math.abs(covered-expected)<=.004?{low,high,expected}:null;
   }
@@ -132,15 +152,15 @@ export function dogEmittedSceneGuard(home: DogHousehold, supplied: readonly DogS
   /** Only call for an independently certified owned frontage. A single, low,
    * almost level structural top must continuously cover the complete pad.
    * Unknown/mixed support is not a ground estimate. This runs at lane build. */
-  function flatSupportM(a:ElevatedDogPoint,b:ElevatedDogPoint,radius:number) {
-    const area=areaFor(a,b,radius),base=area&&baseFor(area);
-    if(!area||!base||base.high-base.low>.002
+  function supportOver(a:ElevatedDogPoint,b:ElevatedDogPoint,area:Bounds,outline?:Point[]) {
+    const base=baseFor(area,outline);
+    if(!base||base.high-base.low>.002
       ||![a.elevation,b.elevation].every(y=>Number.isFinite(y)&&y>=base.low-.002&&y<=base.high+.002))return null;
     const raised:{points:Point[];size:number;low:number;high:number;structure:boolean}[]=[];
     let upper=-Infinity;
     for(const f of solids){
       if(f.high<=base.low+.003||!intersects(f,area))continue;
-      const points=cut(f.points,area), size=projectedArea(points);
+      const points=outline?intersectProjected(f.points,outline):cut(f.points,area), size=projectedArea(points);
       if(points.some(v=>v.y>base.low+WALKABLE_STEP_M))return null;
       if(size<=1e-10||points.every(v=>v.y<=base.low+.003))continue;
       if(raised.length>=24)return null;
@@ -161,6 +181,18 @@ export function dogEmittedSceneGuard(home: DogHousehold, supplied: readonly DogS
     }
     if(Math.abs(areaSum-base.expected)>1e-7||high-low>.002)return null;
     return (low+high-base.low-base.high)/2;
+  }
+  function flatSupportM(a:ElevatedDogPoint,b:ElevatedDogPoint,radius:number){
+    const rectangle=areaFor(a,b,radius);
+    if(!rectangle)return null;
+    const whole=supportOver(a,b,rectangle);
+    if(whole!==null)return whole;
+    const p=frame.sourceToRender(a.x,a.z),q=frame.sourceToRender(b.x,b.z);
+    const outline=sweptPad({x:p.x*SCALE,y:0,z:p.z*SCALE},{x:q.x*SCALE,y:0,z:q.z*SCALE},radius+.005);
+    const area={loX:Math.min(...outline.map(v=>v.x)),hiX:Math.max(...outline.map(v=>v.x)),
+      loZ:Math.min(...outline.map(v=>v.z)),hiZ:Math.max(...outline.map(v=>v.z))};
+    if(area.loX<-MAX_PADS_M||area.hiX>MAX_PADS_M||area.loZ<-MAX_PADS_M||area.hiZ>MAX_PADS_M)return null;
+    return supportOver(a,b,area,outline);
   }
   return {certifies,flatSupportM};
 }

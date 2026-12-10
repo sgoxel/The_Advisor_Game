@@ -22,7 +22,8 @@ export type DomesticDog = Readonly<{
 }>;
 
 const morning = 7 * 3600, afternoon = 15 * 3600;
-const speedMps = 1.25, watchSeconds = 18;
+export const DOG_WALK_MPS = 1.25, DOG_SNIFF_TICKS = 18;
+export type DogAction = "home" | "outbound" | "sniff" | "returning";
 const radiusM = .45, maxRouteM = 45;
 export const DOG_MAX_GRADE = Math.tan(18 * Math.PI / 180);
 const validPoint = (p: DogPoint) => p.x >= -SOURCE_PRESENTATION_WIDTH / 2 && p.x < SOURCE_PRESENTATION_WIDTH / 2
@@ -83,19 +84,31 @@ export function domesticDogAt(dog: DomesticDog, tick: number) {
 export function domesticDogPresentationAt(dog: DomesticDog, tick: number, fraction: number) {
   if (!Number.isSafeInteger(tick) || tick < 0) throw new RangeError("Expected a non-negative Fantasy tick");
   if(!Number.isFinite(fraction)||fraction<0||fraction>=1)throw new RangeError("Expected fraction in [0,1)");
+  const {distance, action}=dogNativeWalkAt(dog,tick,fraction);
+  return dogPresentationAtDistance(dog,distance,action);
+}
+
+export const dogWalkTicks = (dog:DomesticDog) => Math.ceil(dog.lane.at(-1)!.distance / DOG_WALK_MPS);
+
+export function dogNativeWalkAt(dog:DomesticDog,tick:number,fraction=0) {
   const second = localSecondOfDay(tick, dog.lon), day = localDayIndex(tick, dog.lon);
-  const { lane } = dog, end = lane.at(-1)!;
-  const travelSeconds = Math.ceil(end.distance / speedMps);
+  const end = dog.lane.at(-1)!;
+  const travelSeconds = dogWalkTicks(dog);
   const period = second < afternoon ? "morning" : "afternoon";
   const t = second - dogWalkStart(dog, day, period) + fraction;
-  let distance = 0, action: "home" | "outbound" | "sniff" | "returning" = "home";
+  let distance = 0, action:DogAction = "home";
   if (t >= 0 && t < travelSeconds) {
     action = "outbound"; distance = end.distance * t / travelSeconds;
-  } else if (t >= travelSeconds && t < travelSeconds + watchSeconds) {
+  } else if (t >= travelSeconds && t < travelSeconds + DOG_SNIFF_TICKS) {
     action = "sniff"; distance = end.distance;
-  } else if (t >= travelSeconds + watchSeconds && t < 2 * travelSeconds + watchSeconds) {
-    action = "returning"; distance = end.distance * (2 * travelSeconds + watchSeconds - t) / travelSeconds;
+  } else if (t >= travelSeconds + DOG_SNIFF_TICKS && t < 2 * travelSeconds + DOG_SNIFF_TICKS) {
+    action = "returning"; distance = end.distance * (2 * travelSeconds + DOG_SNIFF_TICKS - t) / travelSeconds;
   }
+  return {distance,action,second,day,period,t};
+}
+
+export function dogPresentationAtDistance(dog:DomesticDog,distance:number,action:DogAction) {
+  const {lane}=dog,end=lane.at(-1)!;
   let lo = 0, hi = lane.length - 1;
   while (hi - lo > 1) {
     const mid = (hi + lo) >>> 1;

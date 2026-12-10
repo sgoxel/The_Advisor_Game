@@ -11,7 +11,7 @@ type Point = { x:number;z:number };
 type Vec = Point & { y:number };
 type Box = { loX:number;hiX:number;loZ:number;hiZ:number };
 type Layer = "terrain"|"structures"|"detail"|"closeDetail"|"nature"|"streetTrees";
-type Face = { v:Vec[]; box:Box };
+type Face = { v:Vec[]; box:Box; layer:Layer };
 export type WolfNativeTile = Readonly<{tile:Tile; geometry:TileGeometry; nativeAdaptive?:boolean}>;
 const layers:readonly Layer[]=["terrain","structures","detail","closeDetail","nature","streetTrees"];
 const PAD=.001, SLIVER=1e-10, COVERAGE_TOLERANCE=1e-5, MAX_TRIANGLES=1_000_000;
@@ -114,13 +114,15 @@ export function wolfNativeCorridor(origin:Point,pack:WildWolfPack,supplied:reado
         const box=bounded(v);
         if(!overlaps(bounds,box))continue;
         // Top triangles plus collision layers. Vertical landscape faces are solid.
-        (layer==="terrain"&&area(v)>SLIVER?floors:solids).push({v,box});
+        (layer==="terrain"&&area(v)>SLIVER?floors:solids).push({v,box,layer});
       }
     }
   }
   if(!floors.length)return null;
   const checked={covered:0,blocked:0,maxSlope:0,maxGapM2:0};
+  let vegetationOnlyBlock=false;
   const certifies:WolfGround["certifies"]=(a,b,r)=>{
+    vegetationOnlyBlock=false;
     const p=local(a),q=local(b), box=bounded([p,q],r+PAD);
     if(r!==WOLF_ROUTE_RADIUS_M||![p.x,p.z,q.x,q.z].every(Number.isFinite)||Math.hypot(p.x-q.x,p.z-q.z)>.5201||
        box.loX<bounds.loX||box.hiX>bounds.hiX||box.loZ<bounds.loZ||box.hiZ>bounds.hiZ)return false;
@@ -134,10 +136,15 @@ export function wolfNativeCorridor(origin:Point,pack:WildWolfPack,supplied:reado
     if(slope>MAX_GRADE)return false;
     const heights=bits.flatMap(x=>x.v.map(p=>p.y));
     const bottom=Math.min(...heights)+PAD, top=Math.max(...heights)+envelope.h+PAD*2;
-    const blocked=solids.some(f=>overlaps(f.box,box)&&clip(clip(crop(f.v,box),p=>p.y-bottom),p=>top-p.y).length>0);
-    if(blocked){checked.blocked++;return false}
+    for(const f of solids){
+      if(!overlaps(f.box,box)||!clip(clip(crop(f.v,box),p=>p.y-bottom),p=>top-p.y).length)continue;
+      if(f.layer!=="nature"){vegetationOnlyBlock=false;checked.blocked++;return false;}
+      vegetationOnlyBlock=true;
+    }
+    if(vegetationOnlyBlock){checked.blocked++;return false;}
     checked.covered++;
     return true;
   };
-  return {certifies,checked,triangles,renderOnlySkirtTriangles,tileCount:required.length};
+  return {certifies,checked,triangles,renderOnlySkirtTriangles,tileCount:required.length,
+    get vegetationOnlyBlock(){return vegetationOnlyBlock;}};
 }

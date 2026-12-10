@@ -9,6 +9,7 @@ import {
   type Geometry,
   type TileGeometry,
   type NightGlowBuilding,
+  type StructureSurfaceRange,
 } from "./geometry-core.ts";
 import { featuresFor, type Tile } from "./world.ts";
 import { elevationToRenderY } from "./render-frame.ts";
@@ -1566,6 +1567,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     // Close LOD glows each building's windows separately so Simulation-backed
     // occupancy can gate them; street lamps keep the shared tile-level glow.
     chimneyMouths:ChimneyMouth[]=[],
+    inspectionGroundOverlays:StructureSurfaceRange[]=[],
     windowGlows = new Map<string, { builder: Builder; building: Omit<NightGlowBuilding, "geometry"> }>();
   if (tile.size <= 512) for (const feature of featuresFor(tile) as any[]) {
     const physical = feature.widthM !== undefined || feature.kind === "roadside-tree";
@@ -1587,13 +1589,21 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     }
     const chimney=residentialChimneyMouth(feature,tile.size);
     if(chimney)chimneyMouths.push(chimney);
+    const start=layers.structures.i.length;
     drawFeature(feature, tile.size, layers, windowGlow);
+    if(tile.size<=8&&layers.structures.i.length>start&&
+       (feature.kind==="path"||feature.kind==="street"||feature.kind==="street-joint")){
+      const base=result.structures.indices.length;
+      inspectionGroundOverlays.push([base+start,base+layers.structures.i.length]);
+    }
   }
   return {
     terrain: result.terrain,
+    ...(result.inspectionTerrainTops?{inspectionTerrainTops:result.inspectionTerrainTops}:{}),
     structures: mergeGeometry(result.structures, layers.structures.finish()),
     nature: mergeGeometry(result.nature, layers.nature.finish()),
     streetTrees: layers.streetTrees.finish(),
+    ...(inspectionGroundOverlays.length?{inspectionGroundOverlays}:{}),
     detail: mergeGeometry(result.detail, layers.detail.finish()),
     ...(tile.size<=8?{
       closeDetail:layers.closeDetail.finish(),

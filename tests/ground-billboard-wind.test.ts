@@ -26,8 +26,8 @@ test("phase wrapping preserves the gust trajectory even at the whole-turn bounda
 
 test("GLSL and WGSL share the bounded phase with the original per-card and root weights",()=>{
   const source=readFileSync(new URL("../src/ground-billboard-scene.ts",import.meta.url),"utf8");
-  assert(source.includes("sin(foliageWindPhase+vertex_normal.z)*y*y*vertex_texCoord1.y*.105"));
-  assert(source.includes("sin(uniform.foliageWindPhase+i.vertex_normal.z)*y*y*i.vertex_texCoord1.y*.105"));
+  assert(source.includes("sin(foliageWindPhase+vertex_normal.z)*y*y*nominalH*.105"));
+  assert(source.includes("sin(uniform.foliageWindPhase+i.vertex_normal.z)*y*y*nominalH*.105"));
   assert(source.includes('setParameter("foliageWindPhase",groundBillboardWindPhase(time))'));
   assert(!source.includes("time%600"));
   for(const relativeY of [0,.25,.5,1]){

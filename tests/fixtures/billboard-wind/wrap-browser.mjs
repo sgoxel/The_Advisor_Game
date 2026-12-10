@@ -62,6 +62,9 @@ try {
   // The scene's batches field is cumulative; it must only stay unchanged during captures.
   await page.evaluate(()=>new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok))));
   const initial=await page.evaluate(()=>advisorWorld.groundBillboards());
+  assert(initial.count>14000&&initial.count<=15000);
+  assert.equal(initial.grassWidthMultiplier,2);
+  assert.equal(initial.grassTiltDegrees,9);
   const sample=async (seconds,name)=>{
     await page.evaluate(t=>{window.__windFixtureSeconds=t;},seconds);
     await page.evaluate(()=>new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok))));

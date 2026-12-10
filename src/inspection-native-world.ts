@@ -1,0 +1,100 @@
+import {inspectionCollision,type InspectionBounds,type InspectionSolid} from "./inspection-contact.ts";
+import type {InspectionCollision,InspectionGround} from "./inspection-locomotion.ts";
+import type {buildInspectionNativeIndex} from "./inspection-native-index.ts";
+import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE} from "./planet.ts";
+import {LocalRenderFrame,type PatchTransform} from "./render-frame.ts";
+import type {Tile} from "./world.ts";
+
+type TileIndex=NonNullable<ReturnType<typeof buildInspectionNativeIndex>>;
+type SourcePoint=Readonly<{x:number;z:number}>;
+type Patch=Readonly<{transform:PatchTransform;cos:number;sin:number}>;
+type Input=Readonly<{
+  // A session uses a fixed ENU origin independent of render rebases.
+  frame:LocalRenderFrame;
+  // Only currently enabled fine detail bins with a matching upload serial.
+  index(tile:Tile):TileIndex|undefined;
+  tileAtSource(p:SourcePoint):Tile|undefined;
+  // Includes the centre and every potential neighbouring emitter. No centre
+  // or incomplete supply shall mean "ordinary, no nearby walls".
+  neighbourhood(tile:Tile):readonly Tile[]|undefined;
+  isDryWalkable(p:SourcePoint):boolean;
+}>;
+
+export function createInspectionNativeWorld(input:Input):InspectionCollision {
+  const transforms=new Map<string,Patch>();
+  const at=(tile:Tile)=>{
+    const old=transforms.get(tile.key);
+    if(old)return old;
+    const transform=input.frame.patchTransform(tile), r=transform.yawDegrees*Math.PI/180,
+      patch={transform,cos:Math.cos(r),sin:Math.sin(r)};
+    transforms.set(tile.key,patch);
+    if(transforms.size>64)transforms.delete(transforms.keys().next().value!);
+    return patch;
+  };
+  const local=(p:Patch,x:number,z:number)=>{
+    const dx=x-p.transform.x*SCALE,dz=z-p.transform.z*SCALE;
+    return {x:p.cos*dx-p.sin*dz,z:p.sin*dx+p.cos*dz};
+  };
+  const global=(p:Patch,x:number,z:number)=>({
+    x:p.transform.x*SCALE+p.cos*x+p.sin*z,
+    z:p.transform.z*SCALE-p.sin*x+p.cos*z,
+  });
+  const reshape=(a:InspectionBounds,apply:(x:number,z:number)=>SourcePoint):InspectionBounds=>{
+    const corners=[apply(a.minX,a.minZ),apply(a.minX,a.maxZ),apply(a.maxX,a.minZ),apply(a.maxX,a.maxZ)];
+    return {...a,minX:Math.min(...corners.map(q=>q.x)),maxX:Math.max(...corners.map(q=>q.x)),
+      minZ:Math.min(...corners.map(q=>q.z)),maxZ:Math.max(...corners.map(q=>q.z))};
+  };
+  const source=(x:number,z:number)=>input.frame.renderToSource(x/SCALE,z/SCALE);
+  function ringAt(x:number,z:number){
+    const centre=input.tileAtSource(source(x,z));
+    if(!centre)return;
+    const ring=input.neighbourhood(centre);
+    if(!ring||ring.length!==9||!ring.some(tile=>tile.key===centre.key)||
+      new Set(ring.map(tile=>tile.key)).size!==9||ring.some(t=>t.level!==centre.level))return;
+    return ring;
+  }
+  return inspectionCollision({
+    supports(x,z){
+      const p=source(x,z),tile=input.tileAtSource(p);
+      if(!tile)return;
+      const idx=input.index(tile);
+      if(!idx)return;
+      const q=local(at(tile),x,z), g=idx.support(q.x,q.z);
+      return g&&input.isDryWalkable(p)?g:undefined;
+    },
+    tread(x,z,r){
+      const ring=ringAt(x,z);
+      if(!ring)return;
+      const square={minX:x-r,maxX:x+r,minZ:z-r,maxZ:z+r,minY:0,maxY:0};
+      let height:InspectionGround|null=null;
+      for(const tile of ring){
+        const idx=input.index(tile);
+        if(!idx)return;
+        if(!idx.hasTreads)continue;
+        const tr=at(tile),hit=idx.tread(reshape(square,(x,z)=>local(tr,x,z)));
+        if(hit===undefined)return;
+        if(hit&&(!height||hit.heightM>height.heightM))height=hit;
+      }
+      return height;
+    },
+    solids(a){
+      const ring=ringAt((a.minX+a.maxX)/2,(a.minZ+a.maxZ)/2);
+      if(!ring)return;
+      const solid:InspectionSolid[]=[];
+      for(const tile of ring){
+        const idx=input.index(tile);
+        if(!idx)return;
+        const tr=at(tile),box=reshape(a,(x,z)=>local(tr,x,z)), detected=idx.obstacles(box);
+        if(!detected)return;
+        for(const blocker of detected){
+          const b=reshape(blocker,(x,z)=>global(tr,x,z)), t=blocker.triangle;
+          if(t){
+            const point=(v:typeof t[number])=>({...global(tr,v.x,v.z),y:v.y});
+            solid.push({...b,triangle:[point(t[0]),point(t[1]),point(t[2])]});
+          }else solid.push(b);
+        }
+      }
+      return solid;
+    },
+  });
+}

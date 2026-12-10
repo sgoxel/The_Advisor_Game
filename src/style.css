@@ -2164,3 +2164,8 @@ footer.bottom-bar > * { pointer-events: auto; }
 .advisor-panel[data-expanded="true"] .advisor-suggestions,
 .advisor-panel[data-expanded="true"] .advisor-followups { order: 4; grid-column: 1 / -1; margin-top: 0; }
 .advisor-panel[data-expanded="true"] .advisor-status { order: 5; grid-column: 1 / -1; }
+
+/* The temporary desktop inspection lens has no orthographic map ruler. */
+body.inspection-mode :is(.bottom-bar, #focus-coordinates, #compass, #label-leaders) {
+  visibility: hidden;
+}
