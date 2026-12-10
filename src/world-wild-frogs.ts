@@ -86,3 +86,16 @@ export function wildFrogChorusNearFocus(focus:LonLat,halfHeightM:number):WildFro
   }
   return best;
 }
+
+// Motion may be first observed in the offscreen buffer; only query certified
+// lake placements, without letting the camera create habitat or alter a lane.
+export function wildFrogChorusesInMotionRange(focus:LonLat, radius:number):WildFrogChorus[] {
+  const limit=radius+3; // 1.65 m lateral spread plus the 1.2 m certified hop.
+  const result:WildFrogChorus[]=[];
+  for(const lake of macroLakes){
+    if(greatCircleDistance(focus,lake.center)>envelopeM(lake)+dryMargin+limit) continue;
+    const chorus=seededWildFrogChorusForLake(lake.code);
+    if(chorus&&greatCircleDistance(focus,chorus.shore)<=limit) result.push(chorus);
+  }
+  return result;
+}

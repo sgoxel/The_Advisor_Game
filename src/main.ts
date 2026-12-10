@@ -3392,7 +3392,9 @@ async function start() {
     if (document.hidden && (hadCarriedFocus || simulation.residentFocusWalkCount)) writeFocusSave?.();
   });
   if (animalFocusPreview) document.addEventListener("visibilitychange", () => {
-    duckScene?.clearFocus(effectiveTick(Date.now()));
+    const tick = effectiveTick(Date.now());
+    duckScene?.clearFocus(tick);
+    frogScene?.clearFocus(tick);
   });
   if (residentFocusSavePreview) addEventListener("pagehide", () => {
     if (!writeFocusSave || (!hadCarriedFocus && !simulation.residentFocusWalkCount)) return;
@@ -3658,20 +3660,20 @@ async function start() {
       duckDetail = ready && layers.nature && projectionTransition <= 0.001 && duckHalfHeightM < 80;
     // Once the close camera is ready, the geometric margin counts even if
     // scenery hides the raft or the nature layer is switched off.
-    const duckFocus = animalFocusPreview && !document.hidden && ready &&
+    const animalFocus = animalFocusPreview && !document.hidden && ready &&
       !handoffWaitingForDestination && projectionTransition <= .001 && duckHalfHeightM < 80
       ? (() => {
           const { shiftM, shape } = cameraFocusGeometry(view, movementFocusBuffer);
           const shift = shiftM / CANONICAL_METRES_PER_SOURCE_UNIT;
           return { x: view.x + Math.sin(view.yaw) * shift, z: view.z + Math.cos(view.yaw) * shift, shape };
         })() : undefined;
-    if ((duckDetail || duckFocus) && !duckSceneRequested) {
+    if ((duckDetail || animalFocus) && !duckSceneRequested) {
       duckSceneRequested = true;
       void import("./wild-duck-scene.ts").then(({ createWildDuckScene }) => {
         duckScene = createWildDuckScene(app, flatRoot, renderFrame);
       }).catch(error => console.warn("Wild ducks could not be displayed", error));
     }
-    duckScene?.update(duckDetail, view.x, view.z, duckHalfHeightM, simulationTick, duckFocus);
+    duckScene?.update(duckDetail, view.x, view.z, duckHalfHeightM, simulationTick, animalFocus);
     const pigeonHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       pigeonDetail = ready && layers.nature && layers.structures && projectionTransition <= 0.001 && pigeonHalfHeightM < PIGEON_DETAIL_LIMIT_M;
     if (pigeonDetail && !pigeonSceneRequested) {
@@ -3683,13 +3685,14 @@ async function start() {
     pigeonScene?.update(pigeonDetail, view.x, view.z, pigeonHalfHeightM, simulationTick);
     const frogHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       frogDetail = ready && layers.nature && projectionTransition <= 0.001 && frogHalfHeightM < FROG_DETAIL_LIMIT_M;
-    if (frogDetail && !frogSceneRequested) {
+    const frogFocus = frogHalfHeightM < FROG_DETAIL_LIMIT_M ? animalFocus : undefined;
+    if ((frogDetail || frogFocus) && !frogSceneRequested) {
       frogSceneRequested = true;
       void import("./wild-frog-scene.ts").then(({ createWildFrogScene }) => {
         frogScene = createWildFrogScene(app, flatRoot, renderFrame);
       }).catch(error => console.warn("Wild frogs could not be displayed", error));
     }
-    frogScene?.update(frogDetail, view.x, view.z, frogHalfHeightM, simulationTick);
+    frogScene?.update(frogDetail, view.x, view.z, frogHalfHeightM, simulationTick, frogFocus);
     const npcListOpen = npcListIsOpen();
     const residentInspectorOpen = residentInspectorIsOpen();
     if (!npcListOpen) nearestResidentPending = false;

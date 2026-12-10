@@ -4,7 +4,8 @@ import { canonicalCell, enuToPosition, type CanonicalPosition, type LonLat } fro
 
 const BANK_CLASSES = new Set<TerrainClass>(["meadow", "grassland", "temperate-forest", "lake"]);
 const BANK_GRADE = Math.tan(15 * Math.PI / 180);
-const HOP_M = 1.2, laneGapM = 1.1, hopSteps = 6;
+export const FROG_HOP_M = 1.2, FROG_NATIVE_HOP_SECONDS = 6;
+const HOP_M = FROG_HOP_M, laneGapM = 1.1, hopSteps = 6;
 
 export type FrogBankSample = Readonly<{
   terrain: TerrainClass;
@@ -74,19 +75,33 @@ export function resolveWildFrogChorus(bank:FrogBank,seed:string,generation:strin
   return Object.freeze({code,shore:Object.freeze({...shore}),towardWater,members:Object.freeze(members)});
 }
 
-export function wildFrogsAt(chorus:WildFrogChorus,tick:number) {
+type FrogAction = "bask" | "hop" | "croak";
+
+export function frogAtLaneFraction(chorus: WildFrogChorus, frog: Frog,
+  fraction: number, action: FrogAction, awayFromWater: boolean) {
+  const liftM = action === "hop" ? .13 * 4 * fraction * (1 - fraction) : 0;
+  const k=Math.min(hopSteps-1,Math.floor(fraction*hopSteps)),
+    t=fraction*hopSteps-k,elevation=frog.heights[k]*(1-t)+frog.heights[k+1]*t;
+  const bearing=chorus.towardWater+(awayFromWater?Math.PI:0);
+  return {code:frog.code,action,liftM,bearing,
+    position:{...frogOffset(frog.bank,chorus.towardWater+Math.PI,HOP_M*fraction),elevation}};
+}
+
+export function wildFrogIntentAt(chorus:WildFrogChorus,tick:number) {
   if(!Number.isSafeInteger(tick)||tick<0)throw new RangeError("Expected a non-negative Fantasy tick");
   const seconds=localSecondOfDay(tick,chorus.shore.lon),day=localDayIndex(tick,chorus.shore.lon);
   return chorus.members.map(frog=>{
     const phase=(seconds+digest(`${frog.code}/${day}/HOP`)%17)%90;
-    let action:"bask"|"hop"|"croak"="bask",fraction=0,liftM=0;
-    if(phase>=23&&phase<29){action="hop";fraction=(phase-23)/6;}
+    const away = phase >= 23 && phase < 56;
+    let action:FrogAction="bask",fraction=0;
+    if(phase>=23&&phase<29){action="hop";fraction=(phase-23)/FROG_NATIVE_HOP_SECONDS;}
     else if(phase>=29&&phase<56){action="croak";fraction=1;}
-    else if(phase>=56&&phase<62){action="hop";fraction=1-(phase-56)/6;}
-    if(action==="hop") liftM=.13*4*fraction*(1-fraction);
-    const k=Math.min(hopSteps-1,Math.floor(fraction*hopSteps)),
-      t=fraction*hopSteps-k,elevation=frog.heights[k]*(1-t)+frog.heights[k+1]*t;
-    const bearing=chorus.towardWater+(phase>=23&&phase<56?Math.PI:0);
-    return {code:frog.code,action,liftM,bearing,position:{...frogOffset(frog.bank,chorus.towardWater+Math.PI,HOP_M*fraction),elevation}};
+    else if(phase>=56&&phase<62){action="hop";fraction=1-(phase-56)/FROG_NATIVE_HOP_SECONDS;}
+    return {action, fraction, away, target: away ? 1 : 0};
   });
+}
+
+export function wildFrogsAt(chorus:WildFrogChorus,tick:number) {
+  return wildFrogIntentAt(chorus,tick).map(({fraction,action,away},i)=>
+    frogAtLaneFraction(chorus,chorus.members[i],fraction,action,away));
 }
