@@ -76,7 +76,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 ### Focus-area movement timing (people and animals)
 
-- WP-S006-005-001 — Define shared focus-area movement timing for people and animals ([#942](https://github.com/sgoxel/The_Advisor_Game/issues/942))
+- WP-S006-005-001 — Define shared focus-area movement timing for people and animals ([#942](https://github.com/sgoxel/The_Advisor_Game/issues/942)) · [Movement contract and Kerran handoff test](FOCUS_MOVEMENT.md)
 - WP-S006-005-002 — Walk at real pace inside the player’s buffered focus area ([#941](https://github.com/sgoxel/The_Advisor_Game/issues/941))
 - WP-S006-005-003 — Move animals at natural speeds within the player’s buffered focus area ([#943](https://github.com/sgoxel/The_Advisor_Game/issues/943))
 
