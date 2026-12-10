@@ -3397,6 +3397,7 @@ async function start() {
     frogScene?.clearFocus(tick);
     gazelleScene?.clearFocus(tick);
     pigeonScene?.clearFocus(tick);
+    rabbitScene?.clearFocus(tick);
   });
   if (residentFocusSavePreview) addEventListener("pagehide", () => {
     if (!writeFocusSave || (!hadCarriedFocus && !simulation.residentFocusWalkCount)) return;
@@ -3625,12 +3626,6 @@ async function start() {
       const shown=tileCache.get(fine.key)?.entity.enabled?fine:parent;
       return tileCache.get(shown.key)?.entity.enabled===true&&crowReceipts?.allows(shown.key)===true;
     });
-    if (rabbitDetail && !rabbitSceneRequested) {
-      rabbitSceneRequested = true;
-      void import("./rabbit-scene.ts").then(({ createRabbitScene }) => createRabbitScene(app, flatRoot, renderFrame))
-        .then(scene => { rabbitScene = scene; })
-        .catch(error => console.warn("Wild rabbits could not be displayed", error));
-    }
     // Once the close camera is ready, the geometric margin counts even if
     // scenery hides an animal or the nature layer is switched off.
     const animalFocus = animalFocusPreview && !document.hidden && ready &&
@@ -3640,6 +3635,12 @@ async function start() {
           const shift = shiftM / CANONICAL_METRES_PER_SOURCE_UNIT;
           return { x: view.x + Math.sin(view.yaw) * shift, z: view.z + Math.cos(view.yaw) * shift, shape };
         })() : undefined;
+    if ((rabbitDetail || animalFocus) && !rabbitSceneRequested) {
+      rabbitSceneRequested = true;
+      void import("./rabbit-scene.ts").then(({ createRabbitScene }) => createRabbitScene(app, flatRoot, renderFrame, animalFocusPreview))
+        .then(scene => { rabbitScene = scene; })
+        .catch(error => console.warn("Wild rabbits could not be displayed", error));
+    }
     const gazelleDetail = rabbitDetail && rabbitHalfHeightM < 70;
     const gazelleFocus = rabbitHalfHeightM < 70 ? animalFocus : undefined;
     if ((gazelleDetail || gazelleFocus) && !gazelleSceneRequested) {
@@ -3649,7 +3650,7 @@ async function start() {
       }).catch(error => console.warn("Wild gazelles could not be displayed",error));
     }
     gazelleScene?.update(gazelleDetail,view.x,view.z,rabbitHalfHeightM,simulationTick,gazelleFocus);
-    rabbitScene?.update(rabbitDetail,view.x,view.z,rabbitHalfHeightM,simulationTick,gazelleScene?.supplementalRabbits());
+    rabbitScene?.update(rabbitDetail,view.x,view.z,rabbitHalfHeightM,simulationTick,gazelleScene?.supplementalRabbits(),animalFocus);
     // Feed may observe a close view while it is being prepared, but scene
     // publication waits for normal terrain readiness and its presentation gate.
     dogGameFeed?.focus(view.x,view.z,projectionTransition<=.001?rabbitHalfHeightM:Infinity,simulationTick);

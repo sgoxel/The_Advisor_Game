@@ -1,12 +1,27 @@
 import * as pc from "playcanvas";
 import { parseGlb, type AssetMesh } from "./asset-meshes.ts";
-import { greatCircleDistance, lonLatToSource, sourceToLonLat, type LonLat } from "./planet.ts";
+import { CANONICAL_METRES_PER_SOURCE_UNIT, greatCircleDistance, lonLatToSource, sourceToLonLat, wrapSourceX, type LonLat } from "./planet.ts";
 import { RABBIT_POSES, rabbitPoseMesh, type RabbitPose } from "./rabbit-pose.ts";
-import {rabbitForageStateAt,type RabbitForageState} from "./rabbit-forage-state.ts";
+import {certifiedKerranRabbitFocusRoute,hasKerranRabbitFocusRoute,rabbitForageStateAt,rabbitStateOnCertifiedRoute,type RabbitForageState} from "./rabbit-forage-state.ts";
 import type {Rabbit} from "./rabbit-warren.ts";
 import { createRabbitSceneQuery, RABBIT_VISIBLE_LIMIT } from "./rabbit-scene-query.ts";
 import { elevationToRenderY, type LocalRenderFrame } from "./render-frame.ts";
 import { seededRabbitWarrenAt } from "./world-rabbit-warrens.ts";
+import {inFocusAdmissionArea,type FocusFootprint} from "./focus-locomotion.ts";
+import {trackRabbitForage} from "./rabbit-forage-focus.ts";
+
+type Observation=Readonly<{x:number;z:number;shape:Omit<FocusFootprint,"origin">}>;
+type Carry=Readonly<{origin:{x:number;z:number};walk:ReturnType<typeof trackRabbitForage>}>;
+const metre=CANONICAL_METRES_PER_SOURCE_UNIT;
+const project=(p:{x:number;z:number},origin:{x:number;z:number})=>({
+  eastM:wrapSourceX(p.x-origin.x)*metre,northM:(origin.z-p.z)*metre,
+});
+function areaFor(camera:Observation|undefined,carried:Carry){
+  if(!camera)return;
+  const area={...camera.shape,origin:project(camera,carried.origin)};
+  const margin=area.exitBufferM-area.entryBufferM+carried.walk.extentM;
+  return inFocusAdmissionArea({eastM:0,northM:0},area,margin)?area:undefined;
+}
 
 const urls = {
   hero: new URL("./models/rabbit_hero.glb", import.meta.url).href,
@@ -49,7 +64,7 @@ function geometryFromAsset(device: pc.GraphicsDevice, source: AssetMesh) {
   return mesh;
 }
 
-export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, frame: LocalRenderFrame) {
+export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, frame: LocalRenderFrame, animalFocusPreview=false) {
   const cpu = await Promise.all([readMesh(urls.hero), readMesh(urls.close)]);
   const device = app.graphicsDevice, material = new pc.StandardMaterial(), root = new pc.Entity("Wildlife: rabbits");
   material.diffuse = new pc.Color(1, 1, 1);
@@ -86,6 +101,17 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
   let focus: LonLat | null = null, visible: readonly RabbitForageState[] = [], previousRevision = -1,
     rebase = -1, tier: Tier = "close", tick = -1, disposed = false,
     actions: readonly RabbitPose[] = [], extraSignature="";
+  const kFocus=animalFocusPreview&&hasKerranRabbitFocusRoute;
+  let previousCamera:Observation|undefined,movementTick=0;
+  const movement=new Map<string,Carry>();
+  function advance(tick:number,observed?:Observation){
+    movementTick=Math.max(movementTick,tick);
+    for(const [code,carried] of movement){
+      carried.walk.step(movementTick,areaFor(previousCamera,carried));
+      if(!areaFor(observed,carried)&&carried.walk.matchesNative())movement.delete(code);
+    }
+    previousCamera=observed;
+  }
   app.once("destroy", () => {
     disposed = true;
     query.request(null);
@@ -97,9 +123,13 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
     material.destroy();
   });
   return {
-    update(enabled: boolean, sourceX: number, sourceZ: number, halfHeightM: number, fantasyTick: number, supplemental:readonly Rabbit[]=[] ) {
+    clearFocus(tick:number){advance(tick);},
+    update(enabled: boolean, sourceX: number, sourceZ: number, halfHeightM: number, fantasyTick: number,
+      supplemental:readonly Rabbit[]=[],observed?:Observation) {
       if (disposed) return;
-      if (!enabled || halfHeightM >= 80) {
+      const camera=kFocus?observed:undefined;
+      advance(fantasyTick,camera);
+      if ((!enabled&&!camera) || halfHeightM >= 80) {
         if (focus) query.request(null);
         focus = null; visible = []; actions = []; extraSignature=""; root.enabled = false;
         return;
@@ -112,9 +142,24 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
       extraSignature=nextExtraSignature;
       if (moved) { focus = point; query.request(point); }
       query.step();
+      if(camera) for(const member of query.members()){
+        if(movement.has(member.code))continue;
+        const route=certifiedKerranRabbitFocusRoute(member);
+        if(!route)continue;
+        const origin=lonLatToSource(member.position.lon,member.position.lat);
+        const walk=trackRabbitForage(member,route,movementTick,p=>project(lonLatToSource(p.lon,p.lat),origin));
+        const carried={origin,walk};
+        if(areaFor(camera,carried))movement.set(member.code,carried);
+      }
+      if(!enabled){visible=[];actions=[];root.enabled=false;tick=-1;return;}
       if (!changed && fantasyTick === tick) return;
       tick = fantasyTick;
-      const existing=query.visibleAt(point,tick);
+      const existing=query.visibleAt(point,tick,kFocus?member=>{
+        const actual=movement.get(member.code)?.walk.read();
+        if(actual)return actual;
+        const route=certifiedKerranRabbitFocusRoute(member);
+        return route?rabbitStateOnCertifiedRoute(member,tick,route):rabbitForageStateAt(member,tick);
+      }:undefined);
       const current=supplemental.length===0?existing:
         [...new Map([...existing,...supplemental.map(r=>rabbitForageStateAt(r,tick,null))].map(r=>[r.code,r])).values()]
           .map(r=>({r,d:greatCircleDistance(r.position,point)})).filter(q=>q.d<=90)
@@ -154,7 +199,7 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
         renderedPoses: { rest: root.enabled ? poses.rest.tiers[tier].instance.instancingCount : 0,
           forage: root.enabled ? poses.forage.tiers[tier].instance.instancingCount : 0 },
         layer: pc.LAYERID_WORLD,
-        forageCertified:query.routesCertified, rabbits:visible };
+        forageCertified:query.routesCertified, kFocusCertified:kFocus, rabbits:visible };
     },
   };
 }
