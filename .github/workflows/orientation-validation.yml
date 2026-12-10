@@ -7,6 +7,7 @@ on:
       - 'src/main.ts'
       - 'src/globe-view.ts'
       - 'tests/*orientation*'
+      - 'tests/globe.test.ts'
       - 'tests/browser/orientation.spec.js'
       - 'tests/webgpu/orientation.spec.js'
       - '.github/workflows/orientation-validation.yml'

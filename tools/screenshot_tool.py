@@ -359,6 +359,17 @@ WEBGPU_ARGS = [
     "--disable-vulkan-surface",
 ]
 
+# The zoom suite uses ANGLE SwiftShader with the Dawn software adapter.
+# Use its known working presented-frame path for this one CI scenario; do not
+# change the launcher defaults for S004 or other screenshot consumers.
+ZOOM_COUNTRY_WEBGPU_CI_ARGS = [
+    "--enable-unsafe-webgpu", "--ignore-gpu-blocklist", "--enable-gpu",
+    "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-webgpu-adapter=swiftshader",
+    "--enable-dawn-features=allow_unsafe_apis", "--disable-dawn-features=use_dxc",
+    "--enable-webgpu-developer-features", "--use-gpu-in-tests", "--use-angle=swiftshader",
+    "--enable-unsafe-swiftshader", "--disable-vulkan-surface",
+]
+
 # True when settled, 'error' when the page failed, otherwise false (keep waiting).
 SETTLED_JS = """() => {
   const box = document.getElementById('error'), world = window.advisorWorld;
@@ -455,7 +466,7 @@ class CaptureError(Exception):
 
 
 def launch(playwright: Playwright, renderer: str, chromium: str | None, channel: str | None = None,
-           headed: bool = False) -> Browser:
+           headed: bool = False, zoom_country_webgpu_ci: bool = False) -> Browser:
     # Headed Xvfb captures use Mesa/OpenGL rather than Chromium SwiftShader:
     # the original software ANGLE path repeatedly lost WebGL2 under real
     # close-scene streaming, even at <250MB and one upload/frame. Headless
@@ -466,7 +477,7 @@ def launch(playwright: Playwright, renderer: str, chromium: str | None, channel:
         # Keep Playwright's default --disable-dev-shm-usage. Forcing Chromium
         # back onto the Xvfb runner's shared-memory-backed path can leave the
         # live WebGPU world responsive but its compositor unable to paint.
-        options.update(args=WEBGPU_ARGS)
+        options.update(args=ZOOM_COUNTRY_WEBGPU_CI_ARGS if zoom_country_webgpu_ci else WEBGPU_ARGS)
     if channel:
         # Installed Chromium channels can use their native adapter on Windows;
         # Linux SwiftShader/Vulkan flags are reserved for the bundled CI browser.
@@ -930,6 +941,7 @@ class Session:
         file = f"{self.name}-{self.profile}{'-' + suffix if suffix else ''}.png"
         path = Path(self.args.out) / file
         resident_proof = suffix in ("resident-canonical-details", "owned-home-entrance", "selected-foot-surface")
+        country_proof = self.args.zoom_country_ci and self.name == "zoom-country"
         if resident_proof:
             # A transient `until:state.settled` can precede more terrain uploads.
             # Both the actual resident and owned doorway must be captured only
@@ -972,18 +984,77 @@ class Session:
                 if not quiesced:
                     raise CaptureError("no genuinely settled frame for atomic resident/door capture")
 
+            if country_proof:
+                if not self.page.evaluate("window.advisorWorld.setEvidenceRenderScale(1)"):
+                    raise CaptureError("native render scale could not be pinned for named Country evidence")
+                self.page.wait_for_function("""() => {
+                  const s=window.advisorWorld.state,c=document.querySelector('#world');
+                  return s.settled && s.pending===0 && s.performance.withinBudget &&
+                    s.performance.renderScale===1 && s.performance.drawCalls>0 &&
+                    c.width===innerWidth && c.height===innerHeight;
+                }""",polling=250,timeout=min(60000,self.args.timeout*1000))
+                token = self.page.wait_for_function(
+                    "freeze => window.advisorWorld.capturePresentation.quiesceStreaming(freeze)||0",
+                    arg=self.args.renderer=="webgpu",polling=250,timeout=20000).json_value()
+                quiesced = True
+                if self.args.renderer == "webgpu":
+                    self.page.wait_for_function(
+                        "token=>window.advisorWorld.capturePresentation.paintedToken===token",
+                        arg=token,timeout=20000)
+                else:
+                    self.page.wait_for_function(TWO_FRAMES_JS,timeout=15000)
+
             # Pre/post HUD and canonical world state are sampled WHILE the
             # same genuine current-view geometry remains held, not after
             # release when optional prefetch could legitimately resume.
             state = self.page.evaluate(STATE_JS)
             tile_status_before = state["tileStatusText"]
             readback_started = time.monotonic()
-            self.capture_viewport(path, require_fresh_paint=resident_proof)
+            if country_proof:
+                try:
+                    self.page.screenshot(path=str(path),timeout=30000 if self.args.renderer=="webgl2" else 45000)
+                except PlaywrightTimeoutError:
+                    if self.args.renderer != "webgl2":
+                        raise
+                    # Keep normal WebGL2 frames when they can be read. If
+                    # continuously submitted software frames block readback,
+                    # finish and attest exactly one genuine rendered frame.
+                    print("Named Country readback: retrying after one genuine painted frame",flush=True)
+                    self.page.evaluate("window.advisorWorld.capturePresentation.resumeStreaming()")
+                    token = self.page.wait_for_function(
+                        "() => window.advisorWorld.capturePresentation.quiesceStreaming(true)||0",
+                        polling=250,timeout=20000).json_value()
+                    self.page.wait_for_function(
+                        "t=>window.advisorWorld.capturePresentation.paintedToken===t",
+                        arg=token,timeout=20000)
+                    state = self.page.evaluate(STATE_JS)
+                    tile_status_before = state["tileStatusText"]
+                    self.page.screenshot(path=str(path),timeout=45000)
+                from PIL import Image
+                with Image.open(path) as png:
+                    if png.format != "PNG" or png.size != self.viewport:
+                        raise CaptureError(f"unexpected named Country screenshot: {png.format} {png.size}")
+                    png.verify()
+            else:
+                self.capture_viewport(path, require_fresh_paint=resident_proof)
             readback_wall_ms = round((time.monotonic() - readback_started) * 1000, 2)
             post_capture_state = self.page.evaluate(STATE_JS)
             tile_status_after = post_capture_state["tileStatusText"]
+            if country_proof and (
+                state["backend"] != self.args.renderer or post_capture_state["backend"] != self.args.renderer or
+                not all(x["performance"]["withinBudget"] and x["performance"]["renderScale"] == 1
+                        for x in (state, post_capture_state)) or state["view"] != post_capture_state["view"] or
+                state["navigation"]["focus"] != post_capture_state["navigation"]["focus"] or
+                state["performance"]["activeCanonicalKeys"] != post_capture_state["performance"]["activeCanonicalKeys"]
+            ):
+                raise CaptureError("named Country native viewport, backend or terrain changed during capture")
         finally:
-            if quiesced:
+            if country_proof:
+                self.page.evaluate("""() => {
+                  try { window.advisorWorld.setEvidenceRenderScale(undefined); }
+                  finally { window.advisorWorld.capturePresentation?.resumeStreaming(); }
+                }""")
+            elif quiesced:
                 self.page.evaluate(
                     "window.advisorWorld.capturePresentation?.resumeStreaming()")
         if not path.is_file() or path.stat().st_size == 0:
@@ -1038,7 +1109,7 @@ class Session:
             raise CaptureError(f"real PNG appears to contain no rendered 3D world: "
                                f"{scene_flat_fraction:.1%} of pixels share one 8-bit RGB bin; "
                                "retain PNG for required manual inspection")
-        if resident_proof and not frame_settled_consistent:
+        if (resident_proof or country_proof) and not frame_settled_consistent:
             raise CaptureError(
                 f"{suffix} PNG cannot prove fully settled geometry: "
                 f"pre={state['ready']}/{state['settled']}/{state['pending']} "
@@ -1088,6 +1159,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--touch", action="store_true", help="emulate mobile viewport/touch; does not emulate phone hardware")
     parser.add_argument("--device-scale-factor", type=float, default=1, help="emulated display DPR, not device GPU/RAM emulation")
     parser.add_argument("--renderer", choices=("webgl2", "webgpu"), default="webgl2")
+    parser.add_argument("--zoom-country-ci", action="store_true",
+                        help="verified software adapter and native painted-frame protocol for named Country proof only")
     parser.add_argument("--headed", action="store_true", help="use a real headed Chromium compositor (Linux requires Xvfb or a display)")
     parser.add_argument("--timeout", type=float, default=120, help="seconds per wait (default 120)")
     parser.add_argument("--fixed-time-ms", type=int, help="optional fixed UTC epoch milliseconds for reproducible Fantasy Time; browser timers and animation continue")
@@ -1102,6 +1175,14 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     for name, known in [(n, PROFILES) for n in args.profiles] + [(n, SCENARIOS) for n in names]:
         if name not in known:
             parser.error(f"unknown name '{name}'; choose from {', '.join(known)}")
+    if args.zoom_country_ci and (
+        names != ["zoom-country"] or args.steps or args.headed or
+        args.browser_channel or args.width is not None or args.height is not None or
+        args.allow_errors or args.touch or args.initial_ready_only or
+        args.device_scale_factor != 1 or not args.profiles or
+        any(profile not in ("fullhd-landscape", "fullhd-portrait") for profile in args.profiles)
+    ):
+        parser.error("--zoom-country-ci requires the named headless Full HD scenario and native DPR")
     if not names and not args.steps:
         names = ["village"]
     # Each job is (file name stem, steps); --steps runs after any named scenarios.
@@ -1119,7 +1200,8 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # close the browser when terminated
     write_records(args.out, records)
     with sync_playwright() as playwright:
-        browser = launch(playwright, args.renderer, args.chromium, args.browser_channel, args.headed)
+        browser = launch(playwright, args.renderer, args.chromium, args.browser_channel, args.headed,
+                         args.zoom_country_ci and args.renderer=="webgpu")
         try:
             for profile in args.profiles:
                 viewport = (args.width or PROFILES[profile][0], args.height or PROFILES[profile][1])

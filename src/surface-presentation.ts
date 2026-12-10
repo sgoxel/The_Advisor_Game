@@ -178,12 +178,13 @@ export function createTerrainMaterial(surface: pc.Texture, forestBlend = false):
     material.name = "Canonical near forest surface";
     material.setAttribute("vertex_forestCoarseTint", pc.SEMANTIC_ATTR8);
     material.setParameter("forestCoarseWeight", 0);
+    material.setParameter("forestParentWeight", 0);
     const glsl = material.getShaderChunks(pc.SHADERLANGUAGE_GLSL);
-    glsl.set("litUserDeclarationVS", "attribute vec4 vertex_forestCoarseTint; uniform float forestCoarseWeight;");
-    glsl.set("litUserMainEndVS", "vVertexColor.rgb = mix(vVertexColor.rgb, pow(vertex_forestCoarseTint.rgb, vec3(2.2)), forestCoarseWeight);");
+    glsl.set("litUserDeclarationVS", "attribute vec4 vertex_forestCoarseTint; uniform float forestCoarseWeight; uniform float forestParentWeight;");
+    glsl.set("litUserMainEndVS", "vVertexColor.rgb = mix(vVertexColor.rgb, pow(vertex_forestCoarseTint.rgb, vec3(2.2)), mix(forestCoarseWeight, forestParentWeight, (1.0 - step(0.0018, abs(vertex_forestCoarseTint.a - 160.0 / 255.0)))));");
     const wgsl = material.getShaderChunks(pc.SHADERLANGUAGE_WGSL);
-    wgsl.set("litUserDeclarationVS", "attribute vertex_forestCoarseTint: vec4f; uniform forestCoarseWeight: f32;");
-    wgsl.set("litUserMainEndVS", "output.vVertexColor = vec4f(mix(output.vVertexColor.rgb, pow(input.vertex_forestCoarseTint.rgb, vec3f(2.2)), uniform.forestCoarseWeight), output.vVertexColor.a);");
+    wgsl.set("litUserDeclarationVS", "attribute vertex_forestCoarseTint: vec4f; uniform forestCoarseWeight: f32; uniform forestParentWeight: f32;");
+    wgsl.set("litUserMainEndVS", "output.vVertexColor = vec4f(mix(output.vVertexColor.rgb, pow(input.vertex_forestCoarseTint.rgb, vec3f(2.2)), mix(uniform.forestCoarseWeight, uniform.forestParentWeight, (1.0 - step(0.0018, abs(input.vertex_forestCoarseTint.a - 160.0 / 255.0))))), output.vVertexColor.a);");
   }
   material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("emissivePS", `
     uniform float surfaceDetailWeight;
