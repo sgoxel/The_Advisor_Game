@@ -2,6 +2,7 @@
  * This does not discover actors, choose destinations, or change Fantasy Time.
  * Both people and animals can spend real seconds against their own speed pair. */
 export type MetricRoutePoint = Readonly<{ eastM: number; northM: number }>;
+export type FocusPlane = Readonly<{ x: number; y: number; offsetM: number }>;
 export type FocusFootprint = Readonly<{
   /** All directions and the route share the same local east/north metre frame. */
   origin: MetricRoutePoint;
@@ -10,6 +11,8 @@ export type FocusFootprint = Readonly<{
   halfDepthM: number;
   entryBufferM: number;
   exitBufferM: number;
+  /** Optional convex outline, in the same local axes as width and depth. */
+  planes?: readonly FocusPlane[];
 }>;
 export type FocusPace = Readonly<{ nearMps: number; farMps: number }>;
 type SegmentPace = FocusPace | ((segment:number)=>FocusPace);
@@ -83,7 +86,9 @@ type Clip = readonly [startM: number, endM: number];
 function validateFootprint(r: FocusFootprint): void {
   if (![r.origin.eastM, r.origin.northM, r.angleRad, r.halfWidthM, r.halfDepthM,
       r.entryBufferM, r.exitBufferM, r.halfWidthM + r.exitBufferM, r.halfDepthM + r.exitBufferM].every(Number.isFinite) ||
-      r.halfWidthM <= 0 || r.halfDepthM <= 0 || r.entryBufferM < 0 || r.exitBufferM < r.entryBufferM)
+      r.halfWidthM <= 0 || r.halfDepthM <= 0 || r.entryBufferM < 0 || r.exitBufferM < r.entryBufferM ||
+      (r.planes && (r.planes.length < 3 || r.planes.length > 8 || r.planes.some(p =>
+        !Number.isFinite(p.offsetM) || Math.abs(Math.hypot(p.x, p.y) - 1) > 1e-8))))
     throw new RangeError("Expected nested finite focus footprints");
 }
 
@@ -99,7 +104,8 @@ export function inFocusAdmissionArea(point: MetricRoutePoint, focus: FocusFootpr
   validateFootprint(focus);
   if (!Number.isFinite(leadM) || leadM < 0) throw new RangeError("Invalid focus admission lead");
   const { x, y } = localFocusPoint(point, focus), pad = focus.entryBufferM + leadM;
-  return Math.abs(x) <= focus.halfWidthM + pad && Math.abs(y) <= focus.halfDepthM + pad;
+  return Math.abs(x) <= focus.halfWidthM + pad && Math.abs(y) <= focus.halfDepthM + pad &&
+    (!focus.planes || focus.planes.every(p => p.x * x + p.y * y <= p.offsetM + pad));
 }
 
 /** Distances along one straight segment inside the rotated bounding box. */
@@ -114,6 +120,20 @@ function clipSegment(a: FocusPoint, b: FocusPoint, width: number, depth: number,
       lo = Math.max(lo, Math.min(t1, t2)); hi = Math.min(hi, Math.max(t1, t2));
       if (hi < lo) return undefined;
     }
+  }
+  return [lo * length, hi * length];
+}
+
+/** Sweep the same offset half-planes used for admission, not their enclosing box. */
+function clipOutline(a: FocusPoint, b: FocusPoint, planes: readonly FocusPlane[], pad: number, length: number): Clip | undefined {
+  let lo = 0, hi = 1;
+  for (const p of planes) {
+    const da = p.x * a.x + p.y * a.y - p.offsetM - pad;
+    const db = p.x * b.x + p.y * b.y - p.offsetM - pad;
+    if (da > 0 && db > 0) return undefined;
+    if (da > 0) lo = Math.max(lo, da / (da - db));
+    else if (db > 0) hi = Math.min(hi, da / (da - db));
+    if (hi < lo) return undefined;
   }
   return [lo * length, hi * length];
 }
@@ -146,8 +166,16 @@ export function advanceFocusRoute(
     let entry: Clip | undefined, exit: Clip | undefined;
     if (focus) {
       const a = localFocusPoint(route.points[segment], focus, c, s), b = localFocusPoint(route.points[segment + 1], focus, c, s);
-      entry = clipSegment(a, b, focus.halfWidthM + focus.entryBufferM, focus.halfDepthM + focus.entryBufferM, length);
-      exit = clipSegment(a, b, focus.halfWidthM + focus.exitBufferM, focus.halfDepthM + focus.exitBufferM, length);
+      const clip = (pad: number): Clip | undefined => {
+        const bounds = clipSegment(a, b, focus.halfWidthM + pad, focus.halfDepthM + pad, length);
+        if (!bounds || !focus.planes) return bounds;
+        const outline = clipOutline(a, b, focus.planes, pad, length);
+        if (!outline) return;
+        const lo = Math.max(bounds[0], outline[0]), hi = Math.min(bounds[1], outline[1]);
+        if (lo <= hi) return [lo, hi];
+      };
+      entry = clip(focus.entryBufferM);
+      exit = clip(focus.exitBufferM);
     }
     // Per straight segment there are at most two crossings. Ignore tangent
     // contact and use the open interval ahead at a corner or exact boundary.

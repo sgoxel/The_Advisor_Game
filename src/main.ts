@@ -4,7 +4,7 @@ import {createInspectionInput} from "./inspection-input.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
 import {inspectionWheelAction,lookInspection,stepInspection,inspectionStepDuration,type InspectionCollision,type InspectionPose} from "./inspection-locomotion.ts";
-import {inspectionEntry,inspectionHalo,inspectionNearCandidates,inspectionRecenterMotion,inspectionStreamRefresh,inspectionTile,inspectionViewLine,inspectionViewPoint,INSPECTION_LENS} from "./inspection-view.ts";
+import {inspectionAnimalFocus,inspectionEntry,inspectionHalo,inspectionNearCandidates,inspectionRecenterMotion,inspectionStreamRefresh,inspectionTile,inspectionViewLine,inspectionViewPoint,INSPECTION_LENS} from "./inspection-view.ts";
 import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
 import {captureInspectionTileSource,createInspectionDetailCache,type InspectionTileSource} from "./inspection-detail-cache.ts";
 import {urgentTerrainTrimPressure} from "./urgent-terrain-pressure.ts";
@@ -3879,14 +3879,15 @@ async function start() {
 
     // Once the close camera is ready, the geometric margin counts even if
     // scenery hides an animal or the nature layer is switched off.
+    const animalView = inspection ? inspectionViewPoint(inspection.frame, inspection.pose) : view;
     const animalFocus = animalFocusPreview && !document.hidden && ready &&
       !handoffWaitingForDestination && projectionTransition <= .001 && rabbitHalfHeightM < 80
-      ? (() => {
+      ? inspection ? inspectionAnimalFocus(inspection.frame, inspection.pose, view.aspect, movementFocusBuffer) : (() => {
           const { shiftM, shape } = cameraFocusGeometry(view, movementFocusBuffer);
           const shift = shiftM / CANONICAL_METRES_PER_SOURCE_UNIT;
           return { x: view.x + Math.sin(view.yaw) * shift, z: view.z + Math.cos(view.yaw) * shift, shape };
         })() : undefined;
-    wolfGame?.paint(rabbitDetail,view.x,view.z,rabbitHalfHeightM,simulationTick,
+    wolfGame?.paint(rabbitDetail,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,
       tile=>tileCache.get(tile.key)?.entity.enabled===true,animalFocus);
     if(ready&&!eagleRequested&&WORLD_SEED==="ADVISOR-0126-ALDERWICK"){
       eagleRequested=true;
@@ -3933,11 +3934,11 @@ async function start() {
         gazelleScene = createGazelleScene(app,flatRoot,renderFrame);
       }).catch(error => console.warn("Wild gazelles could not be displayed",error));
     }
-    gazelleScene?.update(gazelleDetail,view.x,view.z,rabbitHalfHeightM,simulationTick,gazelleFocus);
-    rabbitScene?.update(rabbitDetail,view.x,view.z,rabbitHalfHeightM,simulationTick,gazelleScene?.supplementalRabbits(),animalFocus);
+    gazelleScene?.update(gazelleDetail,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,gazelleFocus);
+    rabbitScene?.update(rabbitDetail,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,gazelleScene?.supplementalRabbits(),animalFocus);
     // Feed may observe a close view while it is being prepared, but scene
     // publication waits for normal terrain readiness and its presentation gate.
-    dogGameFeed?.focus(view.x,view.z,projectionTransition<=.001?rabbitHalfHeightM:Infinity,simulationTick);
+    dogGameFeed?.focus(animalView.x,animalView.z,projectionTransition<=.001?rabbitHalfHeightM:Infinity,simulationTick);
     const dogFocus=rabbitHalfHeightM<35?animalFocus:undefined;
     if((rabbitDetail||dogFocus)&&dogGameFeed&&!captureStreamingQuiesced)
       dogGameFeed.recoverWarm(performance.now(),key=>tileCache.get(key),
@@ -3952,7 +3953,7 @@ async function start() {
     if(dogScene){
       const scaled=Math.max(0,((now-clock.epoch)/1000)*TIME_SCALE);
       const fraction=evidenceTickPinned===undefined&&!animalFocusPreview?scaled-Math.floor(scaled):0;
-      dogScene.update(dogRoutes??emptyDogRoutes,view.x,view.z,rabbitHalfHeightM,simulationTick,fraction,dogFocus,rabbitDetail);
+      dogScene.update(dogRoutes??emptyDogRoutes,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,fraction,dogFocus,rabbitDetail);
     }
     const duckHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       duckDetail = ready && layers.nature && projectionTransition <= 0.001 && duckHalfHeightM < 80;
@@ -3962,7 +3963,7 @@ async function start() {
         duckScene = createWildDuckScene(app, flatRoot, renderFrame);
       }).catch(error => console.warn("Wild ducks could not be displayed", error));
     }
-    duckScene?.update(duckDetail, view.x, view.z, duckHalfHeightM, simulationTick, animalFocus);
+    duckScene?.update(duckDetail, animalView.x, animalView.z, duckHalfHeightM, simulationTick, animalFocus);
     const pigeonHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       pigeonDetail = ready && layers.nature && layers.structures && projectionTransition <= 0.001 && pigeonHalfHeightM < PIGEON_DETAIL_LIMIT_M;
     const pigeonFocus = pigeonHalfHeightM < PIGEON_DETAIL_LIMIT_M ? animalFocus : undefined;
@@ -3972,7 +3973,7 @@ async function start() {
         pigeonScene = createPigeonScene(app, flatRoot, renderFrame);
       }).catch(error => console.warn("Settlement pigeons could not be displayed", error));
     }
-    pigeonScene?.update(pigeonDetail, view.x, view.z, pigeonHalfHeightM, simulationTick, pigeonFocus);
+    pigeonScene?.update(pigeonDetail, animalView.x, animalView.z, pigeonHalfHeightM, simulationTick, pigeonFocus);
     const frogHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       frogDetail = ready && layers.nature && projectionTransition <= 0.001 && frogHalfHeightM < FROG_DETAIL_LIMIT_M;
     const frogFocus = frogHalfHeightM < FROG_DETAIL_LIMIT_M ? animalFocus : undefined;
@@ -3982,7 +3983,7 @@ async function start() {
         frogScene = createWildFrogScene(app, flatRoot, renderFrame);
       }).catch(error => console.warn("Wild frogs could not be displayed", error));
     }
-    frogScene?.update(frogDetail, view.x, view.z, frogHalfHeightM, simulationTick, frogFocus);
+    frogScene?.update(frogDetail, animalView.x, animalView.z, frogHalfHeightM, simulationTick, frogFocus);
     const npcListOpen = npcListIsOpen();
     const residentInspectorOpen = residentInspectorIsOpen();
     if (!npcListOpen) nearestResidentPending = false;
