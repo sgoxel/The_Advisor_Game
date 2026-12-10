@@ -174,7 +174,7 @@ function isLegacyBridgeTriangle(geometry: Geometry, triangleOffset: number) {
 }
 
 /** Remove the old 10-source-unit-wide deck before adding the authority-shaped deck. */
-export function stripLegacyBridgeDeck(geometry: Geometry): Geometry {
+export function stripLegacyBridgeDeck(geometry: Geometry,onRemoved?:(offset:number)=>void): Geometry {
   // Most fine tiles have no legacy bridge slabs. Avoid allocating and copying
   // every triangle into temporary JS arrays just to return the original mesh.
   // Inspect the exact same indexed RGB triplets as the removal pass: a partial
@@ -195,6 +195,7 @@ export function stripLegacyBridgeDeck(geometry: Geometry): Geometry {
   for (let i = 0; i < geometry.indices.length; i += 3) {
     if (isLegacyBridgeTriangle(geometry, i)) {
       removed = true;
+      onRemoved?.(i);
       continue;
     }
     for (let corner = 0; corner < 3; corner++) {
@@ -617,6 +618,19 @@ export function refineTileSurfacePresentation(
   if (!preserveGround) addGroundRefinement(tile, ground, resolution, matches.length > 0 && waterBoundary);
   addRoadAndBridgeRibbons(tile, ground, prepared, matches);
   data.terrain = mergeGeometry(data.terrain, ground);
-  data.structures = mergeGeometry(stripLegacyBridgeDeck(data.structures), prepared);
+  const removed:number[]|undefined=data.inspectionGroundOverlays?[]:undefined;
+  data.structures = mergeGeometry(stripLegacyBridgeDeck(data.structures,
+    removed?offset=>removed.push(offset):undefined), prepared);
+  // Bridge stripping preserves order but compacts offsets. Later layer merges
+  // append geometry, so remap the existing exact ranges here and only here.
+  if(removed?.length&&data.inspectionGroundOverlays){
+    let i=0;
+    const remap=(offset:number)=>{
+      while(i<removed.length&&removed[i]<offset)i++;
+      return offset-i*3;
+    };
+    data.inspectionGroundOverlays=data.inspectionGroundOverlays.map(([a,b])=>
+      [remap(a),remap(b)] as const).filter(([a,b])=>b>a);
+  }
   return data;
 }

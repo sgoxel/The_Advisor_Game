@@ -29,9 +29,17 @@ export type Geometry = {
   uvs?: Float32Array;
   forestCoarseTint?: Uint8Array;
 };
+/** Half-open index-buffer offsets, always on triangle boundaries. */
+export type StructureSurfaceRange = readonly [start:number,end:number];
 export type TileGeometry = {
   terrain: Geometry;
   structures: Geometry;
+  /** Shallow rendered street/path ribbons over authoritative dry ground. */
+  inspectionGroundOverlays?: readonly StructureSurfaceRange[];
+  /** Base fine-mesh tops, excluding interleaved skirts and later water underlay. */
+  inspectionTerrainTops?: readonly StructureSurfaceRange[];
+  /** Top faces of explicitly authored outdoor steps in the structure layer. */
+  inspectionStairTreads?: readonly StructureSurfaceRange[];
   nature: Geometry;
   streetTrees?: Geometry;
   detail: Geometry;
@@ -438,6 +446,7 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
   // natural surface. Skip only the disposable terrain pass; retain all sites,
   // structures, canonical registration and other layers unmodified.
   let forestCoarseTint: Uint8Array | undefined;
+  const inspectionTerrainTops:StructureSurfaceRange[]=[];
   if (!options.skipBaseTerrain) {
   // Prepared-surface refinement is owned by the common worker adapter.
   // Original WebGL2 forest evidence also shows a visible 128→256 LOD
@@ -563,6 +572,7 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
   };
   for (let z = 0; z < resolution; z++)
     for (let x = 0; x < resolution; x++) {
+      const firstIndex=terrain.i.length;
       const ax = t.minX + x * step,
         az = t.minZ + z * step;
       if(options.terrainOnly){coverageQuad(ax,az,step);continue;}
@@ -595,6 +605,8 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
         } else if (eligible(x,z)) refineDryCell(x,z,a,b,c,d,ca,cb,cc,cd);
         else terrain.quadGradient(a, b, c, d, ca, cb, cc, cd);
       }
+      if(t.size===2&&terrain.i.length>firstIndex)
+        inspectionTerrainTops.push([firstIndex,terrain.i.length]);
       if (z === 0 && !options.terrainOnly)
         terrain.quad(
           a,
@@ -1015,6 +1027,7 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
     builder.relativeTo(originX, originZ);
   return {
     terrain: { ...terrain.finish(), uvs, ...(forestCoarseTint ? { forestCoarseTint } : {}) },
+    ...(inspectionTerrainTops.length?{inspectionTerrainTops}:{}),
     structures: structures.finish(),
     nature: nature.finish(),
     detail: detail.finish(),

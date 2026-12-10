@@ -1,6 +1,6 @@
 import { naturalSurfaceAt } from "./hydrology.ts";
 import { finalSurfaceAt } from './world.ts';
-import type { TileGeometry } from "./geometry.ts";
+import type { StructureSurfaceRange, TileGeometry } from "./geometry.ts";
 import { SiteBuilder, mergeGeometry } from "./site-geometry.ts";
 import { nearbyWilderness } from "./wilderness.ts";
 import { wrapSourceX } from "./planet.ts";
@@ -138,6 +138,7 @@ export function appendWaterfall(site:WildernessSite,x:number,z:number,originX:nu
 export function appendWildernessGeometry(tile: Tile, data: TileGeometry) {
   if (tile.size > 128) return;
   const originX=tile.minX+tile.size/2,originZ=tile.minZ+tile.size/2,body=new SiteBuilder(),detail=new SiteBuilder();
+  const stairTreads:StructureSurfaceRange[]=[];
   for(const site of nearbyWilderness(originX,originZ,tile.size+4,18)) {
     const x=originX+wrapSourceX(site.x-originX),z=site.z;
     if(x<tile.minX||x>=tile.minX+tile.size||z<tile.minZ||z>=tile.minZ+tile.size)continue;
@@ -160,7 +161,14 @@ export function appendWildernessGeometry(tile: Tile, data: TileGeometry) {
       if(site.kind==="dungeon") {
         box(body,-2.4,-4,0,1.2,4.1,2.5,stone);box(body,2.4,-4,0,1.2,4.1,2.5,stone);
         box(body,0,-4,3.5,5.9,.8,2.5,stone);box(body,0,-5.28,.08,3.6,3.4,.14,dark);
-        for(let i=0;i<4;i++)box(body,0,-7-i*.6,0,4.2,.1+i*.12,.55,stone);
+        for(let i=0;i<4;i++){
+          const start=body.indexCount;
+          box(body,0,-7-i*.6,0,4.2,.1+i*.12,.55,stone);
+          // box() emits exactly four risers then the top quad. Its risers
+          // remain solid; only this authored tread supplies optional footing.
+          if(tile.size===2)stairTreads.push([data.structures.indices.length+start+24,
+            data.structures.indices.length+body.indexCount]);
+        }
       }
       if(tile.size<=16)for(let i=0;i<12;i++)box(detail,Math.sin(i*2.4)*10,Math.cos(i*2.4)*9,0,.5+(i%3)*.3,.35,.7,stone);
     } else if(site.kind==="cave"||site.kind==="mine"||site.kind==="cliff") {
@@ -178,5 +186,6 @@ export function appendWildernessGeometry(tile: Tile, data: TileGeometry) {
     }
     // Forest/hill/lake/waterfall markers describe existing natural surfaces, not substitute fake terrain.
   }
+  if(stairTreads.length)data.inspectionStairTreads=stairTreads;
   data.structures=mergeGeometry(data.structures,body.finish());data.detail=mergeGeometry(data.detail,detail.finish());
 }

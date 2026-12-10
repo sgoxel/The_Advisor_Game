@@ -1,4 +1,9 @@
+import {createInspectionLock} from "./inspection-pointer-lock.ts";
+import {createInspectionNativeWorld} from "./inspection-native-world.ts";
+import {inspectionWheelAction,lookInspection,stepInspection,type InspectionCollision,type InspectionPose} from "./inspection-locomotion.ts";
+import {inspectionEntry,inspectionHalo,inspectionNearCandidates,inspectionRecenterMotion,inspectionStreamRefresh,inspectionTile,inspectionViewLine,inspectionViewPoint,INSPECTION_LENS} from "./inspection-view.ts";
 import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
+import {captureInspectionTileSource,createInspectionDetailCache,type InspectionTileSource} from "./inspection-detail-cache.ts";
 import {urgentTerrainTrimPressure} from "./urgent-terrain-pressure.ts";
 import type {createGroundBillboardDriver,BillboardInput} from "./ground-billboard-driver.ts";
 import type {startCampaignWolves} from "./wolf-game-boot.ts";
@@ -344,6 +349,7 @@ let surfaceDetail = 1;
 let lodTransition: { oldKeys: string[]; newKeys: string[]; started: number } | undefined;
 type CachedTile = {
   billboardInput?: BillboardInput;
+  inspectionSource?:InspectionTileSource;
   kind: TileJobKind;
   tile: Tile;
   entity: pc.Entity;
@@ -465,7 +471,7 @@ let captureStreamingQuiesced = false;
  let focusedOwnedDoorPin: OwnedDoorViewPin | undefined;
 const uploads: {
   workerSeed?:string;
-  natural?:Readonly<{replaced:boolean}>;
+  natural?:Readonly<{replaced:boolean;surfaceVertices?:number}>;
   kind: TileJobKind;
   jobKey: string;
   tile: Tile;
@@ -619,6 +625,81 @@ const focusPreviewEnv = (import.meta as ImportMeta & {
 // The public build exposes the tested behavior by explicit opt-in while its
 // known saved-history edge cases are still being worked through. The regular
 // game keeps its current timing and never reads the preview position store.
+const inspectionPreviewRequested = new URLSearchParams(globalThis.location?.search).get("fps-inspection") === "1" &&
+  typeof canvas.requestPointerLock === "function" && matchMedia("(pointer:fine) and (hover:hover)").matches;
+const inspectionDetail = inspectionPreviewRequested ? createInspectionDetailCache() : undefined;
+let inspectionCachedSourceBytes=0;
+const inspectionBytes=()=>inspectionCachedSourceBytes+(inspectionDetail?.indexedBytes??0);
+const inspectionProtectedTiles = new Set<string>();
+type InspectionSession={frame:LocalRenderFrame;world:InspectionCollision;pose:InspectionPose};
+let inspection:InspectionSession|undefined, inspectionPending:InspectionSession|undefined;
+let inspectionPlanAnchor:InspectionPose|undefined, inspectionArmed=false, inspectionLookSamples=0;
+let inspectionLock:ReturnType<typeof createInspectionLock>|undefined;
+let inspectionHint:HTMLElement|undefined;
+const inspectionKeys=new Set<string>();
+let inspectionFocusKeys:string[]=[];
+const inspectionAtLimit=()=>view.halfHeight<=MIN_HALF_HEIGHT+1e-8&&!bridgeInspectionAngle&&projectionTransition<=.001;
+function showInspectionHint(text:string){
+  if(inspectionHint){inspectionHint.textContent=text;inspectionHint.hidden=!text;}
+}
+function clearInspectionEntry(){
+  inspectionArmed=false;
+  inspectionPending=undefined;
+  showInspectionHint("");
+}
+function offerInspection(){
+  if(!inspectionDetail||!inspectionLock||inspectionLock.phase!=="map"||!inspectionAtLimit())return;
+  inspectionArmed=true;
+  if(!ready||!inspectionFocusKeys.length||
+      inspectionFocusKeys.some(key=>{const row=tileCache.get(key);return !row?.entity.enabled||!inspectionDetail.get(key,row.serial);})) {
+    showInspectionHint("Preparing nearby ground… Click the map to enter when ready.");
+    return;
+  }
+  const frame=new LocalRenderFrame(view.x,view.z);
+  const world=createInspectionNativeWorld({
+    frame, tileAtSource:p=>inspectionTile(p.x,p.z), neighbourhood:inspectionHalo,
+    index(tile){
+      const r=tileCache.get(tile.key);
+      return r?.entity.enabled&&r.kind==="detail"&&r.tile.size===2&&r.workerSeed===WORLD_SEED
+        ? inspectionDetail.get(tile.key,r.serial):undefined;
+    },
+    isDryWalkable(p){
+      const surface=finalSurfaceAt(p.x,p.z);
+      return surface.walkable&&surface.water.kind==="none"&&surface.deckHeight===null;
+    },
+  });
+  const pose=inspectionEntry(view.yaw,world);
+  if(!pose){showInspectionHint("No safe footing here. Scroll out or press Escape.");return;}
+  inspectionPending={frame,world,pose};
+  pressed.clear();
+  canvas.focus({preventScroll:true});
+  showInspectionHint("Entering first-person inspection…");
+  if(!inspectionLock.attempt()){inspectionPending=undefined;showInspectionHint("Click the map to enter first-person inspection.");}
+}
+function prepareInspectionFrame(dt:number){
+  if(!inspectionDetail)return;
+  if(inspectionFocusKeys.length){
+    // A GPU cache hit does not replay its worker packet. Refill an evicted
+    // collision entry from that exact still-rendered upload, not from guesses
+    // or extra worker work. At most one rehydrate and one prepare per frame.
+    for(const key of inspectionFocusKeys){
+      const row=tileCache.get(key);
+      if(row?.entity.enabled&&row.inspectionSource&&!inspectionDetail.has(key,row.serial)){
+        inspectionDetail.retainCaptured(key,row.serial,row.inspectionSource,inspectionProtectedTiles);
+        break;
+      }
+    }
+    inspectionDetail.prepareOne(inspectionFocusKeys);
+  }
+  if(!inspection)return;
+  if(document.activeElement===canvas&&document.pointerLockElement===canvas){
+    const p=inspection.pose;
+    if(inspectionKeys.size||!p.grounded)inspection.pose=stepInspection(p,{forward:inspectionKeys.has("KeyW"),
+      back:inspectionKeys.has("KeyS"),left:inspectionKeys.has("KeyA"),right:inspectionKeys.has("KeyD")},dt,inspection.world);
+    if(inspectionStreamRefresh(inspectionPlanAnchor,inspection.pose))selectionDirty=true;
+  }
+}
+
 const residentFocusPublicPreview = new URLSearchParams(globalThis.location?.search).get("resident-focus") === "1";
 const residentFocusPreview = residentFocusPublicPreview || focusPreviewEnv.VITE_ADVISOR_FOCUS_PREVIEW === "1";
 const residentFocusSavePreview = residentFocusPreview &&
@@ -843,6 +924,7 @@ function panScreen(ax: number, ay: number, bx: number, by: number) {
 }
 
 function updateNavigationHud() {
+  if(inspection)return; // The FPS view has no top-down map scale or focus ruler.
   const fingerprint = [
     view.x,
     view.z,
@@ -1014,6 +1096,8 @@ function applyPresentation() {
     targetY = elevationToRenderY(localVisibleSurfaceHeight(view.x, view.z)),
     focusRender = renderFrame.sourceToRender(view.x, view.z);
   globeShown = fullGlobe;
+  const lens=camera.camera!;
+  if(!inspection&&lens.projection!==pc.PROJECTION_ORTHOGRAPHIC)lens.projection=pc.PROJECTION_ORTHOGRAPHIC;
   document.body.classList.toggle("globe-mode", fullGlobe);
   document.body.classList.toggle("handoff-mode", active && !fullGlobe);
   if (active) {
@@ -1035,31 +1119,44 @@ function applyPresentation() {
     flatRoot.enabled = true;
     globe.setVisible(false);
     globe.setBlend(0);
-    const distance = view.halfHeight * 2.2 + 200;
-    // Zoom changes the orthographic footprint, never the local view pitch.
-    // Only an explicit bridge-inspection action may use a distinct fixed angle.
-    const elevationAngle = bridgeInspectionAngle ? Math.PI / 6 : cameraElevationForHalfHeight(view.halfHeight);
-    const horizontal = distance * Math.cos(elevationAngle);
-    camera.setPosition(
-      focusRender.x + Math.sin(view.yaw) * horizontal,
-      targetY + distance * Math.sin(elevationAngle),
-      focusRender.z + Math.cos(view.yaw) * horizontal,
-    );
-    camera.lookAt(focusRender.x, targetY, focusRender.z);
-    camera.camera!.orthoHeight = view.halfHeight;
-    // Orthographic depth precision depends on the whole clip range. Keeping the
-    // realm-sized range at Street scale quantizes distinct seabed/water surfaces
-    // into the same depth on WebGL2. Bound it to the visible local footprint plus
-    // camera distance and generous terrain/model clearance; globe owns its lens.
-    camera.camera!.farClip = Math.max(512, distance +
-      2 * view.halfHeight * Math.hypot(1, camera.camera!.aspectRatio) + 128);
-    // The ~200-unit orthographic camera can look across steep settlement pads,
-    // roofs and river decks. A near plane just 4–19 units before its focus
-    // can clip every world mesh even while real tiles are ready and clickable.
-    // Orthographic depth precision is linear; use a full foreground range.
-    const below = 2 + view.halfHeight * 4;
-    camera.camera!.nearClip = 0.1;
-    if (sunLight) sunLight.shadowDistance = Math.min(420, distance + below);
+    if(inspection){
+      const line=inspectionViewLine(inspection.frame,inspection.pose);
+      const eye=renderFrame.sourceToRender(line.eye.x,line.eye.z,line.eyeM),
+        look=renderFrame.sourceToRender(line.look.x,line.look.z,line.lookM);
+      camera.setPosition(eye.x,eye.y,eye.z);
+      camera.lookAt(look.x,look.y,look.z);
+      lens.projection=pc.PROJECTION_PERSPECTIVE;
+      lens.fov=INSPECTION_LENS.fov;
+      lens.nearClip=elevationToRenderY(INSPECTION_LENS.nearM);
+      lens.farClip=elevationToRenderY(INSPECTION_LENS.farM);
+      if(sunLight)sunLight.shadowDistance=lens.farClip;
+    }else{
+      const distance = view.halfHeight * 2.2 + 200;
+      // Zoom changes the orthographic footprint, never the local view pitch.
+      // Only an explicit bridge-inspection action may use a distinct fixed angle.
+      const elevationAngle = bridgeInspectionAngle ? Math.PI / 6 : cameraElevationForHalfHeight(view.halfHeight);
+      const horizontal = distance * Math.cos(elevationAngle);
+      camera.setPosition(
+        focusRender.x + Math.sin(view.yaw) * horizontal,
+        targetY + distance * Math.sin(elevationAngle),
+        focusRender.z + Math.cos(view.yaw) * horizontal,
+      );
+      camera.lookAt(focusRender.x, targetY, focusRender.z);
+      camera.camera!.orthoHeight = view.halfHeight;
+      // Orthographic depth precision depends on the whole clip range. Keeping the
+      // realm-sized range at Street scale quantizes distinct seabed/water surfaces
+      // into the same depth on WebGL2. Bound it to the visible local footprint plus
+      // camera distance and generous terrain/model clearance; globe owns its lens.
+      camera.camera!.farClip = Math.max(512, distance +
+        2 * view.halfHeight * Math.hypot(1, camera.camera!.aspectRatio) + 128);
+      // The ~200-unit orthographic camera can look across steep settlement pads,
+      // roofs and river decks. A near plane just 4–19 units before its focus
+      // can clip every world mesh even while real tiles are ready and clickable.
+      // Orthographic depth precision is linear; use a full foreground range.
+      const below = 2 + view.halfHeight * 4;
+      camera.camera!.nearClip = 0.1;
+      if (sunLight) sunLight.shadowDistance = Math.min(420, distance + below);
+    }
   }
   for (const material of [worldMaterial, terrainMaterial, forestTerrainMaterial, midForestTerrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) if (material) {
     // Replace terrain pixels rather than stacking translucent skirts over the
@@ -1186,6 +1283,8 @@ function notePoleLimit(side: "north" | "south") {
   poleStopCount++;
 }
 function navigate(x: number, z: number, height = view.halfHeight) {
+  if(inspectionLock?.phase==="immersive"||inspectionLock?.phase==="requesting")inspectionLock.leave("previous-map");
+  if(inspectionArmed)clearInspectionEntry();
   view.halfHeight = Math.max(
     MIN_HALF_HEIGHT,
     Math.min(Math.max(GLOBE_FROM, globeFit) * 1.3, height),
@@ -1286,7 +1385,7 @@ function prefetchCandidates(): Tile[] {
 function terrainAdmissionEstimate(){
   const surfaceBytes=globe?globe.stats.textureWidth*globe.stats.textureHeight*4:0,
     readyBytes=uploads.reduce((sum,job)=>sum+estimateGeometryBytes(job.data),0),
-    cpuBytes=cachedGeometryBytes+readyBytes+surfaceBytes+continuityCpuBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes(),
+    cpuBytes=cachedGeometryBytes+readyBytes+surfaceBytes+continuityCpuBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes()+inspectionBytes(),
     gpuBytes=cachedGeometryBytes+Math.ceil(surfaceBytes*4/3);
   return {cpuBytes,gpuBytes};
 }
@@ -1303,7 +1402,7 @@ function combinedResourcePressureBytes(): number {
   const surface = globe ? globe.stats.textureWidth * globe.stats.textureHeight * 4 : 0;
   const vram = measureDeviceVram();
   const assets = vram ? { textures: 0, meshes: 0 } : measureAssetBytes();
-  const cpu = cachedGeometryBytes + ready + continuityCpuBytes() + (dogGameFeed?.bytes??0)+wolfRetainedBytes() + (vram ? 0 : surface);
+  const cpu = cachedGeometryBytes + ready + continuityCpuBytes() + (dogGameFeed?.bytes??0)+wolfRetainedBytes() + inspectionBytes() + (vram ? 0 : surface);
   const gpu = ready + (vram ? vram.total : cachedGeometryBytes + Math.ceil(surface * 4 / 3) + assets.textures + assets.meshes);
   return cpu + gpu;
 }
@@ -1425,7 +1524,29 @@ function tryWolfNative():boolean{
 function refreshSelection() {
   // Reserve bounded capacity for old and incoming coverage during the 240 ms blend.
   view.cameraSideReach = cameraSideReliefReach(view, (x, z) => localVisibleSurfaceHeight(x, z), localVisibleSurfaceHeight(view.x, view.z));
-  wanted = selectTiles(view, 190, Math.floor(streamingBudget.activePatches / 2));
+  const limit=Math.floor(streamingBudget.activePatches/2);
+  const localView=inspection?{...view,...inspectionViewPoint(inspection.frame,inspection.pose),cameraSideReach:0}:view;
+  wanted=selectTiles(localView,190,limit);
+  inspectionFocusKeys=[];
+  inspectionProtectedTiles.clear();
+  if(inspectionDetail&&inspectionAtLimit()){
+    const near=inspectionTile(localView.x,localView.z), ring=near&&inspectionHalo(near);
+    if(ring&&ring.length<=limit){
+      const preferred=new Map(ring.map(t=>[t.key,t]));
+      if(inspection){
+        for(const tile of inspectionNearCandidates(inspection.frame,inspection.pose))preferred.set(tile.key,tile);
+        const forward=inspectionViewPoint(inspection.frame,inspection.pose,16), t=inspectionTile(forward.x,forward.z);
+        for(const tile of (t&&inspectionHalo(t))??[])preferred.set(tile.key,tile);
+      }
+      // Only index collision candidates, not every fine tile selected for
+      // top-down relief. The latter still renders normally on the GPU.
+      inspectionFocusKeys=[...preferred.keys()].slice(0,limit);
+      for(const key of inspectionFocusKeys)inspectionProtectedTiles.add(key);
+      for(const tile of wanted)if(tile.size===2)preferred.set(tile.key,tile);
+      wanted=[...preferred.values()].slice(0,limit);
+    }
+  }
+  inspectionPlanAnchor=inspection?.pose;
   if (wanted.some(tile => tile.size === 64)) {
     const limit = Math.floor(streamingBudget.activePatches / 2);
     const key = [Math.round(view.x/8),Math.round(view.z/8),view.yaw,view.elevationAngle,view.pixels,view.aspect,limit].join("/");
@@ -1458,7 +1579,9 @@ function refreshSelection() {
   const [forestBandLow,forestBandHigh]=midForestBand;
   midForestTerrainMaterial?.setParameter("forestParentWeight", forestBandHigh<=forestBandLow?0:
     forestCoarseWeight(view.halfHeight,[forestBandHigh-(forestBandHigh-forestBandLow)*.25,forestBandHigh]));
-  coverageTiles = selectTiles(view, Math.max(512,view.pixels*.75), 16);
+  const coverageView=inspection?{...localView,...inspectionViewPoint(inspection.frame,inspection.pose,18),
+    halfHeight:metresToSource(INSPECTION_LENS.farM*1.15)}:view;
+  coverageTiles=selectTiles(coverageView,Math.max(512,view.pixels*.75),16);
   coverageComplete = false; coverageStartedAt = performance.now(); coverageDurationMs = 0;
   const nextWantedKeys = new Set(wanted.map((tile) => tile.key));
   for (const tile of wanted)
@@ -1550,6 +1673,10 @@ function processStreaming(material: pc.StandardMaterial) {
     const ground=next.data.terrain;
     const billboardInput=next.kind==="detail"&&next.tile.size===2?
       {tile:next.tile,serial:uploadSerial,terrain:{positions:ground.positions,indices:ground.indices,colors:ground.colors}}:undefined;
+    const inspectionSource=inspectionDetail&&next.kind==="detail"&&next.tile.size===2&&next.workerSeed===WORLD_SEED
+      ? captureInspectionTileSource(next.natural?.replaced===true?(next.natural.surfaceVertices??0):0,next.data)
+      : undefined;
+    inspectionCachedSourceBytes+=(inspectionSource?.charge??0)-(tileCache.get(next.jobKey)?.inspectionSource?.charge??0);
     tileCache.set(next.jobKey, {
       kind: next.kind,
       tile: next.tile,
@@ -1558,11 +1685,12 @@ function processStreaming(material: pc.StandardMaterial) {
       used: revision,
       bytes,
       serial: uploadSerial,
-      billboardInput,
+      billboardInput,inspectionSource,
       chimneyMouths: next.data.chimneyMouths,
       workerSeed:next.workerSeed,
       nativeAdaptive:next.natural?.replaced===true,
     });
+    if(inspectionSource)inspectionDetail?.retainCaptured(next.jobKey,uploadSerial,inspectionSource,inspectionProtectedTiles);
     cachedGeometryBytes += bytes;
     uploadsThisFrame++;
     maxUploadsPerFrame = Math.max(maxUploadsPerFrame, uploadsThisFrame);
@@ -1695,6 +1823,8 @@ function processStreaming(material: pc.StandardMaterial) {
         // MeshInstance destruction releases its mesh reference and GPU buffers.
         record.entity.destroy();
         tileCache.delete(key);
+        inspectionDetail?.drop(key);
+        inspectionCachedSourceBytes-=(record.inspectionSource?.charge??0);
         buildingGlowTiles.delete(key);
         cachedGeometryBytes = Math.max(0, cachedGeometryBytes - record.bytes);
         evictions++;
@@ -2148,6 +2278,10 @@ function inspectCell(screenX: number, screenY: number) {
  * The same camera angle is supplied to tile bounds and resident queries so
  * the extra visible valley/crest is actually streamed, not an empty border. */
 function setTerrainReliefView(enabled: boolean, updateNow = true) {
+  if(enabled){
+    if(inspectionLock?.phase==="immersive"||inspectionLock?.phase==="requesting")inspectionLock.leave("previous-map");
+    if(inspectionArmed)clearInspectionEntry();
+  }
   bridgeInspectionAngle = enabled;
   view.elevationAngle = enabled ? Math.PI / 6 : undefined;
   residentSearchWindow = undefined;
@@ -2165,6 +2299,59 @@ function setTerrainReliefView(enabled: boolean, updateNow = true) {
 }
 
 function setupControls() {
+  if(inspectionDetail){
+    const status=document.createElement("div");
+    status.id="inspection-hint";
+    status.setAttribute("role","status");
+    Object.assign(status.style,{position:"fixed",bottom:"94px",left:"50%",transform:"translateX(-50%)",zIndex:"30",
+      padding:"8px 12px",color:"#fff",background:"#191914e8",borderRadius:"6px",font:"14px system-ui",pointerEvents:"none"});
+    status.hidden=true;document.body.append(status);inspectionHint=status;
+    let savedFov:number|undefined;
+    inspectionLock=createInspectionLock({
+      owns:()=>document.pointerLockElement===canvas,
+      request:()=>canvas.requestPointerLock(),
+      release:()=>document.exitPointerLock(),
+      began(){
+        if(!inspectionPending||!inspectionAtLimit()){
+          inspectionLock?.leave("previous-map");return;
+        }
+        inspection=inspectionPending;inspectionPending=undefined;inspectionArmed=false;inspectionLookSamples=0;residentPickGeneration++;
+        pressed.clear();inspectionKeys.clear();
+        savedFov=camera.camera!.fov;
+        document.body.classList.add("inspection-mode");
+        showInspectionHint("Inspection mode · WASD and mouse · Scroll out or Esc");
+        updateCamera();
+      },
+      finished(destination){
+        const previous=inspection;
+        inspection=undefined;inspectionPending=undefined;inspectionPlanAnchor=undefined;
+        if(savedFov!==undefined){camera.camera!.fov=savedFov;savedFov=undefined;}
+        pressed.clear();inspectionKeys.clear();clearInspectionEntry();navigationFingerprint="";
+        document.body.classList.remove("inspection-mode");
+        if(previous&&destination==="inspect-location"){
+          const p=inspectionViewPoint(previous.frame,previous.pose);
+          navigate(p.x,p.z,MIN_HALF_HEIGHT);
+        }else updateCamera();
+      },
+      failed(){
+        inspectionPending=undefined;
+        if(inspectionArmed)showInspectionHint("Click the map to enter first-person inspection.");
+      },
+    });
+    document.addEventListener("pointerlockchange",()=>inspectionLock?.change());
+    document.addEventListener("pointerlockerror",()=>inspectionLock?.error());
+    document.addEventListener("mousemove",event=>{
+      if(inspection&&document.pointerLockElement===canvas&&document.activeElement===canvas){
+        if(event.movementX===0&&event.movementY===0)return;
+        if(inspectionRecenterMotion(++inspectionLookSamples,event.movementX,event.movementY))return;
+        inspection.pose=lookInspection(inspection.pose,event.movementX,event.movementY);
+      }
+    });
+    canvas.addEventListener("blur",()=>{inspectionKeys.clear();});
+    window.addEventListener("blur",()=>{
+      inspectionKeys.clear();inspectionLock?.leave("previous-map");clearInspectionEntry();
+    });
+  }
   $<HTMLSelectElement>("map-scale").replaceChildren(
     ...SCALE_LADDER.map((value) => {
       const option = document.createElement("option");
@@ -2208,6 +2395,8 @@ function setupControls() {
     }
   };
   canvas.addEventListener("pointerdown", measureInput<PointerEvent>((event) => {
+    if(inspection||inspectionLock?.phase==="requesting")return;
+    if(inspectionArmed&&event.pointerType==="mouse"){event.preventDefault();offerInspection();return;}
     // A newer tap or drag invalidates an outstanding GPU selection readback.
     residentPickGeneration++;
     try {
@@ -2228,6 +2417,7 @@ function setupControls() {
     }
   }));
   canvas.addEventListener("pointermove", measureInput<PointerEvent>((event) => {
+    if(inspection||inspectionLock?.phase==="requesting")return;
     const previous = pointers.get(event.pointerId);
     if (!previous) return;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -2249,6 +2439,7 @@ function setupControls() {
     } else panScreen(previous.x, previous.y, event.clientX, event.clientY);
   }));
   canvas.addEventListener("pointerup", measureInput<PointerEvent>((event) => {
+    if(inspection||inspectionLock?.phase==="requesting"){endPointer(event.pointerId);return;}
     if (!moved && pointers.size === 1 && projectionTransition <= 0.001) {
       // A click on a villager opens its character popup; anywhere else inspects the ground.
       const resident = pickResidentAt?.(event.clientX, event.clientY);
@@ -2274,6 +2465,11 @@ function setupControls() {
     "wheel",
     measureInput<WheelEvent>((event) => {
       event.preventDefault();
+      const action=inspectionWheelAction(inspection?"immersive":inspectionDetail?"map":"disabled",
+        inspectionAtLimit()&&!pointers.size,event.deltaY,event.ctrlKey||event.metaKey);
+      if(action==="exit-current"){inspectionLock?.leave("inspect-location");return;}
+      if(action==="enter"){offerInspection();return;}
+      if(action==="hold")return;
       navigate(
         view.x,
         view.z,
@@ -2373,7 +2569,19 @@ function setupControls() {
       setLayers();
     };
   window.addEventListener("keydown", measureInput<KeyboardEvent>((event) => {
+    if(event.key==="Escape"&&(inspection||inspectionArmed||inspectionLock?.phase==="requesting")){
+      inspectionLock?.leave("previous-map");clearInspectionEntry();event.preventDefault();return;
+    }
     if (document.activeElement !== canvas) return;
+    if(inspection||inspectionLock?.phase==="requesting"){
+      if(!event.ctrlKey&&!event.metaKey&&!event.altKey){
+        if(inspection&&/^Key[WASD]$/.test(event.code))inspectionKeys.add(event.code);
+        // Keep map shortcuts and arrow scrolling out of the locked canvas; Tab
+        // can still move focus to an overlay, which clears the movement keys.
+        if(event.key.length===1||/^Arrow/.test(event.key)||event.key==="Enter")event.preventDefault();
+      }
+      return;
+    }
     if (event.key === "Enter") {
       event.preventDefault();
       if (!event.repeat && projectionTransition <= .001) {
@@ -2407,7 +2615,7 @@ function setupControls() {
       event.preventDefault();
     }
   }));
-  window.addEventListener("keyup", measureInput<KeyboardEvent>((event) => pressed.delete(event.key)));
+  window.addEventListener("keyup", measureInput<KeyboardEvent>((event) => {pressed.delete(event.key);inspectionKeys.delete(event.code);}));
   window.addEventListener("blur", () => pressed.clear());
   window.addEventListener("resize", () => {
     app.resizeCanvas();
@@ -2529,6 +2737,8 @@ async function start() {
   device.on("devicelost", () => {
     rendererLossCount++;
     rendererState.phase = "lost";
+    inspectionLock?.leave("previous-map");
+    clearInspectionEntry();
     // Truthful message: recovery is automatic if the device returns, so never
     // demand a reload. The snapshot proves nothing changed across the loss.
     const report = describeDeviceLoss(currentPreservedState());
@@ -3536,6 +3746,7 @@ async function start() {
   let billboardSelectionKey="", billboardTiles:readonly BillboardInput[]=[];
   app.on("update", (dt: number) => {
     if (rendererState.phase === "lost") return;
+    prepareInspectionFrame(dt);
     const cpuUpdateStarted = performance.now();
     cpuFrameStartedAt = cpuUpdateStarted;
     // Adaptive resolution: average the frame time, decide every couple of seconds.
@@ -3590,7 +3801,7 @@ async function start() {
         groundBillboards=createGroundBillboardDriver(app,flatRoot,renderFrame);
       }).catch(error=>console.warn("Decorative vegetation could not be displayed",error));
     }
-    groundBillboards?.update(spritesVisible,billboardTiles,camera,performance.now()/1000,daylightTintUniform,{x:view.x,z:view.z});
+    groundBillboards?.update(spritesVisible,billboardTiles,camera,performance.now()/1000,daylightTintUniform,inspection?inspectionViewPoint(inspection.frame,inspection.pose):{x:view.x,z:view.z});
 
     wolfGame?.paint(rabbitDetail,view.x,view.z,rabbitHalfHeightM,simulationTick,
       tile=>tileCache.get(tile.key)?.entity.enabled===true);
@@ -4301,14 +4512,14 @@ async function start() {
     const dz =
       (pressed.has("s") || pressed.has("ArrowDown") ? 1 : 0) -
       (pressed.has("w") || pressed.has("ArrowUp") ? 1 : 0);
-    if (dx || dz)
+    if (!inspection&&(dx || dz))
       panScreen(
         innerWidth / 2,
         innerHeight / 2,
         innerWidth / 2 - dx * speed,
         innerHeight / 2 - dz * speed,
       );
-    if (pressed.has("q") || pressed.has("e")) {
+    if (!inspection&&(pressed.has("q") || pressed.has("e"))) {
       view.yaw += (pressed.has("e") ? 1 : -1) * dt * 0.7;
       updateCamera();
     }
@@ -4450,6 +4661,21 @@ async function start() {
   Object.defineProperty(window, "advisorWorld", {
     value: {
       seed: WORLD_SEED,
+      inspectionEvidence:()=>({
+        enabled:!!inspectionDetail, mode:inspectionLock?.phase??"map", armed:inspectionArmed,
+        projection:camera.camera!.projection===pc.PROJECTION_PERSPECTIVE?"perspective":"orthographic",
+        map:{x:view.x,z:view.z,halfHeight:view.halfHeight,yaw:view.yaw},
+        pose:inspection?.pose??null, source:inspection&&inspectionViewPoint(inspection.frame,inspection.pose),
+        eyeM:inspection?inspectionViewLine(inspection.frame,inspection.pose).eyeM:null,
+        direction:{x:camera.forward.x,y:camera.forward.y,z:camera.forward.z},
+        coherent:coverageComplete&&!lodTransition,
+        tiles:inspectionFocusKeys.length,
+        indexed:inspectionFocusKeys.filter(key=>{
+          const row=tileCache.get(key);
+          return row?.entity.enabled&&inspectionDetail?.get(key,row.serial);
+        }).length,
+        bytes:inspectionDetail?.bytes??0, receipts:inspectionCachedSourceBytes,
+      }),
       groundBillboards:()=>groundBillboards?.evidence()??null,
       workerSeeds: () => Object.fromEntries(workerSeeds),
       chimneySmoke:()=>({visible:!!smokeScene&&smokeMouths.length>0,mouths:smokeMouths,...smokeScene?.evidence()}),
@@ -4983,7 +5209,7 @@ async function start() {
             readyUploadBytes: readyGeometryBytes,
             surfaceBytes,
             continuityCpuBytes: continuityRetainedBytes(),
-            transientCpuBytes: continuityTransientBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes(),
+            transientCpuBytes: continuityTransientBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes()+inspectionBytes(),
             // Measured from the live asset registry, not estimated.
             assetTextureBytes: assetBytes.textures,
             assetMeshBytes: assetBytes.meshes,

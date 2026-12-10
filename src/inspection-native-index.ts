@@ -1,0 +1,154 @@
+import type {InspectionBounds,InspectionSolid} from "./inspection-contact.ts";
+import type {StructureSurfaceRange} from "./geometry-core.ts";
+import type {InspectionGround} from "./inspection-locomotion.ts";
+
+type Layer = Readonly<{positions:Float32Array; indices:Uint32Array; groundOverlays?:readonly StructureSurfaceRange[]; stairTreads?:readonly StructureSurfaceRange[]; surfaceRanges?:readonly StructureSurfaceRange[]}>;
+type Face = InspectionBounds & {
+  x:number; y:number; z:number; ux:number; uz:number; vx:number; vz:number;
+  det:number; gx:number; gz:number; slope:number;
+};
+const CELL=4, MAX_FACES=40_000, MAX_REFS=180_000, MAX_AXIS_CELLS=128;
+const cell=(v:number)=>Math.floor(v/CELL);
+const key=(x:number,z:number)=>x+":"+z;
+const bounds=(a:InspectionBounds,b:InspectionBounds)=>
+  a.minX<=b.maxX&&b.minX<=a.maxX&&a.minZ<=b.maxZ&&b.minZ<=a.maxZ&&
+  a.minY<=b.maxY&&b.minY<=a.maxY;
+
+type Footprint=Pick<InspectionBounds,"minX"|"maxX"|"minZ"|"maxZ">;
+type Point={x:number;z:number};
+function clip(points:readonly Point[],signed:(p:Point)=>number):Point[]{
+  const inside:Point[]=[];
+  for(let i=0;i<points.length;i++){
+    const a=points[i],b=points[(i+1)%points.length],u=signed(a),v=signed(b);
+    if(u>=0)inside.push(a);
+    if((u<0&&v>0)||(u>0&&v<0)){
+      const t=u/(u-v);
+      inside.push({x:a.x+(b.x-a.x)*t,z:a.z+(b.z-a.z)*t});
+    }
+  }
+  return inside;
+}
+function clippedTread(f:Face,q:Footprint){
+  const p=[{x:f.x,z:f.z},{x:f.x+f.ux,z:f.z+f.uz},{x:f.x+f.vx,z:f.z+f.vz}];
+  return clip(clip(clip(clip(p,a=>a.x-q.minX),a=>q.maxX-a.x),a=>a.z-q.minZ),a=>q.maxZ-a.z);
+}
+function validRanges(ranges:readonly StructureSurfaceRange[],length:number){
+  let last=0;
+  for(const [a,b] of ranges){
+    if(![a,b].every(n=>Number.isInteger(n)&&n%3===0)||a<last||b<=a||b>length)return false;
+    last=b;
+  }
+  return true;
+}
+
+// Build on demand for the current renderer tile + upload serial only. Local
+// coordinates remain relative to the tile's own patch and are in metres.
+// No synthetic surface, skirts, foliage or lower-LOD terrain can grant entry.
+export function buildInspectionNativeIndex(
+  terrain:Layer, topVertexCount:number, solids:readonly Layer[], metresPerUnit:number,
+) {
+  if(!Number.isFinite(metresPerUnit)||metresPerUnit<=0||
+    !Number.isInteger(topVertexCount)||topVertexCount<0||(!topVertexCount&&!terrain.surfaceRanges?.length)||
+    topVertexCount*3>terrain.positions.length) return;
+  const floors=new Map<string,Face[]>(), treads=new Map<string,Face[]>(), obstacles=new Map<string,InspectionSolid[]>();
+  let faces=0, solidFaces=0, refs=0;
+  function append<T extends InspectionBounds>(grid:Map<string,T[]>,f:T) {
+    const a=cell(f.minX), b=cell(f.maxX), c=cell(f.minZ), d=cell(f.maxZ);
+    if(![a,b,c,d].every(Number.isSafeInteger)||b-a>=MAX_AXIS_CELLS||d-c>=MAX_AXIS_CELLS)return false;
+    refs+=(b-a+1)*(d-c+1);
+    if(refs>MAX_REFS)return false;
+    for(let j=c;j<=d;j++)for(let i=a;i<=b;i++){
+      const k=key(i,j), l=grid.get(k);
+      if(l)l.push(f);else grid.set(k,[f]);
+    }
+    return true;
+  }
+  function ingest(layer:Layer,top:boolean) {
+    const {positions:p,indices,groundOverlays:overlay=[],stairTreads:stairs=[],surfaceRanges:tops=[]}=layer;
+    if(p.length%3||indices.length%3||(faces+=indices.length/3)>MAX_FACES||
+       !validRanges(overlay,indices.length)||!validRanges(stairs,indices.length)||!validRanges(tops,indices.length))return false;
+    let range=0,step=0,currentTop=0;
+    const v=(i:number)=>p[i]*metresPerUnit;
+    for(let i=0;i<indices.length;i+=3){
+      const a=indices[i]*3,b=indices[i+1]*3,c=indices[i+2]*3;
+      if(Math.max(a,b,c)+2>=p.length)return false;
+      while(range<overlay.length&&i>=overlay[range][1])range++;
+      while(step<stairs.length&&i>=stairs[step][1])step++;
+      const tagged=!top&&step<stairs.length&&i>=stairs[step][0];
+      if(!top&&range<overlay.length&&i>=overlay[range][0]){
+        if(tagged)return false;
+        continue;
+      }
+      if(top){
+        if(topVertexCount){if(Math.max(a,b,c)>=topVertexCount*3)continue;}
+        else {
+          while(currentTop<tops.length&&i>=tops[currentTop][1])currentTop++;
+          if(currentTop>=tops.length||i<tops[currentTop][0])continue;
+        }
+      }
+      const x=v(a),y=v(a+1),z=v(a+2), bx=v(b),by=v(b+1),bz=v(b+2), cx=v(c),cy=v(c+1),cz=v(c+2);
+      if(![x,y,z,bx,by,bz,cx,cy,cz].every(Number.isFinite))return false;
+      const box={minX:Math.min(x,bx,cx),maxX:Math.max(x,bx,cx),minY:Math.min(y,by,cy),maxY:Math.max(y,by,cy),minZ:Math.min(z,bz,cz),maxZ:Math.max(z,bz,cz)};
+      if(!top){
+        const triangle=[{x,y,z},{x:bx,y:by,z:bz},{x:cx,y:cy,z:cz}] as const;
+        if(!append(obstacles,{...box,triangle}))return false;
+        solidFaces++;
+      }
+      if(!top&&!tagged)continue;
+      const ux=bx-x,uz=bz-z,vx=cx-x,vz=cz-z,det=ux*vz-uz*vx;
+      if(Math.abs(det)<1e-10){if(tagged)return false;continue;}
+      // Only top-facing authored stair triangles may provide extra footing.
+      if(tagged&&det>=0)return false;
+      const uy=by-y,vy=cy-y,gx=(uy*vz-uz*vy)/det,gz=(ux*vy-uy*vx)/det;
+      if(!append(tagged?treads:floors,{...box,x,y,z,ux,uz,vx,vz,det,gx,gz,slope:Math.hypot(gx,gz)}))return false;
+    }
+    return true;
+  }
+  if(!ingest(terrain,true)||!floors.size||!solids.every(layer=>ingest(layer,false)))return;
+  return {
+    // Conservative planning estimate for JS cells, facets and their references.
+    estimatedBytes:faces*320+solidFaces*144+refs*12+(floors.size+treads.size+obstacles.size)*192,
+    hasTreads:treads.size>0,
+    tread(q:Footprint):InspectionGround|null|undefined {
+      if(![q.minX,q.maxX,q.minZ,q.maxZ].every(Number.isFinite)||q.minX>q.maxX||q.minZ>q.maxZ)return;
+      const a=cell(q.minX),b=cell(q.maxX),c=cell(q.minZ),d=cell(q.maxZ);
+      if(![a,b,c,d].every(Number.isSafeInteger)||b-a>2||d-c>2)return;
+      let height=-Infinity,slope=0;
+      const seen=new Set<Face>();
+      for(let j=c;j<=d;j++)for(let i=a;i<=b;i++)for(const f of treads.get(key(i,j))??[]){
+        if(seen.has(f))continue;
+        seen.add(f);
+        const clip=clippedTread(f,q);
+        for(const p of clip){
+          const y=f.y+f.gx*(p.x-f.x)+f.gz*(p.z-f.z);
+          height=Math.max(height,y);slope=Math.max(slope,f.slope);
+        }
+      }
+      return Number.isFinite(height)?{heightM:height,slope,walkable:true}:null;
+    },
+    // This is geometric support only; the caller also checks wetness, legal
+    // terrain and neighbour coverage. Discontinuous shared edges fail closed.
+    support(x:number,z:number):InspectionGround|undefined{
+      if(!Number.isFinite(x)||!Number.isFinite(z))return;
+      let height:number|undefined,slope=0;
+      for(const f of floors.get(key(cell(x),cell(z)))??[]){
+        const dx=x-f.x,dz=z-f.z,u=(dx*f.vz-dz*f.vx)/f.det,v=(f.ux*dz-f.uz*dx)/f.det;
+        if(u< -1e-8||v< -1e-8||u+v>1+1e-8)continue;
+        const y=f.y+f.gx*dx+f.gz*dz;
+        if(height!==undefined&&Math.abs(height-y)>.012)return;
+        height=y;slope=Math.max(slope,f.slope);
+      }
+      if(height!==undefined)return {heightM:height,slope,walkable:true};
+    },
+    obstacles(box:InspectionBounds):readonly InspectionSolid[]|undefined{
+      if(![box.minX,box.maxX,box.minY,box.maxY,box.minZ,box.maxZ].every(Number.isFinite)||
+         box.minX>box.maxX||box.minY>box.maxY||box.minZ>box.maxZ)return;
+      const a=cell(box.minX),b=cell(box.maxX),c=cell(box.minZ),d=cell(box.maxZ);
+      if(![a,b,c,d].every(Number.isSafeInteger)||b-a>2||d-c>2)return;
+      const found=new Set<InspectionSolid>();
+      for(let j=c;j<=d;j++)for(let i=a;i<=b;i++)
+        for(const f of obstacles.get(key(i,j))??[])if(bounds(f,box))found.add(f);
+      return [...found];
+    }
+  };
+}
