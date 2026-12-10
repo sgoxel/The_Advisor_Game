@@ -1,3 +1,4 @@
+import {groundBillboardWindPhase} from "./ground-billboard-wind.ts";
 import * as pc from "playcanvas";
 import type {BillboardRoot} from "./ground-billboard-data.ts";
 import {billboardRisingAxis,billboardCardDimensions} from "./ground-billboard-data.ts";
@@ -52,14 +53,14 @@ const vs=/* glsl */`
  uniform vec3 foliageRight;
  uniform vec3 foliageUp;
  uniform float foliageOverhead;
- uniform float foliageTime;
+ uniform float foliageWindPhase;
  varying vec2 spriteUV;
  varying vec3 groundColor;
  varying float bladeV;
  void main(){
   float h=mix(vertex_texCoord1.y,vertex_texCoord1.x*1.04,foliageOverhead);
   float y=vertex_normal.y;
-  float gust=sin(foliageTime*1.24+vertex_normal.z)*y*y*vertex_texCoord1.y*.105;
+  float gust=sin(foliageWindPhase+vertex_normal.z)*y*y*vertex_texCoord1.y*.105;
   vec3 p=vertex_position+foliageRight*(vertex_normal.x*vertex_texCoord1.x+gust)+foliageUp*(y*h);
   gl_Position=matrix_viewProjection*vec4(p,1.0);
   spriteUV=vertex_texCoord0;groundColor=vertex_color.rgb;bladeV=y;
@@ -88,7 +89,7 @@ const vwg=/* wgsl */`
  uniform foliageRight: vec3f;
  uniform foliageUp: vec3f;
  uniform foliageOverhead: f32;
- uniform foliageTime: f32;
+ uniform foliageWindPhase: f32;
  varying spriteUV: vec2f;
  varying groundColor: vec3f;
  varying bladeV: f32;
@@ -96,7 +97,7 @@ const vwg=/* wgsl */`
   var o:VertexOutput;
   let h=mix(i.vertex_texCoord1.y,i.vertex_texCoord1.x*1.04,uniform.foliageOverhead);
   let y=i.vertex_normal.y;
-  let gust=sin(uniform.foliageTime*1.24+i.vertex_normal.z)*y*y*i.vertex_texCoord1.y*.105;
+  let gust=sin(uniform.foliageWindPhase+i.vertex_normal.z)*y*y*i.vertex_texCoord1.y*.105;
   let p=i.vertex_position+uniform.foliageRight*(i.vertex_normal.x*i.vertex_texCoord1.x+gust)+uniform.foliageUp*(y*h);
   o.position=uniform.matrix_viewProjection*vec4f(p,1.0);o.spriteUV=i.vertex_texCoord0;
   o.groundColor=i.vertex_color.rgb;o.bladeV=y;return o;
@@ -170,7 +171,7 @@ export function createGroundBillboards(app:pc.AppBase,parent:pc.Entity,frame:Loc
     const right=camera.right,up=camera.up,rise=billboardRisingAxis([up.x,up.y,up.z]);
     rightUniform.set([right.x,right.y,right.z]);upUniform.set(rise);lightUniform.set(light);
     over=Math.max(0,Math.min(1,(1.0-Math.abs(up.y))/.74));over=over*over*(3-2*over);
-    mat.setParameter("foliageOverhead",over);mat.setParameter("foliageTime",time%600);
+    mat.setParameter("foliageOverhead",over);mat.setParameter("foliageWindPhase",groundBillboardWindPhase(time));
   },
   evidence(){return {count:entity.enabled?count:0,sampled,batches,draws:entity.enabled&&mesh?1:0,
     overhead:over,right:[...rightUniform],up:[...upUniform]};}
