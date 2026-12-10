@@ -184,7 +184,6 @@ test("Kerran long tick interval replans at the due routine boundary, not at the 
   assert.equal(atChange.activity, "commute");
   assert.equal(atChange.indoors, false);
   assert.match(atChange.route, /RESIDENCE\/54\/ENTRANCE$/);
-  assert.equal(precise.residentFocusCheckpoint(campaign), null, "a retargeted leg cannot be silently omitted");
   assert.ok(atChange.travelProgress! < .000001, "new route starts at the actual feet when lunch becomes due");
   const a = offsetForSource(place, before.x, before.z), b = offsetForSource(place, atChange.x, atChange.z);
   assert.ok(Math.hypot(a.eastM - b.eastM, a.northM - b.northM) <= 0.556,
@@ -198,6 +197,37 @@ test("Kerran long tick interval replans at the due routine boundary, not at the 
   const c = offsetForSource(place, fromCoarse.x, fromCoarse.z), d = offsetForSource(place, reference.x, reference.z);
   assert.ok(Math.hypot(c.eastM - d.eastM, c.northM - d.northM) < .00001,
     "a long sample and a step exactly at the routine boundary reach the same lawful point");
+
+  const saved = change + TIME_SCALE;
+  const receipt = JSON.parse(JSON.stringify(precise.residentFocusCheckpoint(campaign)));
+  assert.equal(receipt.walks[0].replans.length, 1);
+  const replan = receipt.walks[0].replans[0];
+  assert.equal(replan.tick, change, "record the switch from the actual feet at lunchtime");
+  assert.deepEqual(Object.keys(replan.from).sort(), ["segment", "segmentDistanceM"]);
+  const reopened = new LazySimulation();
+  assert.equal(reopened.restoreResidentFocusCheckpoint(campaign, receipt, saved), true);
+  assert.deepEqual(reopened.projectedResidentByCode(code), reference);
+  assert.deepEqual(reopened.residentFocusCheckpoint(campaign), receipt, "a subsequent save preserves the verified history");
+  precise.stepResidentFocus(saved, undefined);
+  precise.stepResidentFocus(saved + TIME_SCALE, undefined);
+  const reopenedLater = new LazySimulation();
+  assert.equal(reopenedLater.restoreResidentFocusCheckpoint(campaign, receipt, saved + TIME_SCALE), true);
+  assert.deepEqual(reopenedLater.projectedResidentByCode(code), precise.projectedResidentByCode(code));
+  assert.equal(reopenedLater.projectedResidentByCode(code)!.indoors, false);
+
+  for (const replans of [
+    [],
+    [{ ...replan, tick: replan.tick - TIME_SCALE }],
+    [{ ...replan, routeStamp: replan.routeStamp ^ 1 }],
+    [{ ...replan, from: { ...replan.from, segmentDistanceM: -1 } }],
+    [replan, replan],
+  ]) {
+    const candidate = new LazySimulation();
+    assert.equal(candidate.restoreResidentFocusCheckpoint(campaign,
+      { ...receipt, walks: [{ ...receipt.walks[0], replans }] }, saved), false);
+    assert.equal(candidate.tick, 0);
+    assert.equal(candidate.residentFocusWalkCount, 0);
+  }
 });
 
 test("Kerran same-leg campaign receipt restores actual feet and advances closed time at the distant rate", async () => {
@@ -220,7 +250,7 @@ test("Kerran same-leg campaign receipt restores actual feet and advances closed 
   run.stepResidentFocus(saved, camera);
   const receipt = JSON.parse(JSON.stringify(run.residentFocusCheckpoint(campaign)));
   assert.equal(receipt.walks.length, 1);
-  assert.deepEqual(Object.keys(receipt.walks[0]).sort(), ["code", "distanceM", "routeStamp", "tick"]);
+  assert.deepEqual(Object.keys(receipt.walks[0]).sort(), ["code", "cursor", "replans", "routeStamp", "tick"]);
   const justOpened = new LazySimulation();
   assert.equal(justOpened.restoreResidentFocusCheckpoint(campaign, receipt, saved), true);
   assert.deepEqual(justOpened.projectedResidentByCode(code), run.projectedResidentByCode(code));
@@ -249,8 +279,8 @@ test("Kerran same-leg campaign receipt restores actual feet and advances closed 
     [campaign, { ...receipt, walks: [receipt.walks[0], receipt.walks[0]] }],
     [campaign, { ...receipt, walks: [receipt.walks[0], { ...receipt.walks[0], code: "no-such-place/RESIDENT/1" }] }],
     [campaign, { ...receipt, walks: [{ ...receipt.walks[0], routeStamp: 0 }] }],
-    [campaign, { ...receipt, walks: [{ ...receipt.walks[0], distanceM: -1 }] }],
-    [campaign, { ...receipt, walks: [{ ...receipt.walks[0], distanceM: 99999 }] }],
+    [campaign, { ...receipt, walks: [{ ...receipt.walks[0], cursor: { segment: 0, segmentDistanceM: -1 } }] }],
+    [campaign, { ...receipt, walks: [{ ...receipt.walks[0], cursor: { segment: 99999, segmentDistanceM: 0 } }] }],
   ] as const) {
     const candidate = new LazySimulation();
     assert.equal(candidate.restoreResidentFocusCheckpoint(record, data, afterArrival), false);

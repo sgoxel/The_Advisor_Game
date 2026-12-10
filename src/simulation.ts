@@ -34,8 +34,8 @@ import {
 import { itemExchangeLegal, type TransferVerdict } from "./inventory.ts";
 import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
 import { campaignIdFor, validateCampaign, type CampaignRecord } from "./campaign.ts";
-import { inFocusAdmissionArea, OBSERVED_RESIDENT_WALK_MPS, type FocusFootprint } from "./focus-locomotion.ts";
-import { residentFocusFootprintForView, trackResidentRoutineWalk, type ResidentFocusView } from "./resident-focus-route.ts";
+import { inFocusAdmissionArea, type FocusFootprint } from "./focus-locomotion.ts";
+import { residentFocusFootprintForView, trackResidentRoutineWalk, type ResidentFocusCursorReceipt, type ResidentFocusView } from "./resident-focus-route.ts";
 
 export type ResidentRole =
   | "innkeeper"
@@ -2029,9 +2029,19 @@ type ResidentFocusIntent = {
   activityProgress: number;
 };
 type ResidentFocusAdmission = { tick: number; routeStamp: number };
-type ResidentFocusReceipt = ResidentFocusAdmission & { code: string; distanceM: number };
+type ResidentFocusReplan = ResidentFocusAdmission & { from: ResidentFocusCursorReceipt };
+type ResidentFocusReceipt = ResidentFocusAdmission & {
+  code: string;
+  cursor: ResidentFocusCursorReceipt;
+  replans: ResidentFocusReplan[];
+};
+const MAX_RESIDENT_FOCUS_REPLANS = 128;
+const MAX_CHECKPOINT_FOCUS_REPLANS = 1024;
+function residentFocusCursorReceipt({ segment, segmentDistanceM }: ResidentFocusCursorReceipt): ResidentFocusCursorReceipt {
+  return { segment, segmentDistanceM };
+}
 type ResidentFocusCheckpoint = {
-  version: "resident-focus-checkpoint-v1";
+  version: "resident-focus-checkpoint-v2";
   campaignId: string;
   seed: string;
   foundation: string;
@@ -2048,7 +2058,9 @@ function focusCheckpointCampaign(campaign: CampaignRecord): boolean {
     campaign.id === campaignIdFor(campaign.seed, campaign.createdAtMs);
 }
 type FocusedRoutineWalk = {
-  admission?: ResidentFocusAdmission;
+  admission: ResidentFocusAdmission;
+  replans: ResidentFocusReplan[];
+  unsupportedHistory?: boolean;
   place: Place;
   foundation: ResidentFoundation;
   walk: ReturnType<typeof trackResidentRoutineWalk>;
@@ -3211,26 +3223,28 @@ export class LazySimulation {
       if (!inFocusAdmissionArea(position, footprint, this.residentFocusAdmissionLeadM)) continue;
       this.focusedRoutineWalks.set(code, { place: actor.place, foundation: resident,
         walk: trackResidentRoutineWalk(actor.place, leg, tick), projected: resident,
-        admission: { tick, routeStamp: residentFocusRouteStamp(leg) },
+        admission: { tick, routeStamp: residentFocusRouteStamp(leg) }, replans: [],
         nextBoundaryTick: residentRoutineContext(actor.place, resident, tick).nextBoundaryTick });
     }
   }
 
-  /** Draft-only persistence boundary for walks still on their certified
-   * admission leg. Return null for the entire snapshot if any carried route
-   * has no replayable receipt yet. Do not silently save just some residents.
-   * The browser does not call this or write any campaign storage yet. */
+  /** Draft-only persistence boundary. Return null for the entire snapshot
+   * if an actor has unsupported history; do not silently omit an actor.
+   * This adapter is not connected to browser storage yet. */
   residentFocusCheckpoint(campaign: CampaignRecord): ResidentFocusCheckpoint | null {
     if (!focusCheckpointCampaign(campaign) || !Number.isSafeInteger(this.tick) || this.tick < 0 ||
         this.restoringSiteVisits || this.focusedRoutineWalks.size > RESIDENT_ACTOR_SCAN_BUDGET) return null;
     const walks: ResidentFocusReceipt[] = [];
+    let replanCount = 0;
     for (const [code, state] of this.focusedRoutineWalks) {
       const current = state.walk.read();
-      if (!state.admission || current.blocked || state.blockedGoal || current.tick !== this.tick ||
-          this.siteVisitJournal?.eventFor(code)) return null;
-      walks.push({ code, ...state.admission, distanceM: current.position.distanceM });
+      replanCount += state.replans.length;
+      if (state.unsupportedHistory || current.blocked || state.blockedGoal || current.tick !== this.tick ||
+          replanCount > MAX_CHECKPOINT_FOCUS_REPLANS || this.siteVisitJournal?.eventFor(code)) return null;
+      walks.push({ code, ...state.admission, cursor: residentFocusCursorReceipt(current.cursor),
+        replans: state.replans.map(replan => ({ ...replan, from: { ...replan.from } })) });
     }
-    return { version: "resident-focus-checkpoint-v1", campaignId: campaign.id,
+    return { version: "resident-focus-checkpoint-v2", campaignId: campaign.id,
       seed: campaign.seed, foundation: WORLD_FOUNDATION_VERSION, tick: this.tick, walks };
   }
 
@@ -3244,35 +3258,46 @@ export class LazySimulation {
         this.focusedRoutineWalks.size || this.restoringSiteVisits) return false;
     const receipt = value as Partial<ResidentFocusCheckpoint>;
     const savedTick = receipt.tick;
-    if (receipt.version !== "resident-focus-checkpoint-v1" || receipt.campaignId !== campaign.id ||
+    if (receipt.version !== "resident-focus-checkpoint-v2" || receipt.campaignId !== campaign.id ||
         receipt.seed !== campaign.seed || receipt.foundation !== WORLD_FOUNDATION_VERSION || typeof savedTick !== "number" || !Number.isSafeInteger(savedTick) ||
         savedTick < 0 || savedTick > resumeTick || !Array.isArray(receipt.walks) ||
         receipt.walks.length > RESIDENT_ACTOR_SCAN_BUDGET) return false;
     const restored = new Map<string, FocusedRoutineWalk>();
+    let replanCount = 0;
     for (const row of receipt.walks) {
       if (!row || typeof row !== "object" || typeof row.code !== "string" || row.code.length > 256 ||
           !Number.isSafeInteger(row.tick) || row.tick < 0 || row.tick > savedTick ||
-          !Number.isSafeInteger(row.routeStamp) || !Number.isFinite(row.distanceM) ||
+          !Number.isSafeInteger(row.routeStamp) || !Array.isArray(row.replans) ||
+          row.replans.length > MAX_RESIDENT_FOCUS_REPLANS ||
           restored.has(row.code) || this.siteVisitJournal?.eventFor(row.code)) return false;
+      replanCount += row.replans.length;
+      if (replanCount > MAX_CHECKPOINT_FOCUS_REPLANS) return false;
       const actor = this.routineResidentIdentity(row.code);
       if (!actor) return false;
       let leg: ResidentRoutineLeg | undefined;
       const foundation = residentAt(actor.place, actor.index, row.tick, undefined, value => { leg = value; });
       if (!leg || foundation.code !== row.code || !foundation.grounded || residentFocusRouteStamp(leg) !== row.routeStamp)
         return false;
-      const elapsedS = savedTick - row.tick;
-      const maxM = leg.distanceM + elapsedS * Math.max(leg.lengthM / leg.durationFantasySeconds, OBSERVED_RESIDENT_WALK_MPS / TIME_SCALE);
-      if (row.distanceM < leg.distanceM - 1e-6 || row.distanceM > Math.min(leg.lengthM, maxM) + 1e-6) return false;
       try {
         const state: FocusedRoutineWalk = { place: actor.place, foundation,
-          admission: { tick: row.tick, routeStamp: row.routeStamp }, projected: foundation,
-          nextBoundaryTick: savedTick,
-          walk: trackResidentRoutineWalk(actor.place, { ...leg, distanceM: Math.min(row.distanceM, leg.lengthM) }, savedTick) };
-        const atSave = state.walk.read();
-        state.projected = this.projectFocusedRoutine(state, atSave);
-        // If the saved tick itself needs an unrecorded replan, the active
-        // route cannot be reconstructed from this initial-leg receipt.
-        if (!state.admission || state.blockedGoal || state.walk.read().blocked || !state.projected.grounded) return false;
+          admission: { tick: row.tick, routeStamp: row.routeStamp }, replans: [], projected: foundation,
+          nextBoundaryTick: savedTick, walk: trackResidentRoutineWalk(actor.place, leg, row.tick) };
+        for (const [index, replan] of row.replans.entries()) {
+          if (!replan || !Number.isSafeInteger(replan.tick) || replan.tick <= state.walk.read().tick ||
+              replan.tick > savedTick || !Number.isSafeInteger(replan.routeStamp) ||
+              !state.walk.replayTo(replan.tick, replan.from)) return false;
+          state.projected = this.projectFocusedRoutine(state, state.walk.read());
+          const recorded = state.replans[index];
+          // Replan only when the real routine at that tick authorizes it,
+          // from the certified physical point on the preceding route.
+          if (!recorded || recorded.routeStamp !== replan.routeStamp || state.unsupportedHistory ||
+              state.blockedGoal || !state.projected.grounded) return false;
+        }
+        if (!state.walk.replayTo(savedTick, row.cursor)) return false;
+        state.projected = this.projectFocusedRoutine(state, state.walk.read());
+        // Reject a receipt that omitted the route the saved position needs.
+        if (state.replans.length !== row.replans.length || state.unsupportedHistory ||
+            state.blockedGoal || state.walk.read().blocked || !state.projected.grounded) return false;
         restored.set(row.code, state);
       } catch (error) {
         if (error instanceof RangeError) return false;
@@ -3323,15 +3348,22 @@ export class LazySimulation {
       const origin = current.position.arrived ? fieldEntry(place, foundation, current.destination) : undefined;
       const path = routinePath(place, current.position, target, origin, fieldEntry(place, foundation, destination));
       const lengthM = path ? pathLength(path) : 0;
-      const adopted = path && lengthM > 1e-6 && state.walk.replaceLeg({
+      const nextLeg = path && lengthM > 1e-6 ? {
         residentCode: foundation.code, startTick: current.tick, destination, path, lengthM,
         distanceM: 0, durationFantasySeconds: Math.max(60, lengthM / GOOD_ROAD_WALK_SPEED_MPS), indoorsOnArrival: indoors,
-      });
+      } : undefined;
+      const adopted = nextLeg && state.walk.replaceLeg(nextLeg);
       // An offered plan at the exact admission tick can be tried again after a
       // positive advance. A failed legal search remains blocked for this goal.
+      if (state.blockedGoal || current.blocked) state.unsupportedHistory = true;
       state.blockedGoal = adopted || current.tick === current.legStartTick ? undefined : goal;
       if (adopted) {
-        state.admission = undefined; // A lawful replan needs a distinct durable receipt.
+        if (state.replans.length >= MAX_RESIDENT_FOCUS_REPLANS) state.unsupportedHistory = true;
+        if (!state.unsupportedHistory) state.replans.push({
+          tick: current.tick,
+          routeStamp: residentFocusRouteStamp(nextLeg),
+          from: residentFocusCursorReceipt(current.cursor),
+        });
         current = state.walk.read();
       }
     } else if (state.blockedGoal !== goal) state.blockedGoal = undefined;

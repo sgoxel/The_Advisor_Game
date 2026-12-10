@@ -79,6 +79,10 @@ export function residentFocusRoute(place: Place, leg: ResidentRoutineLeg) {
  * replacements for committed position. The host must advance at each focus
  * event before switching area, admit only legal routine routes, and handle
  * checkpoint/restore. Not instantiated by the live scheduler yet. */
+export type ResidentFocusCursorReceipt = Readonly<Pick<MetricRouteCursor, "segment" | "segmentDistanceM">>;
+
+/** A cursor receipt can place feet only on the currently certified route.
+ * Camera hysteresis is deliberately not persisted. */
 export function trackResidentRoutineWalk(place: Place, initial: ResidentRoutineLeg, tick: number) {
   if (!Number.isSafeInteger(tick) || tick < 0 || initial.startTick > tick)
     throw new RangeError("Invalid initial routine tick");
@@ -93,6 +97,20 @@ export function trackResidentRoutineWalk(place: Place, initial: ResidentRoutineL
   });
   return {
     read,
+    replayTo(nextTick: number, proof: ResidentFocusCursorReceipt): boolean {
+      if (!proof || !Number.isSafeInteger(nextTick) || nextTick < reachedTick) return false;
+      const candidate = { segment: proof.segment, segmentDistanceM: proof.segmentDistanceM, insideFocus: false };
+      const prior = walker.at(cursor);
+      const next = walker.at(candidate);
+      const elapsedS = (nextTick - reachedTick) / TIME_SCALE;
+      const limit = elapsedS * Math.max(walker.pace.nearMps, walker.pace.farMps);
+      if (!next.grounded || next.distanceM < prior.distanceM - 1e-7 ||
+          next.distanceM > prior.distanceM + limit + 1e-7) return false;
+      cursor = candidate;
+      reachedTick = nextTick;
+      blocked = false;
+      return true;
+    },
     advanceTo(nextTick: number, priorFootprint?: FocusFootprint, hold = false) {
       if (!Number.isSafeInteger(nextTick) || nextTick < reachedTick) throw new RangeError("Routine movement cannot rewind");
       if (nextTick > reachedTick && !hold) {
