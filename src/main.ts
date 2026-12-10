@@ -3395,6 +3395,7 @@ async function start() {
     const tick = effectiveTick(Date.now());
     duckScene?.clearFocus(tick);
     frogScene?.clearFocus(tick);
+    gazelleScene?.clearFocus(tick);
   });
   if (residentFocusSavePreview) addEventListener("pagehide", () => {
     if (!writeFocusSave || (!hadCarriedFocus && !simulation.residentFocusWalkCount)) return;
@@ -3629,14 +3630,24 @@ async function start() {
         .then(scene => { rabbitScene = scene; })
         .catch(error => console.warn("Wild rabbits could not be displayed", error));
     }
+    // Once the close camera is ready, the geometric margin counts even if
+    // scenery hides an animal or the nature layer is switched off.
+    const animalFocus = animalFocusPreview && !document.hidden && ready &&
+      !handoffWaitingForDestination && projectionTransition <= .001 && rabbitHalfHeightM < 80
+      ? (() => {
+          const { shiftM, shape } = cameraFocusGeometry(view, movementFocusBuffer);
+          const shift = shiftM / CANONICAL_METRES_PER_SOURCE_UNIT;
+          return { x: view.x + Math.sin(view.yaw) * shift, z: view.z + Math.cos(view.yaw) * shift, shape };
+        })() : undefined;
     const gazelleDetail = rabbitDetail && rabbitHalfHeightM < 70;
-    if (gazelleDetail && !gazelleSceneRequested) {
+    const gazelleFocus = rabbitHalfHeightM < 70 ? animalFocus : undefined;
+    if ((gazelleDetail || gazelleFocus) && !gazelleSceneRequested) {
       gazelleSceneRequested = true;
       void import("./gazelle-scene.ts").then(({ createGazelleScene }) => {
         gazelleScene = createGazelleScene(app,flatRoot,renderFrame);
       }).catch(error => console.warn("Wild gazelles could not be displayed",error));
     }
-    gazelleScene?.update(gazelleDetail,view.x,view.z,rabbitHalfHeightM,simulationTick);
+    gazelleScene?.update(gazelleDetail,view.x,view.z,rabbitHalfHeightM,simulationTick,gazelleFocus);
     rabbitScene?.update(rabbitDetail,view.x,view.z,rabbitHalfHeightM,simulationTick,gazelleScene?.supplementalRabbits());
     // Feed may observe a close view while it is being prepared, but scene
     // publication waits for normal terrain readiness and its presentation gate.
@@ -3658,15 +3669,6 @@ async function start() {
     }
     const duckHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       duckDetail = ready && layers.nature && projectionTransition <= 0.001 && duckHalfHeightM < 80;
-    // Once the close camera is ready, the geometric margin counts even if
-    // scenery hides the raft or the nature layer is switched off.
-    const animalFocus = animalFocusPreview && !document.hidden && ready &&
-      !handoffWaitingForDestination && projectionTransition <= .001 && duckHalfHeightM < 80
-      ? (() => {
-          const { shiftM, shape } = cameraFocusGeometry(view, movementFocusBuffer);
-          const shift = shiftM / CANONICAL_METRES_PER_SOURCE_UNIT;
-          return { x: view.x + Math.sin(view.yaw) * shift, z: view.z + Math.cos(view.yaw) * shift, shape };
-        })() : undefined;
     if ((duckDetail || animalFocus) && !duckSceneRequested) {
       duckSceneRequested = true;
       void import("./wild-duck-scene.ts").then(({ createWildDuckScene }) => {
