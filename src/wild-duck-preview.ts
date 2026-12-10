@@ -45,12 +45,13 @@ export function createWildDuckPreview(app:pc.AppBase,parent:pc.Entity,frame:Loca
     material.destroy();
   });
   return {
-    update(raft:WildDuckRaft|null, focused:boolean,tick:number,tier:DuckTier) {
+    update(raft:WildDuckRaft|null, focused:boolean,tick:number,tier:DuckTier,
+      actual?:readonly WildDuckState[]) {
       if(disposed) return;
       if(!raft || !focused) {root.enabled=false; entries=[]; last=null; return;}
       if(raft===last && tick===lastTick && tier===lastTier && frame.stats.rebases===lastRebase) return;
       last=raft;lastTick=tick;lastTier=tier;lastRebase=frame.stats.rebases;
-      entries=wildDucksAt(raft,tick).map(project);
+      entries=(actual??wildDucksAt(raft,tick)).map(project);
       const live=new Set(entries.map(e=>e.code));
       for(const [code,slot] of instances) if(!live.has(code)) {slot.entity.destroy(); instances.delete(code);}
       for(const e of entries) {

@@ -3,12 +3,12 @@ import type { TerrainClass } from "./climate.ts";
 import { CANONICAL_PLANET_RADIUS, canonicalCell, type CanonicalPosition, type LonLat } from "./planet.ts";
 
 const WATER_START_M = 1.6;
-const SWIM_LEG_M = 6;
+export const SWIM_LEG_M = 6;
 const LANE_GAP_M = 1.25;
 const BANK_SLOPE = Math.tan(8 * Math.PI / 180);
 const MIN_SWIM_DEPTH_M = 0.2;
 const PERIOD_SECONDS = 120;
-const LEG_SECONDS = 24;
+export const LEG_SECONDS = 24;
 
 export type DuckShore = Readonly<{
   terrain: TerrainClass;

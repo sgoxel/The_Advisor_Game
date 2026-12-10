@@ -4,42 +4,26 @@ import {
   type FocusFootprint, type MetricRouteCursor,
 } from "./focus-locomotion.ts";
 import { legalPosition, offsetForSource, type ResidentRoutineLeg } from "./simulation.ts";
-import { CANONICAL_METRES_PER_SOURCE_UNIT } from "./planet.ts";
-import { cameraElevationForHalfHeight, type View } from "./world-core.ts";
+import { cameraFocusGeometry, type FocusCameraView } from "./camera-focus-footprint.ts";
 import type { Place } from "./geography.ts";
 
 export type ResidentFocusView = Readonly<
-  Pick<View, "x" | "z" | "yaw" | "halfHeight" | "aspect" | "elevationAngle" | "cameraSideReach"> &
+  FocusCameraView &
   Pick<FocusFootprint, "entryBufferM" | "exitBufferM">
 >;
 
-/** Project the local camera's ground footprint into this resident's route
- * frame before adding hysteresis. A caller handles close-view eligibility
- * and chooses physically sufficient lead based on the bounded query cadence.
- * Do not gate this on whether an actor sprite happened to be rendered. */
+/** Project the same camera geometry into this resident's certified route frame. */
 export function residentFocusFootprintForView(
   place: Place,
-  view: Pick<View, "x" | "z" | "yaw" | "halfHeight" | "aspect" | "elevationAngle" | "cameraSideReach">,
+  view: FocusCameraView,
   buffer: Pick<FocusFootprint, "entryBufferM" | "exitBufferM">,
 ): FocusFootprint {
-  const pitch = view.elevationAngle ?? cameraElevationForHalfHeight(view.halfHeight);
-  const reach = view.cameraSideReach ?? 0;
-  if (![view.x, view.z, view.yaw, view.halfHeight, view.aspect, pitch, reach,
-      buffer.entryBufferM, buffer.exitBufferM].every(Number.isFinite) ||
-      view.halfHeight <= 0 || view.aspect <= 0 || pitch <= 0 || pitch > Math.PI / 2 ||
-      reach < 0 || buffer.entryBufferM < 0 || buffer.exitBufferM < buffer.entryBufferM)
-    throw new RangeError("Invalid camera footprint or locomotion buffer");
-  // The camera's facing side extends the ground footprint by its conservative
-  // relief reach. Source camera z increases south, opposite metric north.
-  const shiftM = reach * CANONICAL_METRES_PER_SOURCE_UNIT / 2;
+  const { shiftM, shape } = cameraFocusGeometry(view, buffer);
   const origin = offsetForSource(place, view.x, view.z);
   return {
     origin: { eastM: origin.eastM + Math.sin(view.yaw) * shiftM,
       northM: origin.northM - Math.cos(view.yaw) * shiftM },
-    angleRad: view.yaw,
-    halfWidthM: view.halfHeight * view.aspect * CANONICAL_METRES_PER_SOURCE_UNIT,
-    halfDepthM: view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT / Math.sin(pitch) + shiftM,
-    ...buffer,
+    ...shape,
   };
 }
 
