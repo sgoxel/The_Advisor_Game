@@ -40,10 +40,10 @@ export function createPigeonPreview(app:pc.AppBase,parent:pc.Entity,
   let disposed=false,shown:Array<ReturnType<typeof project>&{pose:PigeonPose}>=[];
   app.once("destroy",()=>{disposed=true;root.destroy();for(const m of cache.values())m.destroy();material.destroy();});
   return {
-    update(flock:PigeonFlock|null,focused:boolean,tick:number,tier:PigeonTier){
+    update(flock:PigeonFlock|null,focused:boolean,tick:number,tier:PigeonTier,actual?:readonly PigeonState[]){
       if(disposed)return;
       if(!flock||!focused){root.enabled=false;shown=[];return;}
-      shown=pigeonsAt(flock,tick).map((s,i)=>({...project(s),pose:pigeonWingPose(s.action,tick,i)}));
+      shown=(actual??pigeonsAt(flock,tick)).map((s,i)=>({...project(s),pose:pigeonWingPose(s.action,tick,i)}));
       const ids=new Set(shown.map(s=>s.code));
       for(const [code,old] of slots)if(!ids.has(code)){old.entity.destroy();slots.delete(code);}
       for(const s of shown){

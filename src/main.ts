@@ -3396,6 +3396,7 @@ async function start() {
     duckScene?.clearFocus(tick);
     frogScene?.clearFocus(tick);
     gazelleScene?.clearFocus(tick);
+    pigeonScene?.clearFocus(tick);
   });
   if (residentFocusSavePreview) addEventListener("pagehide", () => {
     if (!writeFocusSave || (!hadCarriedFocus && !simulation.residentFocusWalkCount)) return;
@@ -3678,13 +3679,14 @@ async function start() {
     duckScene?.update(duckDetail, view.x, view.z, duckHalfHeightM, simulationTick, animalFocus);
     const pigeonHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       pigeonDetail = ready && layers.nature && layers.structures && projectionTransition <= 0.001 && pigeonHalfHeightM < PIGEON_DETAIL_LIMIT_M;
-    if (pigeonDetail && !pigeonSceneRequested) {
+    const pigeonFocus = pigeonHalfHeightM < PIGEON_DETAIL_LIMIT_M ? animalFocus : undefined;
+    if ((pigeonDetail || pigeonFocus) && !pigeonSceneRequested) {
       pigeonSceneRequested = true;
       void import("./pigeon-scene.ts").then(({ createPigeonScene }) => {
         pigeonScene = createPigeonScene(app, flatRoot, renderFrame);
       }).catch(error => console.warn("Settlement pigeons could not be displayed", error));
     }
-    pigeonScene?.update(pigeonDetail, view.x, view.z, pigeonHalfHeightM, simulationTick);
+    pigeonScene?.update(pigeonDetail, view.x, view.z, pigeonHalfHeightM, simulationTick, pigeonFocus);
     const frogHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       frogDetail = ready && layers.nature && projectionTransition <= 0.001 && frogHalfHeightM < FROG_DETAIL_LIMIT_M;
     const frogFocus = frogHalfHeightM < FROG_DETAIL_LIMIT_M ? animalFocus : undefined;

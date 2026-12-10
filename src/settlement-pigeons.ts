@@ -9,9 +9,10 @@ export type PigeonRoost=Readonly<{
 /** Return the top of an actual known obstacle at this position. An unknown
  * air column is null, not "clear". Roof support and terrain use the same datum. */
 type ObstacleAt=(position:CanonicalPosition)=>number|null;
-type Pigeon=Readonly<{code:string;across:number;along:number;rangeM:number;liftM:number}>;
+export type Pigeon=Readonly<{code:string;across:number;along:number;rangeM:number;liftM:number}>;
 export type PigeonFlock=Readonly<{code:string;roost:PigeonRoost;members:readonly Pigeon[]}>;
-const SLOT=.57, EDGE=.25, FLIGHT=12, CYCLE=150, AIR_SAMPLES=48, EPS=.015;
+export const PIGEON_NATIVE_FLIGHT_SECONDS=12, PIGEON_FLIGHT_SEGMENTS=48;
+const SLOT=.57, EDGE=.25, FLIGHT=PIGEON_NATIVE_FLIGHT_SECONDS, CYCLE=150, AIR_SAMPLES=PIGEON_FLIGHT_SEGMENTS, EPS=.015;
 const SLOTS=[[1,1],[1,-1],[-1,1],[-1,-1]] as const;
 
 function digest(s:string){
@@ -68,19 +69,33 @@ export function resolvePigeonFlock(roost:PigeonRoost,obstacleAt:ObstacleAt,
   return null;
 }
 
-/** Absolute Fantasy Time; focus and frame count never affect course, position or schedule. */
-export function pigeonsAt(flock:PigeonFlock,tick:number){
+export type PigeonFlightAction="perch"|"takeoff"|"fly"|"land";
+
+/** Evaluate the exact certified arc, not a chord replacement over roofs. */
+export function pigeonAtFlightProgress(flock:PigeonFlock,bird:Pigeon,progress:number,action:PigeonFlightAction){
+  const r=flock.roost,state=trajectory(r,bird,progress);
+  const a=trajectory(r,bird,Math.max(0,progress-.001)),b=trajectory(r,bird,Math.min(1,progress+.001));
+  return {code:bird.code,position:position(r,state),action,
+    bearing:Math.atan2(b.east-a.east,b.north-a.north)};
+}
+
+export function pigeonFlightAction(progress:number):PigeonFlightAction {
+  return progress<2/FLIGHT?"takeoff":progress>=(FLIGHT-2)/FLIGHT?"land":"fly";
+}
+
+export function pigeonFlightIntents(flock:PigeonFlock,tick:number){
   if(!Number.isSafeInteger(tick)||tick<0)throw new RangeError("Expected a non-negative Fantasy tick");
   const r=flock.roost,day=localDayIndex(tick,r.origin.lon),second=localSecondOfDay(tick,r.origin.lon);
   const daylight=second>=7*3600 && second<18*3600,phase=second% CYCLE;
   return flock.members.map(bird=>{
     const depart=15+digest(`${bird.code}/${day}/DEPART`)%91,
-      elapsed=phase-depart,live=daylight && elapsed>=0 && elapsed<FLIGHT,
-      progress=live?elapsed/FLIGHT:0;
-    const state=trajectory(r,bird,progress);
-    const a=trajectory(r,bird,Math.max(0,progress-.001)),b=trajectory(r,bird,Math.min(1,progress+.001));
-    const action=!live?"perch":elapsed<2?"takeoff":elapsed>=FLIGHT-2?"land":"fly";
-    return {code:bird.code,position:position(r,state),action,
-      bearing:Math.atan2(b.east-a.east,b.north-a.north)};
+      elapsed=phase-depart,airborne=daylight && elapsed>=0 && elapsed<FLIGHT;
+    return {airborne,progress:airborne?elapsed/FLIGHT:0};
   });
+}
+
+/** Native flight remains absolute Fantasy Time and independent of the camera. */
+export function pigeonsAt(flock:PigeonFlock,tick:number){
+  return pigeonFlightIntents(flock,tick).map(({airborne,progress},i)=>
+    pigeonAtFlightProgress(flock,flock.members[i],progress,airborne?pigeonFlightAction(progress):"perch"));
 }

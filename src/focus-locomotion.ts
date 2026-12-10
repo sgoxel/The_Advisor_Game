@@ -12,6 +12,7 @@ export type FocusFootprint = Readonly<{
   exitBufferM: number;
 }>;
 export type FocusPace = Readonly<{ nearMps: number; farMps: number }>;
+type SegmentPace = FocusPace | ((segment:number)=>FocusPace);
 export type MetricRouteCursor = Readonly<{
   segment: number;
   segmentDistanceM: number;
@@ -123,18 +124,25 @@ function clipSegment(a: FocusPoint, b: FocusPoint, width: number, depth: number,
  * Inactive or paused movement must not be advanced by the caller. */
 export function advanceFocusRoute(
   route: MetricRoute, at: MetricRouteCursor, elapsedRealSeconds: number,
-  pace: FocusPace, focus?: FocusFootprint,
+  pace: SegmentPace, focus?: FocusFootprint,
 ): MetricRouteCursor {
   validateCursor(route, at);
-  if (!Number.isFinite(elapsedRealSeconds) || elapsedRealSeconds < 0 ||
-      !Number.isFinite(pace.nearMps) || pace.nearMps <= 0 ||
-      !Number.isFinite(pace.farMps) || pace.farMps <= 0) throw new RangeError("Invalid locomotion time or pace");
+  if (!Number.isFinite(elapsedRealSeconds) || elapsedRealSeconds < 0) throw new RangeError("Invalid locomotion time");
+  const validPace = (value:FocusPace) => {
+    if(!Number.isFinite(value.nearMps)||value.nearMps<=0||!Number.isFinite(value.farMps)||value.farMps<=0)
+      throw new RangeError("Invalid locomotion pace");
+    return value;
+  };
+  if(typeof pace!=="function") validPace(pace);
   if (focus) validateFootprint(focus);
   if (elapsedRealSeconds === 0 || at.segment === route.segmentLengthsM.length) return at;
   const c = Math.cos(focus?.angleRad ?? 0), s = Math.sin(focus?.angleRad ?? 0);
   let segment = at.segment, distance = at.segmentDistanceM, near = at.insideFocus, remaining = elapsedRealSeconds;
   for (; segment < route.segmentLengthsM.length && remaining > 0; segment++, distance = 0) {
     const length = route.segmentLengthsM[segment];
+    // Ground routes use a constant pace. A flight can convert its physical
+    // 3D speed to the horizontal speed of each certified segment.
+    const segmentPace=typeof pace==="function"?validPace(pace(segment)):pace;
     let entry: Clip | undefined, exit: Clip | undefined;
     if (focus) {
       const a = localFocusPoint(route.points[segment], focus, c, s), b = localFocusPoint(route.points[segment + 1], focus, c, s);
@@ -150,7 +158,7 @@ export function advanceFocusRoute(
       const edge = near ? exit?.[1] : entry && entry[1] - entry[0] > DISTANCE_EPSILON_M ? entry[0] : undefined;
       const end = edge !== undefined && edge > distance + DISTANCE_EPSILON_M &&
         edge < length - DISTANCE_EPSILON_M ? edge : length;
-      const speed = near ? pace.nearMps : pace.farMps;
+      const speed = near ? segmentPace.nearMps : segmentPace.farMps;
       const needed = (end - distance) / speed;
       if (remaining < needed) {
         const advanced = distance + remaining * speed;
