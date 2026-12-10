@@ -2192,3 +2192,6 @@ body.inspection-mode :is(.bottom-bar, #focus-coordinates, #compass, #label-leade
 }
 .inspection-touch-actions button { min-width: 46px; min-height: 46px; border-radius: 24px; padding: 0 8px; font: 600 12px system-ui; }
 .inspection-touch-actions button[data-held] { background: #b9ae78; color: #161710; }
+/* Keep the two thumb zones clear without hiding dialogue or travel actions. */
+body.inspection-touch-mode :is(.telemetry,#zoom-in,#zoom-out,#rotate,#relief-view) { display: none; }
+body:has(dialog[open],[aria-modal="true"]:not([hidden])) #inspection-touch { visibility: hidden; }

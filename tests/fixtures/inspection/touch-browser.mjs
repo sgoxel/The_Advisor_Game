@@ -10,7 +10,8 @@ assert.equal(new URL(base).search,"");
 const browser=await chromium.launch({executablePath:process.env.ADVISOR_CHROMIUM_PATH,
   args:["--no-sandbox","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
 const portrait={width:412,height:839},landscape={width:839,height:412};
-const ctx=await browser.newContext({...devices["Pixel 7"],viewport:portrait});
+const cold=process.env.ADVISOR_COLD_LANDSCAPE==="1";
+const ctx=await browser.newContext({...devices["Pixel 7"],viewport:cold?landscape:portrait});
 try{
   const page=await ctx.newPage(),errors=[];
   page.on("pageerror",e=>errors.push(e.message));
@@ -24,10 +25,12 @@ try{
       throw new Error("Touch must not request pointer lock");
     }});
   },JSON.parse(file));
+  console.log(cold?"cold landscape boot":"portrait boot");
   await page.goto(base,{waitUntil:"domcontentloaded",timeout:90000});
   const until=(fn,arg=null,timeout=160000)=>page.waitForFunction(fn,arg,{timeout,polling:200});
   await until(()=>window.advisorWorld?.state.ready&&document.getElementById("loading")?.classList.contains("done"));
-  await page.evaluate(()=>{
+  console.log("terrain ready");
+  if(!cold)await page.evaluate(()=>{
     const q=Math.PI*2/262144;
     advisorWorld.navigation.setFocus(-48948.08691717729*q,-11616.999252869924*q);
     advisorWorld.setHalfHeight(.18);
@@ -39,8 +42,8 @@ try{
     journal:advisorWorld.campaignJournal(),
   }));
   const before=await read();
-  assert.equal(before.projection,"orthographic");assert.equal(before.landscape,false);
-  await page.setViewportSize(landscape);
+  assert.equal(before.landscape,cold);
+  if(!cold){assert.equal(before.projection,"orthographic");await page.setViewportSize(landscape);}
   try{await until(()=>advisorWorld.inspectionEvidence().mode==="immersive"&&advisorWorld.inspectionEvidence().coherent);}
   catch(e){ console.error("entry",JSON.stringify(await read()),await page.locator("#inspection-hint").textContent(),errors);throw e; }
   const start=await read();
@@ -49,6 +52,19 @@ try{
   assert.equal(start.projection,"perspective");
   assert.equal(start.attempts,0);
   assert.ok(await page.locator("#inspection-touch").isVisible());
+  console.log("landscape FPS ready");
+  assert.equal(await page.locator(".telemetry").isVisible(),false);
+  if(cold){
+    await page.locator("#header-help").tap({timeout:15000});
+    assert.equal(await page.locator("#help-sheet").isVisible(),true);
+    assert.equal(await page.locator("#inspection-touch").isVisible(),false);
+    await page.locator("#help-close").tap({timeout:15000});
+    assert.equal(await page.locator("#inspection-touch").isVisible(),true);
+    await page.screenshot({path:out+"/cold-landscape-fps.png",timeout:60000});
+    await writeFile(out+"/cold-evidence.json",JSON.stringify({start,errors},null,2));
+    assert.deepEqual(errors,[]);
+    console.log("PASS automatic cold landscape FPS and modal hit-target rules");
+  }else{
   await page.screenshot({path:out+"/01-landscape-fps.png",timeout:60000});
   const dev=await ctx.newCDPSession(page);
   const touch=(type,touchPoints)=>dev.send("Input.dispatchTouchEvent",{type,touchPoints});
@@ -98,9 +114,12 @@ try{
   assert.equal(after.attempts,0);
   assert.ok(!(await page.locator("#inspection-touch").isVisible()));
   assert.notDeepEqual(after.map,start.map,"map centers on walked position");
+  assert.ok(Math.hypot(after.map.x-walkingPlace.source.x,after.map.z-walkingPlace.source.z)<1e-5,
+    "portrait map returns to the last actual FPS foot point");
   assert.deepEqual(after.journal,before.journal);
   assert.deepEqual(errors,[]);
   await writeFile(out+"/evidence.json",JSON.stringify({before,start,moved,released,still,walkingPlace,after,errors},null,2));
   await page.screenshot({path:out+"/02-portrait-return.png",timeout:60000});
   console.log("PASS ordinary Android Chromium portrait → landscape → portrait");
+  }
 }finally{await ctx.close();await browser.close();}
