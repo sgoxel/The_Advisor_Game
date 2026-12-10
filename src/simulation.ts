@@ -12,7 +12,7 @@ import type { FinalSurface } from "./final-surface.ts";
 import { settlementExteriorFor, settlementHomeAnchorFor, GUARD_POST_BUILDING_WIDTH_M } from "./settlement-exterior.ts";
 import { eveningAdviceFor } from "./character-state.ts";
 import { activityAt, dailyPlan, dailyStandingActivities, moodAt, personalityFor, scheduledActivitySpanEnd, traitsFor, type ActivityKind, type Mood, type ResidentTraits, type RoutineAnchor } from "./routines.ts";
-import { localDayIndex, localSecondOfDay, localWeekday, TIME_SCALE } from "./clock.ts";
+import { FANTASY_DAY_SECONDS, localDayIndex, localSecondOfDay, localWeekday, TIME_SCALE } from "./clock.ts";
 import { familyName, personName } from "./names.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { transportNetwork, transportRoadsNear } from "./transport-network.ts";
@@ -32,7 +32,10 @@ import {
   type CanonicalPosition,
 } from "./planet.ts";
 import { itemExchangeLegal, type TransferVerdict } from "./inventory.ts";
-import { WORLD_SEED } from "./config.ts";
+import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
+import { campaignIdFor, validateCampaign, type CampaignRecord } from "./campaign.ts";
+import { inFocusAdmissionArea, type FocusFootprint } from "./focus-locomotion.ts";
+import { residentFocusFootprintForView, trackResidentRoutineWalk, type ResidentFocusCursorReceipt, type ResidentFocusView } from "./resident-focus-route.ts";
 
 export type ResidentRole =
   | "innkeeper"
@@ -223,7 +226,7 @@ function canonicalOffset(
 }
 
 /** Metres east/north of the settlement centre for a source-space point (inverse of canonicalOffset). */
-function offsetForSource(place: Place, x: number, z: number) {
+export function offsetForSource(place: Place, x: number, z: number) {
   const metrics = metricsFor(place), ll = sourceToLonLat(x, z);
   return {
     eastM: normalizeLongitude(ll.lon - place.canonicalPosition.lon) / metrics.radiansPerEastM,
@@ -2001,11 +2004,110 @@ function workTask(foundation: ResidentFoundation) {
   if (site.id?.includes("/WOODLAND/")) return foundation.character.startsWith("hunter") ? "Hunting in the woodland" : foundation.character.startsWith("herbalist") ? "Gathering woodland herbs" : "Cutting timber in the woodland";
   return site.label ?? "Working";
 }
+/** Internal read-only handoff from the existing routine validator. Callers
+ * must not substitute this baseline cursor for already committed progress. */
+export type ResidentRoutineLeg = Readonly<{
+  residentCode: string;
+  startTick: number;
+  destination: RoutineAnchor;
+  path: readonly Readonly<Offset>[];
+  lengthM: number;
+  distanceM: number;
+  durationFantasySeconds: number;
+  indoorsOnArrival: boolean;
+}>;
+type ResidentFocusIntent = {
+  nextBoundaryTick: number;
+  destination: RoutineAnchor;
+  target: Offset;
+  task: string;
+  activity: ActivityKind;
+  indoors: boolean;
+  mood: Mood;
+  activityStart: number;
+  activityEnd: number;
+  activityProgress: number;
+};
+type ResidentFocusAdmission = { tick: number; routeStamp: number };
+type ResidentFocusReplan = ResidentFocusAdmission & { from: ResidentFocusCursorReceipt };
+type ResidentFocusReceipt = ResidentFocusAdmission & {
+  code: string;
+  cursor: ResidentFocusCursorReceipt;
+  replans: ResidentFocusReplan[];
+};
+const MAX_RESIDENT_FOCUS_REPLANS = 128;
+const MAX_CHECKPOINT_FOCUS_REPLANS = 1024;
+function residentFocusCursorReceipt({ segment, segmentDistanceM }: ResidentFocusCursorReceipt): ResidentFocusCursorReceipt {
+  return { segment, segmentDistanceM };
+}
+type ResidentFocusCheckpoint = {
+  version: "resident-focus-checkpoint-v2";
+  campaignId: string;
+  seed: string;
+  foundation: string;
+  tick: number;
+  walks: ResidentFocusReceipt[];
+};
+/** A change detector, not a route certificate. Restore never imports path geometry. */
+function residentFocusRouteStamp(leg: ResidentRoutineLeg): number {
+  return digest(JSON.stringify([leg.residentCode, leg.startTick, leg.destination, leg.lengthM,
+    leg.durationFantasySeconds, leg.indoorsOnArrival, leg.path.map(p => [p.eastM, p.northM])]));
+}
+function focusCheckpointCampaign(campaign: CampaignRecord): boolean {
+  return validateCampaign(campaign) && campaign.seed === WORLD_SEED &&
+    campaign.id === campaignIdFor(campaign.seed, campaign.createdAtMs);
+}
+type FocusedRoutineWalk = {
+  admission: ResidentFocusAdmission;
+  replans: ResidentFocusReplan[];
+  unsupportedHistory?: boolean;
+  place: Place;
+  foundation: ResidentFoundation;
+  walk: ReturnType<typeof trackResidentRoutineWalk>;
+  blockedGoal?: string;
+  nextBoundaryTick: number;
+  projected: Resident;
+};
+
+function residentRoutineContext(place: Place, foundation: ResidentFoundation, tick: number) {
+  const lon = place.canonicalPosition.lon, day = localDayIndex(tick, lon),
+    weekday = localWeekday(tick, lon), second = daySecond(tick, place),
+    subject = { code: foundation.code, role: foundation.role, ageGroup: foundation.ageGroup, guardShift: foundation.guardShift },
+    // Advice changes only the planned evening destination, not the schedule clock.
+    plan = dailyPlan(subject, foundation.traits, day, weekday, false, eveningAdviceFor(foundation.code));
+  const indoorsAtDestination = (step: number) => {
+    const entry = plan[step], next = plan[step + 1];
+    return entry.indoors || (entry.kind === "commute" && entry.anchor === "home" &&
+      next?.anchor === "home" && next.indoors);
+  };
+  const { activity, index } = activityAt(plan, second), end = scheduledActivitySpanEnd(plan, index);
+  const nextBoundaryTick = tick + (plan[index + 1]?.start ?? FANTASY_DAY_SECONDS) - second;
+  return { second, plan, activity, index, indoorsAtDestination, nextBoundaryTick,
+    timing: { activityStart: activity.start, activityEnd: end,
+      activityProgress: Math.max(0, Math.min(1, (second - activity.start) / Math.max(1, end - activity.start))) },
+    mood: moodAt(foundation.code, foundation.traits, day, weekday, second),
+  };
+}
+
+function currentResidentFocusIntent(place: Place, foundation: ResidentFoundation, tick: number): ResidentFocusIntent {
+  const { activity, index, indoorsAtDestination, nextBoundaryTick, timing, mood } = residentRoutineContext(place, foundation, tick),
+    indoors = indoorsAtDestination(index),
+    target = standingSpot(place, foundation, activity.anchor, anchorOffset(place, foundation, activity.anchor), !activity.indoors);
+  return {
+    destination: activity.anchor, target, indoors, nextBoundaryTick,
+    task: activity.kind === "commute"
+      ? (indoors ? "At home" : `Waiting at ${activity.anchor === "home" || activity.anchor === "work" ? activity.anchor : `the ${activity.anchor}`}`)
+      : activity.anchor === "work" && activity.kind === "work" && (foundation.workOffset as ActivitySite).label
+        ? workTask(foundation) : activity.task,
+    activity: activity.kind === "commute" ? "rest" : activity.kind,
+    mood, ...timing,
+  };
+}
 type ScheduledResidentState = {
   task: string; route: string; offset: Offset; activity: ActivityKind; indoors: boolean;
   mood: ReturnType<typeof moodAt>;
   activityStart: number; activityEnd: number; activityProgress: number;
-  travelProgress?: number; travelDistanceM?: number; walkAhead?: Offset[];
+  travelProgress?: number; travelDistanceM?: number; walkAhead?: Offset[]; routineLeg?: ResidentRoutineLeg;
 };
 /** The final homecoming needs history if its real route is absent or cannot finish
  * by midnight; never infer arrival from the scheduled destination alone. */
@@ -2087,34 +2189,12 @@ export function provablyLateWithStandingBounds(
     (remainingSeconds < 60 || minimumMetres > remainingSeconds * GOOD_ROAD_WALK_SPEED_MPS);
 }
 
-function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, phases?: ResidentEvaluationPhases): ScheduledResidentState {
-  const lon = place.canonicalPosition.lon, day = localDayIndex(tick, lon), weekday = localWeekday(tick, lon), second = daySecond(tick, place),
-    subject = { code: foundation.code, role: foundation.role, ageGroup: foundation.ageGroup, guardShift: foundation.guardShift },
-    // A saved Advisor preference for the evening destination changes only that
-    // anchor; the rest of the day stays the canonical seeded plan.
-    plan = dailyPlan(subject, foundation.traits, day, weekday, false, eveningAdviceFor(foundation.code)),
-    { activity, index } = activityAt(plan, second),
-    // The last scheduled entry of a day keeps running into the next day when
-    // that day opens with the same activity at the same anchor: a night watch
-    // standing from 18:00 through midnight to 06:00, or a night's sleep. Ending
-    // it at midnight would report a 12-hour watch as six, reset its progress
-    // bar at 00:00 and imply the resident was free when they were not.
-    end = scheduledActivitySpanEnd(plan, index),
-    activityProgress = Math.max(0, Math.min(1, (second - activity.start) / Math.max(1, end - activity.start))),
-    mood = moodAt(foundation.code, foundation.traits, day, weekday, second),
-    timing = { activityStart: activity.start, activityEnd: end, activityProgress };
-  // Each focused resident starts from today's deterministic first scheduled
-  // anchor. Do not query, replay or validate yesterday's routes on camera
-  // focus/inspection. Route legality is resolved for today's actual walk
-  // requests and reused through the canonical resident path cache.
-  // A homebound commute is outdoors only while walking. After reaching
-  // the owned door, wait indoors if the next scheduled activity is also
-  // at home; do not start that activity ahead of its scheduled time.
-  const indoorsAtDestination = (step: number) => {
-    const entry = plan[step], next = plan[step + 1];
-    return entry.indoors || (entry.kind === "commute" && entry.anchor === "home" &&
-      next?.anchor === "home" && next.indoors);
-  };
+function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, phases?: ResidentEvaluationPhases, inspectLeg = false): ScheduledResidentState {
+  // Current intent is independent of physical arrival. The final activity of
+  // one day can continue into the next at the same anchor (e.g., night watch).
+  const { second, plan, activity, index, indoorsAtDestination, timing, mood } = residentRoutineContext(place, foundation, tick);
+  // Begin at today's deterministic first anchor without replaying yesterday's
+  // routes on camera/inspection; only actual requested walks validate geometry.
   const initialAnchor: RoutineAnchor = plan[0].anchor,
     morning = standingSpot(place, foundation, initialAnchor,
       anchorOffset(place, foundation, initialAnchor), !plan[0].indoors);
@@ -2167,6 +2247,12 @@ function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, 
         offset: moved.offset, activity: "commute" as ActivityKind, indoors: false, mood,
         ...timing, travelProgress: moved.progress, travelDistanceM: moved.lengthM,
         walkAhead: walkWindowOnPath(leg.path, second - leg.start, TIME_SCALE),
+        ...(inspectLeg ? { routineLeg: {
+          residentCode: foundation.code, startTick: tick - (second - leg.start),
+          destination: leg.destination, path: leg.path.map(p => ({ ...p })),
+          lengthM: moved.lengthM, distanceM: moved.progress * moved.lengthM,
+          durationFantasySeconds: moved.durationSeconds, indoorsOnArrival: leg.indoorsOnArrival,
+        } } : {}),
       };
     offset = moved.offset;
   }
@@ -2339,7 +2425,8 @@ export type ResidentEvaluationPhases = {
 };
 
 /** State is reconstructed only from immutable SEED foundation + absolute Fantasy Game Time. */
-export function residentAt(place: Place, index: number, tick: number, phases?: ResidentEvaluationPhases): Resident {
+export function residentAt(place: Place, index: number, tick: number, phases?: ResidentEvaluationPhases,
+  inspectRoutineLeg?: (leg: ResidentRoutineLeg) => void): Resident {
   const started = phases ? performance.now() : 0;
   const seeded = residentFoundationAt(place, index),
     foundationDone = phases ? performance.now() : 0,
@@ -2351,7 +2438,7 @@ export function residentAt(place: Place, index: number, tick: number, phases?: R
     homeOffset = door ? offsetForSource(place, door.x, door.z) : seeded.homeOffset,
     foundation = door ? { ...seeded, homeOffset,
       workOffset: seeded.workOffset === seeded.homeOffset ? homeOffset : seeded.workOffset } : seeded,
-    schedule = scheduleAt(place, foundation, tick, phases),
+    schedule = scheduleAt(place, foundation, tick, phases, Boolean(inspectRoutineLeg)),
     scheduleDone = phases ? performance.now() : 0,
     location = legalPosition(place, schedule.offset.eastM, schedule.offset.northM),
     groundingDone = phases ? performance.now() : 0,
@@ -2365,6 +2452,7 @@ export function residentAt(place: Place, index: number, tick: number, phases?: R
     phases.groundingMs += groundingDone - scheduleDone;
     phases.evaluated++;
   }
+  if (!blockedReason && schedule.routineLeg) inspectRoutineLeg?.(schedule.routineLeg);
   return {
     ...foundation,
     ...location,
@@ -2561,6 +2649,13 @@ export class LazySimulation {
   private lastResidentIndexBuildMs = 0;
   /** Read-only profiling of the most recent focused query; never affects SEED or routines. */
   get residentIndexBuildMs() { return this.lastResidentIndexBuildMs; }
+  // Intentionally dormant until the live view, save restore and accepted-trip
+  // handoff are wired and verified. Workers never own a committed focus cursor.
+  private focusedRoutineWalks = new Map<string, FocusedRoutineWalk>();
+  private residentFocusView?: ResidentFocusView;
+  private readonly residentFocusAdmissionLeadM = 2 * TIME_SCALE * GOOD_ROAD_WALK_SPEED_MPS;
+  get residentFocusWalkCount() { return this.focusedRoutineWalks.size; }
+  carriesResidentFocusWalk(code: string) { return this.focusedRoutineWalks.has(code); }
   private selectedResidentCode = "";
   private siteVisitJournal?: ResidentSiteVisitJournal;
   /** Validating a saved ledger must never publish partially restored actors. */
@@ -3070,34 +3165,275 @@ export class LazySimulation {
     return residentFoundationAt(place, index);
   }
 
-  residentByCode(code: string, tick = this.tick) {
+  private routineResidentIdentity(code: string) {
     const match = /^(.*)\/RESIDENT\/(\d+)$/.exec(code);
     if (!match) return undefined;
-    const place = places.find((entry) => entry.code === match[1]);
-    if (!place) return undefined;
-    const index = Number(match[2]);
-    if (!Number.isInteger(index) || index < 0 || index >= populationOf(place))
-      return undefined;
-    return residentAt(place, index, tick);
+    const place = places.find((entry) => entry.code === match[1]), index = Number(match[2]);
+    if (!place || !Number.isInteger(index) || index < 0 || index >= populationOf(place)) return undefined;
+    return { place, index };
   }
 
-  /** Project only an event already admitted by this Simulation journal, never
-   * by a worker or a player-supplied route preview. Ordinary identity and
-   * schedule reconstruction are unchanged for everyone else. */
+  residentByCode(code: string, tick = this.tick) {
+    const actor = this.routineResidentIdentity(code);
+    return actor ? residentAt(actor.place, actor.index, tick) : undefined;
+  }
+
+  /** Consume a monotonic Simulation tick under the previously sampled camera
+   * before installing a new view. Candidate codes come from the bounded spatial
+   * query, never selection/visibility, and convey identity only: their old
+   * worker positions/activities cannot reset a route. No camera uses far rate.
+   * This opt-in session interface does not yet implement save/load. */
+  stepResidentFocus(tick: number, nextView: ResidentFocusView | undefined, candidateCodes: readonly string[] = []) {
+    if (!Number.isSafeInteger(tick) || tick < this.tick) throw new RangeError("Focus walking requires monotonic Fantasy Time");
+    const previousView = this.residentFocusView;
+    const footprints = new Map<string, FocusFootprint>();
+    const area = (place: Place, view: ResidentFocusView) => {
+      let result = footprints.get(place.code);
+      if (!result) {
+        result = residentFocusFootprintForView(place, view, view);
+        footprints.set(place.code, result);
+      }
+      return result;
+    };
+    if (tick !== this.tick) this.tick = tick;
+    for (const [code, state] of this.focusedRoutineWalks) {
+      if (this.siteVisitJournal?.eventFor(code)) {
+        // Accepted journeys retain their independent journal authority. The
+        // draft host must resolve transitions before enabling focus in play.
+        this.focusedRoutineWalks.delete(code);
+        continue;
+      }
+      const priorFootprint = previousView && area(state.place, previousView);
+      if (this.advanceFocusedRoutine(state, tick, priorFootprint))
+        this.focusedRoutineWalks.delete(code);
+    }
+    this.residentFocusView = nextView;
+    if (!nextView) return;
+    footprints.clear();
+    // Cap newly admitted inspections per bounded actor query; carried routes
+    // are never evicted merely because the worker stopped reporting them.
+    for (const code of [...new Set(candidateCodes)].slice(0, RESIDENT_ACTOR_SCAN_BUDGET)) {
+      if (this.focusedRoutineWalks.has(code) || this.siteVisitJournal?.eventFor(code)) continue;
+      const actor = this.routineResidentIdentity(code);
+      if (!actor) continue;
+      let leg: ResidentRoutineLeg | undefined;
+      const resident = residentAt(actor.place, actor.index, tick, undefined, value => { leg = value; });
+      if (!leg) continue;
+      const footprint = area(actor.place, nextView), position = offsetForSource(actor.place, resident.x, resident.z);
+      if (!inFocusAdmissionArea(position, footprint, this.residentFocusAdmissionLeadM)) continue;
+      this.focusedRoutineWalks.set(code, { place: actor.place, foundation: resident,
+        walk: trackResidentRoutineWalk(actor.place, leg, tick), projected: resident,
+        admission: { tick, routeStamp: residentFocusRouteStamp(leg) }, replans: [],
+        nextBoundaryTick: residentRoutineContext(actor.place, resident, tick).nextBoundaryTick });
+    }
+  }
+
+  /** Draft-only persistence boundary. Return null for the entire snapshot
+   * if an actor has unsupported history; do not silently omit an actor.
+   * This adapter is not connected to browser storage yet. */
+  residentFocusCheckpoint(campaign: CampaignRecord): ResidentFocusCheckpoint | null {
+    if (!focusCheckpointCampaign(campaign) || !Number.isSafeInteger(this.tick) || this.tick < 0 ||
+        this.restoringSiteVisits || this.focusedRoutineWalks.size > RESIDENT_ACTOR_SCAN_BUDGET) return null;
+    const walks: ResidentFocusReceipt[] = [];
+    let replanCount = 0;
+    for (const [code, state] of this.focusedRoutineWalks) {
+      const current = state.walk.read();
+      replanCount += state.replans.length;
+      if (state.unsupportedHistory || current.blocked || state.blockedGoal || current.tick !== this.tick ||
+          replanCount > MAX_CHECKPOINT_FOCUS_REPLANS || this.siteVisitJournal?.eventFor(code)) return null;
+      walks.push({ code, ...state.admission, cursor: residentFocusCursorReceipt(current.cursor),
+        replans: state.replans.map(replan => ({ ...replan, from: { ...replan.from } })) });
+    }
+    return { version: "resident-focus-checkpoint-v2", campaignId: campaign.id,
+      seed: campaign.seed, foundation: WORLD_FOUNDATION_VERSION, tick: this.tick, walks };
+  }
+
+  /** Rebuild route authority from the accepted campaign and resident schedule.
+   * Neither world coordinates, camera state, nor journal events are loaded
+   * from this receipt. Resume is all-or-nothing and only into an idle host.
+   * Restore the independent journey journal before calling this adapter. */
+  restoreResidentFocusCheckpoint(campaign: CampaignRecord, value: unknown, resumeTick: number): boolean {
+    if (!focusCheckpointCampaign(campaign) || !value || typeof value !== "object" ||
+        !Number.isSafeInteger(resumeTick) || resumeTick < this.tick || this.residentFocusView ||
+        this.focusedRoutineWalks.size || this.restoringSiteVisits) return false;
+    const receipt = value as Partial<ResidentFocusCheckpoint>;
+    const savedTick = receipt.tick;
+    if (receipt.version !== "resident-focus-checkpoint-v2" || receipt.campaignId !== campaign.id ||
+        receipt.seed !== campaign.seed || receipt.foundation !== WORLD_FOUNDATION_VERSION || typeof savedTick !== "number" || !Number.isSafeInteger(savedTick) ||
+        savedTick < 0 || savedTick > resumeTick || !Array.isArray(receipt.walks) ||
+        receipt.walks.length > RESIDENT_ACTOR_SCAN_BUDGET) return false;
+    const restored = new Map<string, FocusedRoutineWalk>();
+    const seen = new Set<string>();
+    let replanCount = 0;
+    for (const row of receipt.walks) {
+      if (!row || typeof row !== "object" || typeof row.code !== "string" || row.code.length > 256 ||
+          !Number.isSafeInteger(row.tick) || row.tick < 0 || row.tick > savedTick ||
+          !Number.isSafeInteger(row.routeStamp) || !Array.isArray(row.replans) ||
+          row.replans.length > MAX_RESIDENT_FOCUS_REPLANS ||
+          seen.has(row.code)) return false;
+      seen.add(row.code);
+      replanCount += row.replans.length;
+      if (replanCount > MAX_CHECKPOINT_FOCUS_REPLANS) return false;
+      const accepted = this.siteVisitJournal?.eventFor(row.code);
+      // The separately verified journey can have been committed before the
+      // browser had time to save the removal of the old routine cursor.
+      // Do not revive that old walk or discard other residents' saved feet.
+      if (accepted) {
+        if (accepted.decidedTick < savedTick) return false;
+        continue;
+      }
+      const actor = this.routineResidentIdentity(row.code);
+      if (!actor) return false;
+      let leg: ResidentRoutineLeg | undefined;
+      const foundation = residentAt(actor.place, actor.index, row.tick, undefined, value => { leg = value; });
+      if (!leg || foundation.code !== row.code || !foundation.grounded || residentFocusRouteStamp(leg) !== row.routeStamp)
+        return false;
+      try {
+        const state: FocusedRoutineWalk = { place: actor.place, foundation,
+          admission: { tick: row.tick, routeStamp: row.routeStamp }, replans: [], projected: foundation,
+          nextBoundaryTick: savedTick, walk: trackResidentRoutineWalk(actor.place, leg, row.tick) };
+        for (const [index, replan] of row.replans.entries()) {
+          if (!replan || !Number.isSafeInteger(replan.tick) || replan.tick <= state.walk.read().tick ||
+              replan.tick > savedTick || !Number.isSafeInteger(replan.routeStamp) ||
+              !state.walk.replayTo(replan.tick, replan.from)) return false;
+          state.projected = this.projectFocusedRoutine(state, state.walk.read());
+          const recorded = state.replans[index];
+          // Replan only when the real routine at that tick authorizes it,
+          // from the certified physical point on the preceding route.
+          if (!recorded || recorded.routeStamp !== replan.routeStamp || state.unsupportedHistory ||
+              state.blockedGoal || !state.projected.grounded) return false;
+        }
+        if (!state.walk.replayTo(savedTick, row.cursor)) return false;
+        state.projected = this.projectFocusedRoutine(state, state.walk.read());
+        // Reject a receipt that omitted the route the saved position needs.
+        if (state.replans.length !== row.replans.length || state.unsupportedHistory ||
+            state.blockedGoal || state.walk.read().blocked || !state.projected.grounded) return false;
+        restored.set(row.code, state);
+      } catch (error) {
+        if (error instanceof RangeError) return false;
+        throw error;
+      }
+    }
+    for (const [code, state] of restored) {
+      if (this.advanceFocusedRoutine(state, resumeTick)) restored.delete(code);
+    }
+    this.focusedRoutineWalks = restored;
+    this.tick = resumeTick;
+    return true;
+  }
+
+  /** Split a suspended tab/long step at routine boundaries. Otherwise an
+   * observed actor can spend the whole coarse interval walking to an obsolete
+   * destination and only turn around at the next rendered frame. */
+  private advanceFocusedRoutine(state: FocusedRoutineWalk, tick: number, previous?: FocusFootprint): boolean {
+    for (;;) {
+      const at = Math.min(tick, state.nextBoundaryTick);
+      const current = state.walk.advanceTo(at, previous, state.projected.activity !== "commute");
+      state.projected = this.projectFocusedRoutine(state, current);
+      const p = state.projected;
+      if (p.activity !== "commute" && !state.blockedGoal) {
+        // Merge back only when the analytic schedule and actual feet agree.
+        // From that exact boundary the normal off-focus representation can
+        // advance freely, but a still-observed walk must preserve its pace.
+        const baseline = residentAt(state.place, state.foundation.index, at);
+        if (baseline.grounded && baseline.indoors === p.indoors && baseline.activity === p.activity &&
+            baseline.route === p.route && sourceDistance(p.x, p.z, baseline.x, baseline.z) * CANONICAL_METRES_PER_SOURCE_UNIT < 1e-5 &&
+            (at === tick || !previous)) return true;
+      }
+      if (at === tick) return false;
+    }
+  }
+
+  private projectFocusedRoutine(state: FocusedRoutineWalk, current: ReturnType<FocusedRoutineWalk["walk"]["read"]>): Resident {
+    const { place, foundation } = state;
+    const intent = currentResidentFocusIntent(place, foundation, current.tick);
+    const { destination, target, task, indoors, activity, nextBoundaryTick, ...timing } = intent;
+    state.nextBoundaryTick = nextBoundaryTick;
+    const goal = `${destination}/${target.eastM}/${target.northM}`;
+    const targetReached = Math.hypot(current.position.eastM - target.eastM, current.position.northM - target.northM) <= 1e-6;
+    // Finish the physical leg if the latest routine still wants the same
+    // anchor. For new intentions, start only from verified current feet.
+    if (!targetReached && (destination !== current.destination || current.position.arrived ||
+        state.projected.activity !== "commute") && state.blockedGoal !== goal) {
+      const origin = current.position.arrived ? fieldEntry(place, foundation, current.destination) : undefined;
+      const path = routinePath(place, current.position, target, origin, fieldEntry(place, foundation, destination));
+      const lengthM = path ? pathLength(path) : 0;
+      const nextLeg = path && lengthM > 1e-6 ? {
+        residentCode: foundation.code, startTick: current.tick, destination, path, lengthM,
+        distanceM: 0, durationFantasySeconds: Math.max(60, lengthM / GOOD_ROAD_WALK_SPEED_MPS), indoorsOnArrival: indoors,
+      } : undefined;
+      const adopted = nextLeg && state.walk.replaceLeg(nextLeg);
+      // An offered plan at the exact admission tick can be tried again after a
+      // positive advance. A failed legal search remains blocked for this goal.
+      if (state.blockedGoal || current.blocked) state.unsupportedHistory = true;
+      state.blockedGoal = adopted || current.tick === current.legStartTick ? undefined : goal;
+      if (adopted) {
+        if (state.replans.length >= MAX_RESIDENT_FOCUS_REPLANS) state.unsupportedHistory = true;
+        if (!state.unsupportedHistory) state.replans.push({
+          tick: current.tick,
+          routeStamp: residentFocusRouteStamp(nextLeg),
+          from: residentFocusCursorReceipt(current.cursor),
+        });
+        current = state.walk.read();
+      }
+    } else if (state.blockedGoal !== goal) state.blockedGoal = undefined;
+    const { x, z, grounded, position, distanceM } = current.position,
+      reached = grounded && targetReached,
+      blocked = !reached && (current.blocked || !!state.blockedGoal),
+      walking = !reached && !blocked && !current.position.arrived;
+    if (!targetReached && !walking && !blocked && current.tick === current.legStartTick)
+      return { ...state.projected, ...timing };
+    return {
+      ...foundation, ...timing, x, z, position, grounded,
+      task: reached ? task : blocked ? `Blocked: no legal walking route to ${destination}`
+        : `Walking to ${destination === "home" || destination === "work" ? destination : `the ${destination}`}`,
+      route: `${reached ? "" : blocked ? "BLOCKED: " : "En route → "}${anchorRoute(place, foundation, destination)}`,
+      activity: reached ? activity : walking ? "commute" : "rest",
+      indoors: reached && indoors,
+      walkAhead: undefined,
+      travelProgress: walking ? distanceM / current.lengthM : undefined,
+      travelDistanceM: walking ? current.lengthM : undefined,
+    };
+  }
+
+  /** Journal-authorized journeys and then the actual carried routine position
+   * outrank an analytic schedule or an outdated worker. Other residents are
+   * reconstructed as before. Historical queries never pretend to be current. */
   projectedResidentByCode(code: string, tick = this.tick) {
+    const actual = tick === this.tick && this.focusedRoutineWalks.get(code);
+    if (actual && !this.siteVisitJournal?.eventFor(code)) return actual.projected;
     const resident = this.residentByCode(code, tick);
-    return resident && this.siteVisitJournal
-      ? this.siteVisitJournal.project(resident, tick) : resident;
+    return resident && this.siteVisitJournal ? this.siteVisitJournal.project(resident, tick) : resident;
   }
 
-  /** Reconcile a routine worker query with this main Simulation's accepted
-   * journeys before drawing sprites, picking an actor, or updating inspectors.
-   * The worker cannot independently authorize or invent a journey. */
+  /** Keep a still-local carried walk even if delayed progress left its code
+   * out of a new worker scan centred on the analytic schedule's destination. */
   projectResidentView(
     residents: Resident[], tick: number,
     view: Readonly<{ x: number; z: number; radius: number; limit: number }>,
   ) {
-    return this.siteVisitJournal?.visible(residents, tick, view) ?? residents;
+    const projected = this.siteVisitJournal?.visible(residents, tick, view) ?? residents;
+    if (!this.focusedRoutineWalks.size) return projected;
+    const floor = Math.max(0, Math.floor(view.limit));
+    if (!floor) return [];
+    // A progressive actor scan can legitimately return more than its batch
+    // size. A single carried walker must not trim that existing crowd.
+    const limit = Math.max(floor, projected.length);
+    const contains = (p: Resident) => sourceDistance(p.x, p.z, view.x, view.z) <= view.radius;
+    const carried: Resident[] = [], ordinary: Resident[] = [], included = new Set<string>();
+    for (const original of projected) {
+      if (included.has(original.code)) continue;
+      const actual = !this.siteVisitJournal?.eventFor(original.code)
+        ? this.focusedRoutineWalks.get(original.code)?.projected : undefined;
+      if (actual && !contains(actual)) continue;
+      (actual ? carried : ordinary).push(actual ?? original);
+      included.add(original.code);
+    }
+    for (const { projected: actual } of this.focusedRoutineWalks.values()) {
+      if (!included.has(actual.code) && contains(actual) && actual.grounded && !actual.indoors &&
+          !this.siteVisitJournal?.eventFor(actual.code)) carried.push(actual);
+    }
+    return [...carried, ...ordinary].slice(0, limit);
   }
 
   /**
@@ -3116,8 +3452,25 @@ export class LazySimulation {
     residentCode: string,
     route: Readonly<{ from: string; to: string; edgeCodes: readonly string[] }>,
   ) {
-    return this.restoringSiteVisits ? null :
-      this.verifySiteVisitAt(residentCode, route, this.tick);
+    return this.restoringSiteVisits ? null : this.verifySiteVisitAt(residentCode, route, this.tick);
+  }
+
+  /** A journal visit must reproduce its decision and first physical station
+   * from the independently certified routine at the recorded tick. A carried
+   * resident can hand off only when their actual outdoor facts agree. */
+  private siteVisitDepartureAt(code: string, tick: number): Resident | undefined {
+    const canonical = this.residentByCode(code, tick);
+    if (this.restoringSiteVisits) return canonical;
+    const carried = this.focusedRoutineWalks.get(code);
+    if (!carried) return canonical;
+    if (carried.walk.read().tick !== tick) return undefined;
+    const actual = carried.projected;
+    if (!canonical || !actual.grounded || !canonical.grounded || actual.indoors || canonical.indoors ||
+        actual.activity !== canonical.activity || actual.route !== canonical.route ||
+        !["stroll", "errand", "socialise"].includes(actual.activity) ||
+        sourceDistance(actual.x, actual.z, canonical.x, canonical.z) * CANONICAL_METRES_PER_SOURCE_UNIT > 1e-6)
+      return undefined;
+    return canonical;
   }
 
   /** Same strict physical and character decision replay at the SAVED Fantasy
@@ -3127,8 +3480,9 @@ export class LazySimulation {
     route: Readonly<{ from: string; to: string; edgeCodes: readonly string[] }>,
     tick: number,
   ) {
-    const currentTick = this.tick, actor = this.residentByCode(residentCode, tick);
-    if (!Number.isSafeInteger(tick) || tick < 0 || tick > currentTick) return null;
+    if (!Number.isSafeInteger(tick) || tick < 0 || tick > this.tick ||
+        (!this.restoringSiteVisits && tick !== this.tick)) return null;
+    const actor = this.siteVisitDepartureAt(residentCode, tick);
     if (!actor || !actor.grounded || actor.indoors ||
         route.edgeCodes.length < 2 || route.edgeCodes.length > 12) return null;
     const place = places.find(entry => entry.id === actor.settlement);
@@ -3142,7 +3496,8 @@ export class LazySimulation {
     // A stale async candidate never starts a journey at a superseded tick.
     // Live offers cannot be backdated; persisted past events replay against
     // their original Fantasy ticks even while present time keeps advancing.
-    if (tick === currentTick && this.tick !== currentTick && !this.restoringSiteVisits) return null;
+    if (!this.restoringSiteVisits && (this.tick !== tick || !this.siteVisitDepartureAt(residentCode, tick)))
+      return null;
     const nodes = new Map(siteTransportNetwork.nodes.map(node => [node.code, node])),
       origin = nodes.get(route.from), destination = nodes.get(route.to);
     if (!origin || origin.sourceId !== place.id ||
@@ -3156,10 +3511,12 @@ export class LazySimulation {
       (this.siteVisitJournal ??= new ResidentSiteVisitJournal(
         (code, atTick) => this.residentByCode(code, atTick),
       ));
-    return journal.tryStart(residentCode, tick, route, roads, nodes,
+    const event = journal.tryStart(residentCode, tick, route, roads, nodes,
       index.adjacency, siteTransportNetwork.bridges,
       (resident, gate) => residentLocalTransportApproach(place, resident, gate),
       (from, to) => residentLocalTransportSegmentLegal(place, from, to));
+    if (event && !this.restoringSiteVisits) this.focusedRoutineWalks.delete(residentCode);
+    return event;
   }
 
   /**
@@ -3181,13 +3538,15 @@ export class LazySimulation {
   }> {
     if (this.restoringSiteVisits)
       return { started: false, message: "Saved journeys are being revalidated; no new advice has been applied." };
-    const tick = this.tick, actor = this.residentByCode(residentCode, tick);
+    const tick = this.tick, actor = this.projectedResidentByCode(residentCode, tick);
     if (!actor || actor.code !== residentCode)
       return { started: false, message: "No canonical resident is available to consider this advice." };
     if (this.siteVisitJournal?.eventFor(residentCode))
       return this.considerAdvisorHomeReturn(residentCode);
     if (!actor.grounded || actor.indoors || actor.route.startsWith("BLOCKED:"))
       return { started: false, message: "The resident cannot leave a legally grounded outdoor position." };
+    if (actor.activity === "commute" && this.carriesResidentFocusWalk(residentCode))
+      return { started: false, message: "The resident is still walking to their current destination." };
     if (!["stroll", "errand", "socialise"].includes(actor.activity)) {
       // A trusted Advisor may persuade the character to set work aside once.
       // This is still a single validated journey, not a routine rewrite.
@@ -3203,7 +3562,9 @@ export class LazySimulation {
     // the await. Re-resolve the actor at the CURRENT tick instead of dropping a
     // legitimate request; tryBeginSelfDirectedSiteVisit validates at this.tick
     // anyway, so a stale tick can never leak into the journey.
-    const freshActor = this.residentByCode(residentCode, this.tick);
+    const freshActor = this.projectedResidentByCode(residentCode, this.tick);
+    if (freshActor?.activity === "commute" && this.carriesResidentFocusWalk(residentCode))
+      return { started: false, message: "The resident is still walking to their current destination." };
     if (!freshActor || !freshActor.grounded || freshActor.indoors || freshActor.route.startsWith("BLOCKED:"))
       return { started: false, message: "The resident's situation changed before the advice was evaluated." };
     const candidates = siteVisitCorridors(siteTransportNetwork, actor.settlement);
