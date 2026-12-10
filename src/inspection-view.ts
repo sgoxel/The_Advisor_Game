@@ -1,5 +1,6 @@
+import type {FocusFootprint,FocusPlane} from "./focus-locomotion.ts";
 import {beginInspection,INSPECTION_BODY,INSPECTION_CROUCH,type InspectionCollision,type InspectionPose} from "./inspection-locomotion.ts";
-import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE,SOURCE_PRESENTATION_POLE_DISTANCE as POLE} from "./planet.ts";
+import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE,SOURCE_PRESENTATION_POLE_DISTANCE as POLE,wrapSourceX} from "./planet.ts";
 import {LocalRenderFrame} from "./render-frame.ts";
 import {tileAt,tileForPosition,type Tile} from "./world.ts";
 
@@ -28,6 +29,48 @@ export function inspectionHalo(tile:Tile):Tile[]|undefined{
 export function inspectionViewPoint(frame:LocalRenderFrame,pose:InspectionPose,aheadM=0){
   const {feet,yaw}=pose;
   return frame.renderToSource((feet.x+Math.sin(yaw)*aheadM)/SCALE,(feet.z-Math.cos(yaw)*aheadM)/SCALE);
+}
+/** Horizontal projection of the rendered perspective cone, including air and
+ * relief. Scene queries still use their own caps and surface certificates. */
+export function inspectionAnimalFocus(frame: LocalRenderFrame, pose: InspectionPose, aspect: number,
+  buffer: Pick<FocusFootprint, "entryBufferM" | "exitBufferM">) {
+  const eye = inspectionViewPoint(frame, pose);
+  const sy = Math.sin(pose.yaw), cy = Math.cos(pose.yaw);
+  const height = INSPECTION_LENS.farM * Math.tan(INSPECTION_LENS.fov * Math.PI / 360);
+  const width = height * aspect;
+  const middle = INSPECTION_LENS.farM * Math.cos(pose.pitch), spread = height * Math.sin(pose.pitch);
+  const points = [{ x: 0, y: 0 }];
+  for (const lateral of [-width, width]) for (const forward of [middle - spread, middle + spread]) {
+    const point = frame.renderToSource((pose.feet.x + lateral * cy + forward * sy) / SCALE,
+      (pose.feet.z + lateral * sy - forward * cy) / SCALE);
+    points.push({ x: wrapSourceX(point.x - eye.x) * SCALE, y: (eye.z - point.z) * SCALE });
+  }
+  points.sort((a,b) => a.x - b.x || a.y - b.y);
+  type Point = typeof points[number];
+  function halfHull(order: Point[]) {
+    const out: Point[] = [];
+    for (const p of order) {
+      while (out.length >= 2) {
+        const a = out[out.length - 2], b = out[out.length - 1];
+        if ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) > 1e-8) break;
+        out.pop();
+      }
+      out.push(p);
+    }
+    return out.slice(0,-1);
+  }
+  const hull = [...halfHull(points), ...halfHull([...points].reverse())];
+  const planes: FocusPlane[] = hull.map((a,i) => {
+    const b = hull[(i + 1) % hull.length], dx = b.x - a.x, dy = b.y - a.y, length = Math.hypot(dx, dy);
+    const x = dy / length, y = -dx / length;
+    return { x, y, offsetM: a.x * x + a.y * y };
+  });
+  return { ...eye, shape: {
+    angleRad: 0, planes,
+    halfWidthM: Math.max(.01, ...hull.map(p => Math.abs(p.x))),
+    halfDepthM: Math.max(.01, ...hull.map(p => Math.abs(p.y))),
+    ...buffer,
+  } };
 }
 // Prioritize the adjacent collision halo before a walking substep reaches a
 // seam. Near a corner the four possible next centres need at most 16 tiles.
