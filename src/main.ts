@@ -604,7 +604,11 @@ const pressed = new Set<string>();
 const simulation = new LazySimulation();
 // Branch preview only. Disabled in an ordinary production build until camera,
 // worker, save continuity and every player-facing Kerran check are verified.
-const residentFocusPreview = (import.meta as ImportMeta & { env: { VITE_ADVISOR_FOCUS_PREVIEW?: string } }).env.VITE_ADVISOR_FOCUS_PREVIEW === "1";
+const focusPreviewEnv = (import.meta as ImportMeta & {
+  env: { VITE_ADVISOR_FOCUS_PREVIEW?: string; VITE_ADVISOR_FOCUS_SAVE_PREVIEW?: string };
+}).env;
+const residentFocusPreview = focusPreviewEnv.VITE_ADVISOR_FOCUS_PREVIEW === "1";
+const residentFocusSavePreview = residentFocusPreview && focusPreviewEnv.VITE_ADVISOR_FOCUS_SAVE_PREVIEW === "1";
 let focusLastCandidateSecond = -1, focusLastCandidateSnapshot = "";
 
 const clock = new FantasyClock();
@@ -3267,7 +3271,60 @@ async function start() {
   };
   let lastSimulationRealSecond = -1, lastResidentSnapshot = "";
   let actorSnapshotTick = -Infinity;
+  let focusPreviewReady = residentFocusPreview && !residentFocusSavePreview;
+  let focusSaveStatus = residentFocusSavePreview ? "waiting" : "disabled";
+  let writeFocusSave: (() => void) | undefined;
+  let nextFocusSaveMs = 0;
+  let hadCarriedFocus = false;
+  const focusSaveUnavailable = (reason: string) => {
+    focusSaveStatus = reason;
+    writeFocusSave = undefined;
+    showCampaignNotice(reason);
+  };
+  const startFocusSave = async () => {
+    if (!residentFocusSavePreview) return;
+    const campaign = campaignIdentity;
+    if (!campaign || !journalStorage || !navigator.locks || !journalStatus.saved) {
+      focusSaveUnavailable("Movement preview saves require a readable campaign and exclusive browser storage.");
+      return;
+    }
+    const { focusCheckpointStore, residentFocusStorageKey } = await import("./resident-focus-storage.ts");
+    const storage = focusCheckpointStore(journalStorage, campaign, WORLD_FOUNDATION_VERSION);
+    // Keep the same campaign writer for this document's lifetime. A second tab
+    // can still display the game, but cannot load or recreate a divergent walk.
+    await navigator.locks.request(residentFocusStorageKey(campaign, WORLD_FOUNDATION_VERSION), { ifAvailable: true }, async lock => {
+      if (!lock) { focusSaveUnavailable("Another tab owns this campaign's movement preview save."); return; }
+      const loaded = storage.load();
+      if (loaded.kind === "invalid") { focusSaveUnavailable(loaded.reason); return; }
+      if (loaded.kind === "found" && !simulation.restoreResidentFocusCheckpoint(campaign,
+          loaded.receipt, Math.max(simulation.tick, clock.tickAt(Date.now())))) {
+        focusSaveUnavailable("Saved movement could not be replayed, so the movement preview is off.");
+        return;
+      }
+      focusPreviewReady = true;
+      focusSaveStatus = loaded.kind === "found" ? "restored" : "ready";
+      hadCarriedFocus = simulation.residentFocusWalkCount > 0;
+      writeFocusSave = () => {
+        const receipt = simulation.residentFocusCheckpoint(campaign);
+        if (!receipt || storage.save(receipt) === "refused") {
+          focusSaveUnavailable("Current movement could not be saved. The previous movement save was kept.");
+          return;
+        }
+        hadCarriedFocus = receipt.walks.length > 0;
+        nextFocusSaveMs = Date.now() + 2_000;
+      };
+      // If elapsed closed time completed every stored walk, write an empty
+      // checkpoint now so a future session cannot revive the old position.
+      if (loaded.kind === "found" && loaded.receipt.walks.length && !hadCarriedFocus) writeFocusSave();
+      // Keep the lock even if saving fails, until this document is discarded.
+      await new Promise<void>(() => {});
+    });
+  };
+  const beginFocusSave = () => { void startFocusSave().catch(() => {
+    focusSaveUnavailable("The browser could not open the movement preview save.");
+  }); };
   if (residentFocusPreview) document.addEventListener("visibilitychange", () => {
+    if (!focusPreviewReady) return;
     // Spend elapsed time under the prior camera up to the visibility event.
     // A hidden tab has no observed area; if animation is suspended, the first
     // resumed frame consumes the hidden interval at the distant pace, before
@@ -3275,6 +3332,12 @@ async function start() {
     simulation.stepResidentFocus(Math.max(simulation.tick, effectiveTick(Date.now())), undefined);
     focusLastCandidateSecond = -1;
     focusLastCandidateSnapshot = "";
+    if (document.hidden && (hadCarriedFocus || simulation.residentFocusWalkCount)) writeFocusSave?.();
+  });
+  if (residentFocusSavePreview) addEventListener("pagehide", () => {
+    if (!writeFocusSave || (!hadCarriedFocus && !simulation.residentFocusWalkCount)) return;
+    simulation.stepResidentFocus(Math.max(simulation.tick, clock.tickAt(Date.now())), undefined);
+    writeFocusSave();
   });
   residentResultReady = () => { lastSimulationRealSecond = -1; };
   if (pendingSiteVisitHistory !== undefined) {
@@ -3307,8 +3370,10 @@ async function start() {
             ?? "The stored campaign history was rejected by Simulation and was not applied." };
         }
       }
+      if (restored) beginFocusSave();
+      else if (residentFocusSavePreview) focusSaveUnavailable("Movement preview did not open because the journey history could not be restored.");
     });
-  }
+  } else beginFocusSave();
   // A suggestion originates only from an actually inspected NPC. The player
   // cannot set acceptance or create route stations; Simulation asks the
   // original resident and strictly validates each canonical walking leg.
@@ -3523,7 +3588,7 @@ async function start() {
     const residentInspectorOpen = residentInspectorIsOpen();
     if (!npcListOpen) nearestResidentPending = false;
     const heroScale = isHeroScale(view.halfHeight);
-    if (residentFocusPreview) {
+    if (focusPreviewReady) {
       const close = !document.hidden && ready && heroScale && projectionTransition <= .001,
         snapshot = close ? residentQueries.latest : undefined,
         revision = snapshot ? `${snapshot.id}/${snapshot.residents.length}` : "",
@@ -3536,6 +3601,9 @@ async function start() {
       }
       simulation.stepResidentFocus(Math.max(simulation.tick, simulationTick), close
         ? { ...view, entryBufferM: 18, exitBufferM: 24 } : undefined, candidateCodes);
+      const carried = simulation.residentFocusWalkCount > 0;
+      if (writeFocusSave && ((hadCarriedFocus && !carried) ||
+          (carried && !document.hidden && now >= nextFocusSaveMs))) writeFocusSave();
     }
     if (realSecond !== lastSimulationRealSecond || lastResidentDetailVisible !== smallDetailsVisible ||
         heroScale !== lastHeroScale || npcListOpen !== lastNpcListOpen || residentInspectorOpen !== lastResidentInspectorOpen || selectionDirty) {
@@ -4350,6 +4418,7 @@ async function start() {
        * authority instead of trusting the rendered text.
        */
       residentFocusPreview: residentFocusPreview ? (code?: string) => ({
+        saveStatus: focusSaveStatus,
         tracked: simulation.residentFocusWalkCount,
         trackedForCode: code ? simulation.carriesResidentFocusWalk(code) : undefined,
         candidateCount: residentQueries.latest?.residents.length ?? 0,
@@ -4429,6 +4498,7 @@ async function start() {
        * flowing time. Never affects gameplay and is never persisted.
        */
       setEvidenceTick(hour: number | undefined) {
+        if (residentFocusSavePreview) return false; // No evidence clock is allowed into a durable preview.
         if (hour === undefined) {
           // Release: keep the instant the world reached, expressed as an offset on
           // the real clock, so Fantasy Time resumes flowing from there instead of
