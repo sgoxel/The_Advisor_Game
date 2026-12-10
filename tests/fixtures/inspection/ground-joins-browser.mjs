@@ -29,7 +29,12 @@ try{
   const state=()=>page.evaluate(()=>({...advisorWorld.inspectionEvidence(),
     pointer:document.pointerLockElement?.id??null,backend:advisorWorld.renderer.backend}));
   const journal=await page.evaluate(()=>advisorWorld.campaignJournal());
-  for(const [name,a,z] of routes){
+  // Run a route alone to match controlled witness evidence against a fresh
+  // ordinary game. The default also exercises repeated map re-entry.
+  const selected=process.env.ADVISOR_JOIN_ROUTE;
+  const cases=routes.filter(row=>!selected||row[0]===selected);
+  assert.ok(cases.length>0,"unknown ground route selection");
+  for(const [name,a,z] of cases){
     await page.evaluate(([x,z])=>{
       const factor=Math.PI*2/262144;
       advisorWorld.navigation.setFocus(x*factor,-z*factor);
@@ -89,6 +94,9 @@ try{
           const progress=(feet.x*x+feet.z*y)/length;
           return direction==="out"?progress>=goal:progress<=goal;
         },{x,y,length,goal,direction},35000);
+      } catch(error) {
+        console.error("ground live stall",JSON.stringify({name,direction,goal,at:await state(),errors}));
+        throw error;
       } finally { await page.keyboard.up(key); }
       const s=await state(),pos=s.pose.feet,cross=Math.abs(pos.x*y-pos.z*x)/length;
       assert.ok(angle(s.pose.yaw)<.008,"the test heading must remain stable through the crossing");
