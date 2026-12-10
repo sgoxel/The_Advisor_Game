@@ -36,16 +36,30 @@ try{
       advisorWorld.setHalfHeight(.18);
       advisorWorld.setEvidenceTick(12);
     },a);
-    await wait(()=>{const e=advisorWorld.inspectionEvidence();return e.tiles>=9&&e.indexed===e.tiles;});
+    await wait(([x,z])=>{const e=advisorWorld.inspectionEvidence();return e.coherent&&
+      e.tiles>=9&&e.indexed===e.tiles&&Math.hypot(e.map.x-x,e.map.z-z)<.00001;},a);
     const target=await page.evaluate(()=>{
       const picks=[[510,332],[520,390],[560,465],[360,480],[680,460],[760,488]];
       return picks.find(([x,y])=>document.elementFromPoint(x,y)?.id==="world");
     });
     assert.ok(target);
+    console.log("ground route map",JSON.stringify({name,target,before:await state()}));
     await page.mouse.move(...target);
     await page.mouse.wheel(0,-94);
-    try{await wait(()=>advisorWorld.inspectionEvidence().projection==="perspective",null,3500);}
-    catch{await page.mouse.click(...target);await wait(()=>advisorWorld.inspectionEvidence().projection==="perspective",null,12000);}
+    let locked=false;
+    for(let attempt=0;attempt<6;attempt++){
+      try{
+        await wait(()=>advisorWorld.inspectionEvidence().projection==="perspective"&&
+          document.pointerLockElement?.id==="world",null,4800);
+        locked=true;break;
+      }catch{
+        const s=await state(),hint=await page.locator("#inspection-hint").textContent();
+        console.log("ground route entry attempt",JSON.stringify({name,attempt,hint,s}));
+        if(s.armed)await page.mouse.click(...target);
+        else if(s.mode==="map")await page.mouse.wheel(0,-94);
+      }
+    }
+    assert.ok(locked,`failed to enter ground fixture at ${name}`);
     // Chrome can emit an asynchronous pointer-lock recenter event. Do not
     // steer the diagnostic route before normal game input has settled.
     await wait(()=>advisorWorld.inspectionEvidence().coherent,null,80000);
