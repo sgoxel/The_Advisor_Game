@@ -39,7 +39,7 @@ import { nearbyWilderness } from "./wilderness.ts";
 import { compareText } from "./compare-text.ts";
 import {SETTLEMENT_ICON_FROM_SCALE, settlementSmallDetailsVisible} from "./political-presentation.ts";
 import {closeLightingEnabled, closeLightingWeight, eveningLightWeight} from "./street-lighting.ts";
-import {nextForegroundTerrainJob} from "./inspection-terrain-streaming.ts";
+import {emergencyTerrainRootVisible,nextForegroundTerrainJob} from "./inspection-terrain-streaming.ts";
 import {coverageKey, tileJobKey, progressiveDetailKeys, visibleCoverageKeys, type TileJobKind} from "./streaming-coverage.ts";
 import { terrainProgressText, terrainLoadingMessage, residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus, zoomPreparationLabel } from "./readiness-presentation.ts";
 import {elevationToRenderY, visibleSurfaceElevation, tiltedGroundPickDistance, firstComposedSurfaceRayHitDistance} from "./render-frame.ts";
@@ -1812,7 +1812,7 @@ function processStreaming(material: pc.StandardMaterial) {
   const background = new Set(visibleCoverageKeys(coarseKeys,cachedKeys,enabledFine.size,streamingBudget.activePatches));
   for(const [key,record] of tileCache){
     if(record.kind==='coverage')record.entity.enabled=(retainCoverage || !complete || Boolean(lodTransition)) && background.has(key);
-    else if(key===root.key)record.entity.enabled=!complete;
+    else if(key===root.key)record.entity.enabled=emergencyTerrainRootVisible(complete,retainCoverage);
     else record.entity.enabled=enabledFine.has(key);
     if(record.entity.enabled)record.used=revision;
   }
@@ -4793,6 +4793,7 @@ async function start() {
         verticalFovDeg:inspection?2*Math.atan(1/camera.camera!.projectionMatrix.data[5])*180/Math.PI:null,
         farM:inspection?camera.camera!.farClip/elevationToRenderY(1):null,
         shadowDistanceM:inspection&&sunLight?sunLight.shadowDistance/elevationToRenderY(1):null,
+        emergencyRootVisible:Boolean(tileCache.get(tileAt(0,0,0).key)?.entity.enabled),
         map:{x:view.x,z:view.z,halfHeight:view.halfHeight,yaw:view.yaw},
         pose:inspection?.pose??null, source:inspection&&inspectionViewPoint(inspection.frame,inspection.pose),
         eyeM:inspection?inspectionViewLine(inspection.frame,inspection.pose).eyeM:null,

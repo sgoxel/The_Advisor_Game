@@ -12,3 +12,10 @@ export function nextForegroundTerrainJob(root:Tile,wanted:Tile[],coverage:Tile[]
   }
   return nextStreamingJob(root,wanted,coverage,cached);
 }
+
+/** The planet-scale root is an orthographic fallback drawn without depth
+ * testing. The perspective entry gate already owns bounded local footing;
+ * showing this approximation while adjacent detail warms can paint over sky. */
+export function emergencyTerrainRootVisible(fineComplete:boolean,desktopInspection:boolean):boolean {
+  return !fineComplete&&!desktopInspection;
+}

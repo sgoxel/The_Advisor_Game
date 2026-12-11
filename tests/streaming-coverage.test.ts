@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {coverageKey,nextStreamingJob,progressiveDetailKeys,visibleCoverageKeys} from '../src/streaming-coverage.ts';
-import {nextForegroundTerrainJob} from '../src/inspection-terrain-streaming.ts';
+import {emergencyTerrainRootVisible,nextForegroundTerrainJob} from '../src/inspection-terrain-streaming.ts';
 import type {Tile} from '../src/world.ts';
 const tile=(key:string)=>({key} as Tile), root=tile('root'), fine=[tile('a'),tile('b')], coarse=[tile('parent')];
 test('root then current-view terrain precede fine decoration work',()=>{
@@ -17,6 +17,12 @@ test('desktop FPS still requests its terrain range after fine detail is fully wa
   assert.deepEqual(nextForegroundTerrainJob(root,fine,coarse,cached,true),{tile:coarse[0],kind:'coverage'});
   cached.add(coverageKey(coarse[0]));
   assert.equal(nextForegroundTerrainJob(root,fine,coarse,cached,true),undefined);
+});
+test('desktop perspective never exposes the map emergency root while neighboring fine terrain loads',()=>{
+  assert.equal(emergencyTerrainRootVisible(false,true),false);
+  assert.equal(emergencyTerrainRootVisible(true,true),false);
+  assert.equal(emergencyTerrainRootVisible(false,false),true);
+  assert.equal(emergencyTerrainRootVisible(true,false),false);
 });
 test('selection reversal never dispatches the abandoned queue',()=>{
   const cached=new Set(['root',coverageKey(coarse[0])]);
