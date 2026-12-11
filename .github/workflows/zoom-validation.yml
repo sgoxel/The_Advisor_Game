@@ -104,10 +104,15 @@ jobs:
             exit 1
           fi
           COUNTRY_ARGS=()
+          COUNTRY_WALL_LIMIT=9m
           if [[ "${{ matrix.backend }}" == webgpu ]]; then
             COUNTRY_ARGS+=(--country-webgpu)
+            # Hosted software WebGPU finished all five landscape frames; the
+            # 9m process limit cut off a progressing portrait capture. Do not
+            # change per-wait limits or admit incomplete frames.
+            COUNTRY_WALL_LIMIT=13m
           fi
-          timeout --signal=TERM --kill-after=30s 9m xvfb-run -a python tools/screenshot_tool.py http://127.0.0.1:4174/ --out test-results/zoom-country-${{ matrix.backend }} --scenario zoom-country --profile fullhd-landscape,fullhd-portrait --renderer ${{ matrix.backend }} --timeout 240 "${COUNTRY_ARGS[@]}"
+          timeout --signal=TERM --kill-after=30s "$COUNTRY_WALL_LIMIT" xvfb-run -a python tools/screenshot_tool.py http://127.0.0.1:4174/ --out test-results/zoom-country-${{ matrix.backend }} --scenario zoom-country --profile fullhd-landscape,fullhd-portrait --renderer ${{ matrix.backend }} --timeout 240 "${COUNTRY_ARGS[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
