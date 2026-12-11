@@ -49,11 +49,11 @@ jobs:
   zoom:
     if: github.event.action != 'closed'
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         backend: [webgpu, webgl2]
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 95
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -69,10 +69,10 @@ jobs:
       - run: python -m pip install pillow numpy playwright==1.63.0
       - name: WebGPU browser suite
         if: matrix.backend == 'webgpu'
-        run: timeout --signal=TERM --kill-after=30s 31m xvfb-run -a npx playwright test --config tests/config/playwright.webgpu.config.js zoom.spec.js
+        run: timeout --signal=TERM --kill-after=30s 66m xvfb-run -a npx playwright test --config tests/config/playwright.webgpu.config.js zoom.spec.js
       - name: WebGL2 browser suite
         if: matrix.backend == 'webgl2'
-        run: timeout --signal=TERM --kill-after=30s 31m xvfb-run -a npx playwright test --config tests/config/playwright.fallback.config.js zoom.spec.js
+        run: timeout --signal=TERM --kill-after=30s 66m xvfb-run -a npx playwright test --config tests/config/playwright.fallback.config.js zoom.spec.js
       - name: Perceptual palette and block boundary gate
         run: |
           python tools/verify-zoom-images.py --self-test

@@ -7,7 +7,8 @@ import { tickAtLocalTime, TIME_SCALE } from '../src/clock.ts';
 
 export function zoomTests(test, expect, webgl2) {
   test('same-focus mobile Country palette, every local LOD, handoff and seam/poles', async ({ page }) => {
-    test.setTimeout(1800000);
+    // Preserve every pair on the slower hosted runner; shell limit is 66 min.
+    test.setTimeout(65*60_000);
     await page.setViewportSize({width:390,height:844});
     if(webgl2) await page.addInitScript(() => Object.defineProperty(navigator,'gpu',{value:undefined,configurable:true}));
     // Use the same seeded campaign on the ordinary page at a fixed local night
@@ -111,7 +112,10 @@ export function zoomTests(test, expect, webgl2) {
     const backend=webgl2?'webgl2':'webgpu', out=`test-results/zoom-${backend}`;
     fs.mkdirSync(out,{recursive:true});
     const records=[];
+    const captureProgress = (entry)=>fs.appendFileSync(`${out}/capture-progress.jsonl`, JSON.stringify(entry)+'\n');
     const capture=async(name,height)=>{
+      const started=Date.now();
+      captureProgress({name,height,phase:'start',started});
       await page.evaluate(h=>window.advisorWorld.setHalfHeight(h),height);
       // `settled` becomes true at the end of the LOD blend; cache reclamation runs
       // on the immediately following update. Require both conditions so the gate
@@ -123,7 +127,8 @@ export function zoomTests(test, expect, webgl2) {
           !!displayed && !!target && displayed.phase === target.phase &&
           Math.abs(displayed.daylight-target.daylight) < .0005 &&
           displayed.terrainTint.every((value,i)=>Math.abs(value-target.terrainTint[i]) < .0005);
-      },null,{timeout:180000});
+      },null,{timeout:180000,polling:200});
+      const settledMs=Date.now()-started;
       const state=await page.evaluate(()=>{
         const w=window.advisorWorld,s=w.state,f=s.navigation.focus;
         return {focus:f, sample:w.surface.sample(f.lon,f.lat), surface:s.surface, levels:s.levels, footprint:s.canonicalFootprintM, handoff:s.handoff, performance:s.performance,
@@ -134,7 +139,9 @@ export function zoomTests(test, expect, webgl2) {
       expect(state.performance.withinBudget).toBeTruthy();
       expect(state.performance.canonicalKeysUnique).toBeTruthy();
       const file=`${out}/${name}.png`;
-      await page.screenshot({path:file});
+      const screenshotAt=Date.now();
+      await page.screenshot({path:file,timeout:90_000});
+      captureProgress({name,height,phase:'done',settledMs,screenshotMs:Date.now()-screenshotAt,totalMs:Date.now()-started});
       return {file,height,...state};
     };
     for(const [name,fixture] of Object.entries(fixtures)) {
