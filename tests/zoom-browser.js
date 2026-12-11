@@ -81,11 +81,21 @@ export function zoomTests(test, expect, webgl2) {
     await page.waitForFunction(()=>window.advisorWorld.state.globe.complete,null,{timeout:240000});
     // Stable ground gate also excludes DOM labels.
     await page.getByRole('button',{name:'Minimize map information',exact:true}).click();
-    await page.addStyleTag({content: '#map-labels, #political-labels, #settlement-overview, #cartographic-roads, #route-overlay { visibility:hidden !important; }'});
-    expect(await page.evaluate(()=>['map-labels','political-labels','settlement-overview','cartographic-roads'].every(id=>{
+    const groundCaptureLabels = '#map-labels, #political-labels, #settlement-overview, #cartographic-roads, #route-overlay, #wilderness-labels';
+    const groundCaptureStyle=await page.addStyleTag({content:`${groundCaptureLabels} { visibility:hidden !important; }`});
+    expect(await page.evaluate(()=>['map-labels','political-labels','settlement-overview','cartographic-roads','wilderness-labels'].every(id=>{
       const layer=document.getElementById(id);
       return layer && getComputedStyle(layer).visibility==='hidden';
     }))).toBeTruthy();
+    // Prove the test override is scoped: removing it must restore normal
+    // visibility, without touching the production Wilderness layer.
+    expect(await groundCaptureStyle.evaluate((style)=>{
+      style.disabled=true;
+      const layer=document.getElementById('wilderness-labels');
+      const restored=!!layer&&getComputedStyle(layer).visibility==='visible';
+      style.disabled=false;
+      return restored && getComputedStyle(layer).visibility==='hidden';
+    })).toBeTruthy();
     const backend=webgl2?'webgl2':'webgpu', out=`test-results/zoom-${backend}`;
     fs.mkdirSync(out,{recursive:true});
     const records=[];
@@ -160,6 +170,7 @@ export function zoomTests(test, expect, webgl2) {
     await page.setViewportSize({width:1440,height:900});
     await page.evaluate(()=>window.advisorWorld.navigation.setFocus(-69.7953*Math.PI/180,-10.3192*Math.PI/180));
     for(const [name,h] of [['country-before',4168],['country-after',4176],['handoff',4700],['globe',11000]]) await capture(`desktop-${name}`,h);
+    await groundCaptureStyle.evaluate(style=>style.remove());
     expect(errors).toEqual([]);
   });
 }
