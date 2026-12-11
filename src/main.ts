@@ -10,6 +10,7 @@ import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
 import {captureInspectionTileSource,createInspectionDetailCache,type InspectionTileSource} from "./inspection-detail-cache.ts";
 import {urgentTerrainTrimPressure} from "./urgent-terrain-pressure.ts";
 import type {createGroundBillboardDriver,BillboardInput} from "./ground-billboard-driver.ts";
+import {windPhase} from "./wind.ts";
 import type {startCampaignWolves} from "./wolf-game-boot.ts";
 import type {NativeEvidenceLease} from "./wolf-native-evidence-cache.ts";
 import {crowAtlasProof} from "./conifer-crow-atlas.generated.ts";
@@ -4827,6 +4828,12 @@ async function start() {
         motionSeconds:inspection?.motionSeconds??0, movementSeconds:inspection?.movementSeconds??0,
       }),
       groundBillboards:()=>groundBillboards?.evidence()??null,
+      /** Evidence only: pin the breeze to an exact phase (radians), or null for real
+       * time, so a capture can inspect the wrap at 599.99 s and 600.01 s instead of
+       * waiting ten minutes for it. */
+      setWindPhaseForEvidence:(phase:number|null)=>{groundBillboards?.setSyntheticPhase(phase);return groundBillboards?.evidence()??null;},
+      /** The continuous breeze phase a real-time second count produces. */
+      windPhaseAt:(seconds:number)=>windPhase(seconds),
       workerSeeds: () => Object.fromEntries(workerSeeds),
       chimneySmoke:()=>({visible:!!smokeScene&&smokeMouths.length>0,mouths:smokeMouths,...smokeScene?.evidence()}),
       wolfScene: () => wolfGame ? {...wolfGame.evidence(),foregroundReused:wolfForegroundReused,preparedBytes:wolfPreparedBytes}:null,
