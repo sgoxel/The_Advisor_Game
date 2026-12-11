@@ -106,6 +106,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S007-004-001 — Show grass and shrubs at the closest map zoom ([#905](https://github.com/sgoxel/The_Advisor_Game/issues/905))
 - WP-S007-004-002 — Add gentle wind motion to grass, shrubs, and trees ([#922](https://github.com/sgoxel/The_Advisor_Game/issues/922))
 - WP-S007-004-003 — Keep the near forest pattern stable during the 32-to-64 tile zoom switch ([#923](https://github.com/sgoxel/The_Advisor_Game/issues/923))
+- WP-S007-004-006 — Vary tree crown heights and show lightweight branches in FPS ([#1039](https://github.com/sgoxel/The_Advisor_Game/issues/1039))
 
 ### Ambient details
 
