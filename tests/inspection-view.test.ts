@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {advanceFocusRoute,inFocusAdmissionArea,metricCursorAt,metricRoutePosition,prepareMetricRoute} from "../src/focus-locomotion.ts";
-import {INSPECTION_LENS,inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionRecenterMotion,inspectionStreamRefresh,inspectionVerticalFov,inspectionViewLine} from "../src/inspection-view.ts";
+import {INSPECTION_LENS,desktopInspectionCoverageView,inspectionTerrainFarM,inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionRecenterMotion,inspectionStreamRefresh,inspectionVerticalFov,inspectionViewLine} from "../src/inspection-view.ts";
 import {LocalRenderFrame} from "../src/render-frame.ts";
-import {tileAt} from "../src/world.ts";
+import {tileAt,selectTiles} from "../src/world.ts";
+import {CANONICAL_METRES_PER_SOURCE_UNIT as METRES, wrapSourceX} from "../src/planet.ts";
+import {buildTile} from "../src/geometry.ts";
 import type {InspectionCollision,InspectionPose} from "../src/inspection-locomotion.ts";
 
 const base:InspectionPose={feet:{x:0,z:0,y:30},yaw:0,pitch:0,grounded:true,verticalMps:0};
@@ -16,12 +18,43 @@ test("nearest certified entry is deterministic and does not change the map camer
   assert.equal(inspectionEntry(0,{...near,clear:()=>undefined}),undefined);
 });
 
-test("desktop FPS has 90 degrees horizontally at 16:9 without changing clipping or the touch lens",()=>{
+test("desktop FPS keeps 90 degrees horizontally at 16:9 and only its terrain range increases",()=>{
   const horizontal = 2 * Math.atan(Math.tan(inspectionVerticalFov() * Math.PI / 360) * 16 / 9) * 180 / Math.PI;
   assert.ok(Math.abs(horizontal - 90) < 1e-9);
   assert.equal(inspectionVerticalFov(true),124);
   assert.equal(INSPECTION_LENS.nearM,.08);
   assert.equal(INSPECTION_LENS.farM,60);
+  assert.equal(inspectionTerrainFarM(),120);
+  assert.equal(inspectionTerrainFarM(true),60);
+});
+
+test("a capped terrain-only background covers 65, 90, and 115 m in Kerran during walking and camera turns",()=>{
+  const eye={x:-30827,z:14950},aspect=16/9,pixels=900;
+  const frame=new LocalRenderFrame(eye.x,eye.z);
+  const coarse=new Map<string,number>();
+  for(const advance of [0,10]){
+    const origin=frame.renderToSource(advance/METRES,0);
+    const view=desktopInspectionCoverageView(origin,aspect,pixels);
+    const tiles=selectTiles(view,Math.max(512,pixels*.75),16);
+    assert(tiles.length>0&&tiles.length<=16);
+    for(const heading of [0,Math.PI/3,Math.PI/2,Math.PI,3*Math.PI/2]){
+      const s=Math.sin(heading),c=Math.cos(heading);
+      for(const depth of [65,90,115])for(const lateral of [-.95*depth,0,.95*depth]){
+        const sample=frame.renderToSource((advance+s*depth+c*lateral)/METRES,(-c*depth+s*lateral)/METRES);
+        const tile=tiles.find(t=>Math.abs(wrapSourceX(sample.x-(t.minX+t.size/2)))<=t.size/2&&
+          Math.abs(sample.z-(t.minZ+t.size/2))<=t.size/2);
+        assert(tile,`ground coverage lost at ${depth} m, turn ${heading}, lateral ${lateral}`);
+        if(!coarse.has(tile.key)){
+          const result=buildTile(tile,{terrainOnly:true});
+          assert(result.terrain.indices.length>0);
+          for(const layer of ["detail","structures","nature"] as const)
+            assert.equal(result[layer].indices.length,0,`coarse coverage must not add ${layer}`);
+          coarse.set(tile.key,result.terrain.indices.length);
+        }
+      }
+    }
+  }
+  assert(coarse.size>0);
 });
 
 test("the focus footprint uses the matching desktop or touch lens",()=>{
