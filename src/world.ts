@@ -1,4 +1,6 @@
+import { gateToLocal, SETTLEMENT_GATE_WIDTH_M, settlementGateWallLayout, type GateWallTerminal } from "./settlement-gate-geometry.ts";
 import { mainStreetLampAnchors } from "./street-lighting.ts";
+import { serviceEntranceOnFacade, type ServiceEntrance } from "./settlement-service-entrance.ts";
 import { roadWidthM } from "./road-dimensions.ts";
 export * from "./world-core.ts";
 import { buildingName, familyName, gateName, streetNames, wallName, type BuildingKind } from "./names.ts";
@@ -40,6 +42,9 @@ type MorphologyFeature = {
   label?: string;
   entranceX?: number;
   entranceZ?: number;
+  serviceEntrance?: ServiceEntrance;
+  serviceEntrancePath?: true;
+  gateGeometry?: { inward: -1 | 1; leafSwing: number; enclosure: number; widthM: number; wallEnds: readonly GateWallTerminal[] };
   yawRad?: number;
   footprintWidth?: number;
   footprintDepth?: number;
@@ -453,30 +458,36 @@ export function featuresFor(tile: Tile): MorphologyFeature[] {
       shop = homeIndex === undefined ? undefined : settlementShopFor(place, homeIndex),
       street = settlementStreetAt(plan, point.x, point.z), dx = street ? wrapSourceX(street.x - point.x) : 0, dz = street ? street.z - point.z : 0,
       distance = Math.hypot(dx, dz),
+      // Open trading areas have no solid facade to receive a door.
+      serviceEntry = kind === "service" && plot.service !== "market" && plot.service !== "merchant"
+        ? serviceEntranceOnFacade(point, plot, street, plot.service) : null,
       // The door sits on the front wall (half the depth towards the street), never inside the footprint.
       edgeOffset = Math.min(distance * .9, plot.kind === "field" ? Math.max(metresToSource(2), Math.min(plot.width, plot.depth) * .42) : plot.depth * .5),
       door = plot.kind === "house" ? settlementFrontWallDoor(point, plot)
-        : street && distance > 0 ? { x: wrapSourceX(point.x + dx / distance * edgeOffset), z: point.z + dz / distance * edgeOffset } : point;
+        : serviceEntry ? serviceEntry.door : street && distance > 0 ? { x: wrapSourceX(point.x + dx / distance * edgeOffset), z: point.z + dz / distance * edgeOffset } : point;
     const owner = plot.ownerId ? familyName(plot.ownerId, place.continent) : undefined,
       buildingKind = (plot.kind === "service" ? plot.service : plot.kind === "park" ? plot.park : plot.kind) as BuildingKind,
       name = buildingName(shop ?? buildingKind, plot.id, place.name, place.continent, owner, place.kind === "city"),
       label = shop ? (shop === "cafe" ? "Café" : "Restaurant") : plot.service || plot.park || plot.house?.houseType || plot.kind;
-    add(kind, point.x, point.z, digest(`${plot.id}/FEATURE`), `${place.id}/${plot.id}`, { name, shop, service: plot.service, ownerId: plot.ownerId, capacity: plot.capacity, residents: plot.residents, label, entranceX: door.x, entranceZ: door.z, yawRad: plot.yawRad, footprintWidth: plot.width, footprintDepth: plot.depth, widthM: plot.widthM, depthM: plot.depthM, parkShape: plot.parkShape, house: plot.house, fieldForm: plot.fieldForm, urban: place.kind === "city" && kind === "residence" });
+    add(kind, point.x, point.z, digest(`${plot.id}/FEATURE`), `${place.id}/${plot.id}`, { name, shop, service: plot.service, ownerId: plot.ownerId, capacity: plot.capacity, residents: plot.residents, label, entranceX: door.x, entranceZ: door.z, ...(serviceEntry ? { serviceEntrance: serviceEntry.entrance } : {}), yawRad: plot.yawRad, footprintWidth: plot.width, footprintDepth: plot.depth, widthM: plot.widthM, depthM: plot.depthM, parkShape: plot.parkShape, house: plot.house, fieldForm: plot.fieldForm, urban: place.kind === "city" && kind === "residence" });
     // The home path starts at the real front-wall door, not a nearest-road
     // ray from the house centre. Reject perpendicular/rear streets at junctions.
     const houseApproach = kind === "residence"
       ? settlementFrontDoorWalkway(door, plot.yawRad, settlementStreetAt(plan, door.x, door.z)) : null;
     const pathLength = street ? distance - edgeOffset - street.width * .5 : 0;
-    const ordinaryApproach = kind !== "residence" && street && distance > 0 &&
+    const serviceApproach = serviceEntry && street
+      ? settlementFrontDoorWalkway(door, plot.yawRad + serviceEntry.entrance.wallYaw, street) : null;
+    const ordinaryApproach = !serviceEntry && kind !== "residence" && street && distance > 0 &&
       pathLength > metresToSource(1.2) && pathLength < metresToSource(40)
       ? { x: wrapSourceX(door.x + dx / distance * pathLength * .5),
         z: door.z + dz / distance * pathLength * .5,
         yawRad: Math.atan2(dx, dz), length: pathLength } : null;
-    const approach = houseApproach ?? ordinaryApproach;
+    const approach = houseApproach ?? serviceApproach ?? ordinaryApproach;
     if ((kind === "residence" || kind === "service" || kind === "keep") && approach)
       add("path", approach.x, approach.z, digest(`${plot.id}/PATH`), `${place.id}/path/${plot.id}`,
         { ownerId: plot.ownerId, label: "Access path", yawRad: approach.yawRad,
-          footprintWidth: metresToSource(1.2), footprintDepth: approach.length, length: approach.length });
+          footprintWidth: metresToSource(1.2), footprintDepth: approach.length, length: approach.length,
+          ...(serviceApproach ? { serviceEntrancePath: true, widthM: 1.2 } : {}) });
   };
   for (const place of localPlaces) {
     const extent = place.kind === "city" ? 76 : 36;
@@ -602,12 +613,12 @@ export function featuresFor(tile: Tile): MorphologyFeature[] {
         }
       }
     }
-    for (let segment = 0; segment < plan.border.length; segment++) {
-      const a = plan.border[segment], b = plan.border[(segment + 1) % plan.border.length], dx = wrapSourceX(b.x - a.x), dz = b.z - a.z, length = Math.hypot(dx, dz), pieces = Math.max(1, Math.ceil(length / metresToSource(10)));
-      for (let piece = 0; piece < pieces; piece++) {
-        const t = (piece + .5) / pieces, x = wrapSourceX(a.x + dx * t), z = a.z + dz * t, pieceLength = length / pieces;
-        if (!plan.gates.some((gate) => Math.hypot(wrapSourceX(x - gate.x), z - gate.z) < metresToSource(9))) add("border", x, z, enclosure.variant, `${place.id}/border/${segment}/${piece}`, { yawRad: Math.atan2(dx, dz), footprintWidth: metresToSource(enclosure.width), footprintDepth: pieceLength + metresToSource(.4), length: pieceLength + metresToSource(.4), label: enclosure.label, name: wall });
-      }
+    const wallLayout = settlementGateWallLayout(plan);
+    for (const wallPiece of wallLayout.pieces) {
+      if (wallPiece.omitFor) continue;
+      const {x,z,segment,piece,yawRad} = wallPiece, length = wallPiece.length + metresToSource(.4);
+      add("border",x,z,enclosure.variant,`${place.id}/border/${segment}/${piece}`,
+        { yawRad, footprintWidth: metresToSource(enclosure.width), footprintDepth: length, length, label: enclosure.label, name: wall });
     }
     for (const plot of plan.plots) {
       const point = resolution.staticAnchors.get(plot.id);
@@ -632,8 +643,25 @@ export function featuresFor(tile: Tile): MorphologyFeature[] {
     }
     for (const gate of plan.gates) {
       const gateYaw = Math.PI / 2 - gate.bearingRad;
-      const gateLabel = gateName(gate.bearingRad, place.name, gate.id);
-      add("gate", gate.x, gate.z, digest(gate.id), `${place.id}/gate/${gate.id}`, { name: gateLabel, label: `${place.name} gate`, entranceX: plan.centre.x, entranceZ: plan.centre.z, yawRad: gateYaw, footprintWidth: metresToSource(11), footprintDepth: metresToSource(2), widthM: 11, depthM: 2 });
+      const gateLabel = gateName(gate.bearingRad, place.name, gate.id),
+        inward = gateToLocal(plan.centre,gate,gateYaw).z < 0 ? -1 : 1,
+        // Follow any real inward street which terminates at this gate. A
+        // sharply oblique road needs leaves folded farther onto the verges
+        // than a road meeting the aperture square-on.
+        converging = plan.streets.flatMap(({points}) => points.length<2?[]:[0,points.length-1].flatMap((end) => {
+          const match = gateToLocal(points[end],gate,gateYaw);
+          if(Math.hypot(match.x,match.z)>.04)return [];
+          const d=gateToLocal(points[end===0?1:end-1],gate,gateYaw);
+          return d.z*inward>0 ? [Math.atan2(Math.abs(d.x),Math.abs(d.z))] : [];
+        })),
+        leafSwing = Math.min(78*Math.PI/180, Math.max(13*Math.PI/180, ...converging.map(turn=>turn+4*Math.PI/180))),
+        wallEnds = (enclosure.variant >= 2 ? (wallLayout.terminals.get(gate.id) ?? []) : []).filter(end => {
+          // Connect only to a retained wall segment that is actually emitted.
+          const ground = finalSurfaceAt(end.pieceX, end.pieceZ);
+          return ground.water.kind === "none" && ground.walkable;
+        });
+      add("gate", gate.x, gate.z, digest(gate.id), `${place.id}/gate/${gate.id}`, { name: gateLabel, label: `${place.name} gate`, entranceX: plan.centre.x, entranceZ: plan.centre.z, yawRad: gateYaw, footprintWidth: metresToSource(SETTLEMENT_GATE_WIDTH_M), footprintDepth: metresToSource(2), widthM: SETTLEMENT_GATE_WIDTH_M, depthM: 2,
+        gateGeometry: { inward, leafSwing, enclosure: enclosure.variant, widthM: enclosure.width, wallEnds } });
       for (let index = 0; index < gate.guardPosts.length; index++) {
         const post = gate.guardPosts[index];
         add("guard-post", post.x, post.z, digest(`${gate.id}/${index}`), `${place.id}/guard-post/${gate.id}/${index}`, { name: `${gateLabel} guard post`, service: "guard-office", capacity: 2, residents: 1, label: "Guard post", entranceX: gate.x, entranceZ: gate.z, yawRad: gateYaw, footprintWidth: metresToSource(GUARD_POST_BUILDING_WIDTH_M), footprintDepth: metresToSource(GUARD_POST_BUILDING_WIDTH_M), widthM: GUARD_POST_BUILDING_WIDTH_M, depthM: GUARD_POST_BUILDING_WIDTH_M });

@@ -52,6 +52,9 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 - WP-S004-001-001 — Deterministic settlement distribution & morphology: viable-area density, readable functional villages/cities, legal access and bounded mobile rendering ([#19](https://github.com/sgoxel/The_Advisor_Game/issues/19))
 - WP-S004-001-002 — Check where inland settlements are built and how they connect ([#91](https://github.com/sgoxel/The_Advisor_Game/issues/91))
+- WP-S004-001-004 — Align visible building doors with their approach paths ([#990](https://github.com/sgoxel/The_Advisor_Game/issues/990))
+- WP-S004-001-005 — Close visible gaps between doors and their wall frames ([#991](https://github.com/sgoxel/The_Advisor_Game/issues/991))
+- WP-S004-001-006 — Join settlement walls to open double gates ([#996](https://github.com/sgoxel/The_Advisor_Game/issues/996))
 - WP-S004-002-001 — Critical-site UX: readable 3D access, collision-safe labels & dual-backend parity ([#24](https://github.com/sgoxel/The_Advisor_Game/issues/24))
 
 ## STAGE S005 — Transport Networks & Physical Traversal
@@ -132,6 +135,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S010-003-006 — Double the desktop first-person field of view ([#986](https://github.com/sgoxel/The_Advisor_Game/issues/986))
 - WP-S010-003-007 — Let FPS inspection cross sidewalks, roads and grass ([#987](https://github.com/sgoxel/The_Advisor_Game/issues/987))
 - WP-S010-003-008 — Add sprint, jump and crouch to FPS inspection ([#988](https://github.com/sgoxel/The_Advisor_Game/issues/988))
+- WP-S010-003-009 — Enter FPS outside the canonical house door ([#992](https://github.com/sgoxel/The_Advisor_Game/issues/992))
 - WP-S010-003-012 — Open FPS automatically in phone landscape with touch controls ([#1021](https://github.com/sgoxel/The_Advisor_Game/issues/1021))
 
 ## STAGE S009 — Performance, Stability & Release Verification

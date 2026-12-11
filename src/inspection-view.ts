@@ -9,8 +9,10 @@ import {tileAt,tileForPosition,type Tile} from "./world.ts";
 export const INSPECTION_LENS = Object.freeze({nearM:.08, farM:60, fov:124});
 const offsets:ReadonlyArray<readonly [number,number]>=[[0,0],[-.5,0],[.5,0],[0,-.5],[0,.5],
   [-.8,-.8],[.8,-.8],[-.8,.8],[.8,.8]];
-export function inspectionEntry(yaw:number,world:InspectionCollision):InspectionPose|undefined {
+export function inspectionEntry(yaw:number,world:InspectionCollision,
+  outside:(x:number,z:number)=>boolean=()=>true):InspectionPose|undefined {
   for(const [x,z] of offsets){
+    if(!outside(x,z))continue;
     const pose=beginInspection(x,z,yaw,world);
     if(pose)return {...pose,pitch:-7*Math.PI/180};
   }

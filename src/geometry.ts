@@ -1,3 +1,5 @@
+import { attachedServiceShell } from "./settlement-service-entrance.ts";
+import { GATE_JAMB_HALF_M, gateClearHalfWidth, gatePostSpan, type GateWallTerminal } from "./settlement-gate-geometry.ts";
 import {BUTCHER_ROOF,INN_ROOF} from "./inn-roof-layout.ts";
 import {residentialChimney,residentialChimneyMouth,type ChimneyMouth} from "./chimney-smoke.ts";
 import { facadeWindows } from "./street-lighting.ts";
@@ -206,8 +208,9 @@ function addServiceGeometry(structures: Builder, detail: Builder, service: strin
   if (service === "guard-office") {
     structures.boxYaw(x, y - .08, z, width, 4.9, depth, yaw, stone);
     structures.boxYaw(x, y + 4.7, z, width * .82, .65, depth * .82, yaw, dark);
-    const tower = offsetLocal(x, z, yaw, width * .34, -depth * .28);
-    structures.boxYaw(tower.x, y - .08, tower.z, width * .34, 6.8, depth * .36, yaw, color(143, 143, 129));
+    const wing = attachedServiceShell(service, width, depth)!,
+      tower = offsetLocal(x, z, yaw, wing.x, wing.z);
+    structures.boxYaw(tower.x, y - .08, tower.z, wing.w, 6.8, wing.d, yaw, color(143, 143, 129));
     pyramidRoofYaw(detail, tower.x, y + 6.65, tower.z, Math.max(3.1, width * .34 + .5), Math.max(3.1, depth * .36 + .5), 2.2, yaw, roof);
     return;
   }
@@ -246,8 +249,9 @@ function addServiceGeometry(structures: Builder, detail: Builder, service: strin
   if (service === "headman") {
     structures.boxYaw(x, y - .06, z, width, 5.8, depth, yaw, stone);
     structures.boxYaw(x, y + 5.45, z, width * 1.06, .72, depth * 1.06, yaw, roof);
-    const wing = offsetLocal(x, z, yaw, width * .4, -depth * .08);
-    structures.boxYaw(wing.x, y - .04, wing.z, width * .42, 4.6, depth * .68, yaw, plaster);
+    const wing = attachedServiceShell(service, width, depth)!,
+      p = offsetLocal(x, z, yaw, wing.x, wing.z);
+    structures.boxYaw(p.x, y - .04, p.z, wing.w, 4.6, wing.d, yaw, plaster);
     return;
   }
   structures.boxYaw(x, y - .05, z, width, 4.6, depth, yaw, plaster);
@@ -1271,17 +1275,74 @@ function addShopFront(f: Frame, w: number, d: number, wallHeight: number, shop: 
   } else addPlanter(f, -1.6, front + .22, 0, variant * 5 + 3, 1, .36, .45);
 }
 
+type GateAssembly = { inward: -1 | 1; leafSwing: number; enclosure: number; widthM: number; wallEnds: readonly GateWallTerminal[] };
+
+function addGateWallJoins(
+  f: Frame, feature: {x: number; z: number; y: number}, assembly: GateAssembly, postSpan: number,
+) {
+  const halfOpening=postSpan/2-GATE_JAMB_HALF_M,
+    shape = assembly.enclosure === 2 ? { height: 1.65, tint: color(76, 104, 59) }
+      : assembly.enclosure === 3 ? { height: 2.75, tint: color(91, 66, 48) }
+      : { height: 2.05, tint: color(151, 150, 132) },
+    metric=sourceUnitsPerMetreAt(feature.z);
+  for (const end of assembly.wallEnds) {
+    // Attach to the structural jamb, not the movable leaf. Continue into
+    // the retained border's existing overlapping end cap.
+    const side=end.side, sx=side*(postSpan/2+.14), sz=-assembly.inward*.58,
+      dx=end.x-sx, dz=end.z-sz, length=Math.hypot(dx,dz);
+    if (length < 1e-5) continue;
+    const ux=dx/length, uz=dz/length, half=assembly.widthM/2,
+      section=(px:number,pz:number,sign:number):[Point,Point]=>{
+        const xx=side*Math.max(halfOpening+.008,side*(px+uz*half*sign)), zz=pz-ux*half*sign;
+        const p=pt(f,xx,0,zz),
+          height=finalSurfaceAt(feature.x+p[0]*metric.x,feature.z+p[2]*metric.z).groundHeight-feature.y;
+        return [[p[0],height-.10,p[2]],[p[0],height+shape.height,p[2]]];
+      };
+    const a=section(sx,sz,-1), b=section(sx,sz,1),
+      c=section(end.x+ux*.14,end.z+uz*.14,1), d=section(end.x+ux*.14,end.z+uz*.14,-1);
+    const base=[a[0],b[0],c[0],d[0]], top=[a[1],b[1],c[1],d[1]],
+      mid:Point=[(a[0][0]+c[0][0])/2, (a[0][1]+c[1][1])/2, (a[0][2]+c[0][2])/2];
+    for(let i=0;i<4;i++)polygon(f.b,[base[i],base[(i+1)%4],top[(i+1)%4],top[i]],mid,shape.tint);
+    polygon(f.b,top,mid,shape.tint);
+  }
+}
+
+function addOpenGateLeaves(f: Frame, width: number, inward: -1 | 1, swing: number) {
+  const clear=gateClearHalfWidth(width), length=clear+.13, hingeOffset=clear+.28,
+    inside=.71*inward,
+    leafColor=color(114,76,48), iron=color(65,57,48), brace=color(99,65,41);
+  for(const side of [-1,1]){
+    // Both leaves swing more than 90° from closed into the inner verge; an
+    // oblique street gets a wider fold so the leaf stays clear. Even the
+    // iron and reinforcing bands stay outside the original clear aperture.
+    const x=side*hingeOffset, z=inside, dx=side*Math.sin(swing), dz=inward*Math.cos(swing),
+      leaf=sub(f,x,z,Math.atan2(dx,dz));
+    cuboid(leaf,0,.12,length/2,.17,3.70,length,leafColor);
+    for(const materialSide of [-1,1]){
+      for(const y of [.72,2.93])cuboid(leaf,materialSide*.100,y,length/2,.042,.19,length-.14,brace);
+    }
+    for(const y of [.68,2.93])cuboid(f,x,y,z,.24,.24,.27,iron);
+  }
+}
+
 type LayerBuilders = { structures: Builder; nature: Builder; detail: Builder; closeDetail: Builder; nightGlow: Builder; lampPools: Builder; streetTrees: Builder };
 
 /** Draws one feature into the builders (already placed at the feature origin). */
-function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder) {
+function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void) {
   const { structures, nature, detail, closeDetail, nightGlow, lampPools } = layers, close = tileSize <= 8;
   const x = 0, z = 0, y = 0, yaw = feature.yawRad || 0,
     width = feature.widthM ?? feature.footprintWidth ?? 8, depth = feature.depthM ?? feature.footprintDepth ?? 8, variant = feature.variant || 0;
   if(close&&["residence","service","keep","guard-post"].includes(feature.kind)&&!["market","merchant"].includes(feature.service)){
     const storeys=feature.house?.storeys??(feature.kind==='keep'?3:feature.kind==='guard-post'?1:1),
       height=feature.house?.wallHeightM??(feature.kind==='keep'?10:feature.kind==='guard-post'?3.8:4);
+    const entrance = feature.serviceEntrance ?? (feature.kind === "residence"
+      ? { x: 0, z: depth / 2, wallYaw: 0, width: Math.min(1.35, width * .3), height: Math.min(2.2, height - .3) }
+      : undefined);
     for(const window of facadeWindows(width,depth,height,storeys)){
+      if (entrance && window.y < entrance.height + .14 &&
+          Math.abs(Math.sin((window.yaw - entrance.wallYaw) / 2)) < 1e-6 &&
+          Math.abs((window.x - entrance.x) * Math.cos(entrance.wallYaw) -
+            (window.z - entrance.z) * Math.sin(entrance.wallYaw)) < (window.width + entrance.width) / 2 + .18) continue;
       if(window.yaw===0&&["farmstead","blacksmith"].includes(feature.service))continue;
       const p=offsetLocal(0,0,yaw,window.x,window.z),angle=yaw+window.yaw,
         glass=offsetLocal(p.x,p.z,angle,0,.055),lit=offsetLocal(p.x,p.z,angle,0,.082);
@@ -1328,14 +1389,32 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
           sideWidth, bodyHeight, thickness);
       }
       shell(0, depth / 2 - thickness / 2, gap, bodyHeight - height, thickness, y + height);
-      // The recessed dark door is behind the real approach, not a coplanar
-      // painted rectangle in front of the arriving resident's 2D body/feet.
-      const inside = offsetLocal(x, z, yaw, 0, depth / 2 - .34);
-      detail.boxYaw(inside.x, y + .03, inside.z, gap - .12, height - .12, .07, yaw, color(55, 43, 34));
+      // Keep the leaf recessed so the front-wall resident station remains
+      // visible. Fit the closed leaf to the reveal (rather than undersizing
+      // it), and connect the original wall thickness to its back plane.
+      const recess = .34, back = depth / 2 - recess, front = depth / 2;
+      const inside = offsetLocal(x, z, yaw, 0, back);
+      detail.boxYaw(inside.x, y - .075, inside.z, gap + .04, height + .095, .07, yaw, color(55, 43, 34));
+      const extension = recess - thickness;
       for (const side of [-1, 1]) {
-        const jamb = offsetLocal(x, z, yaw, side * (gap / 2 + .045), depth / 2 + .015);
+        const jamb = offsetLocal(x, z, yaw, side * (gap / 2 + .045), front + .015);
         detail.boxYaw(jamb.x, y, jamb.z, .09, height + .07, .085, yaw, color(107, 75, 49));
+        shell(side * (gap / 2 + .045), front - thickness - extension / 2,
+          .09, height, extension);
       }
+      shell(0, front - thickness - extension / 2, gap, .10, extension, y + height);
+      // Pave only the tiny reveal from the original closed leaf to the
+      // facade. Like an access path this is a surface skin, not an invisible
+      // step or a new blocker in front of the existing resident station.
+      const sillStart = structures.i.length, metric = sourceUnitsPerMetreAt(feature.z);
+      const sill = (lx: number, lz: number): Point => {
+        const p = offsetLocal(x, z, yaw, lx, lz);
+        const ground = finalSurfaceAt(feature.x + p.x * metric.x, feature.z + p.z * metric.z).surfaceHeight;
+        return [p.x, ground - (feature.y ?? 0) + .065, p.z];
+      };
+      const left = -gap / 2 - .008, right = gap / 2 + .008, lip = front + .015;
+      structures.quad(sill(left, back), sill(left, lip), sill(right, lip), sill(right, back), color(163, 145, 119));
+      groundOverlay?.(sillStart, structures.i.length);
     } else {
       structures.boxYaw(x, y - .05, z, width, bodyHeight, depth, yaw, wall);
     }
@@ -1425,6 +1504,20 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
     }
   } else if (feature.kind === "service") {
     addServiceGeometry(structures, detail, feature.service, x, y, z, width, depth, yaw, close);
+    const entrance = feature.serviceEntrance;
+    if (entrance && tileSize <= 32) {
+      // Keep the existing solid shell and mark the canonical closed door on
+      // it. Slight outward offsets avoid coplanar rendering; no portal or
+      // enterable interior is introduced.
+      const doorYaw = yaw + entrance.wallYaw,
+        p = offsetLocal(x, z, yaw, entrance.x, entrance.z),
+        trim = offsetLocal(p.x, p.z, doorYaw, 0, .025),
+        leaf = offsetLocal(p.x, p.z, doorYaw, 0, .052);
+      detail.boxYaw(trim.x, y - .035, trim.z, entrance.width + .16, entrance.height + .15, .062, doorYaw, color(96, 65, 42));
+      detail.boxYaw(leaf.x, y - .023, leaf.z, entrance.width, entrance.height, .045, doorYaw, color(81, 53, 36));
+      const pull = offsetLocal(leaf.x, leaf.z, doorYaw, entrance.width / 2 - .18, .033);
+      detail.boxYaw(pull.x, y + 1, pull.z, .062, .15, .025, doorYaw, color(52, 50, 48));
+    }
     if (close && feature.service === "market") addBazaar(frameOf(closeDetail, yaw), width, depth, variant);
     else if (close && feature.service === "inn") addInnTerrace(frameOf(closeDetail, yaw), width, depth, variant);
   } else if (feature.kind === "bench") {
@@ -1446,13 +1539,18 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
     else if (feature.label === "flower-garden") addFlowerGarden(ground, props, width, depth, variant, close, shape);
     else addSquare(ground, props, width, depth, variant, close, shape);
   } else if (feature.kind === "gate") {
-    const postSpan = Math.max(5.8, width * .72), left = offsetLocal(x, z, yaw, -postSpan * .5, 0), right = offsetLocal(x, z, yaw, postSpan * .5, 0), timber = color(85, 61, 40), stone = color(145, 144, 128);
-    structures.boxYaw(left.x, y - .06, left.z, 1.8, 5.4, 1.8, yaw, stone);
-    structures.boxYaw(right.x, y - .06, right.z, 1.8, 5.4, 1.8, yaw, stone);
-    structures.boxYaw(x, y + 4.45, z, postSpan + 1.8, .7, 1.65, yaw, timber);
+    const postSpan = gatePostSpan(width), left = offsetLocal(x, z, yaw, -postSpan * .5, 0), right = offsetLocal(x, z, yaw, postSpan * .5, 0), timber = color(85, 61, 40), stone = color(145, 144, 128);
+    structures.boxYaw(left.x, y - .06, left.z, 2 * GATE_JAMB_HALF_M, 5.4, 2 * GATE_JAMB_HALF_M, yaw, stone);
+    structures.boxYaw(right.x, y - .06, right.z, 2 * GATE_JAMB_HALF_M, 5.4, 2 * GATE_JAMB_HALF_M, yaw, stone);
+    structures.boxYaw(x, y + 4.45, z, postSpan + 2 * GATE_JAMB_HALF_M, .7, 1.65, yaw, timber);
     if (tileSize <= 64) {
       pyramidRoofYaw(detail, left.x, y + 5.25, left.z, 2.45, 2.45, 2.1, yaw, color(99, 66, 48));
       pyramidRoofYaw(detail, right.x, y + 5.25, right.z, 2.45, 2.45, 2.1, yaw, color(99, 66, 48));
+    }
+    const assembly: GateAssembly | undefined = feature.gateGeometry;
+    if (assembly) {
+      addGateWallJoins(frameOf(structures,yaw),feature,assembly,postSpan);
+      if (tileSize <= 32) addOpenGateLeaves(frameOf(detail,yaw),width,assembly.inward,assembly.leafSwing);
     }
   } else if (feature.kind === "guard-post") {
     structures.boxYaw(x, y - .05, z, width, 3.8, depth, yaw, color(143, 142, 126));
@@ -1502,14 +1600,16 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
     }
     if (tileSize <= 32) for (const lz of [-depth * .5, depth * .5]) { const rail = offsetLocal(x, z, yaw, 0, lz); detail.boxYaw(rail.x, y + .9, rail.z, width, .12, .12, yaw, color(92, 68, 45)); }
   } else if (feature.kind === "path") {
-    const w = width || 1.25, length = feature.length || depth || 3, gravel = color(137, 116, 79);
+    const physical = feature.serviceEntrancePath === true,
+      w = width || 1.25, length = (feature.length || depth || 3) / (physical ? metresToSource(1) : 1),
+      gravel = color(137, 116, 79);
     if (!close) structures.boxYaw(x, y + .015, z, w, .06, length, yaw, gravel);
     else {
       // The old single slab kept its centre elevation at both the door and
       // street. On a legal grade its ends floated or cut into final terrain.
       // Sample the same composed surface as resident feet, at bounded 2 m
       // stations; this changes only close-view presentation, never routes.
-      const segments = Math.max(1, Math.min(24, Math.ceil(length / metresToSource(2)))),
+      const segments = Math.max(1, Math.min(24, Math.ceil(length / (physical ? 2 : metresToSource(2))))),
         c = Math.cos(yaw), s = Math.sin(yaw),
         metric = sourceUnitsPerMetreAt(feature.z),
         eastScale = metric.x / metric.z;
@@ -1520,8 +1620,9 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       const stations = Array.from({length: segments + 1}, (_, edge) => {
         const sample = (side: number) => {
           const lx = side * w / 2, lz = (edge / segments - .5) * length,
-            px = (lx * c + lz * s) * eastScale, pz = -lx * s + lz * c,
-            ground = finalSurfaceAt(feature.x + px, feature.z + pz).surfaceHeight - feature.y;
+            px = (lx * c + lz * s) * (physical ? 1 : eastScale), pz = -lx * s + lz * c,
+            ground = finalSurfaceAt(feature.x + px * (physical ? metric.x : 1),
+              feature.z + pz * (physical ? metric.z : 1)).surfaceHeight - feature.y;
           return {top: [px, ground + .08, pz] as Point,
             base: [px, ground + .015, pz] as Point};
         };
@@ -1590,12 +1691,14 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     const chimney=residentialChimneyMouth(feature,tile.size);
     if(chimney)chimneyMouths.push(chimney);
     const start=layers.structures.i.length;
-    drawFeature(feature, tile.size, layers, windowGlow);
-    if(tile.size<=8&&layers.structures.i.length>start&&
-       (feature.kind==="path"||feature.kind==="street"||feature.kind==="street-joint")){
-      const base=result.structures.indices.length;
-      inspectionGroundOverlays.push([base+start,base+layers.structures.i.length]);
-    }
+    const addGroundOverlay = (start: number, end: number) => {
+      const base = result.structures.indices.length;
+      inspectionGroundOverlays.push([base + start, base + end]);
+    };
+    drawFeature(feature, tile.size, layers, windowGlow, addGroundOverlay);
+    if (tile.size <= 8 && layers.structures.i.length > start &&
+        (feature.kind === "path" || feature.kind === "street" || feature.kind === "street-joint"))
+      addGroundOverlay(start, layers.structures.i.length);
   }
   return {
     terrain: result.terrain,
