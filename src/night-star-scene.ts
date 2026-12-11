@@ -1,6 +1,14 @@
 import * as pc from "playcanvas";
 import {nightStarAngle,nightStarVisibility} from "./night-star-coordinates.ts";
 
+// PlayCanvas recognizes ImageBitmap in _isImageBrowserInterface, and its
+// WebGPU uploader supports it; the public 2.23 type declaration omits it.
+declare module "playcanvas" {
+ interface Texture {
+  setSource(source:ImageBitmap,mipLevel?:number):void;
+ }
+}
+
 // Celestial-coordinate plate carrée projection (NASA SVS 3895), not galactic.
 // The encoded JPG-derived source retains the original orientation and full sphere.
 const mapUrl=new URL("./assets/nasa-stars-2k.webp",import.meta.url).href;
@@ -78,7 +86,8 @@ export function createNightStarScene(app:pc.AppBase){
       name:"NASA SVS 3895 celestial star map",width:2048,height:1024,mipmaps:true,flipY:false,
       addressU:pc.ADDRESS_REPEAT,addressV:pc.ADDRESS_CLAMP_TO_EDGE,
       minFilter:pc.FILTER_LINEAR_MIPMAP_LINEAR,magFilter:pc.FILTER_LINEAR});
-   tex.setSource(bitmap??image);mat.setParameter("starMap",tex);
+   if(bitmap)tex.setSource(bitmap);else tex.setSource(image);
+   mat.setParameter("starMap",tex);
   };
   image.src=mapUrl;
  };
