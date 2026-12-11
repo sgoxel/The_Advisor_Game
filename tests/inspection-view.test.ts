@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {advanceFocusRoute,inFocusAdmissionArea,metricCursorAt,metricRoutePosition,prepareMetricRoute} from "../src/focus-locomotion.ts";
-import {INSPECTION_LENS,inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionRecenterMotion,inspectionStreamRefresh,inspectionViewLine} from "../src/inspection-view.ts";
+import {INSPECTION_LENS,inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionRecenterMotion,inspectionStreamRefresh,inspectionVerticalFov,inspectionViewLine} from "../src/inspection-view.ts";
 import {LocalRenderFrame} from "../src/render-frame.ts";
 import {tileAt} from "../src/world.ts";
 import type {InspectionCollision,InspectionPose} from "../src/inspection-locomotion.ts";
@@ -16,10 +16,20 @@ test("nearest certified entry is deterministic and does not change the map camer
   assert.equal(inspectionEntry(0,{...near,clear:()=>undefined}),undefined);
 });
 
-test("only the first-person lens doubles its original vertical field of view",()=>{
-  assert.equal(INSPECTION_LENS.fov,2*62);
+test("desktop FPS has 90 degrees horizontally at 16:9 without changing clipping or the touch lens",()=>{
+  const horizontal = 2 * Math.atan(Math.tan(inspectionVerticalFov() * Math.PI / 360) * 16 / 9) * 180 / Math.PI;
+  assert.ok(Math.abs(horizontal - 90) < 1e-9);
+  assert.equal(inspectionVerticalFov(true),124);
   assert.equal(INSPECTION_LENS.nearM,.08);
   assert.equal(INSPECTION_LENS.farM,60);
+});
+
+test("the focus footprint uses the matching desktop or touch lens",()=>{
+  const frame=new LocalRenderFrame(0,0), buffer={entryBufferM:18,exitBufferM:24};
+  const desktop=inspectionGroundFocus(frame,base,16/9,buffer);
+  const touch=inspectionGroundFocus(frame,base,16/9,buffer,true);
+  assert.ok(Math.abs(desktop.shape.halfWidthM - 60) < .01);
+  assert.ok(touch.shape.halfWidthM > 3 * desktop.shape.halfWidthM);
 });
 
 test("inspection uses a normal eye-height and a presentation-only stream threshold",()=>{
