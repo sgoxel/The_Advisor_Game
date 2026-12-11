@@ -3,6 +3,7 @@ import { movementReleaseSettings } from "./movement-release-settings.ts";
 import {createInspectionInput} from "./inspection-input.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
+import {beginDoorInspection,inspectionEntryPlanAt} from "./inspection-entry-target.ts";
 import {inspectionWheelAction,lookInspection,stepInspection,inspectionStepDuration,type InspectionCollision,type InspectionPose} from "./inspection-locomotion.ts";
 import {inspectionAnimalFocus,inspectionEntry,inspectionHalo,inspectionNearCandidates,inspectionRecenterMotion,inspectionStreamRefresh,inspectionTile,inspectionViewLine,inspectionViewPoint,INSPECTION_LENS} from "./inspection-view.ts";
 import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
@@ -648,6 +649,7 @@ let inspectionLock:ReturnType<typeof createInspectionLock>|undefined;
 let inspectionHint:HTMLElement|undefined;
 const inspectionInput=createInspectionInput();
 let inspectionFocusKeys:string[]=[];
+let inspectionEntryProbe:{x:number;z:number;plan:ReturnType<typeof inspectionEntryPlanAt>}|undefined;
 const inspectionAtLimit=()=>view.halfHeight<=MIN_HALF_HEIGHT+1e-8&&!bridgeInspectionAngle&&projectionTransition<=.001;
 function showInspectionHint(text:string){
   if(inspectionHint){inspectionHint.textContent=text;inspectionHint.hidden=!text;}
@@ -655,15 +657,28 @@ function showInspectionHint(text:string){
 function clearInspectionEntry(){
   inspectionArmed=false;
   inspectionPending=undefined;
+  if(inspectionEntryProbe?.plan.kind==="door")selectionDirty=true;
+  inspectionEntryProbe=undefined;
   showInspectionHint("");
 }
 function offerInspection(touch=false){
   if(!inspectionDetail||inspection||!inspectionAtLimit()||
     (touch?!touchInspectionPermitted():!inspectionLock||inspectionLock.phase!=="map"))return;
   if(!touch)inspectionArmed=true;
-  if(!ready||!inspectionFocusKeys.length||
-      inspectionFocusKeys.some(key=>{const row=tileCache.get(key);return !row?.entity.enabled||!inspectionDetail.get(key,row.serial);})) {
-    showInspectionHint(touch?"Preparing nearby ground…":"Preparing nearby ground… Click the map to enter when ready.");
+  if(inspectionEntryProbe?.x!==view.x||inspectionEntryProbe?.z!==view.z)
+    inspectionEntryProbe={x:view.x,z:view.z,plan:inspectionEntryPlanAt(view)};
+  const {plan}=inspectionEntryProbe;
+  if(plan.kind==="unavailable"){
+    showInspectionHint(touch?"No safe outside entrance here. Rotate the phone upright to choose another spot.":"No safe outside entrance here. Scroll out or press Escape.");
+    return;
+  }
+  const required=plan.kind==="door"?plan.tiles.map(tile=>tile.key):inspectionFocusKeys;
+  if(!ready||!required.length||
+      required.some(key=>{const row=tileCache.get(key);return !row?.entity.enabled||!inspectionDetail.get(key,row.serial);})) {
+    if(plan.kind==="door"&&required.some(key=>!inspectionProtectedTiles.has(key)))selectionDirty=true;
+    showInspectionHint(touch
+      ?(plan.kind==="door"?"Preparing ground outside the entrance…":"Preparing nearby ground…")
+      :(plan.kind==="door"?"Preparing ground outside the entrance… Click the map when ready.":"Preparing nearby ground… Click the map to enter when ready."));
     return;
   }
   const frame=new LocalRenderFrame(view.x,view.z);
@@ -679,8 +694,13 @@ function offerInspection(touch=false){
       return surface.walkable&&surface.water.kind==="none"&&surface.deckHeight===null;
     },
   });
-  const pose=inspectionEntry(view.yaw,world);
-  if(!pose){showInspectionHint(touch?"No safe footing here. Pan the map to dry open ground.":"No safe footing here. Scroll out or press Escape.");return;}
+  const pose=plan.kind==="door"?beginDoorInspection(plan,frame,world):
+    inspectionEntry(view.yaw,world,(x,z)=>plan.outside(frame.renderToSource(x/CANONICAL_METRES_PER_SOURCE_UNIT,z/CANONICAL_METRES_PER_SOURCE_UNIT)));
+  if(!pose){
+    showInspectionHint(touch?"No safe footing here. Rotate the phone upright to choose another spot.":
+      plan.kind==="door"?"No safe footing outside this entrance. Scroll out or press Escape.":"No safe footing here. Scroll out or press Escape.");
+    return;
+  }
   if(touch){
     inspection={touch:true,frame,world,pose,motionSeconds:0,movementSeconds:0};
     touchInspectionFov=camera.camera!.fov;
@@ -1578,7 +1598,10 @@ function refreshSelection() {
   if(inspectionDetail&&(inspectionInputSupported||touchInspectionRequested)&&inspectionAtLimit()){
     const near=inspectionTile(localView.x,localView.z), ring=near&&inspectionHalo(near);
     if(ring&&ring.length<=limit){
-      const preferred=new Map(ring.map(t=>[t.key,t]));
+      const preferred=new Map<string,Tile>();
+      const plan=(inspectionArmed||touchInspectionRequested)?inspectionEntryProbe?.plan:undefined;
+      if(plan?.kind==="door")for(const tile of plan.tiles)preferred.set(tile.key,tile);
+      for(const tile of ring)preferred.set(tile.key,tile);
       if(inspection){
         for(const tile of inspectionNearCandidates(inspection.frame,inspection.pose))preferred.set(tile.key,tile);
         const forward=inspectionViewPoint(inspection.frame,inspection.pose,16), t=inspectionTile(forward.x,forward.z);
@@ -2408,7 +2431,7 @@ function setupControls() {
     const syncPhoneOrientation=()=>{
       touchInspectionRequested=phoneLandscape.matches;
       touchRetryAt=0;selectionDirty=true;
-      if(!touchInspectionRequested){endTouchInspection(true);showInspectionHint("");}
+      if(!touchInspectionRequested){endTouchInspection(true);clearInspectionEntry();}
     };
     phoneLandscape.addEventListener("change",syncPhoneOrientation);
     window.addEventListener("blur",()=>touchInspectionHud?.clear());
@@ -4746,6 +4769,8 @@ async function start() {
         pose:inspection?.pose??null, source:inspection&&inspectionViewPoint(inspection.frame,inspection.pose),
         eyeM:inspection?inspectionViewLine(inspection.frame,inspection.pose).eyeM:null,
         direction:{x:camera.forward.x,y:camera.forward.y,z:camera.forward.z},
+        entryDoor:inspection&&inspectionEntryProbe?.plan.kind==="door"
+          ? {code:inspectionEntryProbe.plan.code,...inspectionEntryProbe.plan.door}:null,
         coherent:coverageComplete&&!lodTransition,
         tiles:inspectionFocusKeys.length,
         indexed:inspectionFocusKeys.filter(key=>{
