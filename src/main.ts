@@ -3808,7 +3808,7 @@ async function start() {
   const labelNodes = new Map<string, HTMLElement>();
   const labels = $("map-labels");
   // Presentation-only ambient exchange between nearby rendered residents.
-  const chatter = createAmbientChatter($("ambient-chatter"));
+  const chatter = createAmbientChatter($("ambient-chatter"), { readClock: () => performance.now() });
   const chatterHead = new pc.Vec3(), chatterScreen = new pc.Vec3();
   let chatterSpeakers: ChatterActor[] = [], lastChatterScan = 0;
   let labelFingerprint = "";

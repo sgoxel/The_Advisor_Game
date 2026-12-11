@@ -128,6 +128,8 @@ export function chatterPlanFor(
 export type AmbientChatterOptions = {
   readonly maxScreenGapPx?: number;
   readonly minScreenGapPx?: number;
+  /** Sample after a DOM change so a slow frame cannot consume reading time. */
+  readonly readClock?: () => number;
 };
 
 export const CHATTER_REPLY_BEAT_MS = 800;
@@ -170,6 +172,7 @@ export function createAmbientChatter(
     lastAttemptWindow: number | undefined,
     nextAttemptAt = 0;
   const byCode = new Map<string, ChatterActor>();
+  const afterPaintWork = (now: number) => options.readClock?.() ?? now;
 
   const mount = (pair: [ChatterActor, ChatterActor], tick: number, now: number) => {
     const plan = chatterPlanFor(pair[0], pair[1], tick);
@@ -212,14 +215,14 @@ export function createAmbientChatter(
         if (!place(live) || (live.phase === "reply" && now >= live.deadline)) {
           live.element.remove();
           live = undefined;
-          nextAttemptAt = now + CHATTER_QUIET_MS;
+          nextAttemptAt = afterPaintWork(now) + CHATTER_QUIET_MS;
         } else if (now >= live.deadline) {
           // Transitions start from the current real instant. A late frame must
           // not skip the reading time of a reply that was not yet visible.
           if (live.phase === "opening") {
             live.phase = "beat";
             live.element.hidden = true;
-            live.deadline = now + CHATTER_REPLY_BEAT_MS;
+            live.deadline = afterPaintWork(now) + CHATTER_REPLY_BEAT_MS;
           } else {
             live.phase = "reply";
             live.who.textContent = live.plan.reply.speaker;
@@ -227,14 +230,13 @@ export function createAmbientChatter(
             live.element.dataset.speakerCode = live.plan.reply.speakerCode;
             live.element.hidden = false;
             place(live);
-            live.deadline = now + chatterReadMs(live.plan.reply.text);
+            live.deadline = afterPaintWork(now) + chatterReadMs(live.plan.reply.text);
           }
         }
         return;
       }
       const window = Math.floor(tick / 128);
       if (now < nextAttemptAt || window === lastAttemptWindow || actors.length < 2) return;
-      lastAttemptWindow = window;
 
       // Same selection and visibility policy: one deterministic pair from the
       // currently rendered actors. A finished or interrupted exchange never
@@ -250,9 +252,11 @@ export function createAmbientChatter(
           best = { pair: [a, b], score };
         }
       }
-      if (!best) return;
+      if (!best) { nextAttemptAt = afterPaintWork(now) + 800; return; }
+      lastAttemptWindow = window;
       live = mount(best.pair, tick, now);
       place(live);
+      live.deadline = afterPaintWork(now) + chatterReadMs(live.plan.line.text);
     },
     destroy() {
       live?.element.remove();

@@ -125,3 +125,21 @@ test("one clearly anchored speaker at a time, with real reading time and quiet b
   chatter.update(replyEnd + 2 * CHATTER_QUIET_MS + 2, 93000, pair);
   assert.equal(root.children.length, 0);
 });
+
+test("a slow visibility scan cannot eat the first line's reading time", () => {
+  const root = new FakeElement();
+  let wall = 0;
+  const pair = [
+    { ...a, screenX: 110, screenY: 180, x: 0, z: 0, visible: () => { wall = Math.max(wall, 1200); return true; } },
+    { ...b, screenX: 175, screenY: 180, x: 0, z: 0 },
+  ];
+  const chatter = createAmbientChatter(root as unknown as HTMLElement, { readClock: () => wall });
+  chatter.update(0, 0, pair);
+  const deadline = 1200 + chatterReadMs(root.children[0].children[1].textContent);
+  wall = deadline - 1;
+  chatter.update(wall, 2000, pair);
+  assert.equal(chatter.mounted, 1);
+  wall = deadline;
+  chatter.update(wall, 2400, pair);
+  assert.equal(chatter.mounted, 0);
+});
