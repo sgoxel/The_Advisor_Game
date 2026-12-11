@@ -5,7 +5,7 @@ import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
 import {beginDoorInspection,inspectionEntryPlanAt} from "./inspection-entry-target.ts";
 import {inspectionWheelAction,lookInspection,stepInspection,inspectionStepDuration,type InspectionCollision,type InspectionPose} from "./inspection-locomotion.ts";
-import {inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionNearCandidates,inspectionRecenterMotion,inspectionStreamRefresh,inspectionTile,inspectionViewLine,inspectionViewPoint,inspectionVerticalFov,INSPECTION_LENS} from "./inspection-view.ts";
+import {inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionNearCandidates,inspectionRecenterMotion,inspectionStreamRefresh,inspectionTile,inspectionViewLine,inspectionViewPoint,inspectionVerticalFov,inspectionTerrainFarM,desktopInspectionCoverageView,INSPECTION_LENS} from "./inspection-view.ts";
 import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
 import {captureInspectionTileSource,createInspectionDetailCache,type InspectionTileSource} from "./inspection-detail-cache.ts";
 import {urgentTerrainTrimPressure} from "./urgent-terrain-pressure.ts";
@@ -39,7 +39,8 @@ import { nearbyWilderness } from "./wilderness.ts";
 import { compareText } from "./compare-text.ts";
 import {SETTLEMENT_ICON_FROM_SCALE, settlementSmallDetailsVisible} from "./political-presentation.ts";
 import {closeLightingEnabled, closeLightingWeight, eveningLightWeight} from "./street-lighting.ts";
-import {coverageKey, tileJobKey, nextStreamingJob, progressiveDetailKeys, visibleCoverageKeys, type TileJobKind} from "./streaming-coverage.ts";
+import {emergencyTerrainRootVisible,nextForegroundTerrainJob} from "./inspection-terrain-streaming.ts";
+import {coverageKey, tileJobKey, progressiveDetailKeys, visibleCoverageKeys, type TileJobKind} from "./streaming-coverage.ts";
 import { terrainProgressText, terrainLoadingMessage, residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus, zoomPreparationLabel } from "./readiness-presentation.ts";
 import {elevationToRenderY, visibleSurfaceElevation, tiltedGroundPickDistance, firstComposedSurfaceRayHitDistance} from "./render-frame.ts";
 import * as pc from "playcanvas";
@@ -569,8 +570,8 @@ function dispatchResidentQuery() {
   if (!residentDispatchAllowed(selectionDirty, ready, idleWorkers.length, residentBatches.size > 0) && !early) return;
   if (!selectionDirty && (ready || early)) {
     // Terrain that the view still needs outranks a resident query for the last idle worker.
-    const terrainOutstanding = !early && nextStreamingJob(tileAt(0, 0, 0), wanted, coverageTiles,
-        { has: (key: string) => tileCache.has(key) || pending.has(key) }) !== undefined,
+    const terrainOutstanding = !early && nextForegroundTerrainJob(tileAt(0, 0, 0), wanted, coverageTiles,
+        { has: (key: string) => tileCache.has(key) || pending.has(key) }, Boolean(inspection&&!inspection.touch)) !== undefined,
       available = early ? 1 : residentMayTakeIdleWorker(idleWorkers.length, terrainOutstanding) ? generationLimit() - generationReadyInUse() : 0;
     if (available > 0) {
       const job = residentQueries.take(true);
@@ -1193,8 +1194,8 @@ function applyPresentation() {
       lens.projection=pc.PROJECTION_PERSPECTIVE;
       lens.fov=inspectionVerticalFov(inspection.touch);
       lens.nearClip=elevationToRenderY(INSPECTION_LENS.nearM);
-      lens.farClip=elevationToRenderY(INSPECTION_LENS.farM);
-      if(sunLight)sunLight.shadowDistance=lens.farClip;
+      lens.farClip=elevationToRenderY(inspectionTerrainFarM(inspection.touch));
+      if(sunLight)sunLight.shadowDistance=elevationToRenderY(INSPECTION_LENS.farM);
     }else{
       const distance = view.halfHeight * 2.2 + 200;
       // Zoom changes the orthographic footprint, never the local view pitch.
@@ -1648,8 +1649,10 @@ function refreshSelection() {
   const [forestBandLow,forestBandHigh]=midForestBand;
   midForestTerrainMaterial?.setParameter("forestParentWeight", forestBandHigh<=forestBandLow?0:
     forestCoarseWeight(view.halfHeight,[forestBandHigh-(forestBandHigh-forestBandLow)*.25,forestBandHigh]));
-  const coverageView=inspection?{...localView,...inspectionViewPoint(inspection.frame,inspection.pose,18),
-    halfHeight:metresToSource(INSPECTION_LENS.farM*1.15)}:view;
+  const coverageView=inspection?
+    (inspection.touch ? {...localView,...inspectionViewPoint(inspection.frame,inspection.pose,18),
+      halfHeight:metresToSource(INSPECTION_LENS.farM*1.15)} :
+      desktopInspectionCoverageView(localView,view.aspect,view.pixels)) :view;
   coverageTiles=selectTiles(coverageView,Math.max(512,view.pixels*.75),16);
   coverageComplete = false; coverageStartedAt = performance.now(); coverageDurationMs = 0;
   const nextWantedKeys = new Set(wanted.map((tile) => tile.key));
@@ -1780,10 +1783,11 @@ function processStreaming(material: pc.StandardMaterial) {
   const root = tileAt(0,0,0), cachedKeys = tileCache;
   const complete = wanted.length>0 && wanted.every(tile=>cachedKeys.has(tile.key));
   const coarseKeys = coverageTiles.map(coverageKey);
+  const retainCoverage = Boolean(inspection&&!inspection.touch);
   const coarseReady = coarseKeys.length>0 && coarseKeys.every(key=>cachedKeys.has(key));
   const fineUnion = new Set([...activeKeys,...(lodTransition?.oldKeys||[])]);
   const backgroundKeys = visibleCoverageKeys(coarseKeys,cachedKeys,fineUnion.size,streamingBudget.activePatches);
-  coverageComplete = complete || (coarseReady && backgroundKeys.length===coarseKeys.length);
+  coverageComplete = (!retainCoverage && complete) || (coarseReady && backgroundKeys.length===coarseKeys.length);
   if (coverageComplete && coverageDurationMs===0) coverageDurationMs=performance.now()-coverageStartedAt;
   if (!ready) {
     const share = (keys: readonly string[]) => keys.length ? keys.filter(key=>cachedKeys.has(key)).length / keys.length : 0;
@@ -1807,8 +1811,8 @@ function processStreaming(material: pc.StandardMaterial) {
   const enabledFine = new Set([...activeKeys,...(lodTransition?.oldKeys||[])]);
   const background = new Set(visibleCoverageKeys(coarseKeys,cachedKeys,enabledFine.size,streamingBudget.activePatches));
   for(const [key,record] of tileCache){
-    if(record.kind==='coverage')record.entity.enabled=(!complete || Boolean(lodTransition)) && background.has(key);
-    else if(key===root.key)record.entity.enabled=!complete;
+    if(record.kind==='coverage')record.entity.enabled=(retainCoverage || !complete || Boolean(lodTransition)) && background.has(key);
+    else if(key===root.key)record.entity.enabled=emergencyTerrainRootVisible(complete,retainCoverage);
     else record.entity.enabled=enabledFine.has(key);
     if(record.entity.enabled)record.used=revision;
   }
@@ -1843,7 +1847,7 @@ function processStreaming(material: pc.StandardMaterial) {
     // Optional prefetch must reserve one idle worker and one slot for a new focus/inspect.
     const cachedOrPending={has:(key:string)=>cachedKeys.has(key)||pending.has(key)};
     while(!captureStreamingQuiesced && idleWorkers.length && generationReadyInUse()<generationLimit()){
-      const before=inFlight, job=nextStreamingJob(root,wanted,coverageTiles,cachedOrPending);
+      const before=inFlight, job=nextForegroundTerrainJob(root,wanted,coverageTiles,cachedOrPending,retainCoverage);
       if(job)request(job.tile,job.kind);
       // Nothing urgent left: keep warming the cache around the player in the background.
       else if (ready && !lodTransition &&
@@ -1859,7 +1863,7 @@ function processStreaming(material: pc.StandardMaterial) {
     const readyBytes = () => uploads.reduce((sum, job) => sum + estimateGeometryBytes(job.data), 0);
     // Only urgent generation/upload may make room below the ceiling. Optional prefetch cannot evict reusable data.
     const waitingForUrgentJob = inFlight===0&&uploads.length===0&&
-      Boolean(nextStreamingJob(root,wanted,coverageTiles,cachedKeys));
+      Boolean(nextForegroundTerrainJob(root,wanted,coverageTiles,cachedKeys,retainCoverage));
     const reservationBytes = readyBytes() + (waitingForUrgentJob ? NATURAL_WORKER_SCRATCH_RESERVE_BYTES : 0);
     const cachePressureBytes = () => {
       const ledger=combinedResourcePressureBytes();
@@ -4804,6 +4808,9 @@ async function start() {
         fovDeg:camera.camera!.fov,
         horizontalFovDeg:inspection?2*Math.atan(1/camera.camera!.projectionMatrix.data[0])*180/Math.PI:null,
         verticalFovDeg:inspection?2*Math.atan(1/camera.camera!.projectionMatrix.data[5])*180/Math.PI:null,
+        farM:inspection?camera.camera!.farClip/elevationToRenderY(1):null,
+        shadowDistanceM:inspection&&sunLight?sunLight.shadowDistance/elevationToRenderY(1):null,
+        emergencyRootVisible:Boolean(tileCache.get(tileAt(0,0,0).key)?.entity.enabled),
         map:{x:view.x,z:view.z,halfHeight:view.halfHeight,yaw:view.yaw},
         pose:inspection?.pose??null, source:inspection&&inspectionViewPoint(inspection.frame,inspection.pose),
         eyeM:inspection?inspectionViewLine(inspection.frame,inspection.pose).eyeM:null,
