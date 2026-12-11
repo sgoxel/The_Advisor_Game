@@ -1,6 +1,8 @@
 import {createTouchInspectionInput,mountTouchInspection,touchInspectionPhone} from "./inspection-touch.ts";
 import { movementReleaseSettings } from "./movement-release-settings.ts";
 import {createInspectionInput} from "./inspection-input.ts";
+import {FIELD_CROP_CLOSE_M} from "./field-crop-cards.ts";
+import type {CropTile,createFieldCropScene} from "./field-crop-scene.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
 import {beginDoorInspection,inspectionEntryPlanAt} from "./inspection-entry-target.ts";
@@ -364,6 +366,7 @@ type CachedTile = {
   workerSeed?:string;
   nativeAdaptive?:boolean;
   chimneyMouths?:readonly ChimneyMouth[];
+  fieldCropFields?:Float64Array;
 };
 const tileCache = new Map<string, CachedTile>();
 let dogGameFeed:ReturnType<typeof createDogGameFeed>|undefined;
@@ -1756,6 +1759,7 @@ function processStreaming(material: pc.StandardMaterial) {
       serial: uploadSerial,
       billboardInput,inspectionSource,
       chimneyMouths: next.data.chimneyMouths,
+      fieldCropFields: next.data.fieldCropFields,
       workerSeed:next.workerSeed,
       nativeAdaptive:next.natural?.replaced===true,
     });
@@ -3840,6 +3844,7 @@ async function start() {
   let resolutionFrames = 0, resolutionSeconds = 0;
   let cpuFrameStartedAt = 0;
   let groundBillboards:ReturnType<typeof createGroundBillboardDriver>|undefined, groundBillboardRequested=false;
+  let fieldCrops:ReturnType<typeof createFieldCropScene>|undefined,cropRequested=false,cropTiles:CropTile[]=[],cropKey="";
   let billboardSelectionKey="", billboardTiles:readonly BillboardInput[]=[];
   app.on("update", (dt: number) => {
     if (rendererState.phase === "lost") return;
@@ -3899,6 +3904,23 @@ async function start() {
       }).catch(error=>console.warn("Decorative vegetation could not be displayed",error));
     }
     groundBillboards?.update(spritesVisible,billboardTiles,camera,performance.now()/1000,daylightTintUniform,inspection?inspectionViewPoint(inspection.frame,inspection.pose):{x:view.x,z:view.z});
+    const cropsVisible=ready&&projectionTransition<=.001&&!bridgeInspectionAngle&&
+      tileLayerVisible("detail")&&rabbitHalfHeightM<=FIELD_CROP_CLOSE_M;
+    const cropTileKey=cropsVisible?activeKeys.map(k=>{const t=tileCache.get(k);return t?.entity.enabled&&t.fieldCropFields?t.serial:0;})
+      .filter(serial=>serial!==0).join(","):"";
+    if(cropTileKey!==cropKey){
+      cropKey=cropTileKey;
+      cropTiles=cropsVisible?activeKeys.flatMap(k=>{
+        const t=tileCache.get(k);return t?.entity.enabled&&t.fieldCropFields?[{serial:t.serial,receipts:t.fieldCropFields}]:[];
+      }):[];
+    }
+    if(cropTiles.length&&!cropRequested){
+      cropRequested=true;
+      void import("./field-crop-scene.ts").then(({createFieldCropScene})=>{fieldCrops=createFieldCropScene(app,flatRoot,renderFrame);})
+        .catch(error=>console.warn("Field crop cards could not be displayed",error));
+    }
+    fieldCrops?.update(cropsVisible,cropTiles,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,camera,daylightTintUniform);
+
 
     // Once the close camera is ready, the geometric margin counts even if
     // scenery hides an animal or the nature layer is switched off.
@@ -4785,6 +4807,7 @@ async function start() {
         motionSeconds:inspection?.motionSeconds??0, movementSeconds:inspection?.movementSeconds??0,
       }),
       groundBillboards:()=>groundBillboards?.evidence()??null,
+      fieldCrops:()=>fieldCrops?.evidence()??null,
       workerSeeds: () => Object.fromEntries(workerSeeds),
       chimneySmoke:()=>({visible:!!smokeScene&&smokeMouths.length>0,mouths:smokeMouths,...smokeScene?.evidence()}),
       wolfScene: () => wolfGame ? {...wolfGame.evidence(),foregroundReused:wolfForegroundReused,preparedBytes:wolfPreparedBytes}:null,

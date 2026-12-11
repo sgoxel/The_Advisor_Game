@@ -1,5 +1,6 @@
 import { attachedServiceShell } from "./settlement-service-entrance.ts";
 import { GATE_JAMB_HALF_M, gateClearHalfWidth, gatePostSpan, type GateWallTerminal } from "./settlement-gate-geometry.ts";
+import {FIELD_CROP_ROW_TOP_M,FIELD_CROP_STRIDE,FIELD_CROP_TILE_LIMIT,fieldCropReceipt,fieldCropRowCount} from "./field-crop-cards.ts";
 import {BUTCHER_ROOF,INN_ROOF} from "./inn-roof-layout.ts";
 import {residentialChimney,residentialChimneyMouth,type ChimneyMouth} from "./chimney-smoke.ts";
 import { facadeWindows } from "./street-lighting.ts";
@@ -1587,15 +1588,19 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
     }
   } else if (feature.kind === "field") {
     // Farmland in physical metres: a tilled plot, crop rows along its depth, a low rail fence.
-    const form = feature.fieldForm, soil = form === "pasture" ? color(118, 140, 74) : form === "orchard" ? color(104, 126, 66) : color(158, 132, 66),
-      crop = form === "vegetable" ? color(96, 132, 64) : form === "strip" ? color(196, 168, 88) : color(184, 158, 83);
+    const form = feature.fieldForm, soil = form === "pasture" ? color(118, 140, 74) : form === "orchard" ? color(104, 126, 66) : color(158, 132, 66);
     structures.boxYaw(x, y + .03, z, width, .12, depth, yaw, soil);
-    if (tileSize <= 64 && form !== "pasture") {
-      const rows = Math.max(2, Math.min(14, Math.floor(width / (form === "orchard" ? 5 : 2.4))));
+    if (tileSize <= 64 && (form === "orchard" || form === "strip" || form === "vegetable")) {
+      const rows = form === "orchard" ? Math.max(2, Math.min(14, Math.floor(width / 5))) : fieldCropRowCount(width);
       for (let row = 0; row < rows; row++) {
         const lx = -width * .5 + (row + .5) * width / rows, at = offsetLocal(x, z, yaw, lx, 0);
         if (form === "orchard") for (let k = -1; k <= 1; k++) { const tree = offsetLocal(at.x, at.z, yaw, 0, k * depth * .3); nature.cone(tree.x, y + .8, tree.z, 1.3, 2.4, color(79, 118, 62), 6); }
-        else detail.boxYaw(at.x, y + .12, at.z, Math.min(.9, width / rows * .45), .3, depth * .92, yaw, crop);
+        else {
+          // Overview furrow pigment, not raised crop boxes or collision.
+          const center=(row+.5-rows*.5)*(width-2)/rows, halfW=Math.min(.45,width/rows*.18), halfD=(depth-2)*.5;
+          const point=(u:number,v:number):Point=>{const p=offsetLocal(x,z,yaw,center+u*halfW,v*halfD);return [p.x,y+FIELD_CROP_ROW_TOP_M+.004,p.z];};
+          detail.quad(point(-1,-1),point(-1,1),point(1,1),point(1,-1),color(140,116,62));
+        }
       }
     }
     if (tileSize <= 32) for (const lz of [-depth * .5, depth * .5]) { const rail = offsetLocal(x, z, yaw, 0, lz); detail.boxYaw(rail.x, y + .9, rail.z, width, .12, .12, yaw, color(92, 68, 45)); }
@@ -1668,6 +1673,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     // Close LOD glows each building's windows separately so Simulation-backed
     // occupancy can gate them; street lamps keep the shared tile-level glow.
     chimneyMouths:ChimneyMouth[]=[],
+    fieldCropFields:number[]=[],
     inspectionGroundOverlays:StructureSurfaceRange[]=[],
     windowGlows = new Map<string, { builder: Builder; building: Omit<NightGlowBuilding, "geometry"> }>();
   if (tile.size <= 512) for (const feature of featuresFor(tile) as any[]) {
@@ -1690,6 +1696,8 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     }
     const chimney=residentialChimneyMouth(feature,tile.size);
     if(chimney)chimneyMouths.push(chimney);
+    if(tile.size<=8&&feature.kind==="field"&&fieldCropFields.length<FIELD_CROP_STRIDE*FIELD_CROP_TILE_LIMIT)
+      fieldCropFields.push(...fieldCropReceipt(feature));
     const start=layers.structures.i.length;
     const addGroundOverlay = (start: number, end: number) => {
       const base = result.structures.indices.length;
@@ -1713,6 +1721,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       nightGlow:layers.nightGlow.finish(),
       lampPools:layers.lampPools.finish(),
       chimneyMouths,
+      ...(fieldCropFields.length?{fieldCropFields:Float64Array.from(fieldCropFields)}:{}),
       nightGlowByBuilding: [...windowGlows.values()]
         .map(({ builder, building }) => ({ ...building, geometry: builder.finish() }))
         .filter((entry) => entry.geometry.positions.length > 0),
