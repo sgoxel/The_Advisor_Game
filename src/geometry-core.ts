@@ -40,6 +40,8 @@ export type TileGeometry = {
   inspectionTerrainTops?: readonly StructureSurfaceRange[];
   /** Top faces of explicitly authored outdoor steps in the structure layer. */
   inspectionStairTreads?: readonly StructureSurfaceRange[];
+  /** Walkable top faces of the actual low mine rail beams in detail. */
+  inspectionRailTreads?: readonly StructureSurfaceRange[];
   nature: Geometry;
   streetTrees?: Geometry;
   detail: Geometry;
