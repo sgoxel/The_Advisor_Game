@@ -6,7 +6,10 @@ import {nightStarAngle,nightStarVisibility} from "./night-star-coordinates.ts";
 const mapUrl=new URL("./assets/nasa-stars-2k.webp",import.meta.url).href;
 const vs=`attribute vec3 vertex_position;varying vec2 starUv;
 void main(){starUv=vertex_position.xy;gl_Position=vec4(starUv,0.,1.);}`;
-const vw=`attribute vertex_position: vec3f;varying starUv:vec2f;
+// PlayCanvas extracts WGSL interface declarations and shader resources one line at a time.
+const vw=`
+attribute vertex_position: vec3f;
+varying starUv: vec2f;
 @vertex fn vertexMain(i:VertexInput)->VertexOutput{
  var o:VertexOutput;o.starUv=i.vertex_position.xy;o.position=vec4f(o.starUv,0.,1.);return o;}`;
 const fs=`varying vec2 starUv;
@@ -24,10 +27,15 @@ void main(){
  stars=max(vec3(0.),stars-.085)*.92;
  gl_FragColor=vec4(starBase+stars*smoothstep(.012,.19,ray.y)*starState.w,1.);
 }`;
-const fw=`varying starUv:vec2f;
-var starMap:texture_2d<f32>;var starMapSampler:sampler;
-uniform starForward:vec3f;uniform starRight:vec3f;uniform starUp:vec3f;uniform starBase:vec3f;
-uniform starState:vec4f;
+const fw=`
+varying starUv: vec2f;
+var starMap: texture_2d<f32>;
+var starMapSampler: sampler;
+uniform starForward: vec3f;
+uniform starRight: vec3f;
+uniform starUp: vec3f;
+uniform starBase: vec3f;
+uniform starState: vec4f;
 @fragment fn fragmentMain(i:FragmentInput)->FragmentOutput{
  var o:FragmentOutput;
  let tau=6.28318530718;
@@ -52,22 +60,29 @@ export function createNightStarScene(app:pc.AppBase){
  const forward=new Float32Array(3),right=new Float32Array(3),up=new Float32Array(3),base=new Float32Array(3),state=new Float32Array(4);
  mat.setParameter("starForward",forward);mat.setParameter("starRight",right);mat.setParameter("starUp",up);
  mat.setParameter("starBase",base);mat.setParameter("starState",state);
- let tex:pc.Texture|undefined,started=false,disposed=false,angle=0,weight=0;
+ let tex:pc.Texture|undefined,bitmap:ImageBitmap|undefined,started=false,disposed=false,angle=0,weight=0;
  const basis=(out:Float32Array,v:pc.Vec3,gain=1)=>{out[0]=v.x*gain;out[1]=v.y*gain;out[2]=v.z*gain;};
  const load=()=>{
   started=true;
   const image=new Image();
-  image.onload=()=>{
+  image.onload=async()=>{
    if(disposed||image.naturalWidth!==2048||image.naturalHeight!==1024)return;
+   // WebGPU uploads ImageBitmap/Canvas pixel data, not a detached HTMLImageElement.
+   // Retain the bitmap for device restoration and release it with the texture.
+   if(app.graphicsDevice.isWebGPU){
+    try{bitmap=await createImageBitmap(image);}
+    catch(e){console.warn("Night star texture decode failed",e);return;}
+    if(disposed){bitmap.close();bitmap=undefined;return;}
+   }
    tex=new pc.Texture(app.graphicsDevice,{
       name:"NASA SVS 3895 celestial star map",width:2048,height:1024,mipmaps:true,flipY:false,
       addressU:pc.ADDRESS_REPEAT,addressV:pc.ADDRESS_CLAMP_TO_EDGE,
       minFilter:pc.FILTER_LINEAR_MIPMAP_LINEAR,magFilter:pc.FILTER_LINEAR});
-   tex.setSource(image);mat.setParameter("starMap",tex);
+   tex.setSource(bitmap??image);mat.setParameter("starMap",tex);
   };
   image.src=mapUrl;
  };
- app.once("destroy",()=>{disposed=true;entity.destroy();mesh.destroy();mat.destroy();tex?.destroy();});
+ app.once("destroy",()=>{disposed=true;entity.destroy();mesh.destroy();mat.destroy();tex?.destroy();bitmap?.close();});
  return {layer,
   update(camera:pc.Entity,active:boolean,second:number,latitude:number,daylight:number,sky:pc.Color){
    const c=camera.camera;
