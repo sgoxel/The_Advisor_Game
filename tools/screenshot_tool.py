@@ -359,6 +359,16 @@ WEBGPU_ARGS = [
     "--disable-vulkan-surface",
 ]
 
+# Country CI keeps Dawn on SwiftShader but lets ANGLE present through its
+# SwiftShader compositor. Linux Chromium's Vulkan-ANGLE startup can throw
+# mappedAtCreation at 100 KiB before the scene exists (#1057).
+COUNTRY_WEBGPU_ARGS = [
+    "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+    "--enable-unsafe-webgpu", "--ignore-gpu-blocklist",
+    "--enable-features=Vulkan", "--use-vulkan=swiftshader",
+    "--use-webgpu-adapter=swiftshader", "--enable-dawn-features=allow_unsafe_apis",
+]
+
 # True when settled, 'error' when the page failed, otherwise false (keep waiting).
 SETTLED_JS = """() => {
   const box = document.getElementById('error'), world = window.advisorWorld;
@@ -461,7 +471,7 @@ class CaptureError(Exception):
 
 
 def launch(playwright: Playwright, renderer: str, chromium: str | None, channel: str | None = None,
-           headed: bool = False) -> Browser:
+           headed: bool = False, country_webgpu: bool = False) -> Browser:
     # Headed Xvfb captures use Mesa/OpenGL rather than Chromium SwiftShader:
     # the original software ANGLE path repeatedly lost WebGL2 under real
     # close-scene streaming, even at <250MB and one upload/frame. Headless
@@ -472,7 +482,7 @@ def launch(playwright: Playwright, renderer: str, chromium: str | None, channel:
         # Keep Playwright's default --disable-dev-shm-usage. Forcing Chromium
         # back onto the Xvfb runner's shared-memory-backed path can leave the
         # live WebGPU world responsive but its compositor unable to paint.
-        options.update(args=WEBGPU_ARGS)
+        options.update(args=COUNTRY_WEBGPU_ARGS if country_webgpu else WEBGPU_ARGS)
     if channel:
         # Installed Chromium channels can use their native adapter on Windows;
         # Linux SwiftShader/Vulkan flags are reserved for the bundled CI browser.
@@ -1097,6 +1107,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--touch", action="store_true", help="emulate mobile viewport/touch; does not emulate phone hardware")
     parser.add_argument("--device-scale-factor", type=float, default=1, help="emulated display DPR, not device GPU/RAM emulation")
     parser.add_argument("--renderer", choices=("webgl2", "webgpu"), default="webgl2")
+    parser.add_argument("--country-webgpu", action="store_true", help="use the Linux CI software WebGPU profile for zoom-country only")
     parser.add_argument("--headed", action="store_true", help="use a real headed Chromium compositor (Linux requires Xvfb or a display)")
     parser.add_argument("--timeout", type=float, default=120, help="seconds per wait (default 120)")
     parser.add_argument("--fixed-time-ms", type=int, help="optional fixed UTC epoch milliseconds for reproducible Fantasy Time; browser timers and animation continue")
@@ -1113,6 +1124,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
             parser.error(f"unknown name '{name}'; choose from {', '.join(known)}")
     if not names and not args.steps:
         names = ["village"]
+    if args.country_webgpu and (not sys.platform.startswith("linux") or args.renderer != "webgpu"
+                                or names != ["zoom-country"] or args.steps or args.browser_channel):
+        parser.error("--country-webgpu requires Linux, --renderer webgpu, and only --scenario zoom-country")
     # Each job is (file name stem, steps); --steps runs after any named scenarios.
     args.jobs = [(name, split_steps(SCENARIOS[name])) for name in names]
     if args.steps:
@@ -1128,7 +1142,10 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # close the browser when terminated
     write_records(args.out, records)
     with sync_playwright() as playwright:
-        browser = launch(playwright, args.renderer, args.chromium, args.browser_channel, args.headed)
+        if args.country_webgpu:
+            print("Browser launch profile: Country CI (ANGLE SwiftShader + Dawn WebGPU SwiftShader)", flush=True)
+        browser = launch(playwright, args.renderer, args.chromium, args.browser_channel, args.headed,
+                         args.country_webgpu)
         try:
             for profile in args.profiles:
                 viewport = (args.width or PROFILES[profile][0], args.height or PROFILES[profile][1])
