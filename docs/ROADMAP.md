@@ -114,6 +114,10 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S007-005-003 — Add SEED-based cactus clusters to dry desert ([#950](https://github.com/sgoxel/The_Advisor_Game/issues/950))
 - WP-S010-005-005 — Tie home lighting to actual occupancy at fantasy 22:00–05:00; keep twilight cosmetic ([#545](https://github.com/sgoxel/The_Advisor_Game/issues/545))
 
+### Sky & lighting
+
+- WP-S007-006-001 — Render local-time sky gradients, clouds, stars and a crescent moon ([#1001](https://github.com/sgoxel/The_Advisor_Game/issues/1001))
+
 ## STAGE S008 — Map Interface, Camera & Accessibility
 
 ### Atlas UI & input
