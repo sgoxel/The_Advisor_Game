@@ -457,7 +457,7 @@ kbd {
 .chat-bubble::after {
   content: "";
   position: absolute;
-  left: 8px;
+  left: var(--chat-tail-x, 8px);
   bottom: -6px;
   width: 10px;
   height: 10px;
@@ -471,7 +471,7 @@ kbd {
   .chat-bubble { animation: chat-pop 260ms var(--ui-ease); }
 }
 @keyframes chat-pop {
-  from { transform: translateY(6px) scale(.94); }
+  from { opacity: 0; }
   to { transform: none; }
 }
 

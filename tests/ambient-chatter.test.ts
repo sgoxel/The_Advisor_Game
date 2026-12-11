@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chatterHash, chatterLinesFor, chatterPlanFor } from "../src/ambient-chatter.ts";
+import { chatterHash, chatterLinesFor, chatterPlanFor, createAmbientChatter, chatterReadMs, CHATTER_REPLY_BEAT_MS, CHATTER_QUIET_MS } from "../src/ambient-chatter.ts";
 
 const a = { code: "B/RESIDENT/1", name: "Mira", role: "baker" };
 const b = { code: "B/RESIDENT/2", name: "Oda", role: "guard" };
@@ -47,4 +47,81 @@ test("a trade line is only ever spoken by the person who owns that trade", () =>
     assert.ok(!chatterLinesFor(otherRole).includes(plan.line.text),
       `tick ${tick}: ${plan.line.speaker} said another trade's line`);
   }
+});
+
+test("the authored answer matches the opening, with an unambiguous speaker identifier", () => {
+  const known = new Map([
+    ["My roof still leaks where the storm took the tiles.", "I've a few spare tiles if they'll fit."],
+    ["Is the smith taking new work? My plough needs a new shoe.", "Ask before noon. He was taking orders this morning."],
+    ["Keep clear of the gate after dusk. It closes early.", "I'll be back through the gate before then."],
+  ]);
+  const seen = new Set<string>();
+  for (let window = 0; window < 160; window++) {
+    const plan = chatterPlanFor(a, { ...b, name: a.name }, 128 * window);
+    assert.notEqual(plan.line.speakerCode, plan.reply.speakerCode);
+    const expected = known.get(plan.line.text);
+    if (expected) {
+      assert.equal(plan.reply.text, expected);
+      seen.add(plan.line.text);
+    }
+  }
+  assert.equal(seen.size, known.size);
+  assert.ok(chatterReadMs("Yes.") >= 3500);
+  assert.ok(chatterReadMs("That is a longer sentence that a player should have a little more time to read before it disappears.") > 3500);
+});
+
+class FakeElement {
+  children: FakeElement[] = [];
+  ownerDocument = { createElement: () => new FakeElement() };
+  dataset: Record<string, string> = {};
+  style = { transform: "", setProperty() {} };
+  clientWidth = 800;
+  offsetWidth = 100;
+  offsetHeight = 30;
+  hidden = false;
+  textContent = "";
+  parent?: FakeElement;
+  append(...children: FakeElement[]) {
+    for (const child of children) { child.parent = this; this.children.push(child); }
+  }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(el => el !== this); }
+  replaceChildren() { this.children = []; }
+}
+
+test("one clearly anchored speaker at a time, with real reading time and quiet between exchanges", () => {
+  const root = new FakeElement();
+  const actor = (person: typeof a, screenX: number, visible = () => true) =>
+    ({ ...person, screenX, screenY: 165, x: 0, z: 0, visible });
+  let showB = true;
+  const pair = [actor(a, 105), actor(b, 180, () => showB)];
+  const chatter = createAmbientChatter(root as unknown as HTMLElement);
+  chatter.update(0, 0, pair);
+  const bubble = root.children[0], opening = bubble.children[1].textContent;
+  const first = bubble.dataset.speakerCode, openingPosition = bubble.style.transform;
+  chatter.update(chatterReadMs(opening) - 1, 20000, pair);
+  assert.equal(chatter.mounted, 1);
+  assert.equal(bubble.children[1].textContent, opening);
+  const beatStart = chatterReadMs(opening) + 1000; // late frame
+  chatter.update(beatStart, 50000, pair);
+  assert.equal(chatter.mounted, 0);
+  chatter.update(beatStart + CHATTER_REPLY_BEAT_MS - 1, 60000, pair);
+  assert.equal(chatter.mounted, 0);
+  const replyStart = beatStart + CHATTER_REPLY_BEAT_MS;
+  chatter.update(replyStart, 70000, pair);
+  assert.equal(chatter.mounted, 1);
+  assert.notEqual(bubble.dataset.speakerCode, first);
+  assert.notEqual(bubble.style.transform, openingPosition);
+  assert.equal(root.children.length, 1);
+  const replyEnd = replyStart + chatterReadMs(bubble.children[1].textContent);
+  chatter.update(replyEnd, 80000, pair);
+  assert.equal(root.children.length, 0);
+  chatter.update(replyEnd + CHATTER_QUIET_MS - 1, 90000, pair);
+  assert.equal(root.children.length, 0);
+  chatter.update(replyEnd + CHATTER_QUIET_MS, 91000, pair);
+  assert.equal(root.children.length, 1);
+  showB = false;
+  chatter.update(replyEnd + CHATTER_QUIET_MS + 1, 92000, pair);
+  assert.equal(root.children.length, 0);
+  chatter.update(replyEnd + 2 * CHATTER_QUIET_MS + 2, 93000, pair);
+  assert.equal(root.children.length, 0);
 });

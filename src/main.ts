@@ -3381,8 +3381,9 @@ async function start() {
   // Reuse one on-demand GPU picker; no per-frame picking or actor truth changes.
   // An actual roof triangle, not merely an alpha-masked cutout picker ID,
   // owns a tap on an opaque foreground surface. Intersect only enabled,
-  // camera-ray-overlapping structural meshes on user input; no per-frame work.
-  const solidWorldBlocksTap = (cx: number, cy: number, actorDepth: number, lens: pc.CameraComponent) => {
+  // camera-ray-overlapping structural meshes. Chatter optionally includes the
+  // rendered ground, for a handful of memoized candidates per scan.
+  const solidWorldBlocksTap = (cx: number, cy: number, actorDepth: number, lens: pc.CameraComponent, includeTerrain = false) => {
     const start = lens.screenToWorld(cx, cy, lens.nearClip);
     const far = lens.screenToWorld(cx, cy, lens.farClip);
     const viewStart = lens.viewMatrix.transformPoint(start, new pc.Vec3()).z;
@@ -3401,14 +3402,18 @@ async function start() {
     if (!Number.isFinite(fraction) || fraction <= 0 || fraction > 1) return finish(false);
     const end = new pc.Vec3().lerp(start, far, fraction);
     const ray = new pc.Ray(start, far.clone().sub(start).normalize());
+    const segmentLength = start.distance(end), aabbEntry = new pc.Vec3();
     for (const entry of tileCache.values()) {
       if (!entry.entity.enabled) continue;
       for (const child of entry.entity.children as pc.Entity[]) {
         if (!child.enabled || (child.name !== "structures" && child.name !== "detail" &&
-            child.name !== "closeDetail")) continue;
+            child.name !== "closeDetail" && !(includeTerrain && child.name === "terrain"))) continue;
         for (const meshInstance of child.render?.meshInstances ?? []) {
           diagnostic.structuralMeshes++;
-          if (!meshInstance.aabb.intersectsRay(ray)) continue;
+          if (includeTerrain) {
+            if (!meshInstance.aabb.containsPoint(start) &&
+                (!meshInstance.aabb.intersectsRay(ray, aabbEntry) || aabbEntry.distance(start) > segmentLength)) continue;
+          } else if (!meshInstance.aabb.intersectsRay(ray)) continue;
           diagnostic.broadPhaseHits++;
           const inverse = meshInstance.node.getWorldTransform().clone().invert();
           const localStart = inverse.transformPoint(start, new pc.Vec3());
@@ -4315,17 +4320,28 @@ async function start() {
       if (now - lastChatterScan > 400) {
         lastChatterScan = now;
         chatterSpeakers = [];
+        const lens = camera.camera, rect = canvas.getBoundingClientRect();
         for (const [actor] of visibleActors) {
           const resident = actorResidents.get(actor);
-          if (!resident) continue;
+          if (!resident || !residentInFrontOfCamera(actor)) continue;
           characterVisuals.headPoint(actor, chatterHead);
-          camera.camera.worldToScreen(chatterHead, chatterScreen);
-          if (chatterScreen.x < 12 || chatterScreen.x > innerWidth - 12 ||
-              chatterScreen.y < 100 || chatterScreen.y > innerHeight - 110) continue;
+          lens.worldToScreen(chatterHead, chatterScreen);
+          const screenX = chatterScreen.x + rect.left, screenY = chatterScreen.y + rect.top;
+          if (screenX < 12 || screenX > innerWidth - 12 ||
+              screenY < 100 || screenY > innerHeight - 110) continue;
+          const headX = chatterScreen.x, headY = chatterScreen.y;
+          let visible: boolean | undefined;
           chatterSpeakers.push({
             code: resident.code, name: resident.name, role: String(resident.role),
-            x: actor.getPosition().x, z: actor.getPosition().z,
-            screenX: chatterScreen.x, screenY: chatterScreen.y,
+            x: actor.getPosition().x, z: actor.getPosition().z, screenX, screenY,
+            // Only candidates that could speak run the scene-depth ray, once
+            // per scan. No per-frame GPU picking or extra residents.
+            visible: () => visible ??= (() => {
+              if (!actor.enabled || !hasResidentMesh(actor) || document.elementFromPoint(screenX, screenY) !== canvas) return false;
+              characterVisuals.headPoint(actor, chatterHead);
+              const depth = lens.viewMatrix.transformPoint(chatterHead, chatterScreen).z;
+              return !solidWorldBlocksTap(headX, headY, depth, lens, true);
+            })(),
           });
         }
         // Stable order keeps the pair choice identical between scans.
