@@ -1,5 +1,6 @@
 import {createTouchInspectionInput,mountTouchInspection,touchInspectionPhone} from "./inspection-touch.ts";
 import { movementReleaseSettings } from "./movement-release-settings.ts";
+import { applyEvidencePin, evidenceAllowsSave, type EvidenceClockState } from "./evidence-clock.ts";
 import {createInspectionInput} from "./inspection-input.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
@@ -2194,6 +2195,9 @@ function showCampaignNotice(message: string): void {
  */
 let evidenceTickShift = 0;
 let evidenceTickPinned: number | undefined;
+/** Evidence-clock session state: once a pin is used, this session must never write
+ * a durable movement checkpoint, so photographs cannot become saved campaign time. */
+let evidenceClock: EvidenceClockState = { used: false };
 /** Evidence-only render-scale pin; see setEvidenceRenderScale. */
 let evidenceRenderScale: number | undefined;
 
@@ -3657,6 +3661,9 @@ async function start() {
   };
   const startFocusSave = async () => {
     if (!residentFocusSavePreview) return;
+    // An evidence session must never arm a durable checkpoint: a pinned or later
+    // evidence time would otherwise be written on pagehide.
+    if (!evidenceAllowsSave(evidenceClock)) { focusSaveStatus = "disabled — evidence clock"; return; }
     const campaign = campaignIdentity;
     if (!campaign || !journalStorage || !navigator.locks || !journalStatus.saved) {
       focusSaveUnavailable("Movement preview saves require a readable campaign and exclusive browser storage.");
@@ -3719,6 +3726,7 @@ async function start() {
     wolfGame?.controller.stepFocus(tick);
   });
   if (residentFocusSavePreview) addEventListener("pagehide", () => {
+    if (!evidenceAllowsSave(evidenceClock)) return; // never persist an evidence session
     if (!writeFocusSave || (!hadCarriedFocus && !simulation.residentFocusWalkCount)) return;
     simulation.stepResidentFocus(Math.max(simulation.tick, clock.tickAt(Date.now())), undefined);
     writeFocusSave();
@@ -5004,7 +5012,19 @@ async function start() {
        * flowing time. Never affects gameplay and is never persisted.
        */
       setEvidenceTick(hour: number | undefined) {
-        if (residentFocusSavePreview) return false; // No evidence clock is allowed into a durable preview.
+        // A durable movement-preview checkpoint must never contain evidence time.
+        // Refusing the clock here used to disable every capture tool, because the
+        // movement preview is enabled by default. Disabling the durable save is both
+        // sufficient and safer: the pin works, and no checkpoint written afterwards
+        // can contain evidence time. Saving is suppressed for the rest of the
+        // session, never merely for the pinned moment.
+        if (hour !== undefined) {
+          evidenceClock = applyEvidencePin(evidenceClock, hour);
+          if (!evidenceAllowsSave(evidenceClock) && writeFocusSave) {
+            writeFocusSave = undefined;
+            focusSaveStatus = "disabled — evidence clock";
+          }
+        }
         if (hour === undefined) {
           // Release: keep the instant the world reached, expressed as an offset on
           // the real clock, so Fantasy Time resumes flowing from there instead of
