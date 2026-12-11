@@ -61,21 +61,42 @@ const NEUTRAL: readonly Exchange[] = [
   ["Can you think better alone or with company?", "Alone at first. Then I like to hear another view."],
   ["How do you break in new boots?", "One short walk at a time."],
   ["Do you prefer songs or stories?", "Songs when there's work to do. Stories when I can sit."],
+  ["What makes a bench worth keeping?", "One that doesn't rock when a neighbour sits down."],
+  ["Do you save the nicest bowl for company?", "No. A bowl ought to earn its place every day."],
+  ["Would you write down a promise or trust your memory?", "I'd write it. Then both of us can get on with the day."],
+  ["What do you do with the last bit of candle?", "Save it for the next candle that won't light."],
+  ["Would you give a child a riddle or a story?", "A riddle. Then they can tell it to someone else."],
+  ["What makes a good gift when you have little to spare?", "Something useful that tells them you noticed."],
+  ["Would you keep a chipped cup?", "If the handle's sound, it can hold pencils."],
+  ["Is a doorway a good place for a long talk?", "Not if the next person has an armful of wood."],
+  ["What's worth bringing back from a journey?", "A small thing that won't spend the rest of its life in a drawer."],
 ];
 
-const GUARD: Exchange = ["What makes a good watch?", "Someone who pays attention even when it's quiet."];
-const TRADES: Readonly<Partial<Record<string, Exchange>>> = {
+const GUARD: readonly Exchange[] = [
+  ["What makes a good watch?", "Someone who pays attention even when it's quiet."],
+  ["What makes a handover useful?", "A short account of what's changed since the last watch."],
+];
+const TRADES: Readonly<Partial<Record<string, readonly Exchange[]>>> = {
   guard: GUARD,
   "guard-officer": GUARD,
-  merchant: ["What do you look for when you judge cloth?", "I check the weave first. Colour can wait."],
-  trader: ["What holds up best on a long trading journey?", "Goods you can pack tightly without crushing them."],
-  innkeeper: ["What makes a traveller feel welcome?", "A place to sit before they have to explain themselves."],
-  clergy: ["What helps people listen to each other?", "Give them room to finish, even if you disagree."],
-  farmer: ["Which matters more when you sow: the seed or the soil?", "Good seed can't do much in the wrong ground."],
-  blacksmith: ["How do you tell if a tool is worth mending?", "Check the part that takes the strain before you decide."],
-  laborer: ["Why lift together instead of taking turns?", "Long loads are easier to balance with a hand at each end."],
-  artisan: ["How can you spot a clean joint?", "Look where the two pieces meet, not at the polish."],
-  butcher: ["Why sharpen a knife before you start?", "A sharp edge takes less force and gives you more control."],
+  merchant: [["What do you look for when you judge cloth?", "I check the weave first. Colour can wait."],
+    ["How do you remember which goods still need prices?", "I leave those bundles apart until the tally is done."]],
+  trader: [["What holds up best on a long trading journey?", "Goods you can pack tightly without crushing them."],
+    ["What makes a useful travelling ledger?", "A page with room to note what you actually received."]],
+  innkeeper: [["What makes a traveller feel welcome?", "A place to sit before they have to explain themselves."],
+    ["Where would you seat someone with muddy boots?", "By the door, with room to set their bag down."]],
+  clergy: [["What helps people listen to each other?", "Give them room to finish, even if you disagree."],
+    ["How do you make room for someone who's shy?", "Ask them in, then give them time to answer."]],
+  farmer: [["Which matters more when you sow: the seed or the soil?", "Good seed can't do much in the wrong ground."],
+    ["What do you look for before watering a bed?", "I check beneath the surface. The top can fool you."]],
+  blacksmith: [["How do you tell if a tool is worth mending?", "Check the part that takes the strain before you decide."],
+    ["What makes a tool rack useful?", "Knowing where the smallest tool goes in the dark."]],
+  laborer: [["Why lift together instead of taking turns?", "Long loads are easier to balance with a hand at each end."],
+    ["Where would you put a delivery until it can be sorted?", "Under cover, but not where it blocks the passage."]],
+  artisan: [["How can you spot a clean joint?", "Look where the two pieces meet, not at the polish."],
+    ["Why keep a little scrap from the job?", "You can try the finish on it without spoiling the work."]],
+  butcher: [["Why sharpen a knife before you start?", "A sharp edge takes less force and gives you more control."],
+    ["What do you wrap a small parcel in?", "Plain paper if it's going straight home. A sturdier wrap for the road."]],
 };
 
 export type ChatterContext = {
@@ -89,11 +110,17 @@ export type ChatterContext = {
 
 type ChatterPerson = Pick<ChatterActor, "code" | "name" | "role" | "context">;
 const DAYPARTS = {
-  morning: ["What do you like best about an early start?", "Having time to get ready without rushing."],
-  midday: ["Do you prefer a pause in the middle of the day?", "A short one. It gives the rest of the day a fresh start."],
-  evening: ["How do you like to wind down in the evening?", "A quiet walk, then somewhere to sit."],
-  night: ["Do you mind walking after dark?", "Not if I know the way and can take my time."],
-} satisfies Record<string, Exchange>;
+  morning: [["What do you like best about an early start?", "Having time to get ready without rushing."],
+    ["Do you open the shutters before breakfast?", "Only a little. I like the room to warm up slowly."],
+    ["What's useful to have ready at first light?", "A small list. Otherwise I start three jobs and finish none."]],
+  midday: [["Do you prefer a pause in the middle of the day?", "A short one. It gives the rest of the day a fresh start."],
+    ["Where would you sit when the sun is high?", "Somewhere with a little air and a place to set a cup."]],
+  evening: [["How do you like to wind down in the evening?", "A quiet walk, then somewhere to sit."],
+    ["Do you put unfinished work away at dusk?", "I set out what I'll need first tomorrow."],
+    ["Would you stay out to watch the last light?", "For a moment, if I had a place to lean."]],
+  night: [["Do you mind walking after dark?", "Not if I know the way and can take my time."],
+    ["What makes a lantern worth carrying at night?", "A steady light that doesn't make the ground look farther away."]],
+} satisfies Record<string, readonly Exchange[]>;
 
 function contextualExchange(speaker: ChatterPerson, other: ChatterPerson, seed: number): Exchange {
   const context = speaker.context?.(), listener = other.context?.();
@@ -104,17 +131,28 @@ function contextualExchange(speaker: ChatterPerson, other: ChatterPerson, seed: 
     options: Exchange[] = [];
   if (travelling) {
     options.push(["Do you like to keep a steady pace on the way?", "Yes. A steady pace is easier to keep up than a hurry."]);
+    options.push(["Do you look back before leaving a crossroads?", "Yes. The way home rarely looks the same from the other side."]);
+    options.push(["Where would you stop if your pack began to chafe?", "Somewhere I could put it down without getting in the way."]);
   } else if (activity === "work" || activity === "guard") {
     const trade = Object.hasOwn(TRADES, speaker.role) ? TRADES[speaker.role] : undefined;
-    options.push(trade ?? ["What makes a day's work go well?", "Laying out what you need before you begin."]);
+    if (trade) options.push(...trade);
+    else options.push(
+      ["What makes a day's work go well?", "Laying out what you need before you begin."],
+      ["Do you put things away as you go?", "Only the tools I'm finished with. The rest stay in reach."],
+    );
   } else if (activity === "stroll" || activity === "rest" || activity === "socialise") {
     options.push(["Do you like to slow down when there's time?", "Yes. I notice more when I don't have to hurry."]);
+    options.push(["Is a quiet corner enough for a proper break?", "If I can sit without being in anyone's way, yes."]);
   } else if (activity === "errand") {
     options.push(["How do you keep track of several errands?", "I do the ones on the same road together."]);
+    options.push(["What do you bring when you're not sure how much you'll buy?", "An empty bag that folds small enough to tuck under my arm."]);
   } else if (activity === "breakfast" || activity === "lunch" || activity === "dinner") {
     options.push(["Do you prefer a meal alone or with company?", "With company, if there's time to finish a conversation."]);
+    options.push(["Would you save a piece of bread for later?", "Yes. The last piece goes well with whatever's left in the pot."]);
+    options.push(["What makes a shared table easy to set?", "A dish everyone can reach without leaning across a neighbour."]);
   } else if (activity === "pray") {
     options.push(["Do you prefer a quiet place for prayer?", "Yes. It is easier to give it my attention there."]);
+    options.push(["Would you speak or sit in silence in a place of prayer?", "I'd sit quietly until I had something worth saying."]);
   }
   // Mix local questions and the appropriate daypart into the rotation. Both
   // people must actually be in the same known place to mention it by name.
@@ -123,8 +161,19 @@ function contextualExchange(speaker: ChatterPerson, other: ChatterPerson, seed: 
     options.push(scene.kind === "city"
       ? [`What do you like about city life in ${where}?`, "Having more than one way to spend a free afternoon."]
       : [`What do you like about village life in ${where}?`, "Having time to learn the faces you pass."]);
+    if (scene.kind === "city") {
+      options.push(
+        [`Where would you stop during a walk through ${where}?`, "Somewhere I could watch people pass without standing in their way."],
+        [`What helps you find your way through ${where}?`, "A familiar corner. The smaller streets make sense from there."],
+      );
+    } else {
+      options.push(
+        [`What makes a nice place to talk in ${where}?`, "A spot where both of you can linger without holding anyone up."],
+        [`What would you show a visitor in ${where} first?`, "A place to sit. The rest is easier to explain once they're settled."],
+      );
+    }
   }
-  if (Number.isFinite(second) && second >= 0 && second < 86400) options.push(DAYPARTS[daypart]);
+  if (Number.isFinite(second) && second >= 0 && second < 86400) options.push(...DAYPARTS[daypart]);
   const [opening, reply] = options.length ? options[seed % options.length] : NEUTRAL[seed % NEUTRAL.length];
   // Personality and mood are held apart: warmth is a habitual style; a low
   // mood can make the same resident curt without introducing a diagnosis or
@@ -312,3 +361,4 @@ export function createAmbientChatter(
     },
   };
 }
+
