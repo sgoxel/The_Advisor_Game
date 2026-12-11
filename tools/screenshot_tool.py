@@ -362,7 +362,13 @@ WEBGPU_ARGS = [
 # True when settled, 'error' when the page failed, otherwise false (keep waiting).
 SETTLED_JS = """() => {
   const box = document.getElementById('error'), world = window.advisorWorld;
-  if ((box && !box.hidden) || (world && world.state.error)) return 'error';
+  const state = world?.state, worldError = state?.error;
+  if ((box && !box.hidden) || worldError) return {
+    alertPresent: !!box, alertHidden: box ? box.hidden : null,
+    alertText: (box?.textContent ?? '').trim().slice(0, 2000),
+    worldError: String(worldError || '').slice(0, 2000),
+    ready: state?.ready ?? false, settled: state?.settled ?? false,
+  };
   const loading = document.getElementById('loading');
   if (!world || (loading && !loading.hidden && getComputedStyle(loading).opacity !== '0')) return false;
   return world.state.ready && world.state.settled;
@@ -543,6 +549,7 @@ class Session:
         self.profile, self.viewport, self.records = profile, viewport, records
         self.console_errors: list[str] = []
         self.page_errors: list[str] = []
+        self.readiness_failure: dict[str, Any] | None = None
         self.shots = 0
         self.uninterrupted_render_probe: dict[str, Any] | None = None
         page.on("console", lambda m: self.console_errors.append(m.text) if m.type == "error" else None)
@@ -553,8 +560,10 @@ class Session:
         while time.monotonic() < deadline:
             try:
                 result = self.page.wait_for_function(READY_JS if ready_only else SETTLED_JS, polling=250, timeout=min(5000, max(1, (deadline-time.monotonic())*1000))).json_value()
-                if result == "error":
-                    raise CaptureError("page reports an error")
+                if isinstance(result, dict):
+                    self.readiness_failure = result
+                    detail = result["worldError"] or result["alertText"] or "visible alert has no text"
+                    raise CaptureError(f"page reports an error: {detail}")
                 break
             except PlaywrightTimeoutError:
                 try:
@@ -1147,6 +1156,9 @@ def main(argv: list[str] | None = None) -> int:
                             failure_state = {}
                         (Path(args.out) / f"{name}-{profile}-failure.json").write_text(
                             json.dumps({"reason": reason, "shots": session.shots,
+                                        "readinessFailure": session.readiness_failure,
+                                        "consoleErrors": [m[:2000] for m in session.console_errors[-20:]],
+                                        "pageErrors": [m[:2000] for m in session.page_errors[-20:]],
                                         "state": failure_state}, indent=2), encoding="utf-8")
                         print(f"FAILED {name}-{profile} after {session.shots} image(s): {reason}",
                               file=sys.stderr)

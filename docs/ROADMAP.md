@@ -97,6 +97,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S007-002-002 — Isolate the ground in the portrait forest zoom check ([#1045](https://github.com/sgoxel/The_Advisor_Game/issues/1045))
 - WP-S007-002-003 — Stabilize the portrait desert zoom color check ([#1047](https://github.com/sgoxel/The_Advisor_Game/issues/1047))
 - WP-S007-002-004 — Wait for the Country zoom preview before capturing ([#1052](https://github.com/sgoxel/The_Advisor_Game/issues/1052))
+- WP-S007-002-005 — Preserve the error that stops Country captures ([#1054](https://github.com/sgoxel/The_Advisor_Game/issues/1054))
 
 ### Water & shore visuals
 
