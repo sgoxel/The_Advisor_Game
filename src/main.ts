@@ -4326,7 +4326,7 @@ async function start() {
         lastChatterScan = chatterNow;
         chatterSpeakers = [];
         const lens = camera.camera, rect = canvas.getBoundingClientRect();
-        for (const [actor] of visibleActors) {
+        for (const [actor, source] of visibleActors) {
           const resident = actorResidents.get(actor);
           if (!resident || !residentInFrontOfCamera(actor)) continue;
           characterVisuals.headPoint(actor, chatterHead);
@@ -4339,6 +4339,23 @@ async function start() {
           chatterSpeakers.push({
             code: resident.code, name: resident.name, role: String(resident.role),
             x: actor.getPosition().x, z: actor.getPosition().z, screenX, screenY,
+            context: () => {
+              // Resolve the painted position to a real nearby place, not just
+              // the home town of a character who may be travelling elsewhere.
+              const place = places.find((entry) =>
+                (entry.kind === "city" || entry.kind === "village") &&
+                Math.hypot(wrapSourceX(entry.x - source.x), entry.z - source.z) <
+                  (entry.kind === "city" ? metresToSource(760) : metresToSource(300)));
+              return {
+                scene: place ? { id: place.id, settlement: place.name, region: countryOf(place),
+                  kind: place.kind === "city" ? "city" : "village" } : undefined,
+                second: localSecondOfDay(simulationTick, flatToLonLat(source.x, source.z).lon),
+                travelling: resident.travelProgress !== undefined,
+                activity: resident.activity,
+                mood: resident.mood.value,
+                sociability: resident.traits.personality.sociability,
+              };
+            },
             // Only candidates that could speak run the scene-depth ray, once
             // per scan. No per-frame GPU picking or extra residents.
             visible: () => visible ??= (() => {
