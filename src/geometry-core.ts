@@ -49,6 +49,7 @@ export type TileGeometry = {
   /** Per-building window glow (close LOD only), so occupancy can gate it. */
   nightGlowByBuilding?: NightGlowBuilding[];
   chimneyMouths?: ChimneyMouth[];
+  fieldCropFields?: Float64Array;
 };
 /** One rendered building's own window glow plus the facts needed to decide occupancy. */
 export type NightGlowBuilding = {
