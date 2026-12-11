@@ -82,7 +82,7 @@ jobs:
           mkdir -p test-results
           PREVIEW_URL=http://127.0.0.1:4174/
           PREVIEW_LOG=test-results/zoom-country-preview-${{ matrix.backend }}.log
-          node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4174 --strictPort > "$PREVIEW_LOG" 2>&1 &
+          FORCE_COLOR=0 NO_COLOR=1 node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4174 --strictPort > "$PREVIEW_LOG" 2>&1 &
           PREVIEW_PID=$!
           trap 'kill "$PREVIEW_PID" 2>/dev/null || true; wait "$PREVIEW_PID" 2>/dev/null || true' EXIT
           ready=false
