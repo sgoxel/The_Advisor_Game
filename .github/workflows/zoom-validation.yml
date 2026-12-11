@@ -79,9 +79,30 @@ jobs:
           python tools/verify-zoom-images.py test-results/zoom-${{ matrix.backend }}/pairs.json
       - name: Named owner Country regression captures
         run: |
-          npm run preview -- --port 4174 > /tmp/zoom-preview.log 2>&1 &
+          mkdir -p test-results
+          PREVIEW_URL=http://127.0.0.1:4174/
+          PREVIEW_LOG=test-results/zoom-country-preview-${{ matrix.backend }}.log
+          node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4174 --strictPort > "$PREVIEW_LOG" 2>&1 &
           PREVIEW_PID=$!
-          trap 'kill $PREVIEW_PID 2>/dev/null || true' EXIT
+          trap 'kill "$PREVIEW_PID" 2>/dev/null || true; wait "$PREVIEW_PID" 2>/dev/null || true' EXIT
+          ready=false
+          deadline=$((SECONDS + 29))
+          while (( SECONDS < deadline )) && kill -0 "$PREVIEW_PID" 2>/dev/null; do
+            # Require our server's startup banner as well as an HTTP response.
+            # A different process occupying the strict port must not pass.
+            if grep -Fq "$PREVIEW_URL" "$PREVIEW_LOG" &&
+                curl --noproxy '*' --fail --silent --max-time 1 "$PREVIEW_URL" >/dev/null &&
+                kill -0 "$PREVIEW_PID" 2>/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 0.2
+          done
+          if [[ $ready != true ]]; then
+            echo "::error::Country zoom preview exited or did not become ready within 30 seconds."
+            cat "$PREVIEW_LOG"
+            exit 1
+          fi
           timeout --signal=TERM --kill-after=30s 9m xvfb-run -a python tools/screenshot_tool.py http://127.0.0.1:4174/ --out test-results/zoom-country-${{ matrix.backend }} --scenario zoom-country --profile fullhd-landscape,fullhd-portrait --renderer ${{ matrix.backend }} --timeout 240
       - uses: actions/upload-artifact@v4
         if: always()
