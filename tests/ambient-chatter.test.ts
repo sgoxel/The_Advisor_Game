@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chatterHash, chatterLinesFor, chatterPlanFor, createAmbientChatter, chatterReadMs, CHATTER_REPLY_BEAT_MS, CHATTER_QUIET_MS } from "../src/ambient-chatter.ts";
+import { chatterHash, type ChatterContext, chatterPlanFor, createAmbientChatter, chatterReadMs, CHATTER_REPLY_BEAT_MS, CHATTER_QUIET_MS } from "../src/ambient-chatter.ts";
 
 const a = { code: "B/RESIDENT/1", name: "Mira", role: "baker" };
 const b = { code: "B/RESIDENT/2", name: "Oda", role: "guard" };
@@ -25,45 +25,72 @@ test("different windows and different pairs yield a varied, bounded rotation", (
   assert.notEqual(other.line.text, chatterPlanFor(a, b, 1000).line.text);
 });
 
-test("hash and role pools stay stable, and unknown roles fall back safely", () => {
-  assert.equal(chatterHash("B/RESIDENT/1"), chatterHash("B/RESIDENT/1"));
-  assert.notEqual(chatterHash("a"), chatterHash("b"));
-  assert.ok(chatterLinesFor("guard").length > 0);
-  assert.deepEqual(chatterLinesFor("wizard"), []);
-  // A missing role pool never throws and still returns a usable exchange.
-  const plan = chatterPlanFor({ ...a, role: "wizard" }, { ...b, role: "wizard" }, 500);
-  assert.ok(plan.line.text.length > 0 && plan.reply.text.length > 0);
-});
+const work: ChatterContext = { second: 10 * 3600, activity: "work", travelling: false, sociability: .30, mood: 0 };
+const here = { id: "place-a", settlement: "Alderwick", region: "Kerran", kind: "city" } as const;
+const contexts = (ctx: ChatterContext, role = "guard", listener = ctx, when?: number) => {
+  const attach = (p: typeof a, c: ChatterContext, role: string) => ({ ...p, role, context: () => c });
+  return chatterPlanFor(attach(a, ctx, role), attach(b, listener, role), when ?? 0);
+};
+const openerAt = (ctx: ChatterContext, text: RegExp, role = "guard", listener = ctx) => {
+  for (let t = 0; t < 128 * 120; t += 128) if (text.test(contexts(ctx, role, listener, t).line.text)) return t;
+  throw new Error(`Missing exchange: ${text}`);
+};
 
-test("a trade line is only ever spoken by the person who owns that trade", () => {
-  const merchant = { code: "B/RESIDENT/1", name: "Mira", role: "merchant" };
-  const guard = { code: "B/RESIDENT/2", name: "Oda", role: "guard" };
-  for (let tick = 0; tick < 128 * 300; tick += 128) {
-    const plan = chatterPlanFor(merchant, guard, tick);
-    const speakerRole = plan.line.speaker === merchant.name ? merchant.role : guard.role;
-    // Whatever the opener says must come from their own pool (or the shared,
-    // role-free openers), never from the other person's trade.
-    const otherRole = speakerRole === merchant.role ? guard.role : merchant.role;
-    assert.ok(!chatterLinesFor(otherRole).includes(plan.line.text),
-      `tick ${tick}: ${plan.line.speaker} said another trade's line`);
+test("local subjects mention only the shared canonical settlement and region", () => {
+  const local = { ...work, scene: here };
+  const tick = openerAt(local, /Alderwick, here in Kerran/);
+  assert.match(contexts(local, "guard", local, tick).reply.text, /afternoon/);
+  const away = { ...local, scene: { ...here, id: "place-b", settlement: "Rivermill", region: "Eastland", kind: "village" as const } };
+  assert.match(contexts(away, "guard", away, tick).line.text, /village life in Rivermill, here in Eastland/);
+  for (let t = 0; t < 128 * 60; t += 128) {
+    const plan = contexts(local, "guard", away, t);
+    assert.doesNotMatch(plan.line.text + plan.reply.text, /Alderwick|Kerran|Rivermill|Eastland/);
   }
 });
 
-test("the authored answer matches the opening, with an unambiguous speaker identifier", () => {
+test("role and actual activity determine which complete trade pair is eligible", () => {
+  const tick = openerAt(work, /good watch/);
+  assert.match(contexts(work, "guard", work, tick).reply.text, /pays attention/);
+  assert.match(contexts(work, "farmer", work, tick).line.text, /seed or the soil/);
+  assert.match(contexts(work, "farmer", work, tick).reply.text, /wrong ground/);
+  const atRest = { ...work, activity: "rest" as const };
+  assert.match(contexts(atRest, "guard", atRest, tick).line.text, /slow down/);
+  const enRoute = { ...work, travelling: true };
+  assert.match(contexts(enRoute, "guard", enRoute, tick).line.text, /steady pace/);
+});
+
+test("local daypart changes the topical pair rather than inserting a false report", () => {
+  const tick = openerAt(work, /early start/);
+  const late = { ...work, second: 18 * 3600 };
+  assert.match(contexts(late, "guard", late, tick).line.text, /wind down in the evening/);
+  assert.match(contexts(late, "guard", late, tick).reply.text, /quiet walk/);
+});
+
+test("personality and mood change phrasing independently and keep the planned subject", () => {
+  const tick = openerAt(work, /good watch/);
+  const sociable = { ...work, sociability: .85 }, bright = { ...sociable, mood: .4 }, curt = { ...sociable, mood: -.4 };
+  const base = contexts(work, "guard", work, tick);
+  assert.match(contexts(sociable, "guard", work, tick).line.text, /^Say, what makes a good watch/);
+  assert.match(contexts(bright, "guard", work, tick).line.text, /^Ah, good to see you! What makes a good watch/);
+  assert.match(contexts(curt, "guard", work, tick).line.text, /^One thing[.] What makes a good watch/);
+  for (const who of [work, sociable, bright, curt]) assert.equal(contexts(who, "guard", work, tick).reply.text, base.reply.text);
+  assert.match(contexts(work, "guard", sociable, tick).reply.text, /^Well, someone who pays attention/);
+});
+
+test("missing facts use neutral complete exchanges with distinct speaker identifiers", () => {
   const known = new Map([
-    ["My roof still leaks where the storm took the tiles.", "I've a few spare tiles if they'll fit."],
-    ["Is the smith taking new work? My plough needs a new shoe.", "Ask before noon. He was taking orders this morning."],
-    ["Keep clear of the gate after dusk. It closes early.", "I'll be back through the gate before then."],
+    ["Do you like a story with a happy ending?", "Only if the ending feels earned."],
+    ["How do you remember a tune?", "I hum the first few notes until the rest come back."],
+    ["How do you break in new boots?", "One short walk at a time."],
   ]);
   const seen = new Set<string>();
-  for (let window = 0; window < 160; window++) {
-    const plan = chatterPlanFor(a, { ...b, name: a.name }, 128 * window);
+  assert.notEqual(chatterHash(a.code), chatterHash(b.code));
+  for (let t = 0; t < 128 * 160; t += 128) {
+    const plan = chatterPlanFor(a, { ...b, name: a.name }, t);
     assert.notEqual(plan.line.speakerCode, plan.reply.speakerCode);
-    const expected = known.get(plan.line.text);
-    if (expected) {
-      assert.equal(plan.reply.text, expected);
-      seen.add(plan.line.text);
-    }
+    assert.doesNotMatch(plan.line.text + plan.reply.text, /Greyfield|Alderwick|gate|rain|market|today/);
+    const reply = known.get(plan.line.text);
+    if (reply) { assert.equal(plan.reply.text, reply); seen.add(plan.line.text); }
   }
   assert.equal(seen.size, known.size);
   assert.ok(chatterReadMs("Yes.") >= 3500);
@@ -93,11 +120,14 @@ test("one clearly anchored speaker at a time, with real reading time and quiet b
   const actor = (person: typeof a, screenX: number, visible = () => true) =>
     ({ ...person, screenX, screenY: 165, x: 0, z: 0, visible });
   let showB = true;
-  const pair = [actor(a, 105), actor(b, 180, () => showB)];
+  let ctx = work;
+  const pair = [actor(a, 105), actor(b, 180, () => showB)].map(person => ({ ...person, context: () => ctx }));
+  const original = chatterPlanFor(pair[0], pair[1], 0);
   const chatter = createAmbientChatter(root as unknown as HTMLElement);
   chatter.update(0, 0, pair);
   const bubble = root.children[0], opening = bubble.children[1].textContent;
   const first = bubble.dataset.speakerCode, openingPosition = bubble.style.transform;
+  ctx = { ...work, activity: "rest", second: 22 * 3600 };
   chatter.update(chatterReadMs(opening) - 1, 20000, pair);
   assert.equal(chatter.mounted, 1);
   assert.equal(bubble.children[1].textContent, opening);
@@ -110,6 +140,7 @@ test("one clearly anchored speaker at a time, with real reading time and quiet b
   chatter.update(replyStart, 70000, pair);
   assert.equal(chatter.mounted, 1);
   assert.notEqual(bubble.dataset.speakerCode, first);
+  assert.equal(bubble.children[1].textContent, original.reply.text);
   assert.notEqual(bubble.style.transform, openingPosition);
   assert.equal(root.children.length, 1);
   const replyEnd = replyStart + chatterReadMs(bubble.children[1].textContent);

@@ -1,3 +1,4 @@
+import {buildFpsForestGeometry} from "./fps-forest-scene.ts";
 import {createTouchInspectionInput,mountTouchInspection,touchInspectionPhone} from "./inspection-touch.ts";
 import { movementReleaseSettings } from "./movement-release-settings.ts";
 import {createInspectionInput} from "./inspection-input.ts";
@@ -5,11 +6,12 @@ import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
 import {beginDoorInspection,inspectionEntryPlanAt} from "./inspection-entry-target.ts";
 import {inspectionWheelAction,lookInspection,stepInspection,inspectionStepDuration,type InspectionCollision,type InspectionPose} from "./inspection-locomotion.ts";
-import {inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionNearCandidates,inspectionRecenterMotion,inspectionStreamRefresh,inspectionTile,inspectionViewLine,inspectionViewPoint,inspectionVerticalFov,INSPECTION_LENS} from "./inspection-view.ts";
+import {inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionNearCandidates,inspectionRecenterMotion,inspectionStreamRefresh,inspectionTile,inspectionViewLine,inspectionViewPoint,inspectionVerticalFov,inspectionTerrainFarM,desktopInspectionCoverageView,INSPECTION_LENS} from "./inspection-view.ts";
 import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
 import {captureInspectionTileSource,createInspectionDetailCache,type InspectionTileSource} from "./inspection-detail-cache.ts";
 import {urgentTerrainTrimPressure} from "./urgent-terrain-pressure.ts";
 import type {createGroundBillboardDriver,BillboardInput} from "./ground-billboard-driver.ts";
+import {windPhase} from "./wind.ts";
 import type {startCampaignWolves} from "./wolf-game-boot.ts";
 import type {NativeEvidenceLease} from "./wolf-native-evidence-cache.ts";
 import {crowAtlasProof} from "./conifer-crow-atlas.generated.ts";
@@ -39,7 +41,8 @@ import { nearbyWilderness } from "./wilderness.ts";
 import { compareText } from "./compare-text.ts";
 import {SETTLEMENT_ICON_FROM_SCALE, settlementSmallDetailsVisible} from "./political-presentation.ts";
 import {closeLightingEnabled, closeLightingWeight, eveningLightWeight} from "./street-lighting.ts";
-import {coverageKey, tileJobKey, nextStreamingJob, progressiveDetailKeys, visibleCoverageKeys, type TileJobKind} from "./streaming-coverage.ts";
+import {emergencyTerrainRootVisible,nextForegroundTerrainJob} from "./inspection-terrain-streaming.ts";
+import {coverageKey, tileJobKey, progressiveDetailKeys, visibleCoverageKeys, type TileJobKind} from "./streaming-coverage.ts";
 import { terrainProgressText, terrainLoadingMessage, residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus, zoomPreparationLabel } from "./readiness-presentation.ts";
 import {elevationToRenderY, visibleSurfaceElevation, tiltedGroundPickDistance, firstComposedSurfaceRayHitDistance} from "./render-frame.ts";
 import * as pc from "playcanvas";
@@ -52,6 +55,7 @@ import { metresToSource } from "./physical-scale.ts";
 import { nearbyCriticalSites } from "./sites.ts";
 import { settlementHomeFor, settlementExteriorFor } from "./settlement-exterior.ts";
 import { daylightAt, daylightAtLongitude, advanceDaylight, type Daylight } from "./daylight.ts";
+import {createNightStarScene} from "./night-star-scene.ts";
 import { FANTASY_DAY_SECONDS, clockLabel, fantasySecondOfDay, localDayIndex, localSecondOfDay, localWeekday, timeZoneOffsetHours } from "./clock.ts";
 import { anchorNames, buildingPopupCode, updateBuildingPopupOccupants, hideNpcPopup, npcPopupCode, residentObservationPoint, residentFocusPoint, setPopupNavigator, setPopupResidentFocus, setSiteVisitAdvisor, setItemGiveAdvisor, setBelongingsReader, popupFocusHalfHeight, popupOwnedHomeFacing, ownedDoorPinAtFocus, type OwnedDoorViewPin, showBuildingPopup, showNpcPopup, showSettlementPopup, showWildernessPopup, type BuildingInfo } from "./npc-popup.ts";
 import type { Resident } from "./simulation.ts";
@@ -353,6 +357,8 @@ let surfaceDetail = 1;
 let lodTransition: { oldKeys: string[]; newKeys: string[]; started: number } | undefined;
 type CachedTile = {
   billboardInput?: BillboardInput;
+  fpsForest?: {treeCount:number; replacement:pc.Entity; replacementBytes:number};
+  noFpsForest?:boolean;
   inspectionSource?:InspectionTileSource;
   kind: TileJobKind;
   tile: Tile;
@@ -366,6 +372,7 @@ type CachedTile = {
   chimneyMouths?:readonly ChimneyMouth[];
 };
 const tileCache = new Map<string, CachedTile>();
+const activeFpsForest = new Set<string>();
 let dogGameFeed:ReturnType<typeof createDogGameFeed>|undefined;
 let wolfGame:ReturnType<typeof startCampaignWolves>|undefined;
 let wolfWork:{lease:NativeEvidenceLease;worker:Worker | null}|undefined;
@@ -569,8 +576,8 @@ function dispatchResidentQuery() {
   if (!residentDispatchAllowed(selectionDirty, ready, idleWorkers.length, residentBatches.size > 0) && !early) return;
   if (!selectionDirty && (ready || early)) {
     // Terrain that the view still needs outranks a resident query for the last idle worker.
-    const terrainOutstanding = !early && nextStreamingJob(tileAt(0, 0, 0), wanted, coverageTiles,
-        { has: (key: string) => tileCache.has(key) || pending.has(key) }) !== undefined,
+    const terrainOutstanding = !early && nextForegroundTerrainJob(tileAt(0, 0, 0), wanted, coverageTiles,
+        { has: (key: string) => tileCache.has(key) || pending.has(key) }, Boolean(inspection&&!inspection.touch)) !== undefined,
       available = early ? 1 : residentMayTakeIdleWorker(idleWorkers.length, terrainOutstanding) ? generationLimit() - generationReadyInUse() : 0;
     if (available > 0) {
       const job = residentQueries.take(true);
@@ -1193,8 +1200,8 @@ function applyPresentation() {
       lens.projection=pc.PROJECTION_PERSPECTIVE;
       lens.fov=inspectionVerticalFov(inspection.touch);
       lens.nearClip=elevationToRenderY(INSPECTION_LENS.nearM);
-      lens.farClip=elevationToRenderY(INSPECTION_LENS.farM);
-      if(sunLight)sunLight.shadowDistance=lens.farClip;
+      lens.farClip=elevationToRenderY(inspectionTerrainFarM(inspection.touch));
+      if(sunLight)sunLight.shadowDistance=elevationToRenderY(INSPECTION_LENS.farM);
     }else{
       const distance = view.halfHeight * 2.2 + 200;
       // Zoom changes the orthographic footprint, never the local view pitch.
@@ -1395,6 +1402,7 @@ function uploadGeometry(
 }
 function tileLayerVisible(name:string):boolean {
   if (name === "terrain") return true;
+  if (name === "fpsNature") return false; // updateFpsForest owns this layer.
   if (name === "nature") return layers.nature && reliefSceneryVisible(forestBodiesVisible, bridgeInspectionAngle);
   if (name === "streetTrees") return layers.nature && layers.structures && settlementDetailVisible && smallDetailsVisible && reliefSceneryVisible(forestBodiesVisible, bridgeInspectionAngle);
   if (name === "detail") return layers.structures && layers.nature && settlementDetailVisible && smallDetailsVisible;
@@ -1648,8 +1656,10 @@ function refreshSelection() {
   const [forestBandLow,forestBandHigh]=midForestBand;
   midForestTerrainMaterial?.setParameter("forestParentWeight", forestBandHigh<=forestBandLow?0:
     forestCoarseWeight(view.halfHeight,[forestBandHigh-(forestBandHigh-forestBandLow)*.25,forestBandHigh]));
-  const coverageView=inspection?{...localView,...inspectionViewPoint(inspection.frame,inspection.pose,18),
-    halfHeight:metresToSource(INSPECTION_LENS.farM*1.15)}:view;
+  const coverageView=inspection?
+    (inspection.touch ? {...localView,...inspectionViewPoint(inspection.frame,inspection.pose,18),
+      halfHeight:metresToSource(INSPECTION_LENS.farM*1.15)} :
+      desktopInspectionCoverageView(localView,view.aspect,view.pixels)) :view;
   coverageTiles=selectTiles(coverageView,Math.max(512,view.pixels*.75),16);
   coverageComplete = false; coverageStartedAt = performance.now(); coverageDurationMs = 0;
   const nextWantedKeys = new Set(wanted.map((tile) => tile.key));
@@ -1689,6 +1699,54 @@ function refreshSelection() {
       : "The wild marches";
   updateNavigationHud();
 }
+/** Swap one batch for one batch. At most the nine existing inspection tiles,
+ * one upload per frame; release specialized GPU buffers when leaving the halo. */
+function updateFpsForest(material:pc.StandardMaterial) {
+  const point=inspection&&tileLayerVisible("nature")?inspectionViewPoint(inspection.frame,inspection.pose):undefined;
+  if (!point && !activeFpsForest.size) return;
+  const near=point&&inspectionTile(point.x,point.z);
+  const halo=near?[near,...(inspectionHalo(near)??[]).filter(tile=>tile.key!==near.key)]:[];
+  const wanted=new Set(halo.map(tile=>tile.key));
+  for (const key of activeFpsForest) {
+    const record=tileCache.get(key), close=record?.fpsForest;
+    if (record?.entity.enabled && wanted.has(key) && close?.replacement) continue;
+    if (record && close?.replacement) {
+      close.replacement.destroy();
+      record.bytes-=close.replacementBytes;cachedGeometryBytes-=close.replacementBytes;
+      record.fpsForest=undefined;
+      const standard=record.entity.findByName("nature");
+      if (standard) standard.enabled=tileLayerVisible("nature");
+    }
+    activeFpsForest.delete(key);
+  }
+  let built=false;
+  for (const tile of halo) {
+    const record=tileCache.get(tile.key);
+    if (!record?.entity.enabled || record.noFpsForest || record.tile.size!==2) continue;
+    const standard=record.entity.findByName("nature");
+    if (!standard) {record.noFpsForest=true;continue;}
+    if (!record.fpsForest && !built && !captureStreamingQuiesced &&
+        uploadsThisFrame<streamingBudget.maxUploadsPerFrame) {
+      const {cpuBytes,gpuBytes}=terrainAdmissionEstimate();
+      if(!streamingMemoryReservationFits(cpuBytes,gpuBytes,512*1024,streamingBudget)) continue;
+      built=true;
+      const close=buildFpsForestGeometry(record.tile);
+      if(!close){record.noFpsForest=true;continue;}
+      uploadGeometry(close.geometry,record.entity,"fpsNature",material);
+      const replacement=record.entity.findByName("fpsNature") as pc.Entity|null;
+      if (replacement) {
+        const replacementBytes=estimateGeometryBytes({mesh:close.geometry});
+        record.fpsForest={treeCount:close.treeCount,replacement,replacementBytes};
+        cachedGeometryBytes+=replacementBytes;record.bytes+=replacementBytes;
+        uploadsThisFrame++;
+        maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
+        activeFpsForest.add(tile.key);
+      }
+    }
+    if (record.fpsForest) {standard.enabled=false;record.fpsForest.replacement.enabled=true;}
+  }
+}
+
 function processStreaming(material: pc.StandardMaterial) {
   uploadsThisFrame = 0;
   dispatchResidentQuery();
@@ -1780,10 +1838,11 @@ function processStreaming(material: pc.StandardMaterial) {
   const root = tileAt(0,0,0), cachedKeys = tileCache;
   const complete = wanted.length>0 && wanted.every(tile=>cachedKeys.has(tile.key));
   const coarseKeys = coverageTiles.map(coverageKey);
+  const retainCoverage = Boolean(inspection&&!inspection.touch);
   const coarseReady = coarseKeys.length>0 && coarseKeys.every(key=>cachedKeys.has(key));
   const fineUnion = new Set([...activeKeys,...(lodTransition?.oldKeys||[])]);
   const backgroundKeys = visibleCoverageKeys(coarseKeys,cachedKeys,fineUnion.size,streamingBudget.activePatches);
-  coverageComplete = complete || (coarseReady && backgroundKeys.length===coarseKeys.length);
+  coverageComplete = (!retainCoverage && complete) || (coarseReady && backgroundKeys.length===coarseKeys.length);
   if (coverageComplete && coverageDurationMs===0) coverageDurationMs=performance.now()-coverageStartedAt;
   if (!ready) {
     const share = (keys: readonly string[]) => keys.length ? keys.filter(key=>cachedKeys.has(key)).length / keys.length : 0;
@@ -1807,8 +1866,8 @@ function processStreaming(material: pc.StandardMaterial) {
   const enabledFine = new Set([...activeKeys,...(lodTransition?.oldKeys||[])]);
   const background = new Set(visibleCoverageKeys(coarseKeys,cachedKeys,enabledFine.size,streamingBudget.activePatches));
   for(const [key,record] of tileCache){
-    if(record.kind==='coverage')record.entity.enabled=(!complete || Boolean(lodTransition)) && background.has(key);
-    else if(key===root.key)record.entity.enabled=!complete;
+    if(record.kind==='coverage')record.entity.enabled=(retainCoverage || !complete || Boolean(lodTransition)) && background.has(key);
+    else if(key===root.key)record.entity.enabled=emergencyTerrainRootVisible(complete,retainCoverage);
     else record.entity.enabled=enabledFine.has(key);
     if(record.entity.enabled)record.used=revision;
   }
@@ -1843,7 +1902,7 @@ function processStreaming(material: pc.StandardMaterial) {
     // Optional prefetch must reserve one idle worker and one slot for a new focus/inspect.
     const cachedOrPending={has:(key:string)=>cachedKeys.has(key)||pending.has(key)};
     while(!captureStreamingQuiesced && idleWorkers.length && generationReadyInUse()<generationLimit()){
-      const before=inFlight, job=nextStreamingJob(root,wanted,coverageTiles,cachedOrPending);
+      const before=inFlight, job=nextForegroundTerrainJob(root,wanted,coverageTiles,cachedOrPending,retainCoverage);
       if(job)request(job.tile,job.kind);
       // Nothing urgent left: keep warming the cache around the player in the background.
       else if (ready && !lodTransition &&
@@ -1859,7 +1918,7 @@ function processStreaming(material: pc.StandardMaterial) {
     const readyBytes = () => uploads.reduce((sum, job) => sum + estimateGeometryBytes(job.data), 0);
     // Only urgent generation/upload may make room below the ceiling. Optional prefetch cannot evict reusable data.
     const waitingForUrgentJob = inFlight===0&&uploads.length===0&&
-      Boolean(nextStreamingJob(root,wanted,coverageTiles,cachedKeys));
+      Boolean(nextForegroundTerrainJob(root,wanted,coverageTiles,cachedKeys,retainCoverage));
     const reservationBytes = readyBytes() + (waitingForUrgentJob ? NATURAL_WORKER_SCRATCH_RESERVE_BYTES : 0);
     const cachePressureBytes = () => {
       const ledger=combinedResourcePressureBytes();
@@ -1891,6 +1950,7 @@ function processStreaming(material: pc.StandardMaterial) {
         if (!overCacheBudget()) break;
         // MeshInstance destruction releases its mesh reference and GPU buffers.
         record.entity.destroy();
+        activeFpsForest.delete(key);
         tileCache.delete(key);
         inspectionDetail?.drop(key);
         inspectionCachedSourceBytes-=(record.inspectionSource?.charge??0);
@@ -2927,6 +2987,8 @@ async function start() {
   app.scene.layers.insertOpaque(coarseTerrainLayer, 1);
   app.scene.layers.insertOpaque(coverageTerrainLayer, 2);
   camera.camera!.layers = [globe.surfaceLayer.id, coarseTerrainLayer.id, coverageTerrainLayer.id, ...camera.camera!.layers];
+  const nightStars=createNightStarScene(app);
+  camera.camera!.layers=[nightStars.layer.id,...camera.camera!.layers];
   const sun = new pc.Entity("Late afternoon sun");
   sun.addComponent("light", {
     type: "directional",
@@ -4322,7 +4384,7 @@ async function start() {
         lastChatterScan = chatterNow;
         chatterSpeakers = [];
         const lens = camera.camera, rect = canvas.getBoundingClientRect();
-        for (const [actor] of visibleActors) {
+        for (const [actor, source] of visibleActors) {
           const resident = actorResidents.get(actor);
           if (!resident || !residentInFrontOfCamera(actor)) continue;
           characterVisuals.headPoint(actor, chatterHead);
@@ -4335,6 +4397,23 @@ async function start() {
           chatterSpeakers.push({
             code: resident.code, name: resident.name, role: String(resident.role),
             x: actor.getPosition().x, z: actor.getPosition().z, screenX, screenY,
+            context: () => {
+              // Resolve the painted position to a real nearby place, not just
+              // the home town of a character who may be travelling elsewhere.
+              const place = places.find((entry) =>
+                (entry.kind === "city" || entry.kind === "village") &&
+                Math.hypot(wrapSourceX(entry.x - source.x), entry.z - source.z) <
+                  (entry.kind === "city" ? metresToSource(760) : metresToSource(300)));
+              return {
+                scene: place ? { id: place.id, settlement: place.name, region: countryOf(place),
+                  kind: place.kind === "city" ? "city" : "village" } : undefined,
+                second: localSecondOfDay(simulationTick, flatToLonLat(source.x, source.z).lon),
+                travelling: resident.travelProgress !== undefined,
+                activity: resident.activity,
+                mood: resident.mood.value,
+                sociability: resident.traits.personality.sociability,
+              };
+            },
             // Only candidates that could speak run the scene-depth ray, once
             // per scan. No per-frame GPU picking or extra residents.
             visible: () => visible ??= (() => {
@@ -4457,6 +4536,10 @@ async function start() {
     droppedFrameCount += Math.max(0, Math.floor(dt / (1 / 60)) - 1);
     applyDaylight(simulation.tick,dt);
     updateHandoff(dt);
+    if(inspection){
+      const p=inspectionViewPoint(inspection.frame,inspection.pose),focus=flatToLonLat(p.x,p.z);
+      nightStars.update(camera,projectionTransition<=.001,localSecondOfDay(simulation.tick,focus.lon),focus.lat,displayedDaylight?.daylight??1,flatBackdrop);
+    }else nightStars.update(camera,false,0,0,1,flatBackdrop);
     sun.light!.castShadows =
       view.halfHeight < 500 && projectionTransition <= 0.001;
     const destinations =
@@ -4674,7 +4757,7 @@ async function start() {
     };
     updateRouteOverlay(projectOverlay);
     updateContinuityOverlay(projectOverlay, flatToLonLat(view.x, view.z), { pending: inFlight, prepared: uploads.length, active: activeKeys.length, cached: tileCache.size });
-    if (!errorText) processStreaming(material);
+    if (!errorText) {processStreaming(material);updateFpsForest(material);}
     if (layers.grid && !globeShown)
       for (const key of activeKeys) {
         const t = tileCache.get(key)!.tile;
@@ -4781,15 +4864,21 @@ async function start() {
   Object.defineProperty(window, "advisorWorld", {
     value: {
       seed: WORLD_SEED,
+      nightStarEvidence:nightStars.evidence,
       inspectionEvidence:()=>({
         enabled:inspectionInputSupported||phoneInspectionSupported&&phoneLandscape.matches, mode:inspection?.touch?"immersive":inspectionLock?.phase??"map", armed:inspectionArmed,
         projection:camera.camera!.projection===pc.PROJECTION_PERSPECTIVE?"perspective":"orthographic",
         fovDeg:camera.camera!.fov,
         horizontalFovDeg:inspection?2*Math.atan(1/camera.camera!.projectionMatrix.data[0])*180/Math.PI:null,
         verticalFovDeg:inspection?2*Math.atan(1/camera.camera!.projectionMatrix.data[5])*180/Math.PI:null,
+        farM:inspection?camera.camera!.farClip/elevationToRenderY(1):null,
+        shadowDistanceM:inspection&&sunLight?sunLight.shadowDistance/elevationToRenderY(1):null,
+        emergencyRootVisible:Boolean(tileCache.get(tileAt(0,0,0).key)?.entity.enabled),
         map:{x:view.x,z:view.z,halfHeight:view.halfHeight,yaw:view.yaw},
         pose:inspection?.pose??null, source:inspection&&inspectionViewPoint(inspection.frame,inspection.pose),
         eyeM:inspection?inspectionViewLine(inspection.frame,inspection.pose).eyeM:null,
+        forestDetailTiles: [...activeFpsForest],
+        forestDetailTrees: [...activeFpsForest].reduce((count,key)=>count+(tileCache.get(key)?.fpsForest?.treeCount??0),0),
         direction:{x:camera.forward.x,y:camera.forward.y,z:camera.forward.z},
         entryDoor:inspection&&inspectionEntryProbe?.plan.kind==="door"
           ? {code:inspectionEntryProbe.plan.code,...inspectionEntryProbe.plan.door}:null,
@@ -4803,6 +4892,12 @@ async function start() {
         motionSeconds:inspection?.motionSeconds??0, movementSeconds:inspection?.movementSeconds??0,
       }),
       groundBillboards:()=>groundBillboards?.evidence()??null,
+      /** Evidence only: pin the breeze to an exact phase (radians), or null for real
+       * time, so a capture can inspect the wrap at 599.99 s and 600.01 s instead of
+       * waiting ten minutes for it. */
+      setWindPhaseForEvidence:(phase:number|null)=>{groundBillboards?.setSyntheticPhase(phase);return groundBillboards?.evidence()??null;},
+      /** The continuous breeze phase a real-time second count produces. */
+      windPhaseAt:(seconds:number)=>windPhase(seconds),
       workerSeeds: () => Object.fromEntries(workerSeeds),
       chimneySmoke:()=>({visible:!!smokeScene&&smokeMouths.length>0,mouths:smokeMouths,...smokeScene?.evidence()}),
       wolfScene: () => wolfGame ? {...wolfGame.evidence(),foregroundReused:wolfForegroundReused,preparedBytes:wolfPreparedBytes}:null,

@@ -1,0 +1,7 @@
+Source: NASA's Goddard Space Flight Center Scientific Visualization Studio /
+Ernie Wright, Deep Star Maps (SVS 3895), celestial-coordinate JPG.
+https://science.nasa.gov/svs/deep-star-maps/
+https://svs.gsfc.nasa.gov/help/
+Derivative: downsampled to 2048x1024 in linear light and encoded as sRGB WebP;
+the full plate-carree image and the right-ascension orientation are retained.
+Original data sources and credits are listed on the NASA source page.
