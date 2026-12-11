@@ -5,7 +5,7 @@ import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
 import {beginDoorInspection,inspectionEntryPlanAt} from "./inspection-entry-target.ts";
 import {inspectionWheelAction,lookInspection,stepInspection,inspectionStepDuration,type InspectionCollision,type InspectionPose} from "./inspection-locomotion.ts";
-import {inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionNearCandidates,inspectionRecenterMotion,inspectionStreamRefresh,inspectionTile,inspectionViewLine,inspectionViewPoint,INSPECTION_LENS} from "./inspection-view.ts";
+import {inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionNearCandidates,inspectionRecenterMotion,inspectionStreamRefresh,inspectionTile,inspectionViewLine,inspectionViewPoint,inspectionVerticalFov,INSPECTION_LENS} from "./inspection-view.ts";
 import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
 import {captureInspectionTileSource,createInspectionDetailCache,type InspectionTileSource} from "./inspection-detail-cache.ts";
 import {urgentTerrainTrimPressure} from "./urgent-terrain-pressure.ts";
@@ -1191,7 +1191,7 @@ function applyPresentation() {
       camera.setPosition(eye.x,eye.y,eye.z);
       camera.lookAt(look.x,look.y,look.z);
       lens.projection=pc.PROJECTION_PERSPECTIVE;
-      lens.fov=INSPECTION_LENS.fov;
+      lens.fov=inspectionVerticalFov(inspection.touch);
       lens.nearClip=elevationToRenderY(INSPECTION_LENS.nearM);
       lens.farClip=elevationToRenderY(INSPECTION_LENS.farM);
       if(sunLight)sunLight.shadowDistance=lens.farClip;
@@ -3905,7 +3905,7 @@ async function start() {
     const animalView = inspection ? inspectionViewPoint(inspection.frame, inspection.pose) : view;
     const inspectionFocus = inspection && (animalFocusPreview || focusPreviewReady) &&
       !document.hidden && ready && !handoffWaitingForDestination && projectionTransition <= .001
-      ? inspectionGroundFocus(inspection.frame, inspection.pose, view.aspect, movementFocusBuffer)
+      ? inspectionGroundFocus(inspection.frame, inspection.pose, view.aspect, movementFocusBuffer, inspection.touch)
       : undefined;
     const animalFocus = animalFocusPreview && !document.hidden && ready &&
       !handoffWaitingForDestination && projectionTransition <= .001 && rabbitHalfHeightM < 80
@@ -4768,6 +4768,7 @@ async function start() {
         enabled:inspectionInputSupported||phoneInspectionSupported&&phoneLandscape.matches, mode:inspection?.touch?"immersive":inspectionLock?.phase??"map", armed:inspectionArmed,
         projection:camera.camera!.projection===pc.PROJECTION_PERSPECTIVE?"perspective":"orthographic",
         fovDeg:camera.camera!.fov,
+        horizontalFovDeg:inspection?2*Math.atan(1/camera.camera!.projectionMatrix.data[0])*180/Math.PI:null,
         verticalFovDeg:inspection?2*Math.atan(1/camera.camera!.projectionMatrix.data[5])*180/Math.PI:null,
         map:{x:view.x,z:view.z,halfHeight:view.halfHeight,yaw:view.yaw},
         pose:inspection?.pose??null, source:inspection&&inspectionViewPoint(inspection.frame,inspection.pose),

@@ -4,9 +4,13 @@ import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE,SOURCE_PRESENTATION_POLE_DISTA
 import {LocalRenderFrame} from "./render-frame.ts";
 import {tileAt,tileForPosition,type Tile} from "./world.ts";
 
-// PlayCanvas uses the vertical angle for this camera. Keep the FPS-only
-// lens separate from the top-down camera settings.
-export const INSPECTION_LENS = Object.freeze({nearM:.08, farM:60, fov:124});
+// At a 16:9 viewport, this vertical angle yields exactly 90 degrees horizontally.
+// Keep the vertical angle fixed on resize, and keep the existing touch lens.
+const DESKTOP_FOV_Y_DEG = 2 * Math.atan(9 / 16) * 180 / Math.PI;
+export const INSPECTION_LENS = Object.freeze({nearM:.08, farM:60});
+export function inspectionVerticalFov(touch = false): number {
+  return touch ? 124 : DESKTOP_FOV_Y_DEG;
+}
 const offsets:ReadonlyArray<readonly [number,number]>=[[0,0],[-.5,0],[.5,0],[0,-.5],[0,.5],
   [-.8,-.8],[.8,-.8],[-.8,.8],[.8,.8]];
 export function inspectionEntry(yaw:number,world:InspectionCollision,
@@ -35,10 +39,10 @@ export function inspectionViewPoint(frame:LocalRenderFrame,pose:InspectionPose,a
 /** Horizontal projection of the rendered perspective cone, including air and
  * relief. Scene queries still use their own caps and surface certificates. */
 export function inspectionGroundFocus(frame: LocalRenderFrame, pose: InspectionPose, aspect: number,
-  buffer: Pick<FocusFootprint, "entryBufferM" | "exitBufferM">) {
+  buffer: Pick<FocusFootprint, "entryBufferM" | "exitBufferM">, touch = false) {
   const eye = inspectionViewPoint(frame, pose);
   const sy = Math.sin(pose.yaw), cy = Math.cos(pose.yaw);
-  const height = INSPECTION_LENS.farM * Math.tan(INSPECTION_LENS.fov * Math.PI / 360);
+  const height = INSPECTION_LENS.farM * Math.tan(inspectionVerticalFov(touch) * Math.PI / 360);
   const width = height * aspect;
   const middle = INSPECTION_LENS.farM * Math.cos(pose.pitch), spread = height * Math.sin(pose.pitch);
   const points = [{ x: 0, y: 0 }];
