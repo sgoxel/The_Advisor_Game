@@ -35,7 +35,7 @@ import { itemExchangeLegal, type TransferVerdict } from "./inventory.ts";
 import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
 import { campaignIdFor, validateCampaign, type CampaignRecord } from "./campaign.ts";
 import { inFocusAdmissionArea, type FocusFootprint } from "./focus-locomotion.ts";
-import { residentFocusFootprintForView, trackResidentRoutineWalk, type ResidentFocusCursorReceipt, type ResidentFocusView } from "./resident-focus-route.ts";
+import { residentFocusFootprint, trackResidentRoutineWalk, type ResidentFocusCursorReceipt, type ResidentFocusView } from "./resident-focus-route.ts";
 
 export type ResidentRole =
   | "innkeeper"
@@ -3190,7 +3190,7 @@ export class LazySimulation {
     const area = (place: Place, view: ResidentFocusView) => {
       let result = footprints.get(place.code);
       if (!result) {
-        result = residentFocusFootprintForView(place, view, view);
+        result = residentFocusFootprint(place, view);
         footprints.set(place.code, result);
       }
       return result;
