@@ -8,6 +8,8 @@
  * command or an Advisor fact.
  */
 
+import type { ActivityKind } from "./routines.ts";
+
 export type ChatterActor = {
   readonly code: string;
   readonly name: string;
@@ -20,6 +22,8 @@ export type ChatterActor = {
   readonly screenY: number;
   /** Lazy, per-scan check for an actual drawable and unobscured resident. */
   readonly visible?: () => boolean;
+  /** Resolve simulation facts only for the pair that will actually speak. */
+  readonly context?: () => ChatterContext | undefined;
 };
 
 export type ChatterLine = {
@@ -38,58 +42,102 @@ export function chatterHash(value: string): number {
   return hash >>> 0;
 }
 
-// Select a complete exchange, never a line and an unrelated reply.
+// Each entry keeps the question and answer together. Missing context does not
+// authorize anecdotes about actual rain, deliveries, work, people or places.
 type Exchange = readonly [opening: string, reply: string];
-const EXCHANGES: readonly Exchange[] = [
-  ["Anything worth hearing on the road?", "The stream is high. I'd take the bridge today."],
-  ["The baker's ovens were smoking before dawn.", "Then there might still be a warm loaf if we get there soon."],
-  ["Did the cart from the coast get through the gate yet?", "Yes, I saw it unload by the market."],
-  ["Mind the puddles by the well. My boots are still drying.", "Thanks. I'll go around the other side."],
-  ["They say the reeve wants the ditch cleared before harvest.", "It needs it. Last week's rain nearly flooded the path."],
-  ["Have you seen the new banner over the keep?", "I did. You can see those colors from the road."],
-  ["Quiet for a market day, isn't it?", "The carts are only just arriving. Give it an hour."],
-  ["My roof still leaks where the storm took the tiles.", "I've a few spare tiles if they'll fit."],
-  ["Is the smith taking new work? My plough needs a new shoe.", "Ask before noon. He was taking orders this morning."],
-  ["The orchard apples are nearly ready. Smell that?", "Aye. We'll have to pick them before the birds do."],
-  ["The deer are getting bold around the north field.", "I'll check the fence before evening."],
-  ["That grey cat has made itself at home in the granary.", "Good. I've not seen a mouse there all week."],
-  ["The miller says the wheel is turning more smoothly.", "He cleared the channel yesterday. That must have helped."],
-  ["Any news of the traders from Greyfield?", "Not yet. The road is muddy after the rain."],
-  ["They're laying new stones on the high street today.", "About time. My cart nearly lost a wheel there."],
+const NEUTRAL: readonly Exchange[] = [
+  ["Do you prefer a long walk or a short one?", "A short one when I have somewhere to be."],
+  ["Would you take the shade or the sun?", "I'd start in the shade and see how I felt."],
+  ["What makes a good travelling companion?", "Someone who can be quiet without it feeling strange."],
+  ["Would you mend an old coat or start a new one?", "I'd mend it first. A familiar coat sits well."],
+  ["Do you like a story with a happy ending?", "Only if the ending feels earned."],
+  ["Would you rather carry one heavy bag or two light ones?", "Two light ones. I like to keep my balance."],
+  ["Do you ever take the long way just for a change?", "Sometimes. A different walk can clear your head."],
+  ["How do you remember a tune?", "I hum the first few notes until the rest come back."],
+  ["What would you put in a simple supper?", "Bread and something warm would do for me."],
+  ["Do you keep things you might use one day?", "Only if I know where to find them again."],
+  ["Is it better to start early or stay until it's done?", "Start early, if you want time to put mistakes right."],
+  ["Would you buy plain cloth or something with a pattern?", "Plain cloth goes with more things."],
+  ["Can you think better alone or with company?", "Alone at first. Then I like to hear another view."],
+  ["How do you break in new boots?", "One short walk at a time."],
+  ["Do you prefer songs or stories?", "Songs when there's work to do. Stories when I can sit."],
 ];
 
-const TRADE_EXCHANGES: Readonly<Partial<Record<string, readonly Exchange[]>>> = {
-  guard: [
-    ["Keep clear of the gate after dusk. It closes early.", "I'll be back through the gate before then."],
-    ["All quiet at the watch so far.", "Good. I hope the rest of your watch is as peaceful."],
-  ],
-  merchant: [
-    ["Good wool today, if you're looking.", "Is it thick enough for a winter cloak?"],
-    ["I could part with a ribbon for a good story.", "Does a story about my last market day count?"],
-  ],
-  innkeeper: [
-    ["There's stew on the fire and room by it.", "Save me a bowl. I'll come when I've finished here."],
-  ],
-  clergy: [
-    ["I thought I'd ring the bell early for the gathering.", "That will give the people in the fields time to come."],
-  ],
-  farmer: [
-    ["The soil is warm. Rain tonight would suit it.", "Especially the new seedlings. The topsoil's getting dry."],
-    ["That fence won't mend itself, tempting as it is.", "I can hold the posts while you set them."],
-  ],
-  blacksmith: [
-    ["Bring it back when it's cold and I'll look at it.", "All right, I'll let it cool before I bring it over."],
-  ],
-  laborer: [
-    ["One more barrow and then I'm finding shade.", "I'll bring the water over when you're done."],
-  ],
+const GUARD: Exchange = ["What makes a good watch?", "Someone who pays attention even when it's quiet."];
+const TRADES: Readonly<Partial<Record<string, Exchange>>> = {
+  guard: GUARD,
+  "guard-officer": GUARD,
+  merchant: ["What do you look for when you judge cloth?", "I check the weave first. Colour can wait."],
+  trader: ["What holds up best on a long trading journey?", "Goods you can pack tightly without crushing them."],
+  innkeeper: ["What makes a traveller feel welcome?", "A place to sit before they have to explain themselves."],
+  clergy: ["What helps people listen to each other?", "Give them room to finish, even if you disagree."],
+  farmer: ["Which matters more when you sow: the seed or the soil?", "Good seed can't do much in the wrong ground."],
+  blacksmith: ["How do you tell if a tool is worth mending?", "Check the part that takes the strain before you decide."],
+  laborer: ["Why lift together instead of taking turns?", "Long loads are easier to balance with a hand at each end."],
+  artisan: ["How can you spot a clean joint?", "Look where the two pieces meet, not at the polish."],
+  butcher: ["Why sharpen a knife before you start?", "A sharp edge takes less force and gives you more control."],
 };
 
-const tradeFor = (role: string) => Object.hasOwn(TRADE_EXCHANGES, role) ? TRADE_EXCHANGES[role] : undefined;
+export type ChatterContext = {
+  readonly scene?: { readonly id: string; readonly settlement: string; readonly region: string; readonly kind: "city" | "village" };
+  readonly second: number;
+  readonly activity: ActivityKind;
+  readonly travelling: boolean;
+  readonly sociability: number;
+  readonly mood: number;
+};
 
-/** Opening lines available to this speaker's trade. */
-export function chatterLinesFor(role: string): readonly string[] {
-  return tradeFor(role)?.map(([line]) => line) ?? [];
+type ChatterPerson = Pick<ChatterActor, "code" | "name" | "role" | "context">;
+const DAYPARTS = {
+  morning: ["What do you like best about an early start?", "Having time to get ready without rushing."],
+  midday: ["Do you prefer a pause in the middle of the day?", "A short one. It gives the rest of the day a fresh start."],
+  evening: ["How do you like to wind down in the evening?", "A quiet walk, then somewhere to sit."],
+  night: ["Do you mind walking after dark?", "Not if I know the way and can take my time."],
+} satisfies Record<string, Exchange>;
+
+function contextualExchange(speaker: ChatterPerson, other: ChatterPerson, seed: number): Exchange {
+  const context = speaker.context?.(), listener = other.context?.();
+  if (!context) return NEUTRAL[seed % NEUTRAL.length];
+  const { scene, activity, travelling, second } = context,
+    daypart = second < 6 * 3600 || second >= 21 * 3600 ? "night" :
+      second < 11 * 3600 ? "morning" : second < 16 * 3600 ? "midday" : "evening",
+    options: Exchange[] = [];
+  if (travelling) {
+    options.push(["Do you like to keep a steady pace on the way?", "Yes. A steady pace is easier to keep up than a hurry."]);
+  } else if (activity === "work" || activity === "guard") {
+    const trade = Object.hasOwn(TRADES, speaker.role) ? TRADES[speaker.role] : undefined;
+    options.push(trade ?? ["What makes a day's work go well?", "Laying out what you need before you begin."]);
+  } else if (activity === "stroll" || activity === "rest" || activity === "socialise") {
+    options.push(["Do you like to slow down when there's time?", "Yes. I notice more when I don't have to hurry."]);
+  } else if (activity === "errand") {
+    options.push(["How do you keep track of several errands?", "I do the ones on the same road together."]);
+  } else if (activity === "breakfast" || activity === "lunch" || activity === "dinner") {
+    options.push(["Do you prefer a meal alone or with company?", "With company, if there's time to finish a conversation."]);
+  } else if (activity === "pray") {
+    options.push(["Do you prefer a quiet place for prayer?", "Yes. It is easier to give it my attention there."]);
+  }
+  // Mix local questions and the appropriate daypart into the rotation. Both
+  // people must actually be in the same known place to mention it by name.
+  if (scene && listener?.scene?.id === scene.id) {
+    const where = scene.region ? `${scene.settlement}, here in ${scene.region}` : scene.settlement;
+    options.push(scene.kind === "city"
+      ? [`What do you like about city life in ${where}?`, "Having more than one way to spend a free afternoon."]
+      : [`What do you like about village life in ${where}?`, "Having time to learn the faces you pass."]);
+  }
+  if (Number.isFinite(second) && second >= 0 && second < 86400) options.push(DAYPARTS[daypart]);
+  const [opening, reply] = options.length ? options[seed % options.length] : NEUTRAL[seed % NEUTRAL.length];
+  // Personality and mood are held apart: warmth is a habitual style; a low
+  // mood can make the same resident curt without introducing a diagnosis or
+  // changing the factual subject. The answer still belongs to the listener.
+  const phrase = (isOpening: boolean, who: ChatterContext | undefined) => {
+    if (!who) return "";
+    if (who.mood < -.15) return isOpening ? "One thing. " : "";
+    if (who.sociability >= .65) return isOpening ? (who.mood > .15 ? "Ah, good to see you! " : "Say, ") : "Well, ";
+    return isOpening && who.mood > .15 ? "Tell me, " : "";
+  };
+  const line = (prefix: string, text: string) => prefix.endsWith(", ")
+    ? prefix + (/^I(?:[\s’']|$)/.test(text) ? text : text[0].toLowerCase() + text.slice(1)) : prefix + text;
+  return [line(phrase(true, context), opening), line(phrase(false, listener), reply)];
 }
 
 export type ChatterPlan = {
@@ -104,8 +152,8 @@ export type ChatterPlan = {
  * `window` is a fantasy-tick bucket (about five real seconds at 24x).
  */
 export function chatterPlanFor(
-  first: Pick<ChatterActor, "code" | "name" | "role">,
-  second: Pick<ChatterActor, "code" | "name" | "role">,
+  first: ChatterPerson,
+  second: ChatterPerson,
   tick: number,
 ): ChatterPlan {
   // Canonical pair order makes the exchange independent of who was listed first.
@@ -115,13 +163,12 @@ export function chatterPlanFor(
   const seed = chatterHash(`${key}/${window}`),
     firstSpeaks = (seed >>> 24) % 2 === 0,
     speaker = firstSpeaks ? one : two,
-    trade = tradeFor(speaker.role),
-    pool = trade?.length && (seed >>> 20) % 3 === 0 ? trade : EXCHANGES,
-    [openerText, replyText] = pool[seed % pool.length];
+    listener = firstSpeaks ? two : one,
+    [openerText, replyText] = contextualExchange(speaker, listener, seed);
   return {
     window,
     line: { speaker: speaker.name, speakerCode: speaker.code, text: openerText },
-    reply: { speaker: (firstSpeaks ? two : one).name, speakerCode: (firstSpeaks ? two : one).code, text: replyText },
+    reply: { speaker: listener.name, speakerCode: listener.code, text: replyText },
   };
 }
 
