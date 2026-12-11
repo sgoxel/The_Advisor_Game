@@ -472,7 +472,7 @@ kbd {
 }
 @keyframes chat-pop {
   from { opacity: 0; }
-  to { transform: none; }
+  to { opacity: 1; }
 }
 
 /* -- Small polish on existing controls ------------------------------------ */
