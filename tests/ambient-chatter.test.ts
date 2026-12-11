@@ -38,10 +38,11 @@ const openerAt = (ctx: ChatterContext, text: RegExp, role = "guard", listener = 
 
 test("local subjects mention only the shared canonical settlement and region", () => {
   const local = { ...work, scene: here };
-  const tick = openerAt(local, /Alderwick, here in Kerran/);
+  const tick = openerAt(local, /city life in Alderwick, here in Kerran/);
   assert.match(contexts(local, "guard", local, tick).reply.text, /afternoon/);
   const away = { ...local, scene: { ...here, id: "place-b", settlement: "Rivermill", region: "Eastland", kind: "village" as const } };
-  assert.match(contexts(away, "guard", away, tick).line.text, /village life in Rivermill, here in Eastland/);
+  const villageTick = openerAt(away, /village life in Rivermill, here in Eastland/);
+  assert.match(contexts(away, "guard", away, villageTick).reply.text, /learn the faces/);
   for (let t = 0; t < 128 * 60; t += 128) {
     const plan = contexts(local, "guard", away, t);
     assert.doesNotMatch(plan.line.text + plan.reply.text, /Alderwick|Kerran|Rivermill|Eastland/);
@@ -51,19 +52,21 @@ test("local subjects mention only the shared canonical settlement and region", (
 test("role and actual activity determine which complete trade pair is eligible", () => {
   const tick = openerAt(work, /good watch/);
   assert.match(contexts(work, "guard", work, tick).reply.text, /pays attention/);
-  assert.match(contexts(work, "farmer", work, tick).line.text, /seed or the soil/);
-  assert.match(contexts(work, "farmer", work, tick).reply.text, /wrong ground/);
+  const farmerTick = openerAt(work, /seed or the soil/, "farmer");
+  assert.match(contexts(work, "farmer", work, farmerTick).reply.text, /wrong ground/);
   const atRest = { ...work, activity: "rest" as const };
-  assert.match(contexts(atRest, "guard", atRest, tick).line.text, /slow down/);
+  assert.match(contexts(atRest, "guard", atRest, openerAt(atRest, /slow down/)).reply.text, /notice more/);
   const enRoute = { ...work, travelling: true };
-  assert.match(contexts(enRoute, "guard", enRoute, tick).line.text, /steady pace/);
+  assert.match(contexts(enRoute, "guard", enRoute, openerAt(enRoute, /steady pace/)).reply.text, /keep up/);
 });
 
 test("local daypart changes the topical pair rather than inserting a false report", () => {
   const tick = openerAt(work, /early start/);
+  assert.match(contexts(work, "guard", work, tick).reply.text, /without rushing/);
   const late = { ...work, second: 18 * 3600 };
-  assert.match(contexts(late, "guard", late, tick).line.text, /wind down in the evening/);
-  assert.match(contexts(late, "guard", late, tick).reply.text, /quiet walk/);
+  const lateTick = openerAt(late, /wind down in the evening/);
+  assert.doesNotMatch(contexts(late, "guard", late, tick).line.text, /early start/);
+  assert.match(contexts(late, "guard", late, lateTick).reply.text, /quiet walk/);
 });
 
 test("personality and mood change phrasing independently and keep the planned subject", () => {
@@ -95,6 +98,38 @@ test("missing facts use neutral complete exchanges with distinct speaker identif
   assert.equal(seen.size, known.size);
   assert.ok(chatterReadMs("Yes.") >= 3500);
   assert.ok(chatterReadMs("That is a longer sentence that a player should have a little more time to read before it disappears.") > 3500);
+});
+
+test("at least 74 distinct complete exchanges are reachable without tone or place inflation", () => {
+  const pairs = new Set<string>();
+  const scan = (planAt: (t: number) => ReturnType<typeof chatterPlanFor>) => {
+    for (let window = 0; window < 480; window++) {
+      const plan = planAt(window * 128);
+      assert.ok(plan.line.text && plan.reply.text);
+      assert.notEqual(plan.line.speakerCode, plan.reply.speakerCode);
+      pairs.add(JSON.stringify([plan.line.text, plan.reply.text]));
+    }
+  };
+  scan(t => chatterPlanFor(a, b, t));
+  for (const role of ["guard", "guard-officer", "merchant", "trader", "innkeeper", "clergy", "farmer",
+    "blacksmith", "laborer", "artisan", "butcher", "baker"]) {
+    scan(t => contexts({ ...work, second: -1 }, role, undefined, t));
+  }
+  for (const activity of ["rest", "errand", "lunch", "pray"] as const) {
+    scan(t => contexts({ ...work, activity, second: -1 }, "guard", undefined, t));
+  }
+  scan(t => contexts({ ...work, travelling: true, second: -1 }, "guard", undefined, t));
+  for (const second of [8, 12, 18, 23].map(hour => hour * 3600)) {
+    scan(t => contexts({ ...work, second }, "guard", undefined, t));
+  }
+  for (const kind of ["city", "village"] as const) {
+    scan(t => contexts({ ...work, second: -1, scene: { ...here, kind } }, "guard", undefined, t));
+  }
+  assert.ok(pairs.size >= 74, `only ${pairs.size} distinct complete exchanges`);
+  assert.ok(pairs.has(JSON.stringify(["What makes a handover useful?",
+    "A short account of what's changed since the last watch."])));
+  assert.ok(pairs.has(JSON.stringify(["Would you save a piece of bread for later?",
+    "Yes. The last piece goes well with whatever's left in the pot."])));
 });
 
 class FakeElement {
