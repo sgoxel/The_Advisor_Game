@@ -4316,9 +4316,10 @@ async function start() {
     // Nearby people occasionally trade a short line. This is scenery, not a
     // conversation with the Advisor and never a command or world fact. The
     // screen scan is throttled; bubbles still follow the cached anchors.
+    const chatterNow = performance.now();
     if (projectionTransition <= 0.001 && camera.camera && visibleActors.length > 1) {
-      if (now - lastChatterScan > 400) {
-        lastChatterScan = now;
+      if (chatterNow - lastChatterScan > 400) {
+        lastChatterScan = chatterNow;
         chatterSpeakers = [];
         const lens = camera.camera, rect = canvas.getBoundingClientRect();
         for (const [actor] of visibleActors) {
@@ -4347,10 +4348,10 @@ async function start() {
         // Stable order keeps the pair choice identical between scans.
         chatterSpeakers.sort((a, b) => a.code.localeCompare(b.code));
       }
-      chatter.update(now, simulationTick, chatterSpeakers);
+      chatter.update(chatterNow, simulationTick, chatterSpeakers);
     } else {
       chatterSpeakers = [];
-      chatter.update(now, simulationTick, []);
+      chatter.update(chatterNow, simulationTick, []);
     }
     // Keep one screen-space marker attached to the actual enabled 3D-world actor.
     // A popup with no rendered, onscreen resident gets no invented world anchor.
