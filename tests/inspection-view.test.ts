@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {advanceFocusRoute,inFocusAdmissionArea,metricCursorAt,metricRoutePosition,prepareMetricRoute} from "../src/focus-locomotion.ts";
-import {INSPECTION_LENS,inspectionAnimalFocus,inspectionEntry,inspectionHalo,inspectionRecenterMotion,inspectionStreamRefresh,inspectionViewLine} from "../src/inspection-view.ts";
+import {INSPECTION_LENS,inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionRecenterMotion,inspectionStreamRefresh,inspectionViewLine} from "../src/inspection-view.ts";
 import {LocalRenderFrame} from "../src/render-frame.ts";
 import {tileAt} from "../src/world.ts";
 import type {InspectionCollision,InspectionPose} from "../src/inspection-locomotion.ts";
@@ -53,10 +53,10 @@ test("discard the capture recenter spike but accept ordinary look and later moti
 test("FPS animal focus follows walked eye and heading instead of the entry map pin", () => {
   const frame = new LocalRenderFrame(-30827,14950);
   const buffer = {entryBufferM:18, exitBufferM:24};
-  const initial=inspectionAnimalFocus(frame,base,1.45,buffer);
+  const initial=inspectionGroundFocus(frame,base,1.45,buffer);
   const moved={...base,feet:{x:0,z:-22,y:30}};
-  const look=inspectionAnimalFocus(frame,moved,1.45,buffer);
-  const reverse=inspectionAnimalFocus(frame,{...moved,yaw:Math.PI},1.45,buffer);
+  const look=inspectionGroundFocus(frame,moved,1.45,buffer);
+  const reverse=inspectionGroundFocus(frame,{...moved,yaw:Math.PI},1.45,buffer);
   const area=(o:typeof look)=>({...o.shape,origin:{eastM:0,northM:0}});
   assert.notEqual(look.z,initial.z);
   assert.equal(reverse.z,look.z);

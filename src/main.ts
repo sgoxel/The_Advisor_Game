@@ -5,7 +5,7 @@ import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
 import {beginDoorInspection,inspectionEntryPlanAt} from "./inspection-entry-target.ts";
 import {inspectionWheelAction,lookInspection,stepInspection,inspectionStepDuration,type InspectionCollision,type InspectionPose} from "./inspection-locomotion.ts";
-import {inspectionAnimalFocus,inspectionEntry,inspectionHalo,inspectionNearCandidates,inspectionRecenterMotion,inspectionStreamRefresh,inspectionTile,inspectionViewLine,inspectionViewPoint,INSPECTION_LENS} from "./inspection-view.ts";
+import {inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionNearCandidates,inspectionRecenterMotion,inspectionStreamRefresh,inspectionTile,inspectionViewLine,inspectionViewPoint,INSPECTION_LENS} from "./inspection-view.ts";
 import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
 import {captureInspectionTileSource,createInspectionDetailCache,type InspectionTileSource} from "./inspection-detail-cache.ts";
 import {urgentTerrainTrimPressure} from "./urgent-terrain-pressure.ts";
@@ -3903,9 +3903,13 @@ async function start() {
     // Once the close camera is ready, the geometric margin counts even if
     // scenery hides an animal or the nature layer is switched off.
     const animalView = inspection ? inspectionViewPoint(inspection.frame, inspection.pose) : view;
+    const inspectionFocus = inspection && (animalFocusPreview || focusPreviewReady) &&
+      !document.hidden && ready && !handoffWaitingForDestination && projectionTransition <= .001
+      ? inspectionGroundFocus(inspection.frame, inspection.pose, view.aspect, movementFocusBuffer)
+      : undefined;
     const animalFocus = animalFocusPreview && !document.hidden && ready &&
       !handoffWaitingForDestination && projectionTransition <= .001 && rabbitHalfHeightM < 80
-      ? inspection ? inspectionAnimalFocus(inspection.frame, inspection.pose, view.aspect, movementFocusBuffer) : (() => {
+      ? inspection ? inspectionFocus : (() => {
           const { shiftM, shape } = cameraFocusGeometry(view, movementFocusBuffer);
           const shift = shiftM / CANONICAL_METRES_PER_SOURCE_UNIT;
           return { x: view.x + Math.sin(view.yaw) * shift, z: view.z + Math.cos(view.yaw) * shift, shape };
@@ -4023,7 +4027,7 @@ async function start() {
         focusLastCandidateSnapshot = revision;
       }
       simulation.stepResidentFocus(Math.max(simulation.tick, simulationTick), close
-        ? { ...view, ...movementFocusBuffer } : undefined, candidateCodes);
+        ? inspection ? inspectionFocus : { ...view, ...movementFocusBuffer } : undefined, candidateCodes);
       const carried = simulation.residentFocusWalkCount > 0;
       if (writeFocusSave && ((hadCarriedFocus && !carried) ||
           (carried && !document.hidden && now >= nextFocusSaveMs))) writeFocusSave();

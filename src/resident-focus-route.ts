@@ -7,10 +7,33 @@ import { legalPosition, offsetForSource, type ResidentRoutineLeg } from "./simul
 import { cameraFocusGeometry, type FocusCameraView } from "./camera-focus-footprint.ts";
 import type { Place } from "./geography.ts";
 
-export type ResidentFocusView = Readonly<
-  FocusCameraView &
-  Pick<FocusFootprint, "entryBufferM" | "exitBufferM">
->;
+type FocusBuffer = Pick<FocusFootprint, "entryBufferM" | "exitBufferM">;
+type ResidentPerspectiveFocus = Readonly<{
+  x: number; z: number;
+  // Relative to source east/north, expressed in unscaled canonical metres.
+  shape: Omit<FocusFootprint, "origin" | "angleRad"> & Readonly<{ angleRad: 0 }>;
+}>;
+
+export type ResidentFocusView = Readonly<FocusCameraView & FocusBuffer> | ResidentPerspectiveFocus;
+
+/** Transform the shared FPS outline into the settlement's local metric
+ * frame. Source longitude is equatorial; the route's east axis contracts
+ * by cosine(latitude). Transform plane normals inversely and normalize so
+ * the unchanged 18/24 m margins remain physical distances. */
+export function residentFocusFootprint(place: Place, view: ResidentFocusView): FocusFootprint {
+  if (!("shape" in view)) return residentFocusFootprintForView(place, view, view);
+  const eastScale = Math.max(1e-9, Math.abs(Math.cos(place.canonicalPosition.lat)));
+  const shape = view.shape;
+  return {
+    ...shape,
+    origin: offsetForSource(place, view.x, view.z),
+    halfWidthM: shape.halfWidthM * eastScale,
+    planes: shape.planes?.map(plane => {
+      const x = plane.x / eastScale, norm = Math.hypot(x, plane.y);
+      return { x: x / norm, y: plane.y / norm, offsetM: plane.offsetM / norm };
+    }),
+  };
+}
 
 /** Project the same camera geometry into this resident's certified route frame. */
 export function residentFocusFootprintForView(

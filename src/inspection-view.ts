@@ -34,7 +34,7 @@ export function inspectionViewPoint(frame:LocalRenderFrame,pose:InspectionPose,a
 }
 /** Horizontal projection of the rendered perspective cone, including air and
  * relief. Scene queries still use their own caps and surface certificates. */
-export function inspectionAnimalFocus(frame: LocalRenderFrame, pose: InspectionPose, aspect: number,
+export function inspectionGroundFocus(frame: LocalRenderFrame, pose: InspectionPose, aspect: number,
   buffer: Pick<FocusFootprint, "entryBufferM" | "exitBufferM">) {
   const eye = inspectionViewPoint(frame, pose);
   const sy = Math.sin(pose.yaw), cy = Math.cos(pose.yaw);
@@ -68,7 +68,7 @@ export function inspectionAnimalFocus(frame: LocalRenderFrame, pose: InspectionP
     return { x, y, offsetM: a.x * x + a.y * y };
   });
   return { ...eye, shape: {
-    angleRad: 0, planes,
+    angleRad: 0 as const, planes,
     halfWidthM: Math.max(.01, ...hull.map(p => Math.abs(p.x))),
     halfDepthM: Math.max(.01, ...hull.map(p => Math.abs(p.y))),
     ...buffer,
