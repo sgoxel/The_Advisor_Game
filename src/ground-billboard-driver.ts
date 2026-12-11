@@ -48,6 +48,8 @@ export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,fram
       return roots?[{serial:d.serial,rootSprites:roots}]:[];
      }),camera,now,light,visible,focus);
    },
-   evidence(){return {...scene.evidence(),tiles:drawn.size,expected:desired.length,pending:pending?.tile.key??null,failed:failed.size,workerFault:fault};}
+   evidence(){return {...scene.evidence(),tiles:drawn.size,expected:desired.length,pending:pending?.tile.key??null,failed:failed.size,workerFault:fault};},
+    /** Evidence only: pass an exact breeze phase through to the scene, or null for real time. */
+    setSyntheticPhase(phase:number|null){scene.setSyntheticPhase(phase);}
  };
 }

@@ -2,6 +2,7 @@ import * as pc from "playcanvas";
 import type {BillboardRoot} from "./ground-billboard-data.ts";
 import {billboardRisingAxis,billboardCardDimensions,BILLBOARD_BASE_CARD_LIMIT,BILLBOARD_CARD_CAP,selectBillboardCards,BILLBOARD_STAGING_BYTES_PER_CARD} from "./ground-billboard-data.ts";
 import {elevationToRenderY,type LocalRenderFrame} from "./render-frame.ts";
+import { windPhase } from "./wind.ts";
 
 const side=128,columns=4,rows=2;
 function atlas(device:pc.GraphicsDevice){
@@ -74,7 +75,7 @@ const vs=/* glsl */`
  uniform vec3 foliageUp;
  uniform float foliageOverhead;
  uniform vec4 grassNaturalBounds;
- uniform float foliageTime;
+ uniform float foliagePhase;
  varying vec2 spriteUV;
  varying vec3 groundColor;
  varying float bladeV;
@@ -92,7 +93,7 @@ const vs=/* glsl */`
   float h=mix(nominalH,depth,foliageOverhead);
   float width=shrub?vertex_texCoord1.x:grassW*(vertex_texCoord1.x>0.?2.:1.);
   float y=vertex_normal.y;
-  float gust=sin(foliageTime*1.24+vertex_normal.z)*y*y*nominalH*.105;
+  float gust=sin(foliagePhase+vertex_normal.z)*y*y*nominalH*.105;
   // Seeded orientation inside the camera-facing plane; the root, width and height are unchanged.
   vec2 card=vec2(vertex_normal.x*width,y*h);
   if(!shrub){
@@ -129,7 +130,7 @@ const vwg=/* wgsl */`
  uniform foliageUp: vec3f;
  uniform foliageOverhead: f32;
  uniform grassNaturalBounds: vec4f;
- uniform foliageTime: f32;
+ uniform foliagePhase: f32;
  varying spriteUV: vec2f;
  varying groundColor: vec3f;
  varying bladeV: f32;
@@ -148,7 +149,7 @@ const vwg=/* wgsl */`
   let h=mix(nominalH,depth,uniform.foliageOverhead);
   let width=select(grassW*select(1.0,2.0,i.vertex_texCoord1.x>0.),i.vertex_texCoord1.x,shrub);
   let y=i.vertex_normal.y;
-  let gust=sin(uniform.foliageTime*1.24+i.vertex_normal.z)*y*y*nominalH*.105;
+  let gust=sin(uniform.foliagePhase+i.vertex_normal.z)*y*y*nominalH*.105;
   var card=vec2f(i.vertex_normal.x*width,y*h);
   if(!shrub){
    let a=(2.*fract(i.vertex_normal.z*17.231)-1.)*0.15707963267948966;
@@ -185,6 +186,9 @@ export function createGroundBillboards(app:pc.AppBase,parent:pc.Entity,frame:Loc
  mat.cull=pc.CULLFACE_NONE;mat.depthWrite=true;mat.setParameter("foliageAtlas",tex);mat.update();
  parent.addChild(entity);
  let mesh:pc.Mesh|undefined,key="",count=0,shrubCount=0,wideGrassCount=0,sampled=0,batches=0,over=0;
+ // Evidence-only synthetic phase (radians) so a capture can inspect an exact wind
+ // angle; ordinary play always uses the continuous real-time phase.
+ let syntheticPhase:number|null=null,currentPhase=0;
  const rightUniform=new Float32Array(3),upUniform=new Float32Array(3),lightUniform=new Float32Array(3);
  mat.setParameter("foliageRight",rightUniform);mat.setParameter("foliageUp",upUniform);mat.setParameter("foliageLight",lightUniform);
  app.once("destroy",()=>{entity.destroy();mesh?.destroy();mat.destroy();tex.destroy();});
@@ -231,9 +235,16 @@ export function createGroundBillboards(app:pc.AppBase,parent:pc.Entity,frame:Loc
     const right=camera.right,up=camera.up,rise=billboardRisingAxis([up.x,up.y,up.z]);
     rightUniform.set([right.x,right.y,right.z]);upUniform.set(rise);lightUniform.set(light);
     over=Math.max(0,Math.min(1,(1.0-Math.abs(up.y))/.74));over=over*over*(3-2*over);
-    mat.setParameter("foliageOverhead",over);mat.setParameter("foliageTime",time%600);
+    mat.setParameter("foliageOverhead",over);
+    // Continuous phase in [0, 2pi). Wrapping the angle rather than the time removes
+    // the ten-minute snap the old `time % 600` produced (600 s * 1.24 = 744 rad, and
+    // 744 mod 2pi = 2.58 rad, i.e. every blade jumped ~148 degrees in one frame).
+    currentPhase=syntheticPhase??windPhase(time);
+    mat.setParameter("foliagePhase",currentPhase);
   },
   evidence(){return {count:entity.enabled?count:0,shrubCount:entity.enabled?shrubCount:0,grassCount:entity.enabled?count-shrubCount:0,triangles:entity.enabled?count*2:0,sampled,batches,draws:entity.enabled&&mesh?1:0,wideGrassCount,grassWidthMultiplier:2,grassTiltDegrees:9,cardCap:BILLBOARD_CARD_CAP,stagingBytes:entity.enabled?count*BILLBOARD_STAGING_BYTES_PER_CARD:0,
-    overhead:over,right:[...rightUniform],up:[...upUniform]};}
- };
+    overhead:over,right:[...rightUniform],up:[...upUniform],windPhase:currentPhase};},
+   /** Evidence only: pin the breeze to an exact phase, or null to return to real time. */
+   setSyntheticPhase(phase:number|null){syntheticPhase=typeof phase==="number"&&Number.isFinite(phase)?phase:null;}
+  };
 }
