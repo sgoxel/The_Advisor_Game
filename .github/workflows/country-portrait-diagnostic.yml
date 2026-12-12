@@ -1,0 +1,90 @@
+name: Validate exact Country portrait captures
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'tools/screenshot_tool.py'
+      - '.github/workflows/country-portrait-diagnostic.yml'
+permissions:
+  contents: read
+jobs:
+  country-captures:
+    # Both exact orientations remain mandatory for both renderers. Isolate
+    # cold starts and compositor readback in independent bounded runner jobs.
+    if: github.event.action != 'closed'
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [webgpu, webgl2]
+        profile: [fullhd-portrait]
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: python -m pip install pillow numpy playwright==1.63.0
+      - name: Named owner Country regression captures
+        run: |
+          mkdir -p test-results
+          PREVIEW_URL=http://127.0.0.1:4174/
+          PREVIEW_LOG=test-results/zoom-country-preview-${{ matrix.backend }}.log
+          FORCE_COLOR=0 NO_COLOR=1 node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4174 --strictPort > "$PREVIEW_LOG" 2>&1 &
+          PREVIEW_PID=$!
+          trap 'kill "$PREVIEW_PID" 2>/dev/null || true; wait "$PREVIEW_PID" 2>/dev/null || true' EXIT
+          ready=false
+          deadline=$((SECONDS + 29))
+          while (( SECONDS < deadline )) && kill -0 "$PREVIEW_PID" 2>/dev/null; do
+            # Require our server's startup banner as well as an HTTP response.
+            # A different process occupying the strict port must not pass.
+            if grep -Fq "$PREVIEW_URL" "$PREVIEW_LOG" &&
+                curl --noproxy '*' --fail --silent --max-time 1 "$PREVIEW_URL" >/dev/null &&
+                kill -0 "$PREVIEW_PID" 2>/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 0.2
+          done
+          if [[ $ready != true ]]; then
+            echo "::error::Country zoom preview exited or did not become ready within 30 seconds."
+            cat "$PREVIEW_LOG"
+            exit 1
+          fi
+          COUNTRY_ARGS=()
+          if [[ "${{ matrix.backend }}" == webgpu ]]; then
+            COUNTRY_ARGS+=(--country-webgpu)
+          fi
+          OUT=test-results/zoom-country-${{ matrix.backend }}-${{ matrix.profile }}
+          timeout --signal=TERM --kill-after=30s 12m xvfb-run -a python tools/screenshot_tool.py "$PREVIEW_URL" --out "$OUT" --scenario zoom-country --profile "${{ matrix.profile }}" --renderer "${{ matrix.backend }}" --timeout 240 "${COUNTRY_ARGS[@]}"
+          python - "$OUT" "${{ matrix.backend }}" "${{ matrix.profile }}" <<'PY_CAPTURE'
+          import json, sys
+          from pathlib import Path
+          from PIL import Image
+
+          out, backend, profile = sys.argv[1:]
+          root = Path(out)
+          frames = json.loads((root / "capture.json").read_text())
+          size = (1920, 1080) if profile == "fullhd-landscape" else (1080, 1920)
+          phases = ("before", "middle", "after", "handoff", "globe")
+          expected = [f"zoom-country-{profile}-{phase}.png" for phase in phases]
+          assert [frame.get("file") for frame in frames] == expected, "missing or unexpected Country phase"
+          for frame in frames:
+              name = frame["file"]
+              assert frame["scenario"] == "zoom-country" and frame["profile"] == profile, name
+              assert frame["backend"] == frame["requestedRenderer"] == backend and not frame["webgpuFellBack"], name
+              assert frame["ready"] and frame["settled"] and frame["pending"] == 0, name
+              assert not frame["error"] and not frame["pageErrors"] and not frame["consoleErrors"], name
+              with Image.open(root / name) as png:
+                  assert png.format == "PNG" and png.size == size, name
+                  png.verify()
+          PY_CAPTURE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zoom-country-evidence-${{ matrix.backend }}-${{ matrix.profile }}
+          path: test-results/
