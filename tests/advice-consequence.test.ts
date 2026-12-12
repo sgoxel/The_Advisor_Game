@@ -11,8 +11,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { tickAtLocalTime, localWeekday } from "../src/clock.ts";
+import { FantasyClock, REAL_EPOCH_MS, TIME_SCALE, tickAtLocalTime, localWeekday } from "../src/clock.ts";
+import { createCampaign } from "../src/campaign.ts";
+import { commitJournal, emptyJournal, journalStorageKey, loadJournal, projectSiteVisits, recordSiteVisits } from "../src/campaign-journal.ts";
 import { villages } from "../src/geography.ts";
+import { WORLD_SEED } from "../src/config.ts";
 import { siteTransportNetwork } from "../src/site-transport-network.ts";
 import { transportBridgeByCode } from "../src/transport-network.ts";
 import { createTransportWalkingIndex, transportWalkingRouteViaRequiredEdge } from "../src/transport-walking-route.ts";
@@ -162,6 +165,57 @@ test("the full chain: advice → autonomous accept → Simulation journey → re
   assert.ok(replayed, "the restored world must still know about the journey");
   assert.deepEqual(replayed!.journey.edgeCodes, event!.journey.edgeCodes,
     "the replayed route is identical — no injection or substitution");
+
+  // #511: persist the approved event using the same journal APIs as the
+  // browser host. Restart the Simulation twice with fresh clocks, retaining
+  // only campaign identity and journal data across the simulated closure.
+  const campaign = createCampaign(REAL_EPOCH_MS, WORLD_SEED);
+  const clock = new FantasyClock(campaign.createdAtMs);
+  const closedAt = campaign.createdAtMs + Math.ceil(chosen.tick / TIME_SCALE) * 1_000;
+  const reopenedAt = closedAt + 3_600_000;
+  const closeTick = clock.tickAt(closedAt);
+  const records = recordSiteVisits(emptyJournal(campaign.id), saved.visits);
+  assert.equal(records.journal.events.length, 1);
+  const acceptedId = records.journal.events[0].id;
+  const backing = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => backing.get(key) ?? null,
+    setItem: (key: string, value: string) => { backing.set(key, value); },
+    removeItem: (key: string) => { backing.delete(key); },
+  };
+  assert.equal(commitJournal(storage, records.journal).ok, true);
+  const liveKey = journalStorageKey(campaign.id);
+  const committedBytes = storage.getItem(liveKey);
+  assert.ok(committedBytes);
+
+  const reopenedTick = new FantasyClock(campaign.createdAtMs).tickAt(reopenedAt);
+  assert.equal(reopenedTick - closeTick, 86_400, "one hour offline advances one Fantasy Day");
+  const uninterrupted = new LazySimulation();
+  uninterrupted.setFocus(settlement);
+  uninterrupted.advance(closeTick);
+  assert.equal(await uninterrupted.restoreSiteVisitHistory(saved), true);
+  uninterrupted.advance(reopenedTick);
+  const expected = uninterrupted.projectedResidentByCode(chosen.code);
+  assert.ok(expected, "the uninterrupted Simulation still knows the original resident");
+
+  for (let restart = 0; restart < 2; restart++) {
+    const reloaded = loadJournal(storage, campaign.id);
+    assert.ok(reloaded.journal);
+    assert.deepEqual(reloaded.journal.events.map((entry) => entry.id), [acceptedId]);
+    const fresh = new LazySimulation();
+    fresh.setFocus(settlement);
+    fresh.advance(new FantasyClock(campaign.createdAtMs).tickAt(reopenedAt));
+    assert.equal(await fresh.restoreSiteVisitHistory({
+      ...saved, visits: projectSiteVisits(reloaded.journal),
+    }), true);
+    assert.equal(fresh.acceptedSiteVisitCount, 1);
+    assert.deepEqual(fresh.projectedResidentByCode(chosen.code), expected,
+      "replay and uninterrupted catch-up yield the same authoritative resident state");
+    const repeated = recordSiteVisits(reloaded.journal, fresh.savedSiteVisitHistory().visits);
+    assert.equal(repeated.added, 0, "the approved event is already present");
+    assert.deepEqual(repeated.journal.events.map((entry) => entry.id), [acceptedId]);
+    assert.equal(storage.getItem(liveKey), committedBytes, "a successful replay does not rewrite the journal");
+  }
 
   // 6. The relationship that unlocked it is also persisted.
   assert.equal(loadCharacter(chosen.code, 1).trust, ADVICE_TRUST_SURE);

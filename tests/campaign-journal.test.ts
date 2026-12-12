@@ -208,6 +208,64 @@ test("an interrupted commit is recovered from its pending record, not dropped", 
   assert.equal(storage.dump.has(journalPendingKey(CAMPAIGN)), false);
 });
 
+test("a failed promotion preserves an earlier-tick addition over a valid old save", () => {
+  const storage = memoryStorage();
+  const existing = event(300);
+  const added = event(120);
+  const liveKey = journalStorageKey(CAMPAIGN);
+  const pendingKey = journalPendingKey(CAMPAIGN);
+  assert.equal(commitJournal(storage, journalWith([existing])).ok, true);
+  const oldBytes = storage.getItem(liveKey);
+  const interrupted: JournalStorage = {
+    ...storage,
+    setItem(key, value) {
+      if (key === liveKey) throw new Error("interrupted promotion");
+      storage.setItem(key, value);
+    },
+  };
+  const next = appendCampaignEvent(journalWith([existing]), added).journal;
+  assert.equal(commitJournal(interrupted, next).ok, false);
+  assert.equal(storage.getItem(liveKey), oldBytes);
+  const pendingBytes = storage.getItem(pendingKey);
+  assert.ok(pendingBytes);
+
+  const first = loadJournal(storage, CAMPAIGN);
+  assert.match(first.recovered ?? "", /interrupted save was completed/);
+  assert.deepEqual(first.journal?.events.map(({ id }) => id), [added.id, existing.id]);
+  assert.equal(storage.getItem(liveKey), pendingBytes);
+  assert.equal(storage.getItem(pendingKey), null);
+  const second = loadJournal(storage, CAMPAIGN);
+  assert.equal(second.recovered, undefined);
+  assert.deepEqual(second.journal?.events, first.journal?.events);
+  assert.equal(storage.getItem(liveKey), pendingBytes);
+});
+
+test("a stale pending subset does not roll back a valid newer save", () => {
+  const storage = memoryStorage();
+  assert.equal(commitJournal(storage, journalWith([event(120)])).ok, true);
+  const pendingKey = journalPendingKey(CAMPAIGN);
+  const oldBytes = storage.getItem(journalStorageKey(CAMPAIGN))!;
+  assert.equal(commitJournal(storage, journalWith([event(120), event(300)])).ok, true);
+  storage.setItem(pendingKey, oldBytes);
+  const loaded = loadJournal(storage, CAMPAIGN);
+  assert.deepEqual(loaded.journal?.events.map(({ tick }) => tick), [120, 300]);
+  assert.equal(loaded.recovered, undefined);
+  assert.equal(storage.getItem(pendingKey), null);
+});
+
+test("a divergent pending save does not replace or merge with valid live history", () => {
+  const storage = memoryStorage();
+  assert.equal(commitJournal(storage, journalWith([event(120), event(300)])).ok, true);
+  const pendingKey = journalPendingKey(CAMPAIGN);
+  const newer = serializeJournal(journalWith([event(120), event(400), event(500)]));
+  assert.ok(newer.ok);
+  storage.setItem(pendingKey, newer.payload);
+  const loaded = loadJournal(storage, CAMPAIGN);
+  assert.deepEqual(loaded.journal?.events.map(({ tick }) => tick), [120, 300]);
+  assert.equal(loaded.recovered, undefined);
+  assert.equal(storage.getItem(pendingKey), newer.payload);
+});
+
 test("corrupt live and corrupt pending are reported, never silently replaced", () => {
   const storage = memoryStorage();
   storage.setItem(journalStorageKey(CAMPAIGN), "{ not json");
@@ -217,6 +275,64 @@ test("corrupt live and corrupt pending are reported, never silently replaced", (
   assert.ok(loaded.problem && loaded.problem.length > 0);
   // Nothing was overwritten by a fabricated empty history.
   assert.equal(storage.dump.get(journalStorageKey(CAMPAIGN)), "{ not json");
+});
+
+test("unreadable first-save pending history is reported instead of treated as a new campaign", () => {
+  const storage = memoryStorage();
+  const liveKey = journalStorageKey(CAMPAIGN);
+  const pendingKey = journalPendingKey(CAMPAIGN);
+  assert.deepEqual(loadJournal(storage, CAMPAIGN).journal?.events, []);
+  const written = serializeJournal(journalWith([event(120)]));
+  assert.ok(written.ok);
+  const truncated = written.payload.slice(0, -1);
+  storage.setItem(pendingKey, truncated);
+
+  const loaded = loadJournal(storage, CAMPAIGN);
+  assert.equal(loaded.journal, undefined);
+  assert.match(loaded.problem ?? "", /corrupt.*not used/);
+  assert.equal(storage.getItem(liveKey), null);
+  assert.equal(storage.getItem(pendingKey), truncated);
+});
+
+test("a different valid pending save with the same event count is not promoted", () => {
+  const storage = memoryStorage();
+  const submitted = journalWith([event(300)]);
+  const other = serializeJournal(journalWith([event(120)]));
+  assert.ok(other.ok);
+  const otherBytes = other.payload;
+  const pendingKey = journalPendingKey(CAMPAIGN);
+  const liveKey = journalStorageKey(CAMPAIGN);
+  const replaced: JournalStorage = {
+    ...storage,
+    setItem: (key, value) => storage.setItem(key, key === pendingKey ? otherBytes : value),
+  };
+
+  const result = commitJournal(replaced, submitted);
+  assert.equal(result.ok, false);
+  assert.match(result.ok ? "" : result.reason, /after writing/);
+  assert.equal(storage.getItem(liveKey), null);
+  assert.equal(storage.getItem(pendingKey), otherBytes);
+});
+
+test("a different valid live save with the same event count does not clear pending", () => {
+  const storage = memoryStorage();
+  const submitted = journalWith([event(300)]);
+  const expected = serializeJournal(submitted);
+  const other = serializeJournal(journalWith([event(120)]));
+  assert.ok(expected.ok && other.ok);
+  const otherBytes = other.payload;
+  const pendingKey = journalPendingKey(CAMPAIGN);
+  const liveKey = journalStorageKey(CAMPAIGN);
+  const replaced: JournalStorage = {
+    ...storage,
+    setItem: (key, value) => storage.setItem(key, key === liveKey ? otherBytes : value),
+  };
+
+  const result = commitJournal(replaced, submitted);
+  assert.equal(result.ok, false);
+  assert.match(result.ok ? "" : result.reason, /after promotion/);
+  assert.equal(storage.getItem(liveKey), otherBytes);
+  assert.equal(storage.getItem(pendingKey), expected.payload);
 });
 
 test("a storage that refuses writes reports failure and keeps the pending record", () => {
