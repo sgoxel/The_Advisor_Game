@@ -182,6 +182,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S010-008-001 — Document how campaign time and saved events stay consistent ([#509](https://github.com/sgoxel/The_Advisor_Game/issues/509))
 - WP-S010-008-002 — Create/resume player-SEED campaigns with real creation-time fantasy clock and persistent protagonist ([#510](https://github.com/sgoxel/The_Advisor_Game/issues/510))
 - WP-S010-008-003 — Restore saved game actions exactly once after restart ([#511](https://github.com/sgoxel/The_Advisor_Game/issues/511))
+- WP-S010-008-004 — Keep test clock and durable campaign saves mutually exclusive ([#1056](https://github.com/sgoxel/The_Advisor_Game/issues/1056))
 
 ## STAGE S011 — Living Fauna
 
