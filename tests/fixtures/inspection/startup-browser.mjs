@@ -18,7 +18,7 @@ try {
     Date.now=()=>saved.createdAtMs+Math.ceil(218623*1000/24);
   },{saved:createCampaign(1791362909000,'ADVISOR-0126-KERRAN'),restore:campaignMode==='restored'});
   const until=(fn,arg=null,timeout=180000)=>page.waitForFunction(fn,arg,{polling:250,timeout});
-  const read=()=>page.evaluate(()=>({fps:advisorWorld.inspectionEvidence(), journal:advisorWorld.campaignJournal(),
+  const read=()=>page.evaluate(()=>({seed:advisorWorld.seed,fps:advisorWorld.inspectionEvidence(), journal:advisorWorld.campaignJournal(),
     pointer:document.pointerLockElement?.id??null,href:location.href,graphics:advisorWorld.graphicsEvidence().preferences}));
   const boot=async()=>{
     await until(()=>document.getElementById('loading')?.classList.contains('done')&&window.advisorWorld?.state.ready);
@@ -30,14 +30,20 @@ try {
   };
   await page.goto(url,{waitUntil:'domcontentloaded',timeout:90000});
   const initial=await boot();
-  proof.initial=initial;console.log('first interactive view',profile,initial.fps.source);
-  const cpoint=await page.evaluate(()=>[.58,.62,.68].map(x=>[innerWidth*x,innerHeight*.53])
+  proof.initial=initial;
+  assert.equal(initial.seed,campaignMode==='restored'?'ADVISOR-0126-KERRAN':'ADVISOR-0126-ALDERWICK');
+  console.log('first interactive view',profile,initial.seed,initial.fps.source);
+  const findCanvas=()=>page.evaluate(()=>[.58,.62,.68].map(x=>[innerWidth*x,innerHeight*.53])
     .find(([x,y])=>document.elementFromPoint(x,y)?.id==='world'));
+  const cpoint=await findCanvas();
   assert(cpoint);
   if(!phone){
     await page.mouse.click(...cpoint);
     await until(()=>document.pointerLockElement?.id==='world',null,18000);
-    await page.mouse.move(690,360,{steps:3});
+    proof.locked=await read();
+    await page.mouse.move(658,365,{steps:2});
+    await page.mouse.move(687,365,{steps:3});
+    await page.mouse.move(719,365,{steps:3});
     await until(y=>Math.abs(advisorWorld.inspectionEvidence().pose.yaw-y)>.01, initial.fps.pose.yaw,18000);
     await page.keyboard.down('KeyW');
     try{await until(()=>advisorWorld.inspectionEvidence().movementSeconds>=.09,null,18000);}
@@ -58,7 +64,7 @@ try {
     finally{await go('touchEnd',[]);await dev.detach();}
     await page.locator('#zoom-out').tap({timeout:16000});
   }
-  await until(()=>advisorWorld.inspectionEvidence().projection==='orthographic',null,18000);
+  await until(()=>advisorWorld.inspectionEvidence().projection==='orthographic'&&!document.pointerLockElement,null,18000);
   const map=await read();proof.map=map;
   assert.equal(map.fps.fovDeg,45);assert.equal(map.pointer,null);assert.deepEqual(map.journal,initial.journal);
   const mapClick=id=>phone?page.locator(id).tap({timeout:16000}):page.locator(id).click({timeout:16000});
@@ -76,6 +82,7 @@ try {
     assert.equal((await read()).fps.projection,'orthographic');
     await page.locator('#zoom-in').tap({timeout:16000});
   }else{
+    await page.mouse.move(...cpoint);
     await page.mouse.wheel(0,-120);
     await until(()=>advisorWorld.inspectionEvidence().armed||advisorWorld.inspectionEvidence().mode==='immersive',null,18000);
     if(!(await read()).pointer) {
@@ -90,6 +97,18 @@ try {
     await page.reload({waitUntil:'domcontentloaded',timeout:90000});
     proof.reload=await boot();
     assert.deepEqual(proof.reload.journal,initial.journal);
+    if(!phone){
+      const point=await findCanvas();
+      assert(point);
+      await page.mouse.move(...point);
+      assert.equal((await read()).pointer,null);
+      await page.mouse.wheel(0,120);
+      await until(()=>advisorWorld.inspectionEvidence().projection==='orthographic',null,18000);
+      proof.mapBeforeAnyClick=await read();
+      assert.equal(proof.mapBeforeAnyClick.fps.fovDeg,45);
+      assert.equal(proof.mapBeforeAnyClick.pointer,null);
+      assert.deepEqual(proof.mapBeforeAnyClick.journal,initial.journal);
+    }
   }
   assert.deepEqual(errors,[]);
   console.log('PASS',profile,campaignMode);
