@@ -151,6 +151,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 - WP-S009-001-001 — First-use responsiveness: ≤120s cold, measured +25% CI p95 & SEED-safe streaming ([#21](https://github.com/sgoxel/The_Advisor_Game/issues/21))
 - WP-S009-002-001 — Remove unnecessary map-label work while the camera is still ([#81](https://github.com/sgoxel/The_Advisor_Game/issues/81))
+- WP-S009-002-002 — Measure site idle layout only after real HUD input settles ([#1063](https://github.com/sgoxel/The_Advisor_Game/issues/1063))
 - WP-S009-003-001 — Keep app-owned memory within 1 GB and recover the scene after GPU loss ([#82](https://github.com/sgoxel/The_Advisor_Game/issues/82))
 - WP-S009-006-001 — Persist verified SEED/version-keyed terrain/geography foundations; measure real browser-restart reuse ([#681](https://github.com/sgoxel/The_Advisor_Game/issues/681))
 - WP-S010-006-001 — Measure close-up game performance on a real Galaxy A55 ([#362](https://github.com/sgoxel/The_Advisor_Game/issues/362))
