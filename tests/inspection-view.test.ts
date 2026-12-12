@@ -118,3 +118,16 @@ test("FPS animal focus follows walked eye and heading instead of the entry map p
   const gone=advanceFocusRoute(route,observed,1,pace,area(reverse));
   assert.equal(metricRoutePosition(route,gone).distanceM,11.25);
 });
+
+
+test("portrait lens widens only the narrow phone, with a ceiling on projection", () => {
+  const horizontal=(v:number,a:number)=>2*Math.atan(Math.tan(v*Math.PI/360)*a)*180/Math.PI;
+  for(const a of [360/800,412/839]){
+    assert(inspectionVerticalFov(true,a)>124 && inspectionVerticalFov(true,a)<=130);
+    assert(horizontal(inspectionVerticalFov(true,a),a)>horizontal(124,a));
+  }
+  assert(Math.abs(horizontal(inspectionVerticalFov(true,412/839),412/839)-90)<1e-9);
+  assert.equal(inspectionVerticalFov(true,839/412),124);
+  assert.equal(inspectionVerticalFov(true,NaN),124);
+  assert.equal(inspectionVerticalFov(false,360/800),inspectionVerticalFov(false,16/9));
+});

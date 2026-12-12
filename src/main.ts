@@ -1220,7 +1220,7 @@ function applyPresentation() {
       camera.setPosition(eye.x,eye.y,eye.z);
       camera.lookAt(look.x,look.y,look.z);
       lens.projection=pc.PROJECTION_PERSPECTIVE;
-      lens.fov=inspectionVerticalFov(inspection.touch);
+      lens.fov=inspectionVerticalFov(inspection.touch,view.aspect);
       lens.nearClip=elevationToRenderY(INSPECTION_LENS.nearM);
       lens.farClip=elevationToRenderY(graphicsPreferences.distanceM);
       if(sunLight)sunLight.shadowDistance=elevationToRenderY(INSPECTION_LENS.farM);

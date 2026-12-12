@@ -14,13 +14,17 @@ export const INSPECTION_LENS = Object.freeze({nearM:.08, farM:60});
  * The bounded coarse selector still owns its resolution and tile budget. */
 export function inspectionTerrainCoverageView(eye:{x:number;z:number}, aspect:number, pixels:number,
   touch=false, farM:number=DEFAULT_GRAPHICS.distanceM):View {
-  const slope = Math.tan(inspectionVerticalFov(touch) * Math.PI / 360);
+  const slope = Math.tan(inspectionVerticalFov(touch,aspect) * Math.PI / 360);
   const radius = farM * Math.hypot(1, slope, slope * aspect);
   return { ...eye, halfHeight:radius/SCALE, aspect:1, pixels,
     yaw:0, elevationAngle:Math.PI/2, cameraSideReach:0 };
 }
-export function inspectionVerticalFov(touch = false): number {
-  return touch ? 124 : DESKTOP_FOV_Y_DEG;
+export function inspectionVerticalFov(touch = false, aspect = 16/9): number {
+  if(!touch)return DESKTOP_FOV_Y_DEG;
+  if(!Number.isFinite(aspect)||aspect<=0||aspect>=1)return 124;
+  // Aim for 90° horizontally on typical phones, but cap the vertical
+  // angle on unusually tall screens instead of stretching toward 180°.
+  return Math.max(124,Math.min(130,2*Math.atan(1/aspect)*180/Math.PI));
 }
 const offsets:ReadonlyArray<readonly [number,number]>=[[0,0],[-.5,0],[.5,0],[0,-.5],[0,.5],
   [-.8,-.8],[.8,-.8],[-.8,.8],[.8,.8]];
@@ -53,7 +57,7 @@ export function inspectionGroundFocus(frame: LocalRenderFrame, pose: InspectionP
   buffer: Pick<FocusFootprint, "entryBufferM" | "exitBufferM">, touch = false) {
   const eye = inspectionViewPoint(frame, pose);
   const sy = Math.sin(pose.yaw), cy = Math.cos(pose.yaw);
-  const height = INSPECTION_LENS.farM * Math.tan(inspectionVerticalFov(touch) * Math.PI / 360);
+  const height = INSPECTION_LENS.farM * Math.tan(inspectionVerticalFov(touch,aspect) * Math.PI / 360);
   const width = height * aspect;
   const middle = INSPECTION_LENS.farM * Math.cos(pose.pitch), spread = height * Math.sin(pose.pitch);
   const points = [{ x: 0, y: 0 }];
