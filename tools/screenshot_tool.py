@@ -359,10 +359,26 @@ WEBGPU_ARGS = [
     "--disable-vulkan-surface",
 ]
 
+# Country CI keeps Dawn on SwiftShader but lets ANGLE present through its
+# SwiftShader compositor. Linux Chromium's Vulkan-ANGLE startup can throw
+# mappedAtCreation at 100 KiB before the scene exists (#1057).
+COUNTRY_WEBGPU_ARGS = [
+    "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+    "--enable-unsafe-webgpu", "--ignore-gpu-blocklist",
+    "--enable-features=Vulkan", "--use-vulkan=swiftshader",
+    "--use-webgpu-adapter=swiftshader", "--enable-dawn-features=allow_unsafe_apis",
+]
+
 # True when settled, 'error' when the page failed, otherwise false (keep waiting).
 SETTLED_JS = """() => {
   const box = document.getElementById('error'), world = window.advisorWorld;
-  if ((box && !box.hidden) || (world && world.state.error)) return 'error';
+  const state = world?.state, worldError = state?.error;
+  if ((box && !box.hidden) || worldError) return {
+    alertPresent: !!box, alertHidden: box ? box.hidden : null,
+    alertText: (box?.textContent ?? '').trim().slice(0, 2000),
+    worldError: String(worldError || '').slice(0, 2000),
+    ready: state?.ready ?? false, settled: state?.settled ?? false,
+  };
   const loading = document.getElementById('loading');
   if (!world || (loading && !loading.hidden && getComputedStyle(loading).opacity !== '0')) return false;
   return world.state.ready && world.state.settled;
@@ -426,6 +442,15 @@ STATE_JS = """() => {
     error: state.error || (box && !box.hidden ? box.textContent.trim() : ''),
   };
 }"""
+# Sample the same ready frame that satisfied the predicate. A separate
+# page.evaluate round trip may cross another HUD update.
+READY_STATE_JS = f"""async () => {{
+  if (!await ({SETTLED_FRAMES_JS})()) return false;
+  const state = ({STATE_JS})();
+  const label = state.tileStatusText?.toLowerCase() ?? '';
+  return state.ready && state.settled && state.pending === 0 &&
+    label.includes('ready') && !label.includes('refining') && !state.error ? state : false;
+}}"""
 # Uncovered canvas point nearest the canvas centre as [x, y, distance], or null.
 FREE_POINT_JS = """() => {
   const canvas = document.getElementById('world'), box = canvas.getBoundingClientRect(), points = [];
@@ -455,7 +480,7 @@ class CaptureError(Exception):
 
 
 def launch(playwright: Playwright, renderer: str, chromium: str | None, channel: str | None = None,
-           headed: bool = False) -> Browser:
+           headed: bool = False, country_webgpu: bool = False, *, site_webgpu: bool = False) -> Browser:
     # Headed Xvfb captures use Mesa/OpenGL rather than Chromium SwiftShader:
     # the original software ANGLE path repeatedly lost WebGL2 under real
     # close-scene streaming, even at <250MB and one upload/frame. Headless
@@ -466,7 +491,7 @@ def launch(playwright: Playwright, renderer: str, chromium: str | None, channel:
         # Keep Playwright's default --disable-dev-shm-usage. Forcing Chromium
         # back onto the Xvfb runner's shared-memory-backed path can leave the
         # live WebGPU world responsive but its compositor unable to paint.
-        options.update(args=WEBGPU_ARGS)
+        options.update(args=COUNTRY_WEBGPU_ARGS if country_webgpu or site_webgpu else WEBGPU_ARGS)
     if channel:
         # Installed Chromium channels can use their native adapter on Windows;
         # Linux SwiftShader/Vulkan flags are reserved for the bundled CI browser.
@@ -543,6 +568,7 @@ class Session:
         self.profile, self.viewport, self.records = profile, viewport, records
         self.console_errors: list[str] = []
         self.page_errors: list[str] = []
+        self.readiness_failure: dict[str, Any] | None = None
         self.shots = 0
         self.uninterrupted_render_probe: dict[str, Any] | None = None
         page.on("console", lambda m: self.console_errors.append(m.text) if m.type == "error" else None)
@@ -553,8 +579,10 @@ class Session:
         while time.monotonic() < deadline:
             try:
                 result = self.page.wait_for_function(READY_JS if ready_only else SETTLED_JS, polling=250, timeout=min(5000, max(1, (deadline-time.monotonic())*1000))).json_value()
-                if result == "error":
-                    raise CaptureError("page reports an error")
+                if isinstance(result, dict):
+                    self.readiness_failure = result
+                    detail = result["worldError"] or result["alertText"] or "visible alert has no text"
+                    raise CaptureError(f"page reports an error: {detail}")
                 break
             except PlaywrightTimeoutError:
                 try:
@@ -930,7 +958,8 @@ class Session:
         file = f"{self.name}-{self.profile}{'-' + suffix if suffix else ''}.png"
         path = Path(self.args.out) / file
         resident_proof = suffix in ("resident-canonical-details", "owned-home-entrance", "selected-foot-surface")
-        if resident_proof:
+        atomic_proof = resident_proof or self.args.site_webgpu
+        if atomic_proof:
             # A transient `until:state.settled` can precede more terrain uploads.
             # Both the actual resident and owned doorway must be captured only
             # after fully settled geometry, two rendered frames and ready HUD;
@@ -941,7 +970,7 @@ class Session:
                 SETTLED_FRAMES_JS, polling=250,
                 timeout=min(60000, self.args.timeout * 1000),
             )
-            if self.uninterrupted_render_probe is None:
+            if resident_proof and self.uninterrupted_render_probe is None:
                 # One bounded observation per resident evidence session.
                 # Keep the game running and avoid GPU/scene quiescence here.
                 # A missing probe is UNKNOWN, never a reason to fail a real PNG.
@@ -954,9 +983,10 @@ class Session:
         # ONLY new streaming work atomically in the real page; neither actor
         # Simulation nor resident queries stop. WebGL2 keeps rendering live;
         # WebGPU submits a verified real frame before draining its GPU queue.
+        country_proof = self.name == "zoom-country"
         quiesced = False
         try:
-            if resident_proof:
+            if atomic_proof or country_proof:
                 token = 0
                 for _ in range(24):
                     token = self.page.evaluate(
@@ -970,15 +1000,28 @@ class Session:
                         break
                     self.page.wait_for_timeout(250)
                 if not quiesced:
-                    raise CaptureError("no genuinely settled frame for atomic resident/door capture")
+                    raise CaptureError("no genuinely settled frame for atomic evidence capture")
+                # Geometry may already be settled while the visible HUD has
+                # not repainted its ready label. Wait inside the hold, with the
+                # normal render loop running, before taking the pre-shot sample.
+                # Do not edit the label or relax the matching post-shot check.
+                ready_frame = self.page.wait_for_function(
+                    READY_STATE_JS, polling=250,
+                    timeout=min(15000, self.args.timeout * 1000),
+                )
+                try:
+                    state = ready_frame.json_value()
+                finally:
+                    ready_frame.dispose()
+            else:
+                state = self.page.evaluate(STATE_JS)
 
             # Pre/post HUD and canonical world state are sampled WHILE the
             # same genuine current-view geometry remains held, not after
             # release when optional prefetch could legitimately resume.
-            state = self.page.evaluate(STATE_JS)
             tile_status_before = state["tileStatusText"]
             readback_started = time.monotonic()
-            self.capture_viewport(path, require_fresh_paint=resident_proof)
+            self.capture_viewport(path, require_fresh_paint=atomic_proof)
             readback_wall_ms = round((time.monotonic() - readback_started) * 1000, 2)
             post_capture_state = self.page.evaluate(STATE_JS)
             tile_status_after = post_capture_state["tileStatusText"]
@@ -997,6 +1040,8 @@ class Session:
                     for label in (tile_status_before, tile_status_after))
         )
         fell_back = self.args.renderer == "webgpu" and state["backend"] != "webgpu"
+        if self.args.site_webgpu and fell_back:
+            raise CaptureError("site capture did not use native WebGPU")
         record = {
             "file": file, "scenario": self.name, "profile": self.profile,
             "viewport": {"width": self.viewport[0], "height": self.viewport[1]},
@@ -1023,6 +1068,8 @@ class Session:
             "browserChannel": self.args.browser_channel,
             "consoleErrors": list(self.console_errors), "pageErrors": list(self.page_errors),
         }
+        if self.args.site_webgpu:
+            record["launcherProfile"] = "site-webgpu-swiftshader"
         if record["presentation"] is None:
             del record["presentation"]
         self.records.append(record)
@@ -1038,7 +1085,7 @@ class Session:
             raise CaptureError(f"real PNG appears to contain no rendered 3D world: "
                                f"{scene_flat_fraction:.1%} of pixels share one 8-bit RGB bin; "
                                "retain PNG for required manual inspection")
-        if resident_proof and not frame_settled_consistent:
+        if (atomic_proof or country_proof) and not frame_settled_consistent:
             raise CaptureError(
                 f"{suffix} PNG cannot prove fully settled geometry: "
                 f"pre={state['ready']}/{state['settled']}/{state['pending']} "
@@ -1088,6 +1135,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--touch", action="store_true", help="emulate mobile viewport/touch; does not emulate phone hardware")
     parser.add_argument("--device-scale-factor", type=float, default=1, help="emulated display DPR, not device GPU/RAM emulation")
     parser.add_argument("--renderer", choices=("webgl2", "webgpu"), default="webgl2")
+    parser.add_argument("--site-webgpu", action="store_true", help="Linux CI WebGPU profile for named site capture steps only")
+    parser.add_argument("--country-webgpu", action="store_true", help="use the Linux CI software WebGPU profile for zoom-country only")
     parser.add_argument("--headed", action="store_true", help="use a real headed Chromium compositor (Linux requires Xvfb or a display)")
     parser.add_argument("--timeout", type=float, default=120, help="seconds per wait (default 120)")
     parser.add_argument("--fixed-time-ms", type=int, help="optional fixed UTC epoch milliseconds for reproducible Fantasy Time; browser timers and animation continue")
@@ -1102,8 +1151,15 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     for name, known in [(n, PROFILES) for n in args.profiles] + [(n, SCENARIOS) for n in names]:
         if name not in known:
             parser.error(f"unknown name '{name}'; choose from {', '.join(known)}")
+    if args.site_webgpu and (not sys.platform.startswith("linux") or args.renderer != "webgpu"
+                            or args.name != "sites" or not args.steps or names
+                            or args.headed or args.browser_channel):
+        parser.error("--site-webgpu requires Linux, headless --renderer webgpu, --name sites and custom --steps only")
     if not names and not args.steps:
         names = ["village"]
+    if args.country_webgpu and (not sys.platform.startswith("linux") or args.renderer != "webgpu"
+                                or names != ["zoom-country"] or args.steps or args.browser_channel):
+        parser.error("--country-webgpu requires Linux, --renderer webgpu, and only --scenario zoom-country")
     # Each job is (file name stem, steps); --steps runs after any named scenarios.
     args.jobs = [(name, split_steps(SCENARIOS[name])) for name in names]
     if args.steps:
@@ -1119,7 +1175,10 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # close the browser when terminated
     write_records(args.out, records)
     with sync_playwright() as playwright:
-        browser = launch(playwright, args.renderer, args.chromium, args.browser_channel, args.headed)
+        if args.country_webgpu:
+            print("Browser launch profile: Country CI (ANGLE SwiftShader + Dawn WebGPU SwiftShader)", flush=True)
+        browser = launch(playwright, args.renderer, args.chromium, args.browser_channel, args.headed,
+                         args.country_webgpu, site_webgpu=args.site_webgpu)
         try:
             for profile in args.profiles:
                 viewport = (args.width or PROFILES[profile][0], args.height or PROFILES[profile][1])
@@ -1147,6 +1206,9 @@ def main(argv: list[str] | None = None) -> int:
                             failure_state = {}
                         (Path(args.out) / f"{name}-{profile}-failure.json").write_text(
                             json.dumps({"reason": reason, "shots": session.shots,
+                                        "readinessFailure": session.readiness_failure,
+                                        "consoleErrors": [m[:2000] for m in session.console_errors[-20:]],
+                                        "pageErrors": [m[:2000] for m in session.page_errors[-20:]],
                                         "state": failure_state}, indent=2), encoding="utf-8")
                         print(f"FAILED {name}-{profile} after {session.shots} image(s): {reason}",
                               file=sys.stderr)
