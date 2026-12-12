@@ -444,8 +444,10 @@ STATE_JS = """() => {
 }"""
 # Sample the same ready frame that satisfied the predicate. A separate
 # page.evaluate round trip may cross another HUD update.
-READY_STATE_JS = f"""async () => {{
-  if (!await ({SETTLED_FRAMES_JS})()) return false;
+# Playwright polls the immediate return value for truthiness; a Promise
+# resolving to false is already truthy as an object. This predicate must
+# synchronously return the same complete ready-state object or literal false.
+READY_STATE_JS = f"""() => {{
   const state = ({STATE_JS})();
   const label = state.tileStatusText?.toLowerCase() ?? '';
   return state.ready && state.settled && state.pending === 0 &&
