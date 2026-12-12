@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium, devices } from "playwright";
 import { createCampaign } from "../../../src/campaign.ts";
+import { CANONICAL_METRES_PER_SOURCE_UNIT, wrapSourceX } from "../../../src/planet.ts";
+import { LocalRenderFrame } from "../../../src/render-frame.ts";
 
 const [base, out, profile = "desktop"] = process.argv.slice(2);
 assert.equal(new URL(base).search, "");
@@ -11,6 +13,21 @@ const browser = await chromium.launch({executablePath:process.env.ADVISOR_CHROMI
   args:["--no-sandbox","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
 const context = await browser.newContext(mobile ? {...devices["Pixel 7"],viewport:portrait} : {viewport:{width:1280,height:720}});
 const page = await context.newPage(), errors=[], proof={profile, errors};
+const coverageAt = (state, depth) => {
+  const {fps,graphics}=state, eye=fps.source, {yaw}=fps.pose;
+  const frame=new LocalRenderFrame(eye.x,eye.z);
+  const scale=CANONICAL_METRES_PER_SOURCE_UNIT;
+  const w=depth*Math.tan(fps.horizontalFovDeg*Math.PI/360);
+  return [-.7,0,.7].map(fraction=>{
+    const side=w*fraction;
+    const point=frame.renderToSource((Math.sin(yaw)*depth+Math.cos(yaw)*side)/scale,
+      (-Math.cos(yaw)*depth+Math.sin(yaw)*side)/scale);
+    const tile=graphics.coverage.find(t=>Math.abs(wrapSourceX(point.x-t.minX-t.size/2))<=t.size/2 &&
+      Math.abs(point.z-t.minZ-t.size/2)<=t.size/2);
+    assert(tile, `no prepared coverage at ${depth} m / ${fraction}`);
+    return {depth,lateral:side,key:tile.key};
+  });
+};
 try {
   await page.route("https://fonts.googleapis.com/**",r=>r.fulfill({contentType:"text/css",body:""}));
   page.on("pageerror", e=>errors.push(e.message));
@@ -53,10 +70,14 @@ try {
   assert.equal(entered.fps.fovDeg,mobile?124:2*Math.atan(9/16)*180/Math.PI);
   assert.equal(entered.pointer,mobile?null:"world");
   proof.entered=entered;
+  proof.original175m=coverageAt(entered,175);
   console.log("180 m",profile,entered.graphics.coverage.length);
-  if(mobile)await click("#graphics-settings-button");
-  else await page.keyboard.press("KeyP");
-  await until(()=>document.querySelector("#graphics-settings").open&&!document.pointerLockElement);
+  const openGraphics=async()=>{
+    if(mobile)await click("#graphics-settings-button");
+    else await page.keyboard.press("KeyP");
+    await until(()=>document.querySelector("#graphics-settings").open&&!document.pointerLockElement);
+  };
+  await openGraphics();
   assert.equal(await page.locator("#graphics-distance").inputValue(),"180");
   assert.equal(await page.locator("#graphics-quality").inputValue(),"auto");
   await page.locator("#graphics-distance").selectOption("90");
@@ -68,26 +89,69 @@ try {
   assert.deepEqual(reduced.fps.pose.feet,entered.fps.pose.feet);
   proof.reduced=reduced;
   await page.screenshot({path:out+"/graphics-panel.png",timeout:18000}).catch(e=>{proof.screenshotError=String(e);});
+  await page.locator("#graphics-distance").selectOption("180");
+  await page.locator("#graphics-quality").selectOption("high");
+  await until(()=>advisorWorld.graphicsEvidence().coverageComplete&&advisorWorld.inspectionEvidence().farM===180);
+  const restoredInFps=await read();
+  assert.equal(restoredInFps.fps.projection,"perspective");
+  assert.deepEqual(restoredInFps.fps.pose.feet,reduced.fps.pose.feet);
+  assert.equal(restoredInFps.graphics.ratio,restoredInFps.graphics.nativeRatio);
+  assert.notDeepEqual(restoredInFps.graphics.coverage,reduced.graphics.coverage);
+  proof.restore175m=coverageAt(restoredInFps,175);
   await click("#graphics-done");
   await until(()=>advisorWorld.inspectionEvidence().mode==="immersive",null,18000);
   const resumed=await read();
   assert.deepEqual(resumed.fps.pose.feet,reduced.fps.pose.feet);
-  if(mobile) await page.setViewportSize(portrait);
-  else await page.keyboard.press("Escape");
-  await until(()=>advisorWorld.inspectionEvidence().projection==="orthographic");
-  await page.reload({waitUntil:"domcontentloaded"});
-  await boot();
-  const saved=await read();
-  assert.deepEqual(saved.graphics.preferences,{distanceM:90,quality:"low"});
-  assert.equal(saved.graphics.ratio,saved.graphics.nativeRatio*.5);
-  await click("#graphics-settings-button");
-  await click("#graphics-reset");
-  await click("#graphics-done");
-  const reset=await read();
-  assert.deepEqual(reset.graphics.preferences,{distanceM:180,quality:"auto"});
-  assert.deepEqual(reset.journal,start.journal);
-  assert.deepEqual(errors,[]);
-  Object.assign(proof,{saved,reset,resumed,passed:true});
+  if (mobile) {
+    const dev=await context.newCDPSession(page);
+    const send=(type,touchPoints)=>dev.send("Input.dispatchTouchEvent",{type,touchPoints});
+    const p=await page.evaluate(()=>[.60,.67,.70].map(f=>({x:Math.round(innerWidth*f),y:Math.round(innerHeight*.54),id:1}))
+      .find(({x,y})=>document.elementFromPoint(x,y)?.id==="world"));
+    assert(p,"actual look area must be unobstructed");
+    await send("touchStart",[p]);
+    await send("touchMove",[{...p,x:p.x+30}]);
+    await send("touchEnd",[]);
+    await dev.detach();
+  } else {
+    await page.mouse.move(658,365,{steps:2});
+    await page.mouse.move(687,365,{steps:3});
+  }
+  await until(y=>Math.abs(advisorWorld.inspectionEvidence().pose.yaw-y)>.015,resumed.fps.pose.yaw,15000);
+  await until(()=>advisorWorld.inspectionEvidence().coherent&&advisorWorld.graphicsEvidence().coverageComplete);
+  const turned=await read();
+  proof.turned175m=coverageAt(turned,175);
+  proof.turned={yaw:turned.fps.pose.yaw, range:turned.fps.farM, tiles:turned.graphics.coverage.length};
+  assert.equal(turned.fps.farM,180);
+  await page.screenshot({path:out+"/180m-turned.png",timeout:18000}).catch(e=>{proof.turnScreenshotError=String(e);});
+  console.log("90 → 180 m and turned",profile,JSON.stringify(proof.turned));
+  if (process.env.ADVISOR_GRAPHICS_RANGE_ONLY !== "1") {
+    await openGraphics();
+    await page.locator("#graphics-distance").selectOption("90");
+    await page.locator("#graphics-quality").selectOption("low");
+    await click("#graphics-done");
+    await until(()=>advisorWorld.inspectionEvidence().mode==="immersive",null,18000);
+    if(mobile) await page.setViewportSize(portrait);
+    else await page.keyboard.press("Escape");
+    await until(()=>advisorWorld.inspectionEvidence().projection==="orthographic");
+    await page.reload({waitUntil:"domcontentloaded"});
+    await boot();
+    const saved=await read();
+    assert.deepEqual(saved.graphics.preferences,{distanceM:90,quality:"low"});
+    assert.equal(saved.graphics.ratio,saved.graphics.nativeRatio*.5);
+    await click("#graphics-settings-button");
+    await click("#graphics-reset");
+    await click("#graphics-done");
+    const reset=await read();
+    assert.deepEqual(reset.graphics.preferences,{distanceM:180,quality:"auto"});
+    assert.deepEqual(reset.journal,start.journal);
+    assert.deepEqual(errors,[]);
+    Object.assign(proof,{saved,reset,resumed,passed:true});
+  } else {
+    assert.deepEqual(turned.journal,start.journal);
+    assert.deepEqual(errors,[]);
+    proof.passed=true;
+    proof.rangeOnly=true;
+  }
   console.log("PASS",profile);
 } catch(e){ proof.failure=String(e); throw e; }
 finally {
