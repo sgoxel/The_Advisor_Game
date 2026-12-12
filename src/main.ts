@@ -2230,7 +2230,8 @@ let openGraphicsSettings: (() => void) | undefined;
 function applyGraphicsRatio(ratio: number) {
   if (ratio !== app.graphicsDevice.maxPixelRatio) {
     app.graphicsDevice.maxPixelRatio = ratio;
-    app.resizeCanvas();
+    if(phoneInspectionSupported)app.updateCanvasSize();
+    else app.resizeCanvas();
   }
 }
 
@@ -2813,17 +2814,33 @@ function setupControls() {
   }));
   window.addEventListener("keyup", measureInput<KeyboardEvent>((event) => {pressed.delete(event.key);inspectionInput.up(event.code);}));
   window.addEventListener("blur", () => pressed.clear());
-  window.addEventListener("resize", () => {
-    app.resizeCanvas();
-    // Keep the last real view while the page is hidden or minimised (0x0 viewport).
-    if (innerWidth < 1 || innerHeight < 1) return;
-    view.aspect = innerWidth / innerHeight;
-    view.pixels = Math.min(innerHeight, 1000);
-    streamingBudget = streamingBudgetForPool(innerWidth, innerHeight, generationWorkers, deviceMemoryGB);
+  let lastPhoneSize="";
+  const resizeWorld = () => {
+    // The phone canvas CSS follows the layout viewport. The visual viewport
+    // can otherwise fit stale landscape overflow and report a much larger
+    // innerWidth during rotation. Resize the render buffer, not the CSS box.
+    const w=phoneInspectionSupported?canvas.clientWidth:innerWidth;
+    const h=phoneInspectionSupported?canvas.clientHeight:innerHeight;
+    // Keep the last real view while the page is hidden or minimised.
+    if(w<1||h<1)return;
+    if(phoneInspectionSupported){
+      const key=w+"x"+h;
+      if(key===lastPhoneSize)return;
+      lastPhoneSize=key;
+      app.updateCanvasSize();
+    }else app.resizeCanvas();
+    view.aspect = w / h;
+    view.pixels = Math.min(h, 1000);
+    streamingBudget = streamingBudgetForPool(w, h, generationWorkers, deviceMemoryGB);
     if (projectionTransition > 0.001)
-      globeFit = (PLANET_RADIUS * innerHeight) / (2 * freeRadius());
+      globeFit = (PLANET_RADIUS * h) / (2 * freeRadius());
     updateCamera();
-  });
+  };
+  window.addEventListener("resize",resizeWorld);
+  if(phoneInspectionSupported){
+    new ResizeObserver(resizeWorld).observe(canvas);
+    resizeWorld();
+  }
 }
 function setupTravel() {
   const continent = $<HTMLSelectElement>("continent-select"),
@@ -2984,7 +3001,8 @@ async function start() {
   app.init(options);
   const characterVisuals = await loadDefaultCharacter(app);
   characterVisualsRefresh = () => characterVisuals.refreshTextures();
-  app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW);
+  if(phoneInspectionSupported)document.body.classList.add("phone-world-viewport");
+  else app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW);
   app.setCanvasResolution(pc.RESOLUTION_AUTO);
   app.scene.ambientLight = new pc.Color(0.4, 0.46, 0.41);
   camera = new pc.Entity("Atlas camera");

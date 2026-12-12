@@ -52,6 +52,13 @@ canvas {
   touch-action: none;
   outline: none;
 }
+/* A rotation must not let the old render size enlarge the phone document. */
+.phone-world-viewport #world {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+}
 h1,
 h2,
 p {
