@@ -134,7 +134,14 @@ jobs:
             COUNTRY_ARGS+=(--country-webgpu)
           fi
           OUT=test-results/zoom-country-${{ matrix.backend }}-${{ matrix.profile }}
-          timeout --signal=TERM --kill-after=30s 12m xvfb-run -a python tools/screenshot_tool.py "$PREVIEW_URL" --out "$OUT" --scenario zoom-country --profile "${{ matrix.profile }}" --renderer "${{ matrix.backend }}" --timeout 240 "${COUNTRY_ARGS[@]}"
+          # This process already launches headless Chromium. Isolate the one
+          # hosted readback failure from the virtual X display; keep SwiftShader,
+          # the exact viewport, and the same five-image verification unchanged.
+          CAPTURE_LAUNCH=(xvfb-run -a)
+          if [[ "${{ matrix.backend }}" == webgl2 && "${{ matrix.profile }}" == fullhd-landscape ]]; then
+            CAPTURE_LAUNCH=(env -u DISPLAY -u XAUTHORITY)
+          fi
+          timeout --signal=TERM --kill-after=30s 12m "${CAPTURE_LAUNCH[@]}" python tools/screenshot_tool.py "$PREVIEW_URL" --out "$OUT" --scenario zoom-country --profile "${{ matrix.profile }}" --renderer "${{ matrix.backend }}" --timeout 240 "${COUNTRY_ARGS[@]}"
           python - "$OUT" "${{ matrix.backend }}" "${{ matrix.profile }}" <<'PY_CAPTURE'
           import json, sys
           from pathlib import Path
