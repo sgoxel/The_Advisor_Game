@@ -77,6 +77,32 @@ jobs:
         run: |
           python tools/verify-zoom-images.py --self-test
           python tools/verify-zoom-images.py test-results/zoom-${{ matrix.backend }}/pairs.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zoom-evidence-${{ matrix.backend }}
+          path: test-results/
+  country-captures:
+    # Both exact orientations remain mandatory for both renderers. Isolate
+    # cold starts and compositor readback in independent bounded runner jobs.
+    if: github.event.action != 'closed'
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [webgpu, webgl2]
+        profile: [fullhd-landscape, fullhd-portrait]
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: python -m pip install pillow numpy playwright==1.63.0
       - name: Named owner Country regression captures
         run: |
           mkdir -p test-results
@@ -104,17 +130,35 @@ jobs:
             exit 1
           fi
           COUNTRY_ARGS=()
-          COUNTRY_WALL_LIMIT=9m
           if [[ "${{ matrix.backend }}" == webgpu ]]; then
             COUNTRY_ARGS+=(--country-webgpu)
-            # Hosted software WebGPU finished all five landscape frames; the
-            # 9m process limit cut off a progressing portrait capture. Do not
-            # change per-wait limits or admit incomplete frames.
-            COUNTRY_WALL_LIMIT=13m
           fi
-          timeout --signal=TERM --kill-after=30s "$COUNTRY_WALL_LIMIT" xvfb-run -a python tools/screenshot_tool.py http://127.0.0.1:4174/ --out test-results/zoom-country-${{ matrix.backend }} --scenario zoom-country --profile fullhd-landscape,fullhd-portrait --renderer ${{ matrix.backend }} --timeout 240 "${COUNTRY_ARGS[@]}"
+          OUT=test-results/zoom-country-${{ matrix.backend }}-${{ matrix.profile }}
+          timeout --signal=TERM --kill-after=30s 12m xvfb-run -a python tools/screenshot_tool.py "$PREVIEW_URL" --out "$OUT" --scenario zoom-country --profile "${{ matrix.profile }}" --renderer "${{ matrix.backend }}" --timeout 240 "${COUNTRY_ARGS[@]}"
+          python - "$OUT" "${{ matrix.backend }}" "${{ matrix.profile }}" <<'PY_CAPTURE'
+          import json, sys
+          from pathlib import Path
+          from PIL import Image
+
+          out, backend, profile = sys.argv[1:]
+          root = Path(out)
+          frames = json.loads((root / "capture.json").read_text())
+          size = (1920, 1080) if profile == "fullhd-landscape" else (1080, 1920)
+          phases = ("before", "middle", "after", "handoff", "globe")
+          expected = [f"zoom-country-{profile}-{phase}.png" for phase in phases]
+          assert [frame.get("file") for frame in frames] == expected, "missing or unexpected Country phase"
+          for frame in frames:
+              name = frame["file"]
+              assert frame["scenario"] == "zoom-country" and frame["profile"] == profile, name
+              assert frame["backend"] == frame["requestedRenderer"] == backend and not frame["webgpuFellBack"], name
+              assert frame["ready"] and frame["settled"] and frame["pending"] == 0, name
+              assert not frame["error"] and not frame["pageErrors"] and not frame["consoleErrors"], name
+              with Image.open(root / name) as png:
+                  assert png.format == "PNG" and png.size == size, name
+                  png.verify()
+          PY_CAPTURE
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: zoom-evidence-${{ matrix.backend }}
+          name: zoom-country-evidence-${{ matrix.backend }}-${{ matrix.profile }}
           path: test-results/
