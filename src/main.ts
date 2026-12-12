@@ -1,6 +1,6 @@
 import {createTouchInspectionInput,mountTouchInspection,touchInspectionPhone} from "./inspection-touch.ts";
 import { movementReleaseSettings } from "./movement-release-settings.ts";
-import { applyEvidencePin, evidenceAllowsSave, type EvidenceClockState } from "./evidence-clock.ts";
+import { applyEvidencePin, evidenceAllowsPin, evidenceAllowsSave, runEvidenceSafeSave, type EvidenceClockState } from "./evidence-clock.ts";
 import {createInspectionInput} from "./inspection-input.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
@@ -3670,10 +3670,12 @@ async function start() {
       return;
     }
     const { focusCheckpointStore, residentFocusStorageKey } = await import("./resident-focus-storage.ts");
+    if (!evidenceAllowsSave(evidenceClock)) return;
     const storage = focusCheckpointStore(journalStorage, campaign, WORLD_FOUNDATION_VERSION);
     // Keep the same campaign writer for this document's lifetime. A second tab
     // can still display the game, but cannot load or recreate a divergent walk.
     await navigator.locks.request(residentFocusStorageKey(campaign, WORLD_FOUNDATION_VERSION), { ifAvailable: true }, async lock => {
+      if (!evidenceAllowsSave(evidenceClock)) return;
       if (!lock) { focusSaveUnavailable("Another tab owns this campaign's movement preview save."); return; }
       const loaded = storage.load();
       if (loaded.kind === "invalid") { focusSaveUnavailable(loaded.reason); return; }
@@ -3687,7 +3689,10 @@ async function start() {
       hadCarriedFocus = simulation.residentFocusWalkCount > 0;
       writeFocusSave = () => {
         const receipt = simulation.residentFocusCheckpoint(campaign);
-        if (!receipt || storage.save(receipt) === "refused") {
+        const write = runEvidenceSafeSave(evidenceClock, () => receipt ? storage.save(receipt) : "refused");
+        evidenceClock = write.state;
+        if (write.result === "blocked") return;
+        if (!receipt || write.result === "refused") {
           focusSaveUnavailable("Current movement could not be saved. The previous movement save was kept.");
           return;
         }
@@ -3702,7 +3707,8 @@ async function start() {
     });
   };
   const beginFocusSave = () => { void startFocusSave().catch(() => {
-    focusSaveUnavailable("The browser could not open the movement preview save.");
+    if (evidenceAllowsSave(evidenceClock))
+      focusSaveUnavailable("The browser could not open the movement preview save.");
   }); };
   if (residentFocusPreview) document.addEventListener("visibilitychange", () => {
     if (!focusPreviewReady) return;
@@ -5012,19 +5018,6 @@ async function start() {
        * flowing time. Never affects gameplay and is never persisted.
        */
       setEvidenceTick(hour: number | undefined) {
-        // A durable movement-preview checkpoint must never contain evidence time.
-        // Refusing the clock here used to disable every capture tool, because the
-        // movement preview is enabled by default. Disabling the durable save is both
-        // sufficient and safer: the pin works, and no checkpoint written afterwards
-        // can contain evidence time. Saving is suppressed for the rest of the
-        // session, never merely for the pinned moment.
-        if (hour !== undefined) {
-          evidenceClock = applyEvidencePin(evidenceClock, hour);
-          if (!evidenceAllowsSave(evidenceClock) && writeFocusSave) {
-            writeFocusSave = undefined;
-            focusSaveStatus = "disabled — evidence clock";
-          }
-        }
         if (hour === undefined) {
           // Release: keep the instant the world reached, expressed as an offset on
           // the real clock, so Fantasy Time resumes flowing from there instead of
@@ -5035,7 +5028,12 @@ async function start() {
           lastSimulationRealSecond = -1;
           return true;
         }
-        if (!Number.isFinite(hour) || hour < 0 || hour > 24) return false;
+        if (!Number.isFinite(hour) || hour < 0 || hour > 24 || !evidenceAllowsPin(evidenceClock)) return false;
+        evidenceClock = applyEvidencePin(evidenceClock, hour);
+        if (residentFocusSavePreview) {
+          writeFocusSave = undefined;
+          focusSaveStatus = "disabled — evidence clock";
+        }
         // Move FORWARD to the next occurrence of the requested hour. Authoritative
         // Simulation time is monotonic, so a pin that asked to go backwards used to
         // clamp while the local-time label still followed the request — producing

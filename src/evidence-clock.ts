@@ -1,25 +1,12 @@
-/** Evidence clock versus durable campaign saves.
- *
- * A capture tool may pin Fantasy Time so a screenshot cannot land at night. That
- * pinned time must never be written into a durable campaign checkpoint: a later
- * player session would resume from a time that only existed for a photograph.
- *
- * The original guard refused the pin itself whenever the movement preview was
- * enabled. Because the movement preview is on by default, that disabled the clock
- * for every player and every tool, so no capture could pin time at all.
- *
- * Refusing the pin bought no extra safety over switching the save off: once the
- * durable save is disabled, no checkpoint written afterwards can contain the
- * evidence time. So the pin is always honoured and the save is suppressed for the
- * rest of the session, including after the pin is released.
- *
- * Decision only. The browser owns the save writer; no SEED, schedule or resident
- * fact reads this. */
-
+/** Evidence sessions and durable movement writes are mutually exclusive.
+ * This state belongs to the document, not the stored campaign. A successful
+ * pin is sticky after release; only a confirmed durable write bars a later pin.
+ */
 export type EvidenceClockState = {
   /** True once any pin has been requested. Sticky by design: releasing a pin does
    * not un-photograph the session, so saving must stay off. */
   used: boolean;
+  durableWrite?: true;
 };
 
 export const initialEvidenceClock: EvidenceClockState = { used: false };
@@ -29,7 +16,7 @@ export function applyEvidencePin(
   state: EvidenceClockState,
   hour: number | undefined,
 ): EvidenceClockState {
-  if (hour === undefined) return state;
+  if (hour === undefined || state.durableWrite) return state;
   if (!Number.isFinite(hour) || hour < 0 || hour > 24) return state;
   return { used: true };
 }
@@ -37,4 +24,20 @@ export function applyEvidencePin(
 /** Whether a durable movement checkpoint may be written in this session. */
 export function evidenceAllowsSave(state: EvidenceClockState): boolean {
   return !state.used;
+}
+
+export function evidenceAllowsPin(state: EvidenceClockState): boolean {
+  return !state.durableWrite;
+}
+
+type DurableSaveResult = "saved" | "unchanged" | "refused";
+
+/** Recheck at the actual synchronous write boundary, not when a writer is armed. */
+export function runEvidenceSafeSave(
+  state: EvidenceClockState,
+  save: () => DurableSaveResult,
+): { state: EvidenceClockState; result: DurableSaveResult | "blocked" } {
+  if (!evidenceAllowsSave(state)) return { state, result: "blocked" };
+  const result = save();
+  return { state: result === "saved" ? { ...state, durableWrite: true } : state, result };
 }
