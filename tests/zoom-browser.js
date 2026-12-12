@@ -12,6 +12,11 @@ export function zoomTests(test, expect, webgl2) {
     page.on('pageerror', e=>errors.push(e.message));
     page.on('console', m=>{if(m.type()==='error')errors.push(m.text());});
     await page.goto('/');
+    // This matrix measures the existing top-down map, not the new FPS boot.
+    // Use the actual Home control to return to the canonical original map
+    // focus/scale before asserting that pure zoom never changes that focus.
+    await page.locator('#home').click({timeout:240000});
+    await page.waitForFunction(()=>window.advisorWorld?.inspectionEvidence().projection==='orthographic');
     await expandInformation(page);
     await page.waitForFunction(()=>window.advisorWorld?.state.settled);
     expect(await page.evaluate(()=>window.advisorRenderer.backend)).toBe(webgl2?'webgl2':'webgpu');
