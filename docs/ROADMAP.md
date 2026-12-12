@@ -144,6 +144,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S010-003-013 — Keep speech bubbles attached while they fade in ([#1050](https://github.com/sgoxel/The_Advisor_Game/issues/1050))
 - WP-S010-003-014 — Default FPS visibility to 180 m and add in-game graphics settings ([#1065](https://github.com/sgoxel/The_Advisor_Game/issues/1065))
 
+- WP-S010-003-015 — Start in first person and retain the world map on zoom-out ([#1068](https://github.com/sgoxel/The_Advisor_Game/issues/1068))
+
 ## STAGE S009 — Performance, Stability & Release Verification
 
 ### Device performance & runtime reliability

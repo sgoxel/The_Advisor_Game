@@ -2,6 +2,7 @@ import { expandInformation } from "./information-panel.js";
 import fs from 'node:fs';
 import fixtures from './zoom-fixtures.json' with { type: 'json' };
 import { selectTiles } from '../src/world.ts';
+import { HERO_HALF_HEIGHT } from '../src/handoff.ts';
 
 export function zoomTests(test, expect, webgl2) {
   test('same-focus mobile Country palette, every local LOD, handoff and seam/poles', async ({ page }) => {
@@ -12,6 +13,15 @@ export function zoomTests(test, expect, webgl2) {
     page.on('pageerror', e=>errors.push(e.message));
     page.on('console', m=>{if(m.type()==='error')errors.push(m.text());});
     await page.goto('/');
+    // Use the visible zoom-out control to leave FPS first. Initialise
+    // the existing Hero scale as test setup; this compact layout can hide
+    // Home even on the map. The following gestures still use real controls.
+    await page.waitForFunction(()=>window.advisorWorld?.state.ready&&
+      document.getElementById('loading')?.classList.contains('done'),null,{timeout:240000});
+    if(await page.evaluate(()=>window.advisorWorld.inspectionEvidence().projection==='perspective'))
+      await page.locator('#zoom-out').click({timeout:20000});
+    await page.waitForFunction(()=>window.advisorWorld?.inspectionEvidence().projection==='orthographic');
+    await page.evaluate(height=>window.advisorWorld.setHalfHeight(height),HERO_HALF_HEIGHT);
     await expandInformation(page);
     await page.waitForFunction(()=>window.advisorWorld?.state.settled);
     expect(await page.evaluate(()=>window.advisorRenderer.backend)).toBe(webgl2?'webgl2':'webgpu');
