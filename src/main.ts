@@ -59,6 +59,8 @@ import { nearbyCriticalSites } from "./sites.ts";
 import { settlementHomeFor, settlementExteriorFor } from "./settlement-exterior.ts";
 import { daylightAt, daylightAtLongitude, advanceDaylight, type Daylight } from "./daylight.ts";
 import {createNightStarScene} from "./night-star-scene.ts";
+import {nearSkySeedPhase} from "./near-sky-weather.ts";
+import {nearSkyCelestial} from "./near-sky-celestial.ts";
 import { FANTASY_DAY_SECONDS, clockLabel, fantasySecondOfDay, localDayIndex, localSecondOfDay, localWeekday, timeZoneOffsetHours } from "./clock.ts";
 import { anchorNames, buildingPopupCode, updateBuildingPopupOccupants, hideNpcPopup, npcPopupCode, residentObservationPoint, residentFocusPoint, setPopupNavigator, setPopupResidentFocus, setSiteVisitAdvisor, setItemGiveAdvisor, setBelongingsReader, popupFocusHalfHeight, popupOwnedHomeFacing, ownedDoorPinAtFocus, type OwnedDoorViewPin, showBuildingPopup, showNpcPopup, showSettlementPopup, showWildernessPopup, type BuildingInfo } from "./npc-popup.ts";
 import type { Resident } from "./simulation.ts";
@@ -3048,8 +3050,12 @@ async function start() {
   app.scene.layers.insertOpaque(coarseTerrainLayer, 1);
   app.scene.layers.insertOpaque(coverageTerrainLayer, 2);
   camera.camera!.layers = [globe.surfaceLayer.id, coarseTerrainLayer.id, coverageTerrainLayer.id, ...camera.camera!.layers];
-  const nightStars=createNightStarScene(app);
+  const nightStars=createNightStarScene(app,WORLD_SEED);
   camera.camera!.layers=[nightStars.layer.id,...camera.camera!.layers];
+  const mapShadowNormalOffset = .15;
+  // At FPS scale the inherited map bias displaces the receiver by 2.29 m,
+  // erasing most of a human-scale cast shadow. Use a physical 12 cm offset.
+  const fpsShadowNormalOffset = elevationToRenderY(.12);
   const sun = new pc.Entity("Late afternoon sun");
   sun.addComponent("light", {
     type: "directional",
@@ -3059,7 +3065,7 @@ async function start() {
     shadowResolution: 2048,
     shadowDistance: 420,
     shadowBias: 0.3,
-    normalOffsetBias: 0.15,
+    normalOffsetBias: mapShadowNormalOffset,
   });
   sun.setEulerAngles(48, -28, 0);
   app.root.addChild(sun);
@@ -3069,6 +3075,8 @@ async function start() {
    * place at the map focus. Adjacent local zones and frame transitions blend; globe and flat terrain share the same displayed tint.
    */
   let lastDaylightLabel = "", lastLocalDateLabel = "";
+  const celestialSeed=nearSkySeedPhase(WORLD_SEED);
+  let fpsCaster=nearSkyCelestial(0,celestialSeed);
   const applyDaylight = (tick:number,dt:number) => {
     const focusLon=flatToLonLat(view.x,view.z).lon,second=localSecondOfDay(tick,focusLon),
       phase=daylightAt(second).phase,label=`GMT+${timeZoneOffsetHours(focusLon)} · ${phase}`,
@@ -3084,17 +3092,28 @@ async function start() {
     if(lampPoolMaterial){lampPoolMaterial.opacity=.45*glowOpacity;lampPoolMaterial.update();}
     if(hadGlow!==(eveningGlow>GLOW_VISIBILITY_EPSILON))setLayers();
     refreshBuildingGlow(tick);
-    sun.light!.color.set(...light.sunColor);
-    sun.light!.intensity=light.sunIntensity;
-    sun.setEulerAngles(light.sunPitch,light.sunYaw,0);
+    const fpsFocus=inspection&&projectionTransition<=.001&&inspectionViewPoint(inspection.frame,inspection.pose);
+    if(fpsFocus){
+      sun.light!.normalOffsetBias=fpsShadowNormalOffset;
+      fpsCaster=nearSkyCelestial(localSecondOfDay(tick,flatToLonLat(fpsFocus.x,fpsFocus.z).lon),celestialSeed);
+      const moon=fpsCaster.kind==="moon";
+      sun.light!.color.set(...(moon?[.55,.66,1] as const:light.sunColor));
+      sun.light!.intensity=fpsCaster.strength*(moon ? .22 : light.sunIntensity);
+      sun.setEulerAngles(fpsCaster.pitchDeg,fpsCaster.yawDeg,0);
+    }else{
+      sun.light!.normalOffsetBias=mapShadowNormalOffset;
+      sun.light!.color.set(...light.sunColor);
+      sun.light!.intensity=light.sunIntensity;
+      sun.setEulerAngles(light.sunPitch,light.sunYaw,0);
+    }
     characterVisuals.setLighting(sun.up, light.terrainTint);
     // A directional light shines along its -Y axis, so its +Y axis points at the sun.
     const towardsSun=sun.up;sunDirUniform[0]=towardsSun.x;sunDirUniform[1]=towardsSun.y;sunDirUniform[2]=towardsSun.z;
     for(const material of [terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) {
       material?.setParameter("sdSunDir",sunDirUniform);
       material?.setParameter("sdSunDaylight",light.daylight);
-      // Ground shadows fade out as the sun sets (no moon shadows).
-      material?.setParameter("sdShadowStrength",0.45*Math.min(1,Math.max(0,(towardsSun.y-0.02)/0.25))*Math.min(1,light.sunIntensity/0.6));
+      // The visible FPS caster and material light share this direction.
+      material?.setParameter("sdShadowStrength",0.45*Math.min(1,Math.max(0,(towardsSun.y-0.02)/0.25))*Math.min(1,sun.light!.intensity/0.6));
     }
     // Moving water ripples (presentation time, wrapped to keep shader precision).
     const rippleTime=(performance.now()/1000)%600;
@@ -4609,10 +4628,10 @@ async function start() {
     updateHandoff(dt);
     if(inspection){
       const p=inspectionViewPoint(inspection.frame,inspection.pose),focus=flatToLonLat(p.x,p.z);
-      nightStars.update(camera,projectionTransition<=.001,localSecondOfDay(simulation.tick,focus.lon),focus.lat,displayedDaylight?.daylight??1,flatBackdrop);
+      nightStars.update(camera,projectionTransition<=.001,localSecondOfDay(simulation.tick,focus.lon),focus.lat,displayedDaylight?.daylight??1,flatBackdrop,sun.up,fpsCaster);
     }else nightStars.update(camera,false,0,0,1,flatBackdrop);
     sun.light!.castShadows =
-      view.halfHeight < 500 && projectionTransition <= 0.001;
+      view.halfHeight < 500 && projectionTransition <= 0.001 && (!inspection || fpsCaster.strength>.001);
     const destinations =
       projectionTransition > 0.001 || view.halfHeight > 25000
         ? continents.map((c) => ({
