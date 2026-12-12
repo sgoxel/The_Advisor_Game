@@ -2,11 +2,14 @@ import {createTouchInspectionInput,mountTouchInspection,touchInspectionPhone} fr
 import { movementReleaseSettings } from "./movement-release-settings.ts";
 import { applyEvidencePin, evidenceAllowsSave, type EvidenceClockState } from "./evidence-clock.ts";
 import {createInspectionInput} from "./inspection-input.ts";
+import { DEFAULT_GRAPHICS, FPS_DISTANCES, GRAPHICS_PREFERENCES_KEY, GRAPHICS_QUALITIES,
+  fixedGraphicsRatio, readGraphicsPreferences, storeGraphicsPreferences, validGraphicsPreferences,
+  type GraphicsPreferences } from "./graphics-preferences.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
 import {beginDoorInspection,inspectionEntryPlanAt} from "./inspection-entry-target.ts";
 import {inspectionWheelAction,lookInspection,stepInspection,inspectionStepDuration,type InspectionCollision,type InspectionPose} from "./inspection-locomotion.ts";
-import {inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionNearCandidates,inspectionRecenterMotion,inspectionStreamRefresh,inspectionTile,inspectionViewLine,inspectionViewPoint,inspectionVerticalFov,inspectionTerrainFarM,desktopInspectionCoverageView,INSPECTION_LENS} from "./inspection-view.ts";
+import {inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionNearCandidates,inspectionRecenterMotion,inspectionStreamRefresh,inspectionTile,inspectionViewLine,inspectionViewPoint,inspectionVerticalFov,inspectionTerrainCoverageView,INSPECTION_LENS} from "./inspection-view.ts";
 import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
 import {captureInspectionTileSource,createInspectionDetailCache,type InspectionTileSource} from "./inspection-detail-cache.ts";
 import {urgentTerrainTrimPressure} from "./urgent-terrain-pressure.ts";
@@ -1197,7 +1200,7 @@ function applyPresentation() {
       lens.projection=pc.PROJECTION_PERSPECTIVE;
       lens.fov=inspectionVerticalFov(inspection.touch);
       lens.nearClip=elevationToRenderY(INSPECTION_LENS.nearM);
-      lens.farClip=elevationToRenderY(inspectionTerrainFarM(inspection.touch));
+      lens.farClip=elevationToRenderY(graphicsPreferences.distanceM);
       if(sunLight)sunLight.shadowDistance=elevationToRenderY(INSPECTION_LENS.farM);
     }else{
       const distance = view.halfHeight * 2.2 + 200;
@@ -1653,9 +1656,7 @@ function refreshSelection() {
   midForestTerrainMaterial?.setParameter("forestParentWeight", forestBandHigh<=forestBandLow?0:
     forestCoarseWeight(view.halfHeight,[forestBandHigh-(forestBandHigh-forestBandLow)*.25,forestBandHigh]));
   const coverageView=inspection?
-    (inspection.touch ? {...localView,...inspectionViewPoint(inspection.frame,inspection.pose,18),
-      halfHeight:metresToSource(INSPECTION_LENS.farM*1.15)} :
-      desktopInspectionCoverageView(localView,view.aspect,view.pixels)) :view;
+    inspectionTerrainCoverageView(localView,view.aspect,view.pixels,inspection.touch,graphicsPreferences.distanceM) :view;
   coverageTiles=selectTiles(coverageView,Math.max(512,view.pixels*.75),16);
   coverageComplete = false; coverageStartedAt = performance.now(); coverageDurationMs = 0;
   const nextWantedKeys = new Set(wanted.map((tile) => tile.key));
@@ -2200,6 +2201,14 @@ let evidenceTickPinned: number | undefined;
 let evidenceClock: EvidenceClockState = { used: false };
 /** Evidence-only render-scale pin; see setEvidenceRenderScale. */
 let evidenceRenderScale: number | undefined;
+let graphicsPreferences = readGraphicsPreferences(() => localStorage.getItem(GRAPHICS_PREFERENCES_KEY));
+let openGraphicsSettings: (() => void) | undefined;
+function applyGraphicsRatio(ratio: number) {
+  if (ratio !== app.graphicsDevice.maxPixelRatio) {
+    app.graphicsDevice.maxPixelRatio = ratio;
+    app.resizeCanvas();
+  }
+}
 
 /**
  * The single Fantasy Time authority: the tick the world is actually running.
@@ -2378,7 +2387,57 @@ function setTerrainReliefView(enabled: boolean, updateNow = true) {
   if (updateNow) updateCamera();
 }
 
+function setupGraphicsControls() {
+  const gear = $<HTMLButtonElement>("graphics-settings-button");
+  const dialog = $<HTMLDialogElement>("graphics-settings");
+  const distance = $<HTMLSelectElement>("graphics-distance"), quality = $<HTMLSelectElement>("graphics-quality");
+  const feedback = $("graphics-settings-feedback");
+  const labels = { auto: "Auto (adaptive)", low: "Low (50%)", medium: "Medium (75%)", high: "High (100%)" };
+  distance.replaceChildren(...FPS_DISTANCES.map(value => new Option(`${value} m`, String(value))));
+  quality.replaceChildren(...GRAPHICS_QUALITIES.map(value => new Option(labels[value], value)));
+  const reflect = () => {
+    distance.value = String(graphicsPreferences.distanceM);
+    quality.value = graphicsPreferences.quality;
+  };
+  const save = (value: GraphicsPreferences) => {
+    const distanceChanged = value.distanceM !== graphicsPreferences.distanceM;
+    const qualityChanged = value.quality !== graphicsPreferences.quality;
+    graphicsPreferences = value;
+    reflect();
+    const persisted = storeGraphicsPreferences(text => localStorage.setItem(GRAPHICS_PREFERENCES_KEY, text), value);
+    feedback.hidden = persisted;
+    feedback.textContent = persisted ? "" : "This browser could not save these settings. They still apply until you reload.";
+    if (qualityChanged) applyGraphicsRatio(evidenceRenderScale ??
+      fixedGraphicsRatio(value.quality, devicePixelRatio) ?? (devicePixelRatio || 1));
+    if (distanceChanged && inspection) { selectionDirty = true; updateCamera(); }
+  };
+  distance.onchange = quality.onchange = () => save(validGraphicsPreferences({
+    distanceM: Number(distance.value), quality: quality.value,
+  }));
+  $<HTMLButtonElement>("graphics-reset").onclick = () => save({ ...DEFAULT_GRAPHICS });
+  const close = () => {
+    dialog.close();
+    if (inspectionLock?.phase === "paused") {
+      canvas.focus({ preventScroll: true });
+      if (!inspectionLock.resume()) inspectionLock.leave("inspect-location");
+    } else gear.focus({ preventScroll: true });
+  };
+  $<HTMLButtonElement>("graphics-settings-close").onclick = close;
+  $<HTMLButtonElement>("graphics-done").onclick = close;
+  dialog.addEventListener("cancel", event => { event.preventDefault(); close(); });
+  openGraphicsSettings = () => {
+    if (dialog.open) return;
+    pressed.clear(); inspectionInput.clear(); touchInspectionHud?.clear();
+    if (inspectionLock?.phase === "immersive") inspectionLock.pause();
+    reflect();
+    dialog.showModal();
+    distance.focus({ preventScroll: true });
+  };
+  gear.onclick = openGraphicsSettings;
+}
+
 function setupControls() {
+  setupGraphicsControls();
   if(inspectionDetail){
     const status=document.createElement("div");
     status.id="inspection-hint";
@@ -2401,8 +2460,13 @@ function setupControls() {
         pressed.clear();inspectionInput.clear();
         savedFov=camera.camera!.fov;
         document.body.classList.add("inspection-mode");
-        showInspectionHint("Inspection mode · WASD / mouse · Shift sprint · Space jump · Alt crouch · Scroll out or Esc");
+        showInspectionHint("Inspection mode · WASD / mouse · Shift sprint · Space jump · Alt crouch · P graphics · Scroll out or Esc");
         updateCamera();
+      },
+      resumed(){
+        inspectionLookSamples=0;
+        pressed.clear();inspectionInput.clear();
+        showInspectionHint("Inspection mode · WASD / mouse · Shift sprint · Space jump · Alt crouch · P graphics · Scroll out or Esc");
       },
       finished(destination){
         const previous=inspection;
@@ -2666,6 +2730,11 @@ function setupControls() {
       setLayers();
     };
   window.addEventListener("keydown", measureInput<KeyboardEvent>((event) => {
+    if ($<HTMLDialogElement>("graphics-settings").open) return;
+    if (event.code === "KeyP" && document.activeElement === canvas &&
+        !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat) {
+      openGraphicsSettings?.(); event.preventDefault(); return;
+    }
     if(event.key==="Escape"&&inspection?.touch){touchInspectionRequested=false;endTouchInspection(true);event.preventDefault();return;}
     if(event.key==="Escape"&&(inspection||inspectionArmed||inspectionLock?.phase==="requesting")){
       inspectionLock?.leave("previous-map");clearInspectionEntry();event.preventDefault();return;
@@ -2874,7 +2943,7 @@ async function start() {
     }
   });
   // Full native resolution; the update loop steps it down only if the frame rate cannot keep up.
-  device.maxPixelRatio = devicePixelRatio || 1;
+  device.maxPixelRatio = fixedGraphicsRatio(graphicsPreferences.quality, devicePixelRatio) ?? (devicePixelRatio || 1);
   // GPU profiling is opt-in for real measurement only; it may add GPU overhead.
   const profileGpu = new URLSearchParams(window.location.search).has("profile-gpu");
   if (profileGpu && device.gpuProfiler) device.gpuProfiler.enabled = true;
@@ -3873,8 +3942,9 @@ async function start() {
       // Adaptive resolution protects frame rate during play, but an evidence
       // capture must show the native picture, so a pin (never set by gameplay)
       // overrides the decision.
-      const ratio = evidenceRenderScale ?? nextPixelRatio(app.graphicsDevice.maxPixelRatio, resolutionSeconds * 1000 / resolutionFrames, devicePixelRatio || 1);
-      if (ratio !== app.graphicsDevice.maxPixelRatio) { app.graphicsDevice.maxPixelRatio = ratio; app.resizeCanvas(); }
+      const ratio = evidenceRenderScale ?? fixedGraphicsRatio(graphicsPreferences.quality, devicePixelRatio) ??
+        nextPixelRatio(app.graphicsDevice.maxPixelRatio, resolutionSeconds * 1000 / resolutionFrames, devicePixelRatio || 1);
+      applyGraphicsRatio(ratio);
       resolutionFrames = 0; resolutionSeconds = 0;
     }
     const now = Date.now(),
@@ -4819,6 +4889,9 @@ async function start() {
     value: {
       seed: WORLD_SEED,
       nightStarEvidence:nightStars.evidence,
+      graphicsEvidence:()=>({preferences:{...graphicsPreferences},
+        ratio:app.graphicsDevice.maxPixelRatio, nativeRatio:devicePixelRatio||1,
+        coverage:coverageTiles.map(t=>({key:t.key,minX:t.minX,minZ:t.minZ,size:t.size})), coverageComplete}),
       inspectionEvidence:()=>({
         enabled:inspectionInputSupported||phoneInspectionSupported&&phoneLandscape.matches, mode:inspection?.touch?"immersive":inspectionLock?.phase??"map", armed:inspectionArmed,
         projection:camera.camera!.projection===pc.PROJECTION_PERSPECTIVE?"perspective":"orthographic",
