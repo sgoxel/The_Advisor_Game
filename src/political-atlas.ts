@@ -436,9 +436,14 @@ function updateLabels(state: AtlasState, frame: LocalRenderFrame, scale: number,
       height: size.height,
     };
   });
-  const placed = placeLabels(anchors, innerWidth, innerHeight, [
-    ...obstacles(), ...focusedSiteLabelClearance(state, scale),
-  ]);
+  const placed = placeLabels(
+    anchors, innerWidth, innerHeight, obstacles(), focusedSiteLabelClearance(state, scale),
+  );
+  const placedIds = new Set(placed.map((placement) => placement.id));
+  // Keep layout boxes measurable for the observer; hidden cards don't occlude
+  // the site placer, and become visible again on the next safe placement.
+  for (const item of chosen)
+    labelNodes.get(item.id)!.style.visibility = placedIds.has(item.id) ? "" : "hidden";
   leaders.replaceChildren();
   politicalLabelState = [];
   for (const placement of placed) {
