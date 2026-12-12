@@ -56,6 +56,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S004-001-005 — Close visible gaps between doors and their wall frames ([#991](https://github.com/sgoxel/The_Advisor_Game/issues/991))
 - WP-S004-001-006 — Join settlement walls to open double gates ([#996](https://github.com/sgoxel/The_Advisor_Game/issues/996))
 - WP-S004-002-001 — Critical-site UX: readable 3D access, collision-safe labels & dual-backend parity ([#24](https://github.com/sgoxel/The_Advisor_Game/issues/24))
+- WP-S004-002-002 — Critical-site visibility across compact landscape-to-portrait transitions ([#1058](https://github.com/sgoxel/The_Advisor_Game/issues/1058))
+- WP-S004-002-003 — Restore Full HD WebGPU critical-site screenshots in CI ([#1062](https://github.com/sgoxel/The_Advisor_Game/issues/1062))
 
 ## STAGE S005 — Transport Networks & Physical Traversal
 
@@ -94,6 +96,12 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 ### Terrain appearance
 
 - WP-S007-002-001 — Remove the dark circular terrain stamp around settlements at Town zoom ([#894](https://github.com/sgoxel/The_Advisor_Game/issues/894))
+- WP-S007-002-002 — Isolate the ground in the portrait forest zoom check ([#1045](https://github.com/sgoxel/The_Advisor_Game/issues/1045))
+- WP-S007-002-003 — Stabilize the portrait desert zoom color check ([#1047](https://github.com/sgoxel/The_Advisor_Game/issues/1047))
+- WP-S007-002-004 — Wait for the Country zoom preview before capturing ([#1052](https://github.com/sgoxel/The_Advisor_Game/issues/1052))
+- WP-S007-002-005 — Preserve the error that stops Country captures ([#1054](https://github.com/sgoxel/The_Advisor_Game/issues/1054))
+- WP-S007-002-006 — Capture both Country profiles with a working WebGPU software renderer ([#1057](https://github.com/sgoxel/The_Advisor_Game/issues/1057))
+- WP-S007-002-007 — Recover real Full HD landscape WebGL2 Country captures in CI ([#1061](https://github.com/sgoxel/The_Advisor_Game/issues/1061))
 
 ### Water & shore visuals
 
@@ -149,6 +157,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 - WP-S009-001-001 — First-use responsiveness: ≤120s cold, measured +25% CI p95 & SEED-safe streaming ([#21](https://github.com/sgoxel/The_Advisor_Game/issues/21))
 - WP-S009-002-001 — Remove unnecessary map-label work while the camera is still ([#81](https://github.com/sgoxel/The_Advisor_Game/issues/81))
+- WP-S009-002-002 — Measure site idle layout only after real HUD input settles ([#1063](https://github.com/sgoxel/The_Advisor_Game/issues/1063))
 - WP-S009-003-001 — Keep app-owned memory within 1 GB and recover the scene after GPU loss ([#82](https://github.com/sgoxel/The_Advisor_Game/issues/82))
 - WP-S009-006-001 — Persist verified SEED/version-keyed terrain/geography foundations; measure real browser-restart reuse ([#681](https://github.com/sgoxel/The_Advisor_Game/issues/681))
 - WP-S010-006-001 — Measure close-up game performance on a real Galaxy A55 ([#362](https://github.com/sgoxel/The_Advisor_Game/issues/362))
