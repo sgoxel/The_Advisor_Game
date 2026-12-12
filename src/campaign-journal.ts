@@ -33,6 +33,7 @@ const MAX_SUBJECT = 256;
 export const CAMPAIGN_EVENT_TYPES = Object.freeze([
   "site-visit-decided",
   "site-visit-returned",
+  "wildlife-chase-decided",
 ] as const);
 export type CampaignEventType = (typeof CAMPAIGN_EVENT_TYPES)[number];
 
@@ -110,7 +111,7 @@ function boundedText(value: unknown, max: number): value is string {
  * Structural validation of the detail payload per type. A change must describe
  * itself completely enough to be replayed without the session that wrote it.
  */
-function validDetail(type: CampaignEventType, detail: string): boolean {
+function validDetail(type: CampaignEventType, detail: string, tick: number, subject: string): boolean {
   if (!boundedText(detail, MAX_EVENT_DETAIL)) return false;
   let parsed: unknown;
   try {
@@ -127,6 +128,20 @@ function validDetail(type: CampaignEventType, detail: string): boolean {
       Array.isArray(edges) && edges.length >= 2 && edges.length <= 12 &&
       edges.every((code) => boundedText(code, MAX_SUBJECT));
   }
+  if (type === "wildlife-chase-decided") {
+    // Only stable identities, ticks and route references belong in a save.
+    // This is format validation; Simulation must re-resolve both references.
+    const { seed, foundation, eventId, predatorId, homeId, branch, endTick, escape, caught } = record;
+    const routeRef = (value: unknown): boolean => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+      const ref = value as Record<string, unknown>;
+      return Object.keys(ref).length === 2 && boundedText(ref.version, MAX_SUBJECT) && boundedText(ref.id, MAX_SUBJECT);
+    };
+    return Object.keys(record).length === 9 &&
+      [seed, foundation, eventId, predatorId, homeId].every((x) => boundedText(x, MAX_SUBJECT)) &&
+      predatorId !== subject && (branch === "escape" || branch === "caught") &&
+      Number.isSafeInteger(endTick) && (endTick as number) > tick && routeRef(escape) && routeRef(caught);
+  }
   return Number.isSafeInteger(record.homeReturnTick) &&
     (record.homeReturnTick as number) >= 0;
 }
@@ -141,7 +156,7 @@ export function validateCampaignEvent(value: unknown, campaignId?: string): valu
   if (!isEventType(event.type)) return false;
   if (!Number.isSafeInteger(event.tick) || (event.tick as number) < 0) return false;
   if (!boundedText(event.subject, MAX_SUBJECT)) return false;
-  if (!validDetail(event.type, event.detail as string)) return false;
+  if (!validDetail(event.type, event.detail as string, event.tick as number, event.subject)) return false;
   const expected = campaignEventId(event.campaignId, {
     type: event.type,
     tick: event.tick as number,
@@ -168,7 +183,7 @@ export function createCampaignEvent(campaignId: string, parts: EventParts): Crea
     return { ok: false, reason: "Fantasy time must be a whole number of seconds." };
   if (!boundedText(parts.subject, MAX_SUBJECT))
     return { ok: false, reason: "The change has no identifiable subject." };
-  if (!validDetail(parts.type, parts.detail))
+  if (!validDetail(parts.type, parts.detail, parts.tick, parts.subject))
     return { ok: false, reason: "The change does not describe itself well enough to replay." };
   return {
     ok: true,
@@ -417,6 +432,7 @@ export type ReplayedSiteVisit = {
 export function projectSiteVisits(journal: CampaignJournal): ReplayedSiteVisit[] {
   const bySubject = new Map<string, { decided?: ReplayedSiteVisit; returned?: number }>();
   for (const event of journal.events) {
+    if (event.type !== "site-visit-decided" && event.type !== "site-visit-returned") continue;
     const slot = bySubject.get(event.subject) ?? {};
     if (event.type === "site-visit-decided") {
       if (slot.decided) continue;
