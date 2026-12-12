@@ -939,7 +939,8 @@ class Session:
         file = f"{self.name}-{self.profile}{'-' + suffix if suffix else ''}.png"
         path = Path(self.args.out) / file
         resident_proof = suffix in ("resident-canonical-details", "owned-home-entrance", "selected-foot-surface")
-        if resident_proof:
+        atomic_proof = resident_proof or self.args.site_webgpu
+        if atomic_proof:
             # A transient `until:state.settled` can precede more terrain uploads.
             # Both the actual resident and owned doorway must be captured only
             # after fully settled geometry, two rendered frames and ready HUD;
@@ -950,7 +951,7 @@ class Session:
                 SETTLED_FRAMES_JS, polling=250,
                 timeout=min(60000, self.args.timeout * 1000),
             )
-            if self.uninterrupted_render_probe is None:
+            if resident_proof and self.uninterrupted_render_probe is None:
                 # One bounded observation per resident evidence session.
                 # Keep the game running and avoid GPU/scene quiescence here.
                 # A missing probe is UNKNOWN, never a reason to fail a real PNG.
@@ -965,7 +966,7 @@ class Session:
         # WebGPU submits a verified real frame before draining its GPU queue.
         quiesced = False
         try:
-            if resident_proof:
+            if atomic_proof:
                 token = 0
                 for _ in range(24):
                     token = self.page.evaluate(
@@ -979,7 +980,7 @@ class Session:
                         break
                     self.page.wait_for_timeout(250)
                 if not quiesced:
-                    raise CaptureError("no genuinely settled frame for atomic resident/door capture")
+                    raise CaptureError("no genuinely settled frame for atomic evidence capture")
 
             # Pre/post HUD and canonical world state are sampled WHILE the
             # same genuine current-view geometry remains held, not after
@@ -987,7 +988,7 @@ class Session:
             state = self.page.evaluate(STATE_JS)
             tile_status_before = state["tileStatusText"]
             readback_started = time.monotonic()
-            self.capture_viewport(path, require_fresh_paint=resident_proof)
+            self.capture_viewport(path, require_fresh_paint=atomic_proof)
             readback_wall_ms = round((time.monotonic() - readback_started) * 1000, 2)
             post_capture_state = self.page.evaluate(STATE_JS)
             tile_status_after = post_capture_state["tileStatusText"]
@@ -1051,7 +1052,7 @@ class Session:
             raise CaptureError(f"real PNG appears to contain no rendered 3D world: "
                                f"{scene_flat_fraction:.1%} of pixels share one 8-bit RGB bin; "
                                "retain PNG for required manual inspection")
-        if resident_proof and not frame_settled_consistent:
+        if atomic_proof and not frame_settled_consistent:
             raise CaptureError(
                 f"{suffix} PNG cannot prove fully settled geometry: "
                 f"pre={state['ready']}/{state['settled']}/{state['pending']} "

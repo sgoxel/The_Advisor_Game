@@ -105,7 +105,8 @@ jobs:
           assert [record["file"] for record in receipts] == expected, "missing or unexpected site capture"
           for record in receipts:
               name = record["file"]
-              assert record["ready"] and record["settled"], name
+              assert record["ready"] and record["settled"] and record["pending"] == 0, name
+              assert record["postCaptureReadiness"]["consistent"], name
               assert record["launcherProfile"] == "site-webgpu-swiftshader", name
               assert record["backend"] == record["requestedRenderer"] == "webgpu" and not record["webgpuFellBack"], name
               assert not (record["error"] or record["pageErrors"] or record["consoleErrors"]), name
