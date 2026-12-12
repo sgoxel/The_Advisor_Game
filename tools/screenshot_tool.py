@@ -992,6 +992,14 @@ class Session:
                     self.page.wait_for_timeout(250)
                 if not quiesced:
                     raise CaptureError("no genuinely settled frame for atomic evidence capture")
+                # Geometry may already be settled while the visible HUD has
+                # not repainted its ready label. Wait inside the hold, with the
+                # normal render loop running, before taking the pre-shot sample.
+                # Do not edit the label or relax the matching post-shot check.
+                self.page.wait_for_function(
+                    SETTLED_FRAMES_JS, polling=250,
+                    timeout=min(15000, self.args.timeout * 1000),
+                )
 
             # Pre/post HUD and canonical world state are sampled WHILE the
             # same genuine current-view geometry remains held, not after
