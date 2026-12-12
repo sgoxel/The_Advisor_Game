@@ -359,6 +359,15 @@ WEBGPU_ARGS = [
     "--disable-vulkan-surface",
 ]
 
+# Site evidence uses a Linux software presentation profile scoped to that
+# capture, not to gameplay or unrelated screenshot scenarios (#1062).
+SITE_WEBGPU_ARGS = [
+    "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+    "--enable-unsafe-webgpu", "--ignore-gpu-blocklist",
+    "--enable-features=Vulkan", "--use-vulkan=swiftshader",
+    "--use-webgpu-adapter=swiftshader", "--enable-dawn-features=allow_unsafe_apis",
+]
+
 # True when settled, 'error' when the page failed, otherwise false (keep waiting).
 SETTLED_JS = """() => {
   const box = document.getElementById('error'), world = window.advisorWorld;
@@ -455,7 +464,7 @@ class CaptureError(Exception):
 
 
 def launch(playwright: Playwright, renderer: str, chromium: str | None, channel: str | None = None,
-           headed: bool = False) -> Browser:
+           headed: bool = False, *, site_webgpu: bool = False) -> Browser:
     # Headed Xvfb captures use Mesa/OpenGL rather than Chromium SwiftShader:
     # the original software ANGLE path repeatedly lost WebGL2 under real
     # close-scene streaming, even at <250MB and one upload/frame. Headless
@@ -466,7 +475,7 @@ def launch(playwright: Playwright, renderer: str, chromium: str | None, channel:
         # Keep Playwright's default --disable-dev-shm-usage. Forcing Chromium
         # back onto the Xvfb runner's shared-memory-backed path can leave the
         # live WebGPU world responsive but its compositor unable to paint.
-        options.update(args=WEBGPU_ARGS)
+        options.update(args=SITE_WEBGPU_ARGS if site_webgpu else WEBGPU_ARGS)
     if channel:
         # Installed Chromium channels can use their native adapter on Windows;
         # Linux SwiftShader/Vulkan flags are reserved for the bundled CI browser.
@@ -997,6 +1006,8 @@ class Session:
                     for label in (tile_status_before, tile_status_after))
         )
         fell_back = self.args.renderer == "webgpu" and state["backend"] != "webgpu"
+        if self.args.site_webgpu and fell_back:
+            raise CaptureError("site capture did not use native WebGPU")
         record = {
             "file": file, "scenario": self.name, "profile": self.profile,
             "viewport": {"width": self.viewport[0], "height": self.viewport[1]},
@@ -1023,6 +1034,8 @@ class Session:
             "browserChannel": self.args.browser_channel,
             "consoleErrors": list(self.console_errors), "pageErrors": list(self.page_errors),
         }
+        if self.args.site_webgpu:
+            record["launcherProfile"] = "site-webgpu-swiftshader"
         if record["presentation"] is None:
             del record["presentation"]
         self.records.append(record)
@@ -1088,6 +1101,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--touch", action="store_true", help="emulate mobile viewport/touch; does not emulate phone hardware")
     parser.add_argument("--device-scale-factor", type=float, default=1, help="emulated display DPR, not device GPU/RAM emulation")
     parser.add_argument("--renderer", choices=("webgl2", "webgpu"), default="webgl2")
+    parser.add_argument("--site-webgpu", action="store_true", help="Linux CI WebGPU profile for named site capture steps only")
     parser.add_argument("--headed", action="store_true", help="use a real headed Chromium compositor (Linux requires Xvfb or a display)")
     parser.add_argument("--timeout", type=float, default=120, help="seconds per wait (default 120)")
     parser.add_argument("--fixed-time-ms", type=int, help="optional fixed UTC epoch milliseconds for reproducible Fantasy Time; browser timers and animation continue")
@@ -1102,6 +1116,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     for name, known in [(n, PROFILES) for n in args.profiles] + [(n, SCENARIOS) for n in names]:
         if name not in known:
             parser.error(f"unknown name '{name}'; choose from {', '.join(known)}")
+    if args.site_webgpu and (not sys.platform.startswith("linux") or args.renderer != "webgpu"
+                            or args.name != "sites" or not args.steps or names
+                            or args.headed or args.browser_channel):
+        parser.error("--site-webgpu requires Linux, headless --renderer webgpu, --name sites and custom --steps only")
     if not names and not args.steps:
         names = ["village"]
     # Each job is (file name stem, steps); --steps runs after any named scenarios.
@@ -1119,7 +1137,8 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # close the browser when terminated
     write_records(args.out, records)
     with sync_playwright() as playwright:
-        browser = launch(playwright, args.renderer, args.chromium, args.browser_channel, args.headed)
+        browser = launch(playwright, args.renderer, args.chromium, args.browser_channel, args.headed,
+                         site_webgpu=args.site_webgpu)
         try:
             for profile in args.profiles:
                 viewport = (args.width or PROFILES[profile][0], args.height or PROFILES[profile][1])
