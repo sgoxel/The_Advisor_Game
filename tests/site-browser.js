@@ -310,6 +310,18 @@ for (const viewport of [
               }).catch(() => {});
               throw new Error(`Site viewport ${kind}/${profile.name}: ${JSON.stringify(diagnostic)}\n${error}`);
             });
+          const markerAfterCoverage = profile.name === "phone-small" ? await page.evaluate(code => {
+            const world = window.advisorWorld.state, ui = window.advisorSites.state;
+            const marker = document.querySelector(`.critical-site-marker[data-code="${CSS.escape(code)}"]`);
+            return {
+              stamp: performance.now(), visible: ui.visibleCodes.includes(code),
+              hidden: marker?.hidden ?? null, pending: world.pending,
+              scale: world.scaleLabel, view: world.view,
+              uiRevision: ui.uiLayoutRevision,
+              atlasRevision: window.politicalAtlas?.state?.labelLayoutRevision ?? null,
+              placementPass: ui.placementPassCount,
+            };
+          }, site.code) : null;
           await page.waitForTimeout(180);
           expect(await page.evaluate(() => window.advisorSites.state.visibleCount),
             `${kind}/${profile.name}: compact site budget`)
@@ -393,8 +405,8 @@ for (const viewport of [
               c = Math.cos(view.yaw), sin = Math.sin(view.yaw),
               pointX = innerWidth / 2 + ((dx * c - dz * sin) / (view.halfHeight * view.aspect)) * innerWidth / 2,
               pointY = innerHeight / 2 + ((dx * sin + dz * c) * 0.8660254 / view.halfHeight) * innerHeight / 2,
-              markerBox = marker.getBoundingClientRect(),
-              displacement = Math.hypot(markerBox.x + 22 - pointX, markerBox.y + 22 - pointY),
+              markerBox = marker?.getBoundingClientRect(),
+              displacement = markerBox ? Math.hypot(markerBox.x + 22 - pointX, markerBox.y + 22 - pointY) : 0,
               leaderLinked = [...document.querySelectorAll("#critical-site-access line.site-label-leader")]
                 .some(line => Math.hypot(Number(line.getAttribute("x2")) - pointX,
                   Number(line.getAttribute("y2")) - pointY) < 1);
@@ -424,10 +436,36 @@ for (const viewport of [
                 if (intersects) crossedLeaderPairs.push(`${i}/${j}`);
               }
             }
+            const rendered = !!marker && !marker.hidden;
+            const world = window.advisorWorld.state, ui = window.advisorSites.state;
+            const missingMarker = rendered ? null : {
+              stamp: performance.now(), code, viewport: [innerWidth, innerHeight],
+              target: { x: target.x, z: target.z }, projected: { x: pointX, y: pointY },
+              scale: world.scaleLabel, presentation: world.presentation, view,
+              pending: world.pending, settled: world.settled, coverage: world.coverage,
+              selectedCode: ui.selectedCode, visibleCodes: ui.visibleCodes,
+              uiRevision: ui.uiLayoutRevision,
+              atlasRevision: window.politicalAtlas?.state?.labelLayoutRevision ?? null,
+              placementPass: ui.placementPassCount,
+              marker: marker ? {
+                hidden: marker.hidden, classes: marker.className,
+                display: getComputedStyle(marker).display, rect: markerBox.toJSON(),
+              } : null,
+              obstacles: obstacles.slice(0, 30).map(({ node, rect }) => ({
+                name: node.id || node.className, bounds: rect.toJSON(),
+              })),
+            };
             return { conflicts, leaderCrossings, crossedLeaderPairs, displacement, leaderLinked,
-              rendered: !!marker && !marker.hidden, occupied };
+              rendered, occupied, missingMarker };
           }, site.code);
-          expect(geometry.rendered, `${kind}/${profile.name}`).toBe(true);
+          if (!geometry.rendered)
+            await testInfo.attach(`site-${kind}-${profile.name}-postwait.json`, {
+              body: JSON.stringify({ markerAfterCoverage, after: geometry.missingMarker }, null, 2),
+              contentType: "application/json",
+            });
+          expect(geometry.rendered, `${kind}/${profile.name}: ${JSON.stringify({
+            markerAfterCoverage, after: geometry.missingMarker,
+          })}`).toBe(true);
           expect(geometry.conflicts, `${kind}/${profile.name}: ${JSON.stringify(geometry)}`).toEqual([]);
           expect(geometry.leaderCrossings, `${kind}/${profile.name}: ${JSON.stringify(geometry)}`).toEqual([]);
           expect(geometry.crossedLeaderPairs, `${kind}/${profile.name}: crossed leaders`).toEqual([]);
