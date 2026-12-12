@@ -14,7 +14,7 @@ export function captureInspectionTileSource(topVertices:number,data:TileGeometry
   if(!Number.isInteger(topVertices)||topVertices<0||(!topVertices&&!data.inspectionTerrainTops?.length)||
     topVertices*3>data.terrain.positions.length)return;
   const solid:Layers[2][number][]=[{...data.structures,groundOverlays:data.inspectionGroundOverlays,
-    stairTreads:data.inspectionStairTreads},data.detail];
+    stairTreads:data.inspectionStairTreads},{...data.detail,stairTreads:data.inspectionRailTreads}];
   if(data.closeDetail)solid.push({...data.closeDetail,groundOverlays:undefined});
   // Keep only position/index buffers and provenance, not normals, UVs or entity instances.
   const select=({positions,indices,groundOverlays,stairTreads}:Layers[2][number])=>({positions,indices,groundOverlays,stairTreads});

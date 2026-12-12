@@ -140,6 +140,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S010-003-007 — Let FPS inspection cross sidewalks, roads and grass ([#987](https://github.com/sgoxel/The_Advisor_Game/issues/987))
 - WP-S010-003-008 — Add sprint, jump and crouch to FPS inspection ([#988](https://github.com/sgoxel/The_Advisor_Game/issues/988))
 - WP-S010-003-009 — Enter FPS outside the canonical house door ([#992](https://github.com/sgoxel/The_Advisor_Game/issues/992))
+- WP-S010-003-011 — Step over low traversable obstacles in FPS ([#1005](https://github.com/sgoxel/The_Advisor_Game/issues/1005))
 - WP-S010-003-012 — Open FPS automatically in phone landscape with touch controls ([#1021](https://github.com/sgoxel/The_Advisor_Game/issues/1021))
 - WP-S010-003-013 — Keep speech bubbles attached while they fade in ([#1050](https://github.com/sgoxel/The_Advisor_Game/issues/1050))
 - WP-S010-003-014 — Default FPS visibility to 180 m and add in-game graphics settings ([#1065](https://github.com/sgoxel/The_Advisor_Game/issues/1065))
