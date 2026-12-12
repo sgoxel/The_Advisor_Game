@@ -109,6 +109,17 @@ test("resident inspector can resolve facts: S009 cached exact route endpoints pr
   assert.equal(continuousWalkableOffsetSegmentCoordinates(
     { eastM: -2, northM: 0 }, { eastM: 2, northM: 0 }, sampleRealCliff), false,
     "no continuous four-metre resident segment may cross the displayed blocked cliff");
+
+  // #865: a failed line with illegal endpoints would not prove the cliff
+  // blocks a real crossing. Use two legal points on opposite sides.
+  const southwest = { eastM: -128, northM: -128 },
+    northeast = { eastM: 128, northM: 128 };
+  assert.equal(sampleRealCliff(southwest.eastM, southwest.northM), true);
+  assert.equal(sampleRealCliff(northeast.eastM, northeast.northM), true);
+  assert.equal(continuousWalkableOffsetSegmentCoordinates(southwest, northeast, sampleRealCliff), false,
+    "a direct line across the cliff must be rejected even between walkable endpoints");
+  assert.equal(continuousWalkableOffsetSegmentCoordinates(northeast, southwest, sampleRealCliff), false,
+    "the cliff must also block the same crossing in reverse");
 });
 
 const HOUR = 3600;
