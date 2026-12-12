@@ -1,3 +1,4 @@
+import {buildFpsForestGeometry} from "./fps-forest-scene.ts";
 import {createTouchInspectionInput,mountTouchInspection,touchInspectionPhone} from "./inspection-touch.ts";
 import { movementReleaseSettings } from "./movement-release-settings.ts";
 import { applyEvidencePin, evidenceAllowsSave, type EvidenceClockState } from "./evidence-clock.ts";
@@ -357,6 +358,8 @@ let surfaceDetail = 1;
 let lodTransition: { oldKeys: string[]; newKeys: string[]; started: number } | undefined;
 type CachedTile = {
   billboardInput?: BillboardInput;
+  fpsForest?: {treeCount:number; replacement:pc.Entity; replacementBytes:number};
+  noFpsForest?:boolean;
   inspectionSource?:InspectionTileSource;
   kind: TileJobKind;
   tile: Tile;
@@ -370,6 +373,7 @@ type CachedTile = {
   chimneyMouths?:readonly ChimneyMouth[];
 };
 const tileCache = new Map<string, CachedTile>();
+const activeFpsForest = new Set<string>();
 let dogGameFeed:ReturnType<typeof createDogGameFeed>|undefined;
 let wolfGame:ReturnType<typeof startCampaignWolves>|undefined;
 let wolfWork:{lease:NativeEvidenceLease;worker:Worker | null}|undefined;
@@ -1399,6 +1403,7 @@ function uploadGeometry(
 }
 function tileLayerVisible(name:string):boolean {
   if (name === "terrain") return true;
+  if (name === "fpsNature") return false; // updateFpsForest owns this layer.
   if (name === "nature") return layers.nature && reliefSceneryVisible(forestBodiesVisible, bridgeInspectionAngle);
   if (name === "streetTrees") return layers.nature && layers.structures && settlementDetailVisible && smallDetailsVisible && reliefSceneryVisible(forestBodiesVisible, bridgeInspectionAngle);
   if (name === "detail") return layers.structures && layers.nature && settlementDetailVisible && smallDetailsVisible;
@@ -1695,6 +1700,54 @@ function refreshSelection() {
       : "The wild marches";
   updateNavigationHud();
 }
+/** Swap one batch for one batch. At most the nine existing inspection tiles,
+ * one upload per frame; release specialized GPU buffers when leaving the halo. */
+function updateFpsForest(material:pc.StandardMaterial) {
+  const point=inspection&&tileLayerVisible("nature")?inspectionViewPoint(inspection.frame,inspection.pose):undefined;
+  if (!point && !activeFpsForest.size) return;
+  const near=point&&inspectionTile(point.x,point.z);
+  const halo=near?[near,...(inspectionHalo(near)??[]).filter(tile=>tile.key!==near.key)]:[];
+  const wanted=new Set(halo.map(tile=>tile.key));
+  for (const key of activeFpsForest) {
+    const record=tileCache.get(key), close=record?.fpsForest;
+    if (record?.entity.enabled && wanted.has(key) && close?.replacement) continue;
+    if (record && close?.replacement) {
+      close.replacement.destroy();
+      record.bytes-=close.replacementBytes;cachedGeometryBytes-=close.replacementBytes;
+      record.fpsForest=undefined;
+      const standard=record.entity.findByName("nature");
+      if (standard) standard.enabled=tileLayerVisible("nature");
+    }
+    activeFpsForest.delete(key);
+  }
+  let built=false;
+  for (const tile of halo) {
+    const record=tileCache.get(tile.key);
+    if (!record?.entity.enabled || record.noFpsForest || record.tile.size!==2) continue;
+    const standard=record.entity.findByName("nature");
+    if (!standard) {record.noFpsForest=true;continue;}
+    if (!record.fpsForest && !built && !captureStreamingQuiesced &&
+        uploadsThisFrame<streamingBudget.maxUploadsPerFrame) {
+      const {cpuBytes,gpuBytes}=terrainAdmissionEstimate();
+      if(!streamingMemoryReservationFits(cpuBytes,gpuBytes,512*1024,streamingBudget)) continue;
+      built=true;
+      const close=buildFpsForestGeometry(record.tile);
+      if(!close){record.noFpsForest=true;continue;}
+      uploadGeometry(close.geometry,record.entity,"fpsNature",material);
+      const replacement=record.entity.findByName("fpsNature") as pc.Entity|null;
+      if (replacement) {
+        const replacementBytes=estimateGeometryBytes({mesh:close.geometry});
+        record.fpsForest={treeCount:close.treeCount,replacement,replacementBytes};
+        cachedGeometryBytes+=replacementBytes;record.bytes+=replacementBytes;
+        uploadsThisFrame++;
+        maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
+        activeFpsForest.add(tile.key);
+      }
+    }
+    if (record.fpsForest) {standard.enabled=false;record.fpsForest.replacement.enabled=true;}
+  }
+}
+
 function processStreaming(material: pc.StandardMaterial) {
   uploadsThisFrame = 0;
   dispatchResidentQuery();
@@ -1898,6 +1951,7 @@ function processStreaming(material: pc.StandardMaterial) {
         if (!overCacheBudget()) break;
         // MeshInstance destruction releases its mesh reference and GPU buffers.
         record.entity.destroy();
+        activeFpsForest.delete(key);
         tileCache.delete(key);
         inspectionDetail?.drop(key);
         inspectionCachedSourceBytes-=(record.inspectionSource?.charge??0);
@@ -4711,7 +4765,7 @@ async function start() {
     };
     updateRouteOverlay(projectOverlay);
     updateContinuityOverlay(projectOverlay, flatToLonLat(view.x, view.z), { pending: inFlight, prepared: uploads.length, active: activeKeys.length, cached: tileCache.size });
-    if (!errorText) processStreaming(material);
+    if (!errorText) {processStreaming(material);updateFpsForest(material);}
     if (layers.grid && !globeShown)
       for (const key of activeKeys) {
         const t = tileCache.get(key)!.tile;
@@ -4831,6 +4885,8 @@ async function start() {
         map:{x:view.x,z:view.z,halfHeight:view.halfHeight,yaw:view.yaw},
         pose:inspection?.pose??null, source:inspection&&inspectionViewPoint(inspection.frame,inspection.pose),
         eyeM:inspection?inspectionViewLine(inspection.frame,inspection.pose).eyeM:null,
+        forestDetailTiles: [...activeFpsForest],
+        forestDetailTrees: [...activeFpsForest].reduce((count,key)=>count+(tileCache.get(key)?.fpsForest?.treeCount??0),0),
         direction:{x:camera.forward.x,y:camera.forward.y,z:camera.forward.z},
         entryDoor:inspection&&inspectionEntryProbe?.plan.kind==="door"
           ? {code:inspectionEntryProbe.plan.code,...inspectionEntryProbe.plan.door}:null,
