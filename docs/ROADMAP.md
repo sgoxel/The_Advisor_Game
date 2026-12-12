@@ -94,6 +94,12 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 ### Terrain appearance
 
 - WP-S007-002-001 — Remove the dark circular terrain stamp around settlements at Town zoom ([#894](https://github.com/sgoxel/The_Advisor_Game/issues/894))
+- WP-S007-002-002 — Isolate the ground in the portrait forest zoom check ([#1045](https://github.com/sgoxel/The_Advisor_Game/issues/1045))
+- WP-S007-002-003 — Stabilize the portrait desert zoom color check ([#1047](https://github.com/sgoxel/The_Advisor_Game/issues/1047))
+- WP-S007-002-004 — Wait for the Country zoom preview before capturing ([#1052](https://github.com/sgoxel/The_Advisor_Game/issues/1052))
+- WP-S007-002-005 — Preserve the error that stops Country captures ([#1054](https://github.com/sgoxel/The_Advisor_Game/issues/1054))
+- WP-S007-002-006 — Capture both Country profiles with a working WebGPU software renderer ([#1057](https://github.com/sgoxel/The_Advisor_Game/issues/1057))
+- WP-S007-002-007 — Recover real Full HD landscape WebGL2 Country captures in CI ([#1061](https://github.com/sgoxel/The_Advisor_Game/issues/1061))
 
 ### Water & shore visuals
 
@@ -142,6 +148,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S010-003-009 — Enter FPS outside the canonical house door ([#992](https://github.com/sgoxel/The_Advisor_Game/issues/992))
 - WP-S010-003-012 — Open FPS automatically in phone landscape with touch controls ([#1021](https://github.com/sgoxel/The_Advisor_Game/issues/1021))
 - WP-S010-003-013 — Keep speech bubbles attached while they fade in ([#1050](https://github.com/sgoxel/The_Advisor_Game/issues/1050))
+- WP-S010-003-014 — Default FPS visibility to 180 m and add in-game graphics settings ([#1065](https://github.com/sgoxel/The_Advisor_Game/issues/1065))
 
 ## STAGE S009 — Performance, Stability & Release Verification
 

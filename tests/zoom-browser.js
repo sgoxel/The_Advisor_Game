@@ -2,12 +2,25 @@ import { expandInformation } from "./information-panel.js";
 import fs from 'node:fs';
 import fixtures from './zoom-fixtures.json' with { type: 'json' };
 import { selectTiles } from '../src/world.ts';
+import { createCampaign, CAMPAIGN_STORAGE_KEY } from '../src/campaign.ts';
+import { tickAtLocalTime, TIME_SCALE } from '../src/clock.ts';
 
 export function zoomTests(test, expect, webgl2) {
   test('same-focus mobile Country palette, every local LOD, handoff and seam/poles', async ({ page }) => {
-    test.setTimeout(1800000);
+    // Preserve every pair on the slower hosted runner; shell limit is 66 min.
+    test.setTimeout(65*60_000);
     await page.setViewportSize({width:390,height:844});
     if(webgl2) await page.addInitScript(() => Object.defineProperty(navigator,'gpu',{value:undefined,configurable:true}));
+    // Use the same seeded campaign on the ordinary page at a fixed local night
+    // instant. Keep real timers/RAF running: terrain and the displayed light still
+    // settle naturally. Day and dusk are verified in the bounded desert evidence.
+    const campaign = createCampaign(1791362909000, 'ADVISOR-0126-ALDERWICK');
+    const tick = tickAtLocalTime(3, 9 * 60, fixtures.desert.lon);
+    const evidenceNow = campaign.createdAtMs + Math.ceil(tick * 1000 / TIME_SCALE);
+    await page.addInitScript(({storageKey, campaign, evidenceNow})=>{
+      Date.now = () => evidenceNow;
+      localStorage.setItem(storageKey, JSON.stringify(campaign));
+    },{storageKey:CAMPAIGN_STORAGE_KEY,campaign,evidenceNow});
     const errors=[];
     page.on('pageerror', e=>errors.push(e.message));
     page.on('console', m=>{if(m.type()==='error')errors.push(m.text());});
@@ -81,31 +94,54 @@ export function zoomTests(test, expect, webgl2) {
     await page.waitForFunction(()=>window.advisorWorld.state.globe.complete,null,{timeout:240000});
     // Stable ground gate also excludes DOM labels.
     await page.getByRole('button',{name:'Minimize map information',exact:true}).click();
-    await page.addStyleTag({content: '#map-labels, #political-labels, #settlement-overview, #cartographic-roads, #route-overlay { visibility:hidden !important; }'});
-    expect(await page.evaluate(()=>['map-labels','political-labels','settlement-overview','cartographic-roads'].every(id=>{
+    const groundCaptureLabels = '#map-labels, #political-labels, #settlement-overview, #cartographic-roads, #route-overlay, #wilderness-labels';
+    const groundCaptureStyle=await page.addStyleTag({content:`${groundCaptureLabels} { visibility:hidden !important; }`});
+    expect(await page.evaluate(()=>['map-labels','political-labels','settlement-overview','cartographic-roads','wilderness-labels'].every(id=>{
       const layer=document.getElementById(id);
       return layer && getComputedStyle(layer).visibility==='hidden';
     }))).toBeTruthy();
+    // Prove the test override is scoped: removing it must restore normal
+    // visibility, without touching the production Wilderness layer.
+    expect(await groundCaptureStyle.evaluate((style)=>{
+      style.disabled=true;
+      const layer=document.getElementById('wilderness-labels');
+      const restored=!!layer&&getComputedStyle(layer).visibility==='visible';
+      style.disabled=false;
+      return restored && getComputedStyle(layer).visibility==='hidden';
+    })).toBeTruthy();
     const backend=webgl2?'webgl2':'webgpu', out=`test-results/zoom-${backend}`;
     fs.mkdirSync(out,{recursive:true});
     const records=[];
+    const captureProgress = (entry)=>fs.appendFileSync(`${out}/capture-progress.jsonl`, JSON.stringify(entry)+'\n');
     const capture=async(name,height)=>{
+      const started=Date.now();
+      captureProgress({name,height,phase:'start',started});
       await page.evaluate(h=>window.advisorWorld.setHalfHeight(h),height);
       // `settled` becomes true at the end of the LOD blend; cache reclamation runs
       // on the immediately following update. Require both conditions so the gate
       // measures the stable view, while still failing if reclamation never succeeds.
       await page.waitForFunction(()=>{
         const state=window.advisorWorld.state;
-        return state.settled && state.performance.withinBudget;
-      },null,{timeout:180000});
+        const {displayed,target}=state.lighting;
+        return state.settled && state.performance.withinBudget &&
+          !!displayed && !!target && displayed.phase === target.phase &&
+          Math.abs(displayed.daylight-target.daylight) < .0005 &&
+          displayed.terrainTint.every((value,i)=>Math.abs(value-target.terrainTint[i]) < .0005);
+      },null,{timeout:180000,polling:200});
+      const settledMs=Date.now()-started;
       const state=await page.evaluate(()=>{
         const w=window.advisorWorld,s=w.state,f=s.navigation.focus;
-        return {focus:f, sample:w.surface.sample(f.lon,f.lat), surface:s.surface, levels:s.levels, footprint:s.canonicalFootprintM, handoff:s.handoff, performance:s.performance};
+        return {focus:f, sample:w.surface.sample(f.lon,f.lat), surface:s.surface, levels:s.levels, footprint:s.canonicalFootprintM, handoff:s.handoff, performance:s.performance,
+          lighting:s.lighting, evidenceTick:w.clock.tickAt(Date.now()), seed:w.seed};
       });
+      expect(state.evidenceTick).toBe(tick);
+      expect(state.seed).toBe(campaign.seed);
       expect(state.performance.withinBudget).toBeTruthy();
       expect(state.performance.canonicalKeysUnique).toBeTruthy();
       const file=`${out}/${name}.png`;
-      await page.screenshot({path:file});
+      const screenshotAt=Date.now();
+      await page.screenshot({path:file,timeout:90_000});
+      captureProgress({name,height,phase:'done',settledMs,screenshotMs:Date.now()-screenshotAt,totalMs:Date.now()-started});
       return {file,height,...state};
     };
     for(const [name,fixture] of Object.entries(fixtures)) {
@@ -141,6 +177,10 @@ export function zoomTests(test, expect, webgl2) {
         const before=await capture(`${name}-${index}-before`,height*0.999);
         const after=await capture(`${name}-${index}-after`,height*1.001);
         expect(after.focus).toEqual(before.focus);
+        expect(after.evidenceTick).toBe(before.evidenceTick);
+        expect(after.lighting.target).toEqual(before.lighting.target);
+        expect(after.performance.renderScale).toBe(before.performance.renderScale);
+        expect(after.performance.devicePixelRatio).toBe(before.performance.devicePixelRatio);
         expect(after.sample).toEqual(identity);
         expect(before.sample).toEqual(identity);
         for(const state of [before,after]){
@@ -160,6 +200,7 @@ export function zoomTests(test, expect, webgl2) {
     await page.setViewportSize({width:1440,height:900});
     await page.evaluate(()=>window.advisorWorld.navigation.setFocus(-69.7953*Math.PI/180,-10.3192*Math.PI/180));
     for(const [name,h] of [['country-before',4168],['country-after',4176],['handoff',4700],['globe',11000]]) await capture(`desktop-${name}`,h);
+    await groundCaptureStyle.evaluate(style=>style.remove());
     expect(errors).toEqual([]);
   });
 }

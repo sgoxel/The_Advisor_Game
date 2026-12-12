@@ -2195,3 +2195,29 @@ body.inspection-mode :is(.bottom-bar, #focus-coordinates, #compass, #label-leade
 /* Keep the two thumb zones clear without hiding dialogue or travel actions. */
 body.inspection-touch-mode :is(.telemetry,#zoom-in,#zoom-out,#rotate,#relief-view) { display: none; }
 body:has(dialog[open],[aria-modal="true"]:not([hidden])) #inspection-touch { visibility: hidden; }
+
+/* A touch-sized edge control in the existing reserved masthead. */
+#graphics-settings-button {
+  display: grid; flex: 0 0 44px; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 10px;
+  border: 1px solid #e1d09b73; background: #20271feb; color: #fcf0c8;
+}
+#graphics-settings-button .ico { width: 23px; height: 23px; }
+#graphics-settings {
+  box-sizing: border-box; width: min(390px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px); overflow: auto; padding: 18px;
+  border: 1px solid #e1d09b73; border-radius: 14px;
+  background: #20271f; color: #fcf0c8; font: 15px system-ui;
+}
+#graphics-settings::backdrop { background: #13171080; }
+#graphics-settings header, #graphics-settings footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#graphics-settings h2 { font: 600 19px system-ui; margin: 0; }
+#graphics-settings p { font-size: 13px; line-height: 1.4; }
+#graphics-settings label { display: block; margin: 12px 0 5px; }
+#graphics-settings select { width: 100%; }
+#graphics-settings button, #graphics-settings select {
+  min-height: 44px; border: 1px solid #e1d09b73; border-radius: 8px;
+  padding: 5px 10px; color: inherit; background: #313b2d; font: inherit;
+}
+#graphics-settings-close { min-width: 44px; }
+#graphics-settings-done { background: #d4bd7d !important; color: #25271d !important; font-weight: 650 !important; }
+#graphics-settings-button:focus-visible, #graphics-settings :focus-visible { outline: 2px solid #fcdf96; outline-offset: 2px; }
