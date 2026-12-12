@@ -44,3 +44,29 @@ test('error abandons the request without entering or changing map focus',()=>{
   const b=fixture();b.lock.attempt();b.lock.leave('previous-map');b.lock.error();
   assert.deepEqual(b.events,['request']);assert.equal(b.lock.phase,'map');
 });
+
+test('graphics pause keeps the current view and explicitly resumes only on a real lock grant',()=>{
+  const {lock,events,change}=fixture();
+  lock.attempt(); change(true);
+  assert(lock.pause()); assert.equal(lock.phase,'paused');
+  assert(!lock.resume()); // release has not happened yet
+  change(false); assert.equal(lock.phase,'paused');
+  assert(lock.resume()); change(true); assert.equal(lock.phase,'immersive');
+  lock.leave('inspect-location'); change(false);
+  assert.deepEqual(events,['request','began','release','request','inspect-location','release']);
+});
+
+test('a denied graphics resume returns once to the current inspection location',()=>{
+  const {lock,events,change}=fixture();
+  lock.attempt(); change(true); lock.pause(); change(false); lock.resume();
+  lock.error(); assert.equal(lock.phase,'map');
+  assert.deepEqual(events,['request','began','release','request','inspect-location']);
+});
+
+test('cancelling pending graphics resume drains a late grant and finishes once',()=>{
+  const {lock,events,change}=fixture();
+  lock.attempt(); change(true); lock.pause(); change(false); lock.resume();
+  lock.leave('previous-map'); change(true); change(false);
+  assert.equal(lock.phase,'map');
+  assert.deepEqual(events,['request','began','release','request','previous-map','release']);
+});

@@ -1,7 +1,8 @@
+import {DEFAULT_GRAPHICS,FPS_DISTANCES} from "../src/graphics-preferences.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {advanceFocusRoute,inFocusAdmissionArea,metricCursorAt,metricRoutePosition,prepareMetricRoute} from "../src/focus-locomotion.ts";
-import {INSPECTION_LENS,desktopInspectionCoverageView,inspectionTerrainFarM,inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionRecenterMotion,inspectionStreamRefresh,inspectionVerticalFov,inspectionViewLine} from "../src/inspection-view.ts";
+import {INSPECTION_LENS,inspectionTerrainCoverageView,inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionRecenterMotion,inspectionStreamRefresh,inspectionVerticalFov,inspectionViewLine} from "../src/inspection-view.ts";
 import {LocalRenderFrame} from "../src/render-frame.ts";
 import {tileAt,selectTiles} from "../src/world.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as METRES, wrapSourceX} from "../src/planet.ts";
@@ -18,28 +19,29 @@ test("nearest certified entry is deterministic and does not change the map camer
   assert.equal(inspectionEntry(0,{...near,clear:()=>undefined}),undefined);
 });
 
-test("desktop FPS keeps 90 degrees horizontally at 16:9 and only its terrain range increases",()=>{
+test("desktop FPS keeps 90 degrees horizontally, touch retains its lens and default distance is shared",()=>{
   const horizontal = 2 * Math.atan(Math.tan(inspectionVerticalFov() * Math.PI / 360) * 16 / 9) * 180 / Math.PI;
   assert.ok(Math.abs(horizontal - 90) < 1e-9);
   assert.equal(inspectionVerticalFov(true),124);
   assert.equal(INSPECTION_LENS.nearM,.08);
   assert.equal(INSPECTION_LENS.farM,60);
-  assert.equal(inspectionTerrainFarM(),120);
-  assert.equal(inspectionTerrainFarM(true),60);
+  assert.equal(DEFAULT_GRAPHICS.distanceM,180);
+  assert.deepEqual([...FPS_DISTANCES],[60,90,120,150,180]);
 });
 
-test("a capped terrain-only background covers 65, 90, and 115 m in Kerran during walking and camera turns",()=>{
+test("capped terrain-only backgrounds cover both real FPS cones during walking and turning in Kerran",()=>{
   const eye={x:-30827,z:14950},aspect=16/9,pixels=900;
   const frame=new LocalRenderFrame(eye.x,eye.z);
   const coarse=new Map<string,number>();
-  for(const advance of [0,10]){
+  for(const touch of [false,true])for(const farM of [60,180])for(const advance of [0,10]){
+    const slope=Math.tan(inspectionVerticalFov(touch)*Math.PI/360);
     const origin=frame.renderToSource(advance/METRES,0);
-    const view=desktopInspectionCoverageView(origin,aspect,pixels);
+    const view=inspectionTerrainCoverageView(origin,aspect,pixels,touch,farM);
     const tiles=selectTiles(view,Math.max(512,pixels*.75),16);
     assert(tiles.length>0&&tiles.length<=16);
     for(const heading of [0,Math.PI/3,Math.PI/2,Math.PI,3*Math.PI/2]){
       const s=Math.sin(heading),c=Math.cos(heading);
-      for(const depth of [65,90,115])for(const lateral of [-.95*depth,0,.95*depth]){
+      for(const depth of [farM*.5,farM*.75,farM-5])for(const lateral of [-.95*depth*slope*aspect,0,.95*depth*slope*aspect]){
         const sample=frame.renderToSource((advance+s*depth+c*lateral)/METRES,(-c*depth+s*lateral)/METRES);
         const tile=tiles.find(t=>Math.abs(wrapSourceX(sample.x-(t.minX+t.size/2)))<=t.size/2&&
           Math.abs(sample.z-(t.minZ+t.size/2))<=t.size/2);

@@ -1,3 +1,4 @@
+import {DEFAULT_GRAPHICS} from "./graphics-preferences.ts";
 import type {FocusFootprint,FocusPlane} from "./focus-locomotion.ts";
 import {beginInspection,INSPECTION_BODY,INSPECTION_CROUCH,type InspectionCollision,type InspectionPose} from "./inspection-locomotion.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE,SOURCE_PRESENTATION_POLE_DISTANCE as POLE,wrapSourceX} from "./planet.ts";
@@ -9,16 +10,12 @@ import {tileAt,tileForPosition,type Tile,type View} from "./world.ts";
 const DESKTOP_FOV_Y_DEG = 2 * Math.atan(9 / 16) * 180 / Math.PI;
 // The pre-existing 60 m budget still owns close scene queries and shadows.
 export const INSPECTION_LENS = Object.freeze({nearM:.08, farM:60});
-export const DESKTOP_INSPECTION_TERRAIN_FAR_M = 120;
-export function inspectionTerrainFarM(touch = false): number {
-  return touch ? INSPECTION_LENS.farM : DESKTOP_INSPECTION_TERRAIN_FAR_M;
-}
-/** A rotation-invariant terrain-only footprint encloses the far frustum corners,
- * even when the player turns between streaming refreshes. The usual bounded
- * coarse selector still chooses resolution; this does not request fine tiles. */
-export function desktopInspectionCoverageView(eye:{x:number;z:number}, aspect:number, pixels:number):View {
-  const slope = Math.tan(DESKTOP_FOV_Y_DEG * Math.PI / 360);
-  const radius = inspectionTerrainFarM() * Math.hypot(1, slope, slope * aspect);
+/** Rotation-invariant terrain-only footprint for the current frustum.
+ * The bounded coarse selector still owns its resolution and tile budget. */
+export function inspectionTerrainCoverageView(eye:{x:number;z:number}, aspect:number, pixels:number,
+  touch=false, farM:number=DEFAULT_GRAPHICS.distanceM):View {
+  const slope = Math.tan(inspectionVerticalFov(touch) * Math.PI / 360);
+  const radius = farM * Math.hypot(1, slope, slope * aspect);
   return { ...eye, halfHeight:radius/SCALE, aspect:1, pixels,
     yaw:0, elevationAngle:Math.PI/2, cameraSideReach:0 };
 }
