@@ -973,9 +973,10 @@ class Session:
         # ONLY new streaming work atomically in the real page; neither actor
         # Simulation nor resident queries stop. WebGL2 keeps rendering live;
         # WebGPU submits a verified real frame before draining its GPU queue.
+        country_proof = self.name == "zoom-country"
         quiesced = False
         try:
-            if resident_proof:
+            if resident_proof or country_proof:
                 token = 0
                 for _ in range(24):
                     token = self.page.evaluate(
@@ -989,7 +990,7 @@ class Session:
                         break
                     self.page.wait_for_timeout(250)
                 if not quiesced:
-                    raise CaptureError("no genuinely settled frame for atomic resident/door capture")
+                    raise CaptureError("no genuinely settled frame for atomic evidence capture")
 
             # Pre/post HUD and canonical world state are sampled WHILE the
             # same genuine current-view geometry remains held, not after
@@ -1057,7 +1058,7 @@ class Session:
             raise CaptureError(f"real PNG appears to contain no rendered 3D world: "
                                f"{scene_flat_fraction:.1%} of pixels share one 8-bit RGB bin; "
                                "retain PNG for required manual inspection")
-        if resident_proof and not frame_settled_consistent:
+        if (resident_proof or country_proof) and not frame_settled_consistent:
             raise CaptureError(
                 f"{suffix} PNG cannot prove fully settled geometry: "
                 f"pre={state['ready']}/{state['settled']}/{state['pending']} "
