@@ -99,6 +99,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S007-002-004 — Wait for the Country zoom preview before capturing ([#1052](https://github.com/sgoxel/The_Advisor_Game/issues/1052))
 - WP-S007-002-005 — Preserve the error that stops Country captures ([#1054](https://github.com/sgoxel/The_Advisor_Game/issues/1054))
 - WP-S007-002-006 — Capture both Country profiles with a working WebGPU software renderer ([#1057](https://github.com/sgoxel/The_Advisor_Game/issues/1057))
+- WP-S007-002-007 — Recover real Full HD landscape WebGL2 Country captures in CI ([#1061](https://github.com/sgoxel/The_Advisor_Game/issues/1061))
 
 ### Water & shore visuals
 
