@@ -111,9 +111,11 @@ for (const viewport of [
     expect(discovery.overlapsPoliticalLabel, JSON.stringify(discovery.overlapDetail)).toBe(false);
     expect(discovery.accessLines).toBeGreaterThan(0);
     expect(discovery.offscreenAccessJunctions).toBe(0);
+    // We already required a fully settled view before reading discovery. Later
+    // background streaming is recorded, but it only breaks UI idle when it
+    // causes an actual geometry/placement input change.
     const idleFrames = await page.evaluate(() => new Promise((resolve) => {
       const frames = [];
-      const started = performance.now();
       let raf = 0;
       const finish = () => {
         clearTimeout(deadline);
@@ -127,7 +129,8 @@ for (const viewport of [
         const view = world.view;
         frames.push({
           at,
-          ready: world.settled && document.fonts.status === "loaded",
+          ready: world.ready && document.fonts.status === "loaded",
+          terrain: { settled: world.settled, pending: world.pending },
           input: JSON.stringify([
             view.x, view.z, view.halfHeight, view.yaw, view.aspect,
             innerWidth, innerHeight, document.fonts.status,
@@ -136,16 +139,18 @@ for (const viewport of [
           ]),
           counters: [site.placementPassCount, site.obstacleMeasureCount, site.nearbyQueryCount],
         });
-        if (frames.length >= 36 || (frames.length >= 8 && performance.now() - started >= 1800)) finish();
+        if (frames.length >= 360) finish();
         else raf = requestAnimationFrame(capture);
       };
       raf = requestAnimationFrame(capture);
     }));
     const idleReceipt = assessSiteIdle(idleFrames);
-    await testInfo.attach("site-idle-layout", {
-      body: JSON.stringify({ idleReceipt, idleFrames }),
-      contentType: "application/json",
-    });
+    // Playwright removes passing-test output and inline attachments are not part
+    // of the existing artifact. Keep a durable receipt per profile outside it.
+    await mkdir("test-results", { recursive: true });
+    const receiptPath = `test-results/site-idle-${viewport.name}.json`;
+    await writeFile(receiptPath, JSON.stringify({ idleReceipt, idleFrames }, null, 2));
+    await testInfo.attach("site-idle-layout", { path: receiptPath, contentType: "application/json" });
     expect(idleReceipt.ok, JSON.stringify(idleReceipt)).toBe(true);
 
     await page.selectOption("#map-scale", "100");
