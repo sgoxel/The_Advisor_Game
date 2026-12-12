@@ -442,6 +442,15 @@ STATE_JS = """() => {
     error: state.error || (box && !box.hidden ? box.textContent.trim() : ''),
   };
 }"""
+# Sample the same ready frame that satisfied the predicate. A separate
+# page.evaluate round trip may cross another HUD update.
+READY_STATE_JS = f"""async () => {{
+  if (!await ({SETTLED_FRAMES_JS})()) return false;
+  const state = ({STATE_JS})();
+  const label = state.tileStatusText?.toLowerCase() ?? '';
+  return state.ready && state.settled && state.pending === 0 &&
+    label.includes('ready') && !label.includes('refining') && !state.error ? state : false;
+}}"""
 # Uncovered canvas point nearest the canvas centre as [x, y, distance], or null.
 FREE_POINT_JS = """() => {
   const canvas = document.getElementById('world'), box = canvas.getBoundingClientRect(), points = [];
@@ -996,15 +1005,20 @@ class Session:
                 # not repainted its ready label. Wait inside the hold, with the
                 # normal render loop running, before taking the pre-shot sample.
                 # Do not edit the label or relax the matching post-shot check.
-                self.page.wait_for_function(
-                    SETTLED_FRAMES_JS, polling=250,
+                ready_frame = self.page.wait_for_function(
+                    READY_STATE_JS, polling=250,
                     timeout=min(15000, self.args.timeout * 1000),
                 )
+                try:
+                    state = ready_frame.json_value()
+                finally:
+                    ready_frame.dispose()
+            else:
+                state = self.page.evaluate(STATE_JS)
 
             # Pre/post HUD and canonical world state are sampled WHILE the
             # same genuine current-view geometry remains held, not after
             # release when optional prefetch could legitimately resume.
-            state = self.page.evaluate(STATE_JS)
             tile_status_before = state["tileStatusText"]
             readback_started = time.monotonic()
             self.capture_viewport(path, require_fresh_paint=atomic_proof)
