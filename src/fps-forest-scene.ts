@@ -1,0 +1,212 @@
+import { forestCoverForTile, type ForestCover } from "./forest-cover.ts";
+import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
+import {convertTileGeometryToEnu,elevationToRenderY} from "./render-frame.ts";
+import type { ForestFamily, RGB } from "./climate.ts";
+import {
+  buildVegetationGeometry,
+} from "./vegetation-render.ts";
+import type { Tile } from "./world.ts";
+
+type Point = [number, number, number];
+export type VegetationGeometry = {
+  positions: Float32Array;
+  normals: Float32Array;
+  colors: Uint8Array;
+  indices: Uint32Array;
+};
+
+const TREE_COLORS: Readonly<Record<ForestFamily, readonly [RGB, RGB]>> = {
+  "conifer-boreal": [
+    [43, 79, 58],
+    [58, 96, 65],
+  ],
+  "temperate-deciduous-mixed": [
+    [69, 116, 63],
+    [88, 132, 72],
+  ],
+  "warm-dry-woodland": [
+    [104, 117, 69],
+    [124, 132, 76],
+  ],
+};
+
+class Builder {
+  private origin = { x: 0, y: 0, z: 0, sx: 1, sy: 1, sz: 1 };
+  placeAt(x: number, y: number, z: number, sourceZ: number) {
+    const metric = sourceUnitsPerMetreAt(sourceZ);
+    this.origin = { x, y, z, sx: metric.x, sy: metric.z, sz: metric.z };
+  }
+  private positions: number[] = [];
+  private normals: number[] = [];
+  private colors: number[] = [];
+  private indices: number[] = [];
+
+  private triangle(a: Point, b: Point, c: Point, tint: RGB) {
+    // Dense Hero/Close forests emit thousands of triangles. Retain the exact
+    // transform, cross-product and float conversion order without allocating
+    // three transformed points, vector maps and normal arrays per triangle.
+    const o = this.origin,
+      ax = o.x + a[0] * o.sx, ay = o.y + a[1] * o.sy, az = o.z + a[2] * o.sz,
+      bx = o.x + b[0] * o.sx, by = o.y + b[1] * o.sy, bz = o.z + b[2] * o.sz,
+      cx = o.x + c[0] * o.sx, cy = o.y + c[1] * o.sy, cz = o.z + c[2] * o.sz,
+      ux = bx - ax, uy = by - ay, uz = bz - az,
+      vx = cx - ax, vy = cy - ay, vz = cz - az,
+      nx = uy * vz - uz * vy,
+      ny = uz * vx - ux * vz,
+      nz = ux * vy - uy * vx,
+      length = Math.hypot(nx, ny, nz) || 1,
+      normalX = nx / length, normalY = ny / length, normalZ = nz / length,
+      start = this.positions.length / 3;
+    this.positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    this.normals.push(normalX, normalY, normalZ,
+      normalX, normalY, normalZ, normalX, normalY, normalZ);
+    this.colors.push(tint[0], tint[1], tint[2], 255,
+      tint[0], tint[1], tint[2], 255, tint[0], tint[1], tint[2], 255);
+    this.indices.push(start, start + 1, start + 2);
+  }
+
+  private quad(a: Point, b: Point, c: Point, d: Point, tint: RGB) {
+    this.triangle(a, b, c, tint);
+    this.triangle(a, c, d, tint);
+  }
+
+  box(x: number, y: number, z: number, w: number, h: number, d: number, tint: RGB) {
+    const ax = x - w / 2,
+      bx = x + w / 2,
+      az = z - d / 2,
+      bz = z + d / 2,
+      top = y + h;
+    this.quad([ax, y, az], [ax, top, az], [bx, top, az], [bx, y, az], tint);
+    this.quad([bx, y, bz], [bx, top, bz], [ax, top, bz], [ax, y, bz], tint);
+    this.quad([ax, y, bz], [ax, top, bz], [ax, top, az], [ax, y, az], tint);
+    this.quad([bx, y, az], [bx, top, az], [bx, top, bz], [bx, y, bz], tint);
+    this.quad([ax, top, az], [ax, top, bz], [bx, top, bz], [bx, top, az], tint);
+  }
+
+  cone(
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    h: number,
+    tint: RGB,
+    sides: number,
+    rotation: number,
+    apexDX = 0,
+    apexDZ = 0,
+    underside = false,
+  ) {
+    for (let index = 0; index < sides; index++) {
+      const a = rotation + (index * Math.PI * 2) / sides,
+        b = rotation + ((index + 1) * Math.PI * 2) / sides;
+      this.triangle(
+        [x + Math.cos(b) * radius, y, z + Math.sin(b) * radius],
+        [x + apexDX, y + h, z + apexDZ],
+        [x + Math.cos(a) * radius, y, z + Math.sin(a) * radius],
+        tint,
+      );
+      if (underside) this.triangle([x,y,z],
+        [x + Math.cos(a) * radius,y,z + Math.sin(a) * radius],
+        [x + Math.cos(b) * radius,y,z + Math.sin(b) * radius],tint);
+    }
+  }
+
+  branch(rootY: number, heading: number, length: number, rise: number, tint: RGB) {
+    const dx = Math.cos(heading), dz = Math.sin(heading);
+    const ring = (along: number, y: number, width: number, i: number): Point => {
+      const a = i * Math.PI * 2 / 3;
+      return [dx * along - dz * width * Math.cos(a),
+        y + width * Math.sin(a), dz * along + dx * width * Math.cos(a)];
+    };
+    for (let i = 0; i < 3; i++)
+      this.quad(ring(0,rootY,.125,i),ring(length,rootY+rise,.025,i),
+        ring(length,rootY+rise,.025,i+1),ring(0,rootY,.125,i+1),tint);
+    this.triangle(ring(length,rootY+rise,.025,0),ring(length,rootY+rise,.025,2),
+      ring(length,rootY+rise,.025,1),tint);
+  }
+
+  finish(): VegetationGeometry {
+    return {
+      positions: new Float32Array(this.positions),
+      normals: new Float32Array(this.normals),
+      colors: new Uint8Array(this.colors),
+      indices: new Uint32Array(this.indices),
+    };
+  }
+}
+
+function variantAngle(variant: number) {
+  return (((variant >>> 8) % 4096) / 4096) * Math.PI * 2;
+}
+
+const CROWN_PROFILES = [
+  {name:"low", heightFactor:.89, firstFoliageM:2.15},
+  {name:"medium", heightFactor:1.01, firstFoliageM:3.12},
+  {name:"high", heightFactor:1.12, firstFoliageM:4.25},
+] as const;
+
+/** Geometry is addressed by the existing SEED-specific tree variant, never by camera or tile. */
+export function closeForestTreeProfile(patch: Pick<ForestCover,"variant"|"heightM"|"family">) {
+  const v = patch.variant >>> 0, profile = CROWN_PROFILES[(v >>> 19) % CROWN_PROFILES.length];
+  const firstFoliageM = profile.firstFoliageM + ((v >>> 3) % 100) * .006
+    + (patch.family === "conifer-boreal" ? 0 : .22);
+  return {name:profile.name,heightM:patch.heightM * profile.heightFactor,
+    firstFoliageM,branches:2 + ((v >>> 14) % 3)};
+}
+
+function drawCloseForestTree(builder: Builder, patch: ForestCover, timber: RGB) {
+  const p = closeForestTreeProfile(patch), h = p.heightM, low = p.firstFoliageM;
+  const r = patch.radiusM, angle = variantAngle(patch.variant), colors = TREE_COLORS[patch.family];
+  builder.box(0,-.05,0,.48,low + (h-low)*.52 + .05,.48,timber);
+  for (let i = 0; i < p.branches; i++) {
+    const rootY = low * (.58 + .11 * i), length = r * (.39 + .07 * ((patch.variant >>> (i * 3)) % 4));
+    builder.branch(rootY,angle + i*2.399963, length, Math.max(.4,low-rootY+.16+i*.075),timber);
+  }
+  if (patch.family === "conifer-boreal") {
+    const upper = low + (h-low)*.44;
+    builder.cone(0,low,0,r,(h-low)*.83,colors[0],6,angle,0,0,true);
+    builder.cone(0,upper,0,r*.74,h-upper,colors[1],6,angle+.25,0,0,true);
+  } else {
+    builder.cone(0,low,0,r,(h-low)*.91,colors[0],7,angle,r*.12,0,true);
+    const high = low + (h-low)*.13, mid = low + (h-low)*.08;
+    builder.cone(r*.4,high,r*.15,r*.7,h-high,colors[1],6,angle+.4,0,0,true);
+    builder.cone(-r*.32,mid,-r*.22,r*.68,(h-mid)*.91,colors[0],6,angle-.3,0,0,true);
+  }
+}
+
+
+export function buildCloseForestTrees(tile: Tile, trees: readonly ForestCover[]) {
+  const builder = new Builder(), timber: RGB = [78,59,42];
+  for (const tree of trees) {
+    builder.placeAt(tree.x-tile.minX-tile.size/2,elevationToRenderY(tree.y),
+      tree.z-tile.minZ-tile.size/2,tree.z);
+    drawCloseForestTree(builder,tree,timber);
+  }
+  return builder.finish();
+}
+
+/** Generate one tile only after the normal FPS camera enters its near halo.
+ * Preserve the existing rock/isolated-tree prefix exactly: the standard
+ * builder appends forest stands last (4x side + top box, then crown cones).
+ * Do not change the native worker or any authoritative terrain input. */
+export function buildFpsForestGeometry(tile: Tile, forest = forestCoverForTile(tile)) {
+  if (!forest.patches.length) return;
+  const {geometry:base} = buildVegetationGeometry(tile);
+  const forestVertices=forest.patches.reduce((n,tree)=>n+3*(tree.family==="conifer-boreal"?22:29),0);
+  const prefix=base.indices.length-forestVertices;
+  if (prefix<0||base.indices.length!==base.positions.length/3||base.indices[prefix-1]>=prefix) return;
+  const close = buildCloseForestTrees(tile,forest.patches);
+  const positions = new Float32Array(prefix*3+close.positions.length),
+    normals = new Float32Array(prefix*3+close.normals.length),
+    colors = new Uint8Array(prefix*4+close.colors.length),
+    indices = new Uint32Array(prefix+close.indices.length);
+  positions.set(base.positions.subarray(0,prefix*3)); positions.set(close.positions,prefix*3);
+  normals.set(base.normals.subarray(0,prefix*3)); normals.set(close.normals,prefix*3);
+  colors.set(base.colors.subarray(0,prefix*4)); colors.set(close.colors,prefix*4);
+  indices.set(base.indices.subarray(0,prefix));
+  for (let i=0;i<close.indices.length;i++) indices[prefix+i]=close.indices[i]+prefix;
+  const geometry={positions,normals,colors,indices};
+  const empty={positions:new Float32Array(),normals:new Float32Array(),colors:new Uint8Array(),indices:new Uint32Array()};
+  convertTileGeometryToEnu(tile,{terrain:empty,structures:empty,nature:geometry,detail:empty});
+  return {geometry,treeCount:forest.patches.length,nonForestVertices:prefix};
+}
