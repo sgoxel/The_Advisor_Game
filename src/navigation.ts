@@ -106,11 +106,12 @@ export function placeLabels(
   width: number,
   height: number,
   obstacles: Rect[],
+  reserved: Rect[] = [],
 ) {
   const occupied = [...obstacles];
   return [...labels]
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    .map((label) => {
+    .flatMap((label) => {
       const w = Math.min(label.width, width - 16),
         h = label.height;
       const clamp = (x: number, y: number): Rect => ({
@@ -130,9 +131,13 @@ export function placeLabels(
           a.y - b.y ||
           a.x - b.x,
       );
+      const clearsReserved = (rect: Rect) => !reserved.some((r) => overlaps(rect, r, 5));
       const rect =
-        candidates.find((r) => !occupied.some((o) => overlaps(r, o))) ||
-        candidates[0];
+        candidates.find((r) => clearsReserved(r) && !occupied.some((o) => overlaps(r, o))) ||
+        (clearsReserved(candidates[0]) ? candidates[0] : null);
+      // A fallback card must never block an existing focused-site priority
+      // lane. The omitted card remains discoverable through map inspection.
+      if (!rect) return [];
       occupied.push(rect);
       const endX = Math.max(rect.x, Math.min(rect.x + w, label.x)),
         endY = Math.max(rect.y, Math.min(rect.y + h, label.y));

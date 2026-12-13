@@ -134,12 +134,16 @@ jobs:
             COUNTRY_ARGS+=(--country-webgpu)
           fi
           OUT=test-results/zoom-country-${{ matrix.backend }}-${{ matrix.profile }}
-          # The landscape WebGL2 headless readback stalled with and without DISPLAY.
-          # Use the existing headed Mesa/OpenGL compositor only for that cell.
-          if [[ "${{ matrix.backend }}" == webgl2 && "${{ matrix.profile }}" == fullhd-landscape ]]; then
+          XVFB_ARGS=(-a)
+          # WebGL2 uses the headed Mesa/OpenGL compositor for both orientations.
+          # Only portrait needs a taller display than Xvfb's default root.
+          if [[ "${{ matrix.backend }}" == webgl2 ]]; then
             COUNTRY_ARGS+=(--headed)
+            if [[ "${{ matrix.profile }}" == fullhd-portrait ]]; then
+              XVFB_ARGS+=(-s "-screen 0 1440x2304x24")
+            fi
           fi
-          timeout --signal=TERM --kill-after=30s 12m xvfb-run -a python tools/screenshot_tool.py "$PREVIEW_URL" --out "$OUT" --scenario zoom-country --profile "${{ matrix.profile }}" --renderer "${{ matrix.backend }}" --timeout 240 "${COUNTRY_ARGS[@]}"
+          timeout --signal=TERM --kill-after=30s 12m xvfb-run "${XVFB_ARGS[@]}" python tools/screenshot_tool.py "$PREVIEW_URL" --out "$OUT" --scenario zoom-country --profile "${{ matrix.profile }}" --renderer "${{ matrix.backend }}" --timeout 240 "${COUNTRY_ARGS[@]}"
           python - "$OUT" "${{ matrix.backend }}" "${{ matrix.profile }}" <<'PY_CAPTURE'
           import json, sys
           from pathlib import Path

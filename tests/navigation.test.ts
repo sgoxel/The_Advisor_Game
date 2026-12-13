@@ -102,3 +102,18 @@ test("a complete eastward turn returns to the same focus at multiple latitudes",
     assert.ok(surfaceDistance(original, focus) < 1e-6);
   }
 });
+
+test("saturated phone labels cannot overdraw the protected focused-site lane", () => {
+  const view = { width: 360, height: 800 };
+  const lane = { x: 104, y: 316, width: 248, height: 188 };
+  const saturated = [{ x: 0, y: 0, ...view }];
+  const card = { id: "village", x: 207.77, y: 496, width: 92.203125, height: 90 };
+  const ordinary = placeLabels([card], view.width, view.height, saturated);
+  assert.equal(ordinary.length, 1);
+  assert.ok(overlaps(ordinary[0].rect, lane));
+  assert.equal(placeLabels([card], view.width, view.height, saturated, [lane]).length, 0);
+  const unsaturated = placeLabels([card], view.width, view.height, [], [lane]);
+  assert.equal(unsaturated.length, 1);
+  assert.ok(!overlaps(unsaturated[0].rect, lane, 5));
+  assert.deepEqual(placeLabels([card], view.width, view.height, saturated), ordinary);
+});
