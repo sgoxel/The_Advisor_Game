@@ -281,6 +281,23 @@ for (const viewport of [
 
         for (const profile of profiles) {
           await page.setViewportSize({ width: profile.width, height: profile.height });
+          const compactWitness = profile.name === "phone-small" ? async () => page.evaluate(code => {
+            const world = window.advisorWorld.state, ui = window.advisorSites.state;
+            const marker = document.querySelector(`.critical-site-marker[data-code="${CSS.escape(code)}"]`);
+            return {
+              stamp: performance.now(), code, viewport: [innerWidth, innerHeight],
+              scale: world.scaleLabel, pending: world.pending, settled: world.settled,
+              coverage: world.coverage.complete, visible: ui.visibleCodes.includes(code),
+              uiRevision: ui.uiLayoutRevision,
+              atlasRevision: window.politicalAtlas?.state?.labelLayoutRevision ?? null,
+              placementPass: ui.placementPassCount, obstacleMeasures: ui.obstacleMeasureCount,
+              marker: marker ? {
+                hidden: marker.hidden, display: getComputedStyle(marker).display,
+                rect: marker.getBoundingClientRect().toJSON(),
+              } : null,
+            };
+          }, site.code) : null;
+          const atCompactResize = compactWitness ? await compactWitness() : null;
           // Resizing can queue unrelated fine-detail tiles indefinitely on
           // software renderers. Site/label acceptance requires coherent
           // current-view coverage, not global final-detail idleness.
@@ -476,6 +493,7 @@ for (const viewport of [
             return { conflicts, leaderCrossings, crossedLeaderPairs, displacement, leaderLinked,
               rendered, occupied, missingMarker };
           }, site.code);
+          const compactSettled = compactWitness ? await compactWitness() : null;
           if (!geometry.rendered)
             await testInfo.attach(`site-${kind}-${profile.name}-postwait.json`, {
               body: JSON.stringify({ markerAfterCoverage, after: geometry.missingMarker }, null, 2),
@@ -547,6 +565,18 @@ for (const viewport of [
           }, site.code);
           expect(context.visible, `${kind}/${profile.name}`).toBe(true);
           expect(context.covered, `${kind}/${profile.name}: selected site under inspector`).toBe(false);
+          if (compactSettled) {
+            const openedCode = await panel.locator("#critical-site-code").textContent();
+            expect(openedCode).toBe(site.code);
+            expect(compactSettled.marker?.rect.width).toBeGreaterThanOrEqual(44);
+            expect(compactSettled.marker?.rect.height).toBeGreaterThanOrEqual(44);
+            await testInfo.attach(`site-${kind}-360x800-geometry.json`, {
+              body: JSON.stringify({ atResize: atCompactResize, afterCoverage: markerAfterCoverage,
+                afterLayout: compactSettled, geometry, inspector: { openedCode, dimensions, context },
+              }, null, 2),
+              contentType: "application/json",
+            });
+          }
           await panel.locator("#close-critical-site").click();
           await expect(panel).toBeHidden();
         }

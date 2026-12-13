@@ -960,7 +960,9 @@ class Session:
         file = f"{self.name}-{self.profile}{'-' + suffix if suffix else ''}.png"
         path = Path(self.args.out) / file
         resident_proof = suffix in ("resident-canonical-details", "owned-home-entrance", "selected-foot-surface")
-        atomic_proof = resident_proof or self.args.site_webgpu
+        # Critical-site evidence must have the same settled frame guarantee
+        # on both renderers. The Linux GPU launcher is a separate concern.
+        atomic_proof = resident_proof or self.name == "sites" or self.args.site_webgpu
         if atomic_proof:
             # A transient `until:state.settled` can precede more terrain uploads.
             # Both the actual resident and owned doorway must be captured only
