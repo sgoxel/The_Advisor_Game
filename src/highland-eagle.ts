@@ -35,7 +35,8 @@ const land = new Set<TerrainClass>(["highland", "cliff", "snowy-mountain", "coni
 export const EAGLE_HORIZONTAL_CLEARANCE_M = 1.25;
 export const EAGLE_UPPER_CLEARANCE_M = .8;
 const envelope: Readonly<Enu> = { east: EAGLE_HORIZONTAL_CLEARANCE_M, north: EAGLE_HORIZONTAL_CLEARANCE_M, up: EAGLE_UPPER_CLEARANCE_M };
-const soarSeconds = 48, period = 150;
+export const EAGLE_FLIGHT_SECONDS = 48;
+const soarSeconds = EAGLE_FLIGHT_SECONDS, period = 150;
 const launchSeconds = 6, approachSeconds = 8, approachStart = soarSeconds - approachSeconds;
 const datum: Readonly<Enu> = Object.freeze({ east: 0, north: 0, up: 0 });
 const validBox = (b: Box) => axes.every(k => Number.isFinite(b.min[k]) && Number.isFinite(b.max[k]) && b.min[k] <= b.max[k]);
@@ -129,13 +130,44 @@ export function eagleFlightPhase(second: number, start: number): number | null {
   return elapsed >= 0 && second - phase + soarSeconds <= 17 * 3600 && phase < soarSeconds ? phase : null;
 }
 
+/** Existing scheduled phase, independent of speed, camera and rendering. */
+export function eagleNativePhaseAt(eagle: HighlandEagle, tick: number) {
+  if (!Number.isSafeInteger(tick) || tick < 0) throw new RangeError("Expected a non-negative Fantasy tick");
+  const lon = eagle.eyrie.contact.lon;
+  return eagleFlightPhase(localSecondOfDay(tick, lon), eagleSoaringStart(eagle, localDayIndex(tick, lon)));
+}
+
+/** Native phase and inverse on the same certified 3D polyline. */
+export function eagleDistanceAtPhase(eagle: HighlandEagle, time: number): number {
+  const d = eagle.routeDistances, last = d.length - 1;
+  if (time < launchSeconds) return d[1] * (time / launchSeconds) ** 2;
+  if (time >= approachStart) return d[last - 1] + (d[last] - d[last - 1])
+    * (1 - ((soarSeconds - time) / approachSeconds) ** 2);
+  return d[1] + (d[last - 1] - d[1]) * (time - launchSeconds) / (approachStart - launchSeconds);
+}
+
+export function eaglePhaseAtDistance(eagle: HighlandEagle, distance: number): number {
+  const d = eagle.routeDistances, last = d.length - 1;
+  if (distance < d[1]) return launchSeconds * Math.sqrt(distance / d[1]);
+  if (distance >= d[last - 1]) return soarSeconds - approachSeconds
+    * Math.sqrt((d[last] - distance) / (d[last] - d[last - 1]));
+  return launchSeconds + (approachStart - launchSeconds) * (distance - d[1]) / (d[last - 1] - d[1]);
+}
+
+export function highlandEagleOnSegment(eagle: HighlandEagle, i: number, t: number, airborne: boolean) {
+  const { route } = eagle, origin = eagle.eyrie.contact;
+  const a = route[i], b = route[i + 1];
+  const q = { east: a.east + (b.east - a.east) * t, north: a.north + (b.north - a.north) * t, up: a.up + (b.up - a.up) * t };
+  const action: "perch" | "takeoff" | "land" | "soar" = !airborne ? "perch" : i === 0 ? "takeoff"
+    : i === route.length - 2 ? "land" : "soar";
+  return { code: eagle.code, action, position: action === "perch" ? origin : enuToPosition(q, origin),
+    bearing: Math.atan2(b.east - a.east, b.north - a.north), ledgeId: airborne ? null : eagle.eyrie.ledgeId };
+}
+
 /** Pin an authoritative Fantasy tick and get the same facts at every camera
  * distance and after time away. No flight state is advanced by querying. */
 export function highlandEagleAt(eagle: HighlandEagle, tick: number) {
-  if (!Number.isSafeInteger(tick) || tick < 0) throw new RangeError("Expected a non-negative Fantasy tick");
-  const origin = eagle.eyrie.contact, second = localSecondOfDay(tick, origin.lon);
-  const start = eagleSoaringStart(eagle, localDayIndex(tick, origin.lon));
-  const phase = eagleFlightPhase(second, start);
+  const phase = eagleNativePhaseAt(eagle, tick);
   const { route, routeDistances: distances } = eagle, last = route.length - 1;
   const time = phase ?? 0;
   let i: number, t: number;
@@ -159,9 +191,5 @@ export function highlandEagleAt(eagle: HighlandEagle, tick: number) {
     i = lo;
     t = (d - distances[i]) / (distances[i + 1] - distances[i]);
   }
-  const a = route[i], b = route[i + 1];
-  const q = { east: a.east + (b.east - a.east) * t, north: a.north + (b.north - a.north) * t, up: a.up + (b.up - a.up) * t };
-  const action: "perch" | "takeoff" | "land" | "soar" = phase === null ? "perch" : i === 0 ? "takeoff" : i === last - 1 ? "land" : "soar";
-  return { code: eagle.code, action, position: action === "perch" ? origin : enuToPosition(q, origin),
-    bearing: Math.atan2(b.east - a.east, b.north - a.north), ledgeId: phase === null ? eagle.eyrie.ledgeId : null };
+  return highlandEagleOnSegment(eagle, i, t, phase !== null);
 }

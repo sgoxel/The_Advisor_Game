@@ -19,8 +19,7 @@ import type {startCampaignWolves} from "./wolf-game-boot.ts";
 import type {NativeEvidenceLease} from "./wolf-native-evidence-cache.ts";
 import {crowAtlasProof} from "./conifer-crow-atlas.generated.ts";
 import {createCrowReceiptTracker} from "./conifer-crow-receipt.ts";
-import {eagleSupportCertificateBytes} from "./eagle-native-support-packet.ts";
-import {atlasProof as eagleAtlasProof} from "./eagle-native-atlas.generated.ts";
+import {eagleSupportCertificateBytes,eagleSupportHashMatches,selectedEagleCertificate} from "./eagle-native-support-packet.ts";
 import type {createHighlandEagleScene,resolveFixedNativeAtlasEagle} from "./highland-eagle-scene.ts";
 import {CHIMNEY_SMOKE_LIMITS,chimneyMouthsInView,type ChimneyMouth} from "./chimney-smoke.ts";
 import type {createChimneySmokeScene} from "./chimney-smoke-scene.ts";
@@ -3022,6 +3021,7 @@ async function start() {
   let eagleScene: ReturnType<typeof createHighlandEagleScene> | undefined;
   let eagleAuthority: ReturnType<typeof resolveFixedNativeAtlasEagle> = null;
   let eagleRequested = false;
+  const eagleAtlasProof=selectedEagleCertificate(WORLD_SEED);
   let eagleNativeSupportMatch: boolean | null = null, eagleSupportReplyRevision=0;
   const {x:crowCenterX,z:crowCenterZ}=lonLatToSource(crowAtlasProof.center.lon,crowAtlasProof.center.lat);
   let crowScene: ReturnType<typeof import("./conifer-crow-scene.ts").createConiferCrowScene> | undefined;
@@ -3290,14 +3290,16 @@ async function start() {
         fail(`Tile generation failed: ${event.data.error}`);
         return;
       }
-      if(WORLD_SEED===eagleAtlasProof.seed&&event.data.kind==="detail"&&event.data.tile?.key===eagleAtlasProof.supportTile){
-        const revision=++eagleSupportReplyRevision, local=eagleSupportCertificateBytes(event.data);
+      if(eagleAtlasProof&&event.data.kind==="detail"&&event.data.tile?.key===eagleAtlasProof.supportTile){
+        const revision=++eagleSupportReplyRevision, local=
+          "browserSupportHash" in eagleAtlasProof && provenance!==WORLD_SEED ? null :
+          eagleSupportCertificateBytes(event.data,eagleAtlasProof);
         eagleNativeSupportMatch=null;
         if(!local||!globalThis.crypto?.subtle)eagleNativeSupportMatch=false;
         else{
           void crypto.subtle.digest("SHA-256",local).then(hash=>{
             if(revision===eagleSupportReplyRevision)eagleNativeSupportMatch=
-              Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("")===eagleAtlasProof.supportHash;
+              eagleSupportHashMatches(eagleAtlasProof,Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join(""));
           }).catch(()=>{if(revision===eagleSupportReplyRevision)eagleNativeSupportMatch=false;});
         }
       }
@@ -3856,6 +3858,7 @@ async function start() {
     frogScene?.clearFocus(tick);
     gazelleScene?.clearFocus(tick);
     pigeonScene?.clearFocus(tick);
+    eagleScene?.clearFocus(tick);
     rabbitScene?.clearFocus(tick);
     dogScene?.clearFocus(tick);
     wolfGame?.controller.stepFocus(tick);
@@ -4073,7 +4076,7 @@ async function start() {
         })() : undefined;
     wolfGame?.paint(rabbitDetail,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,
       tile=>tileCache.get(tile.key)?.entity.enabled===true,animalFocus);
-    if(ready&&!eagleRequested&&WORLD_SEED==="ADVISOR-0126-ALDERWICK"){
+    if(ready&&!eagleRequested&&eagleAtlasProof){
       eagleRequested=true;
       void import("./highland-eagle-scene.ts").then(({createHighlandEagleScene,resolveFixedNativeAtlasEagle})=>{
         eagleAuthority=resolveFixedNativeAtlasEagle(WORLD_SEED);
@@ -4084,7 +4087,7 @@ async function start() {
       const rim=eagleAuthority.cliff.rim, p=renderFrame.sourceToRender(rim.x,rim.z), q=renderFrame.sourceToRender(view.x,view.z),
         within=Math.hypot(p.x-q.x,p.z-q.z)*CANONICAL_METRES_PER_SOURCE_UNIT;
       const show=rabbitDetail&&within<100&&eagleNativeSupportMatch===true&&tileCache.has(eagleAuthority.supportKey);
-      eagleScene.update(show,rabbitHalfHeightM<=10?"hero":"close",simulationTick);
+      eagleScene.update(show,rabbitHalfHeightM<=10?"hero":"close",simulationTick,animalFocus);
     }
     const crowNear=rabbitDetail&&crowReceipts!==null&&
       Math.hypot(view.x-crowCenterX,view.z-crowCenterZ)*CANONICAL_METRES_PER_SOURCE_UNIT<135;

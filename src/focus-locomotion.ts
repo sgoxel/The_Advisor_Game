@@ -16,6 +16,12 @@ export type FocusFootprint = Readonly<{
 }>;
 export type FocusPace = Readonly<{ nearMps: number; farMps: number }>;
 type SegmentPace = FocusPace | ((segment:number)=>FocusPace);
+/** Monotone, inverse far travel laws in one segment's horizontal metres.
+ * Supports certified paths with native acceleration without changing clipping. */
+export type FarTravelLaw = Readonly<{
+  secondsAt(segment:number, distanceM:number):number;
+  distanceAt(segment:number, seconds:number):number;
+}>;
 export type MetricRouteCursor = Readonly<{
   segment: number;
   segmentDistanceM: number;
@@ -144,7 +150,7 @@ function clipOutline(a: FocusPoint, b: FocusPoint, planes: readonly FocusPlane[]
  * Inactive or paused movement must not be advanced by the caller. */
 export function advanceFocusRoute(
   route: MetricRoute, at: MetricRouteCursor, elapsedRealSeconds: number,
-  pace: SegmentPace, focus?: FocusFootprint,
+  pace: SegmentPace, focus?: FocusFootprint, farTravel?: FarTravelLaw,
 ): MetricRouteCursor {
   validateCursor(route, at);
   if (!Number.isFinite(elapsedRealSeconds) || elapsedRealSeconds < 0) throw new RangeError("Invalid locomotion time");
@@ -187,9 +193,12 @@ export function advanceFocusRoute(
       const end = edge !== undefined && edge > distance + DISTANCE_EPSILON_M &&
         edge < length - DISTANCE_EPSILON_M ? edge : length;
       const speed = near ? segmentPace.nearMps : segmentPace.farMps;
-      const needed = (end - distance) / speed;
+      const law = near ? undefined : farTravel;
+      const startSeconds = law?.secondsAt(segment, distance) ?? 0;
+      const needed = law ? law.secondsAt(segment, end) - startSeconds : (end - distance) / speed;
       if (remaining < needed) {
-        const advanced = distance + remaining * speed;
+        const advanced = law ? Math.min(end, Math.max(distance, law.distanceAt(segment, startSeconds + remaining)))
+          : distance + remaining * speed;
         // A sub-ULP rounding to an endpoint must still normalize its cursor.
         if (advanced >= length) return { segment: segment + 1, segmentDistanceM: 0, insideFocus: near };
         return { segment, segmentDistanceM: advanced, insideFocus: near };
