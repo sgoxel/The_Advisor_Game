@@ -39,6 +39,7 @@ const eagleProofReady = (() => {
 export default defineConfig({
   base: "./",
   define: {
+    __KERRAN_EAGLE_ENABLED__: JSON.stringify(process.env.ADVISOR_EAGLE_KERRAN_PREVIEW!=="0"),
     __EAGLE_NATIVE_INPUTS_AGREE__: JSON.stringify(eagleProofReady),
     __BUILD_VERSION__: JSON.stringify(version),
     __BUILD_SHA__: JSON.stringify(shortSha),

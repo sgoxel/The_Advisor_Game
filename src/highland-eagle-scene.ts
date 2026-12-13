@@ -4,6 +4,7 @@ import {highlandEagleAt} from "./highland-eagle.ts";
 import {enuToPosition,lonLatToSource} from "./planet.ts";
 import {elevationToRenderY,type LocalRenderFrame} from "./render-frame.ts";
 import {resolveFixedNativeAtlasEagle} from "./eagle-native-atlas.ts";
+import {trackEagleFlight,type EagleObservation} from "./eagle-flight-focus.ts";
 export {resolveFixedNativeAtlasEagle} from "./eagle-native-atlas.ts";
 
 type AtlasEagle=NonNullable<ReturnType<typeof resolveFixedNativeAtlasEagle>>;
@@ -15,6 +16,16 @@ export function createHighlandEagleScene(app:pc.AppBase,parent:pc.Entity,frame:L
   material.update();entity.setLocalScale(scale,scale,scale);entity.enabled=false;parent.addChild(entity);
   let item:pc.MeshInstance|undefined, formerTick=-1, counterRebases=-1, tier:EagleTier|undefined,
     truth:ReturnType<typeof highlandEagleAt>|undefined, pose:EaglePose|undefined, tick=-1;
+  let carrier:ReturnType<typeof trackEagleFlight>|undefined,observed:EagleObservation|undefined,movementTick=-1;
+  function advance(now:number,focus?:EagleObservation){
+    if(!authority.bufferedFlight)return;
+    if(!carrier||now<movementTick){
+      carrier=trackEagleFlight(authority.eagle,now);
+      observed=undefined;
+    }
+    carrier.step(now,carrier.footprint(observed));
+    movementTick=now;observed=focus;
+  }
   app.once("destroy",()=>{entity.destroy();for(const m of meshes.values())m.destroy();material.destroy();});
   function project(lon:number,lat:number,alt:number){
     const p=lonLatToSource(lon,lat);
@@ -30,9 +41,11 @@ export function createHighlandEagleScene(app:pc.AppBase,parent:pc.Entity,frame:L
     return geo;
   }
   return {
-    update(visible:boolean,quality:EagleTier,now:number){
+    clearFocus(now:number){advance(now);},
+    update(visible:boolean,quality:EagleTier,now:number,focus?:EagleObservation){
+      advance(now,focus);
       tick=now;
-      if(!truth||formerTick!==tick)truth=highlandEagleAt(authority.eagle,tick);
+      if(!truth||formerTick!==tick)truth=carrier?.read()??highlandEagleAt(authority.eagle,tick);
       const changed=formerTick!==tick||quality!==tier||frame.stats.rebases!==counterRebases||!entity.enabled;
       formerTick=tick;
       if(!visible){entity.enabled=false;return;}
@@ -50,7 +63,7 @@ export function createHighlandEagleScene(app:pc.AppBase,parent:pc.Entity,frame:L
       entity.enabled=true;
     },
     evidence(){
-      return {tick,truth,pose:entity.enabled?pose:null,tier:entity.enabled?tier:null,rendered:entity.enabled,
+      return {tick,truth,movement:carrier?.evidence(),pose:entity.enabled?pose:null,tier:entity.enabled?tier:null,rendered:entity.enabled,
         cliffId:authority.cliff.cliffId,supportKey:authority.supportKey,
         rootY:entity.enabled?entity.getLocalPosition().y:null};
     }
