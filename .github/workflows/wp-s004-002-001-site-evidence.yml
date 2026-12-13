@@ -78,7 +78,8 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx playwright install --with-deps chromium
-      - run: python3 -m pip install playwright==1.63.0
+      - run: python3 -m pip install playwright==1.63.0 pillow==11.3.0
+      - run: python3 -c 'from PIL import Image; assert Image.new("RGB", (1, 1)).size == (1, 1)'
       - name: Verify site interaction on WebGPU
         run: npx playwright test site.spec.js --config tests/config/playwright.webgpu.config.js
       - name: Capture WebGPU critical-place evidence
@@ -92,7 +93,29 @@ jobs:
           done
           RUIN='eval:window.__wpSite=window.advisorSites.sites.find(s=>s.kind==="ruin");eval:window.advisorWorld.navigation.setFocus(window.__wpSite.canonicalPosition.lon,window.__wpSite.canonicalPosition.lat);select:#map-scale=1000;settle;eval:window.advisorSites.state.visibleCodes.includes(window.__wpSite.code)||Promise.reject(new Error("Focused ruin not visible at 1/1000"));shot:ruin-1000;select:#map-scale=20;settle;eval:window.advisorSites.state.visibleCodes.includes(window.__wpSite.code)||Promise.reject(new Error("Focused ruin not visible locally"));shot:ruin-local;eval:window.advisorSites.select(window.__wpSite.code);visible:#critical-site-panel;eval:document.getElementById("critical-site-code").textContent===window.__wpSite.code||Promise.reject(new Error("Wrong ruin inspected"));shot:ruin-inspection'
           CRITICAL='eval:window.__wpSite=[...window.advisorSites.sites].filter(s=>s.kind==="critical-place").sort((a,b)=>b.preparedHeightM-a.preparedHeightM||(a.code<b.code?-1:a.code>b.code?1:0))[0];eval:window.advisorWorld.navigation.setFocus(window.__wpSite.canonicalPosition.lon,window.__wpSite.canonicalPosition.lat);select:#map-scale=1000;settle;eval:window.advisorSites.state.visibleCodes.includes(window.__wpSite.code)||Promise.reject(new Error("Focused critical place not visible at 1/1000"));shot:critical-1000;select:#map-scale=20;settle;eval:window.advisorSites.state.visibleCodes.includes(window.__wpSite.code)||Promise.reject(new Error("Focused critical place not visible locally"));shot:critical-local;eval:window.advisorSites.select(window.__wpSite.code);visible:#critical-site-panel;eval:document.getElementById("critical-site-code").textContent===window.__wpSite.code||Promise.reject(new Error("Wrong critical place inspected"));shot:critical-inspection'
-          python3 tools/screenshot_tool.py http://127.0.0.1:4174/ --out test-results/wp-s004-sites-webgpu --name sites --profile fullhd-landscape,fullhd-portrait --renderer webgpu --timeout 240 --steps "$RUIN;click:#close-critical-site;$CRITICAL"
+          xvfb-run -a python3 tools/screenshot_tool.py http://127.0.0.1:4174/ --out test-results/wp-s004-sites-webgpu --name sites --profile fullhd-landscape,fullhd-portrait --renderer webgpu --site-webgpu --timeout 240 --steps "$RUIN;click:#close-critical-site;$CRITICAL"
+          python3 - <<'PY_SITE'
+          import json, struct
+          from pathlib import Path
+
+          root = Path("test-results/wp-s004-sites-webgpu")
+          receipts = json.loads((root / "capture.json").read_text())
+          profiles = {"fullhd-landscape": (1920, 1080), "fullhd-portrait": (1080, 1920)}
+          phases = ("ruin-1000", "ruin-local", "ruin-inspection", "critical-1000", "critical-local", "critical-inspection")
+          expected = [f"sites-{profile}-{phase}.png" for profile in profiles for phase in phases]
+          assert [record["file"] for record in receipts] == expected, "missing or unexpected site capture"
+          for record in receipts:
+              name = record["file"]
+              assert record["ready"] and record["settled"] and record["pending"] == 0, name
+              assert record["postCaptureReadiness"]["consistent"], name
+              assert record["launcherProfile"] == "site-webgpu-swiftshader", name
+              assert record["backend"] == record["requestedRenderer"] == "webgpu" and not record["webgpuFellBack"], name
+              assert not (record["error"] or record["pageErrors"] or record["consoleErrors"]), name
+              with (root / name).open("rb") as image:
+                  head = image.read(24)
+              assert head[:8].hex() == "89504e470d0a1a0a" and head[12:16] == b"IHDR", name
+              assert struct.unpack(">II", head[16:24]) == profiles[record["profile"]], name
+          PY_SITE
       - uses: actions/upload-artifact@v4
         if: always()
         with:
