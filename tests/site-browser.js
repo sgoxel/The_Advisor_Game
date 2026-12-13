@@ -570,10 +570,13 @@ for (const viewport of [
             expect(openedCode).toBe(site.code);
             expect(compactSettled.marker?.rect.width).toBeGreaterThanOrEqual(44);
             expect(compactSettled.marker?.rect.height).toBeGreaterThanOrEqual(44);
-            await testInfo.attach(`site-${kind}-360x800-geometry.json`, {
-              body: JSON.stringify({ atResize: atCompactResize, afterCoverage: markerAfterCoverage,
-                afterLayout: compactSettled, geometry, inspector: { openedCode, dimensions, context },
-              }, null, 2),
+            const compactReceiptPath = `test-results/site-${kind}-360x800-geometry.json`;
+            await writeFile(compactReceiptPath, JSON.stringify({
+              atResize: atCompactResize, afterCoverage: markerAfterCoverage,
+              afterLayout: compactSettled, geometry, inspector: { openedCode, dimensions, context },
+            }, null, 2));
+            await testInfo.attach(`site-${kind}-360x800-geometry`, {
+              path: compactReceiptPath,
               contentType: "application/json",
             });
           }
