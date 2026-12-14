@@ -46,7 +46,15 @@ try {
  assert.equal(await page.evaluate(()=>window.advisorRenderer.backend),backend);
  const fps=await sample();receipts.first=fps;assert.equal(fps.stars.draws,0);
  const select=(name)=>mobile?page.locator(name).tap():page.locator(name).click();
- await select("#dock-realm");
+ if(mobile){
+  // Phone-width HUD intentionally hides the desktop dock. Exit FPS through
+  // the touch zoom-out control, then use the ordinary map-scale selector.
+  await select("#zoom-out");
+  await until(()=>advisorWorld.inspectionEvidence().projection==="orthographic");
+  const scale=page.locator("#map-scale");
+  const maximum=await scale.locator("option").evaluateAll(opts=>Math.max(...opts.map(o=>Number(o.value))));
+  await scale.selectOption(String(maximum));
+ }else await select("#dock-realm");
  await until(()=>document.body.classList.contains("globe-mode")&&advisorWorld.state.globe.complete&&advisorWorld.globeStarEvidence().draws===1);
  if(mobile){await page.setViewportSize({width:1080,height:1920});await until(()=>document.body.classList.contains("globe-mode")&&advisorWorld.globeStarEvidence().draws===1);}
  const before=await sample();receipts.before=before;
