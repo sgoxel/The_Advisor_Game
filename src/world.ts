@@ -25,6 +25,8 @@ import { metresToSource, sourceUnitsPerMetreAt, physicalFootprintRadius, type Ho
 
 type MorphologyKind = CoreFeature["kind"] | "residence" | "service" | "street" | "street-joint" | "border" | "gate" | "guard-post" | "garden" | "path" | "roadside-tree" | "street-lamp" | "bench" | "planter" | "notice-board" | "trough" | "park" | "yard-prop";
 type MorphologyFeature = {
+  /** A coarse-LOD home omitted only from the normal map mesh. */
+  fpsSupplement?: true;
   kind: MorphologyKind;
   x: number;
   z: number;
@@ -444,7 +446,7 @@ function nearTile(tile: Tile, point: { x: number; z: number }, padding = 5) {
 }
 
 /** S004 morphology overlay. Canonical homes are analytical; a bounded displayed subset is resolved per focused settlement. */
-export function featuresFor(tile: Tile): MorphologyFeature[] {
+export function featuresFor(tile: Tile, includeFpsHomes = false): MorphologyFeature[] {
   const tileCentreX = tile.minX + tile.size * .5, tileCentreZ = tile.minZ + tile.size * .5, localPlaces = nearbyPlaces(tileCentreX, tileCentreZ),
     markers = localPlaces.map((place) => `/F/${place.id}/`), features = coreFeaturesFor(tile).filter((feature) => !markers.some((marker) => feature.code.includes(marker))) as MorphologyFeature[];
   const add = (kind: MorphologyKind, x: number, z: number, variant: number, id: string, metadata: Partial<MorphologyFeature> = {}) => {
@@ -453,7 +455,7 @@ export function featuresFor(tile: Tile): MorphologyFeature[] {
     if (surface.water.kind !== "none" || !surface.walkable) return;
     features.push({ kind, x, z, y: surface.groundHeight, variant, code: `${WORLD_SEED}/${GENERATOR_VERSION}/F/${id}`, ...metadata });
   };
-  const emitPlot = (place: Place, plan: SettlementExteriorPlan, plot: SettlementPlotPlan, point: { x: number; z: number }, homeIndex?: number) => {
+  const emitPlot = (place: Place, plan: SettlementExteriorPlan, plot: SettlementPlotPlan, point: { x: number; z: number }, homeIndex?: number, fpsSupplement?: true) => {
     const kind: MorphologyKind = plot.kind === "house" ? "residence" : plot.kind === "service" ? "service" : plot.kind,
       shop = homeIndex === undefined ? undefined : settlementShopFor(place, homeIndex),
       street = settlementStreetAt(plan, point.x, point.z), dx = street ? wrapSourceX(street.x - point.x) : 0, dz = street ? street.z - point.z : 0,
@@ -469,7 +471,8 @@ export function featuresFor(tile: Tile): MorphologyFeature[] {
       buildingKind = (plot.kind === "service" ? plot.service : plot.kind === "park" ? plot.park : plot.kind) as BuildingKind,
       name = buildingName(shop ?? buildingKind, plot.id, place.name, place.continent, owner, place.kind === "city"),
       label = shop ? (shop === "cafe" ? "Café" : "Restaurant") : plot.service || plot.park || plot.house?.houseType || plot.kind;
-    add(kind, point.x, point.z, digest(`${plot.id}/FEATURE`), `${place.id}/${plot.id}`, { name, shop, service: plot.service, ownerId: plot.ownerId, capacity: plot.capacity, residents: plot.residents, label, entranceX: door.x, entranceZ: door.z, ...(serviceEntry ? { serviceEntrance: serviceEntry.entrance } : {}), yawRad: plot.yawRad, footprintWidth: plot.width, footprintDepth: plot.depth, widthM: plot.widthM, depthM: plot.depthM, parkShape: plot.parkShape, house: plot.house, fieldForm: plot.fieldForm, urban: place.kind === "city" && kind === "residence" });
+    add(kind, point.x, point.z, digest(`${plot.id}/FEATURE`), `${place.id}/${plot.id}`, { name, shop, service: plot.service, ownerId: plot.ownerId, capacity: plot.capacity, residents: plot.residents, label, entranceX: door.x, entranceZ: door.z, ...(serviceEntry ? { serviceEntrance: serviceEntry.entrance } : {}), yawRad: plot.yawRad, footprintWidth: plot.width, footprintDepth: plot.depth, widthM: plot.widthM, depthM: plot.depthM, parkShape: plot.parkShape, house: plot.house, fieldForm: plot.fieldForm, ...(fpsSupplement ? {fpsSupplement} : {}), urban: place.kind === "city" && kind === "residence" });
+    if (fpsSupplement) return;
     // The home path starts at the real front-wall door, not a nearest-road
     // ray from the house centre. Reject perpendicular/rear streets at junctions.
     const houseApproach = kind === "residence"
@@ -634,10 +637,11 @@ export function featuresFor(tile: Tile): MorphologyFeature[] {
     // in Simulation but hid their corresponding actual building.
     for (let index = 6; index < guardEnd; index++) nearbyHomes.add(index);
     for (const index of nearbyHomes) {
-      if (index % stride !== 0 && (index < 6 || index >= guardEnd)) continue;
+      const skippedByCoarseLod = index % stride !== 0 && (index < 6 || index >= guardEnd);
+      if (skippedByCoarseLod && !includeFpsHomes) continue;
       const plot = resolveHome(place, plan, resolution, index), point = resolution.homes.get(plot.id);
       if (point && nearTile(tile, point, 12)) {
-        emitPlot(place, plan, plot, point, index);
+        emitPlot(place, plan, plot, point, index, skippedByCoarseLod ? true : undefined);
         if (small) emitYard(place, plan, plot, point, settlementShopFor(place, index) !== undefined);
       }
     }
