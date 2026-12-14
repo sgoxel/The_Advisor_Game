@@ -2,18 +2,8 @@ import * as pc from "playcanvas";
 import {nightStarAngle,nightStarVisibility} from "./night-star-coordinates.ts";
 import {nearSkySeedPhase,nearSkyWeather} from "./near-sky-weather.ts";
 
-// PlayCanvas recognizes ImageBitmap in _isImageBrowserInterface, and its
-// WebGPU uploader supports it; the public 2.23 type declaration omits it.
-declare module "playcanvas" {
- interface Texture {
-  setSource(source:ImageBitmap,mipLevel?:number):void;
- }
-}
-
-// Celestial-coordinate plate carrée projection (NASA SVS 3895), not galactic.
-// The encoded JPG-derived source retains the original orientation and full sphere.
+import {nasaStarTexture} from "./nasa-star-texture.ts";
 import type {NearSkyCelestial} from "./near-sky-celestial.ts";
-const mapUrl=new URL("./assets/nasa-stars-2k.webp",import.meta.url).href;
 const vs=`attribute vec3 vertex_position;varying vec2 starUv;
 void main(){starUv=vertex_position.xy;gl_Position=vec4(starUv,0.,1.);}`;
 // PlayCanvas extracts WGSL interface declarations and shader resources one line at a time.
@@ -132,31 +122,18 @@ export function createNightStarScene(app:pc.AppBase,worldSeed:string){
  mat.setParameter("starMap",blank);mat.setParameter("skyWeather",weather);mat.setParameter("skyCaster",caster);mat.setParameter("skyMoon",0);
  mat.setParameter("starForward",forward);mat.setParameter("starRight",right);mat.setParameter("starUp",up);
  mat.setParameter("starBase",base);mat.setParameter("starState",state);
- let tex:pc.Texture|undefined,bitmap:ImageBitmap|undefined,started=false,disposed=false,angle=0,weight=0;
+ let tex:pc.Texture|undefined,started=false,disposed=false,angle=0,weight=0;
  let visibleCaster:NearSkyCelestial["kind"]="none";
  const basis=(out:Float32Array,v:pc.Vec3,gain=1)=>{out[0]=v.x*gain;out[1]=v.y*gain;out[2]=v.z*gain;};
  const load=()=>{
   started=true;
-  const image=new Image();
-  image.onload=async()=>{
-   if(disposed||image.naturalWidth!==2048||image.naturalHeight!==1024)return;
-   // WebGPU uploads ImageBitmap/Canvas pixel data, not a detached HTMLImageElement.
-   // Retain the bitmap for device restoration and release it with the texture.
-   if(app.graphicsDevice.isWebGPU){
-    try{bitmap=await createImageBitmap(image);}
-    catch(e){console.warn("Night star texture decode failed",e);return;}
-    if(disposed){bitmap.close();bitmap=undefined;return;}
-   }
-   tex=new pc.Texture(app.graphicsDevice,{
-      name:"NASA SVS 3895 celestial star map",width:2048,height:1024,mipmaps:true,flipY:false,
-      addressU:pc.ADDRESS_REPEAT,addressV:pc.ADDRESS_CLAMP_TO_EDGE,
-      minFilter:pc.FILTER_LINEAR_MIPMAP_LINEAR,magFilter:pc.FILTER_LINEAR});
-   if(bitmap)tex.setSource(bitmap);else tex.setSource(image);
-   mat.setParameter("starMap",tex);
-  };
-  image.src=mapUrl;
+  void nasaStarTexture(app).then(shared=>{
+   if(disposed||!shared)return;
+   tex=shared;
+   mat.setParameter("starMap",shared);
+  });
  };
- app.once("destroy",()=>{disposed=true;entity.destroy();mesh.destroy();mat.destroy();tex?.destroy();blank.destroy();bitmap?.close();});
+ app.once("destroy",()=>{disposed=true;entity.destroy();mesh.destroy();mat.destroy();blank.destroy();});
  return {layer,
   update(camera:pc.Entity,active:boolean,second:number,latitude:number,daylight:number,sky:pc.Color,casterDirection?:pc.Vec3,celestial?:NearSkyCelestial){
    const c=camera.camera;

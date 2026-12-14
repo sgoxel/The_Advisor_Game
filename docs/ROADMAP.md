@@ -24,6 +24,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 - WP-S002-001-001 — Reference analysis and root contracts for canonical planet scale, pure-zoom UX, wrapped coordinates and performance budgets ([#4](https://github.com/sgoxel/The_Advisor_Game/issues/4))
 - WP-S002-002-001 — Globe Realm view: the Realm level rendered as a sphere ([#5](https://github.com/sgoxel/The_Advisor_Game/issues/5))
+- WP-S002-002-002 — Rotate the NASA star backdrop with the Globe ([#1087](https://github.com/sgoxel/The_Advisor_Game/issues/1087))
 - WP-S002-002-002 — Latency-bounded focus-preserving pure-zoom globe↔local handoff with destination-ready LOD and zero blank frames ([#6](https://github.com/sgoxel/The_Advisor_Game/issues/6))
 - WP-S002-002-003 — Responsive globe/local navigation HUD and Realm framing: truthful scale/ruler, wrap-safe input, labels and seven-viewport UX ([#7](https://github.com/sgoxel/The_Advisor_Game/issues/7))
 - WP-S002-002-004 — Pure-zoom orientation regression: consistent ENU/globe axes, drag/picking continuity and deployed evidence ([#56](https://github.com/sgoxel/The_Advisor_Game/issues/56))

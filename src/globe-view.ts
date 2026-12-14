@@ -1,5 +1,6 @@
 import * as pc from "playcanvas";
 import { PLANET_RADIUS, unitToLonLat, type Unit } from "./planet.ts";
+import {createGlobeStars} from "./globe-stars.ts";
 import { coordinateValue } from "./world.ts";
 
 /** Longitude / latitude segments of the sphere: 96 × 48 quads, 3.75° each. */
@@ -181,6 +182,7 @@ export class GlobeView {
     INK[2] / 255,
   );
   readonly stats = { triangles: 0, textureWidth: 0, textureHeight: 0 };
+  private readonly stars: ReturnType<typeof createGlobeStars>;
   private readonly device: pc.GraphicsDevice;
   private readonly sphere: pc.Entity;
   private readonly surfaceMaterial: pc.StandardMaterial;
@@ -196,7 +198,8 @@ export class GlobeView {
 
   constructor(app: pc.AppBase) {
     this.app = app;
-    app.scene.layers.insertOpaque(this.surfaceLayer, 0);
+    this.stars=createGlobeStars(app);
+    app.scene.layers.insertOpaque(this.surfaceLayer, 1);
     const device = (this.device = app.graphicsDevice);
     this.root = new pc.Entity("Globe");
     this.root.enabled = false;
@@ -261,6 +264,12 @@ export class GlobeView {
       LON_SEGMENTS * (LAT_SEGMENTS * 2 - 2) + SHADE_SEGMENTS;
     this.orient(0, 0, 0);
     app.root.addChild(this.root);
+  }
+
+  get starLayer(){return this.stars.layer;}
+  starEvidence(){return { ...this.stars.evidence(), globe: [this.rotation.x,this.rotation.y,this.rotation.z,this.rotation.w] };}
+  updateStars(camera:pc.Entity,fullGlobe:boolean){
+    this.stars.update(camera,this.rotation,fullGlobe);
   }
 
   /** Small colour-uniform updates; retain the sphere and both textures. */
