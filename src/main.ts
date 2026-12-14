@@ -43,7 +43,7 @@ import { nearbyWilderness } from "./wilderness.ts";
 import { compareText } from "./compare-text.ts";
 import {SETTLEMENT_ICON_FROM_SCALE, settlementSmallDetailsVisible} from "./political-presentation.ts";
 import {closeLightingEnabled, closeLightingWeight, eveningLightWeight} from "./street-lighting.ts";
-import {emergencyTerrainRootVisible,nextForegroundTerrainJob,inspectionSceneryFringe} from "./inspection-terrain-streaming.ts";
+import {emergencyTerrainRootVisible,nextForegroundTerrainJob,fpsDistantCanopyOwnsFrame, inspectionSceneryFringe} from "./inspection-terrain-streaming.ts";
 import {coverageKey, tileJobKey, progressiveDetailKeys, visibleCoverageKeys, type TileJobKind} from "./streaming-coverage.ts";
 import { terrainProgressText, terrainLoadingMessage, residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus, zoomPreparationLabel } from "./readiness-presentation.ts";
 import {elevationToRenderY, visibleSurfaceElevation, tiltedGroundPickDistance, firstComposedSurfaceRayHitDistance} from "./render-frame.ts";
@@ -1417,7 +1417,7 @@ function uploadGeometry(
     layers: coverage ? [coverageTerrainLayer.id] : material === coarseTerrainMaterial ? [coarseTerrainLayer.id] : [pc.LAYERID_WORLD],
     // Close-up props (yard objects, Blender models, furniture) cast shadows too: they only exist at
     // Hero/Close zoom, where the shadow range is fitted tightly around the view (updateCamera).
-    castShadows: name !== "terrain" && !["nightGlow", "lampPools", "fpsDistantHomes"].includes(name),
+    castShadows: name !== "terrain" && !["nightGlow", "lampPools", "fpsDistantHomes", "fpsDistantCanopy"].includes(name),
     receiveShadows: true,
   });
   parent.addChild(entity);
@@ -1428,6 +1428,8 @@ function tileLayerVisible(name:string):boolean {
   if (name === "terrain") return true;
   if (name === "fpsDistantHomes")
     return Boolean(inspection) && graphicsPreferences.quality === "high" && layers.structures && settlementDetailVisible;
+  if (name === "fpsDistantCanopy")
+    return Boolean(inspection) && graphicsPreferences.quality === "high" && layers.nature && forestBodiesVisible;
   if (name === "nature") return layers.nature && reliefSceneryVisible(forestBodiesVisible, bridgeInspectionAngle);
   if (name === "streetTrees") return layers.nature && layers.structures && settlementDetailVisible && smallDetailsVisible && reliefSceneryVisible(forestBodiesVisible, bridgeInspectionAngle);
   if (name === "detail") return layers.structures && layers.nature && settlementDetailVisible && smallDetailsVisible;
@@ -1854,7 +1856,7 @@ function processStreaming(material: pc.StandardMaterial) {
     if(record.entity.enabled) {
       record.used=revision;
       const supplemental = record.entity.findByName("fpsDistantHomes");
-      if(supplemental) supplemental.enabled=tileLayerVisible("fpsDistantHomes");
+      if (supplemental) supplemental.enabled = tileLayerVisible("fpsDistantHomes");
     }
   }
   if (coverageComplete && firstCoherentTerrainSinceWorkersMs === null)
@@ -1963,6 +1965,23 @@ function processStreaming(material: pc.StandardMaterial) {
       if (progress === 1) record.entity.enabled = incoming.has(key);
     }
     if (progress === 1) lodTransition = undefined;
+  }
+  // This runs after the terrain transition retires its old entities so a
+  // distant canopy can take ownership in the exact frame the fine owner ends.
+  const canopyAllowed = tileLayerVisible("fpsDistantCanopy");
+  const currentCanopyOwners = new Set(activeKeys);
+  const outgoingFineTrees: Tile[] = [];
+  if (canopyAllowed) for (const key of lodTransition?.oldKeys ?? []) {
+    if (currentCanopyOwners.has(key)) continue;
+    const record = tileCache.get(key);
+    if (record && record.tile.size <= 8 && record.entity.enabled &&
+        record.entity.findByName("nature")?.enabled) outgoingFineTrees.push(record.tile);
+  }
+  for (const key of enabledFine) {
+    const record = tileCache.get(key);
+    const canopy = record?.entity.findByName("fpsDistantCanopy");
+    if (record && canopy) canopy.enabled = canopyAllowed &&
+      fpsDistantCanopyOwnsFrame(record.tile, currentCanopyOwners.has(key), outgoingFineTrees);
   }
   const poleFeedback =
     poleLimit && performance.now() < poleLimitUntil

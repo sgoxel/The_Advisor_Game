@@ -3,7 +3,7 @@ import { climateSampleAt, type ForestFamily } from "./climate.ts";
 import { sourceToLonLat, wrapSourceX, SOURCE_PRESENTATION_WIDTH } from "./planet.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { forestTextureFor } from "./forest-texture.ts";
-import { coordinateValue, finalSurfaceAt, WORLD_SEED, type Tile } from "./world.ts";
+import { coordinateValue, finalSurfaceAt, WORLD_SEED, tileForPosition, type Tile } from "./world.ts";
 
 export type ForestCover = { code: string; x: number; z: number; y: number; radiusM: number; heightM: number; family: ForestFamily; variant: number };
 const smoothstep = (edge0: number, edge1: number, value: number) => {
@@ -18,17 +18,33 @@ export const TREE_TEXTURE_MIN = .35, TREE_TEXTURE_FULL = .75;
  * pop up out of the dark stands and the light glades stay grass. Farther out the forest is just that texture.
  */
 export function forestCoverForTile(tile: Tile) {
+  return forestCover(tile, false);
+}
+export const FPS_FOREST_CROWN_LIMIT = 192;
+export function fpsForestCoverForTile(tile: Tile) {
+  return forestCover(tile, true);
+}
+function forestCover(tile: Tile, distant: boolean) {
   const fine = tile.size <= 8, spacing = .5,
     patches: ForestCover[] = [];
-  if (!fine) return { patches, fine };
-  const clearings = nearbyWilderness(tile.minX+tile.size/2,tile.minZ+tile.size/2,tile.size+8,24)
+  if (distant ? fine || tile.size > 256 : !fine) return { patches, fine };
+  // Sparse picks are a subset of the exact fine lattice. The phase belongs to
+  // the canonical row, not the render tile, so clipping never rerolls crowns.
+  const stride = distant ? 16 : 1;
+  const clearingsFor = (t: Tile) => nearbyWilderness(t.minX+t.size/2,t.minZ+t.size/2,t.size+8,24)
     .filter(site=>!["forest","lake","waterfall","hill"].includes(site.kind)&&!(site.kind==='cliff'&&site.code.includes('/COUNTRYSIDE/')));
+  const nearClearings = distant ? [] : clearingsFor(tile);
+  const clearingCache = new Map<string, ReturnType<typeof clearingsFor>>();
   for (let gz = Math.floor(tile.minZ / spacing); gz < Math.ceil((tile.minZ + tile.size) / spacing); gz++) {
+    if (distant && ((gz % stride) + stride) % stride !== 0) continue;
+    const phase = distant ? coordinateValue(0, gz, 935) % stride : 0;
     const latitude = sourceToLonLat(0, (gz + .5) * spacing).lat,
       columns = Math.max(1, Math.floor(SOURCE_PRESENTATION_WIDTH * Math.max(.15, Math.cos(latitude)) / spacing)),
       stepX = SOURCE_PRESENTATION_WIDTH / columns;
     for (let gx = Math.floor(tile.minX / stepX); gx < Math.ceil((tile.minX + tile.size) / stepX); gx++) {
-      const address = ((gx % columns) + columns) % columns, variant = coordinateValue(address, gz, 930),
+      const address = ((gx % columns) + columns) % columns;
+      if (distant && address % stride !== phase) continue;
+      const variant = coordinateValue(address, gz, 930),
         jitter = (salt: number) => (coordinateValue(address, gz, salt) / 4294967296 - .5) * .8,
         x = (gx + .5 + jitter(932)) * stepX, z = (gz + .5 + jitter(933)) * spacing;
       if (x < tile.minX || x >= tile.minX + tile.size || z < tile.minZ || z >= tile.minZ + tile.size) continue;
@@ -43,6 +59,12 @@ export function forestCoverForTile(tile: Tile) {
       const radiusM = 3.3 + (variant % 16) * .1;
       // Crowns stay clear of rivers, roadbeds and inhabited land.
       const metric = sourceUnitsPerMetreAt(z);
+      let clearings = nearClearings;
+      if (distant) {
+        const leaf = tileForPosition(wrapSourceX(x), z);
+        clearings = clearingCache.get(leaf.key) ?? clearingsFor(leaf);
+        clearingCache.set(leaf.key, clearings);
+      }
       if(clearings.some(site=>Math.hypot(wrapSourceX(site.x-x)/metric.x,(site.z-z)/metric.z)<site.radiusM+radiusM))continue;
       const edge = radiusM * .6;
       if ([0, 1, 2, 3].some(i => {
@@ -51,6 +73,7 @@ export function forestCoverForTile(tile: Tile) {
       })) continue;
       patches.push({ code: `${WORLD_SEED}/FOREST/TREE/${gz}/${address}`,
         x, z, y: surface.groundHeight, radiusM, heightM: 9 + (variant % 70) * .1, family: climate.forestFamily, variant });
+      if (distant && patches.length === FPS_FOREST_CROWN_LIMIT) return { patches, fine };
     }
   }
   return { patches, fine };
