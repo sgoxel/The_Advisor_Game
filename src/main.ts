@@ -43,7 +43,7 @@ import { nearbyWilderness } from "./wilderness.ts";
 import { compareText } from "./compare-text.ts";
 import {SETTLEMENT_ICON_FROM_SCALE, settlementSmallDetailsVisible} from "./political-presentation.ts";
 import {closeLightingEnabled, closeLightingWeight, eveningLightWeight} from "./street-lighting.ts";
-import {emergencyTerrainRootVisible,nextForegroundTerrainJob} from "./inspection-terrain-streaming.ts";
+import {emergencyTerrainRootVisible,nextForegroundTerrainJob,inspectionSceneryFringe} from "./inspection-terrain-streaming.ts";
 import {coverageKey, tileJobKey, progressiveDetailKeys, visibleCoverageKeys, type TileJobKind} from "./streaming-coverage.ts";
 import { terrainProgressText, terrainLoadingMessage, residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus, zoomPreparationLabel } from "./readiness-presentation.ts";
 import {elevationToRenderY, visibleSurfaceElevation, tiltedGroundPickDistance, firstComposedSurfaceRayHitDistance} from "./render-frame.ts";
@@ -1624,6 +1624,9 @@ function refreshSelection() {
   const limit=Math.floor(streamingBudget.activePatches/2);
   const localView=inspection?{...view,...inspectionViewPoint(inspection.frame,inspection.pose),cameraSideReach:0}:view;
   wanted=selectTiles(localView,190,limit);
+  const coverageView=inspection?
+    inspectionTerrainCoverageView(localView,view.aspect,view.pixels,inspection.touch,graphicsPreferences.distanceM) :view;
+  coverageTiles=selectTiles(coverageView,Math.max(512,view.pixels*.75),16);
   inspectionFocusKeys=[];
   inspectionProtectedTiles.clear();
   if(inspectionDetail&&(inspectionInputSupported||touchInspectionRequested||inspection?.touch)&&inspectionAtLimit()){
@@ -1643,7 +1646,11 @@ function refreshSelection() {
       inspectionFocusKeys=[...preferred.keys()].slice(0,limit);
       for(const key of inspectionFocusKeys)inspectionProtectedTiles.add(key);
       for(const tile of wanted)if(tile.size===2)preferred.set(tile.key,tile);
-      wanted=[...preferred.values()].slice(0,limit);
+      const reserve = inspection && graphicsPreferences.distanceM > 150
+        ? Math.min(Math.floor(limit / 2), Math.max(0, limit - inspectionFocusKeys.length)) : 0;
+      const nearTiles = [...preferred.values()].slice(0,limit - reserve);
+      wanted = reserve ? [...nearTiles,
+        ...inspectionSceneryFringe(coverageTiles, nearTiles, limit - nearTiles.length, tileAt)] : nearTiles;
     }
   }
   inspectionPlanAnchor=inspection?.pose;
@@ -1679,9 +1686,6 @@ function refreshSelection() {
   const [forestBandLow,forestBandHigh]=midForestBand;
   midForestTerrainMaterial?.setParameter("forestParentWeight", forestBandHigh<=forestBandLow?0:
     forestCoarseWeight(view.halfHeight,[forestBandHigh-(forestBandHigh-forestBandLow)*.25,forestBandHigh]));
-  const coverageView=inspection?
-    inspectionTerrainCoverageView(localView,view.aspect,view.pixels,inspection.touch,graphicsPreferences.distanceM) :view;
-  coverageTiles=selectTiles(coverageView,Math.max(512,view.pixels*.75),16);
   coverageComplete = false; coverageStartedAt = performance.now(); coverageDurationMs = 0;
   const nextWantedKeys = new Set(wanted.map((tile) => tile.key));
   for (const tile of wanted)
