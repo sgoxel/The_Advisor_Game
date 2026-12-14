@@ -108,6 +108,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S007-004-001 — Show grass and shrubs at the closest map zoom ([#905](https://github.com/sgoxel/The_Advisor_Game/issues/905))
 - WP-S007-004-002 — Add gentle wind motion to grass, shrubs, and trees ([#922](https://github.com/sgoxel/The_Advisor_Game/issues/922))
 - WP-S007-004-003 — Keep the near forest pattern stable during the 32-to-64 tile zoom switch ([#923](https://github.com/sgoxel/The_Advisor_Game/issues/923))
+- WP-S007-004-007 — Pilot crossed leaf cards with sun and moon shadow gaps ([#1095](https://github.com/sgoxel/The_Advisor_Game/issues/1095))
 
 ### Ambient details
 
