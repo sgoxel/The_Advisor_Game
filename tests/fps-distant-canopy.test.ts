@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {forestCoverForTile,fpsForestCoverForTile,FPS_FOREST_CROWN_LIMIT} from "../src/forest-cover.ts";
 import {buildFpsDistantCanopy} from "../src/vegetation-render.ts";
+import {fpsDistantCanopyOwnsFrame} from "../src/inspection-terrain-streaming.ts";
 import {tileForPosition} from "../src/world.ts";
 
 const forest=tileForPosition(-64151.04067611322,35758.782008539885,11);
@@ -27,4 +28,15 @@ test("distant canopy does not add meshes to fine or nonforest tiles",()=>{
   assert.ok(forestCoverForTile(near).patches.length>0);
   assert.equal(buildFpsDistantCanopy(near),undefined);
   assert.equal(buildFpsDistantCanopy(open),undefined);
+});
+
+
+test("canopy ownership transfers both ways without suppressing adjacent tiles",()=>{
+  const {x,z}=fpsForestCoverForTile(forest).patches[0];
+  const fine=tileForPosition(x,z);
+  const adjacent={...fine,minX:forest.minX+forest.size};
+  assert.equal(fpsDistantCanopyOwnsFrame(forest,false,[]),false,"old outer retires when fine activates");
+  assert.equal(fpsDistantCanopyOwnsFrame(forest,true,[fine]),false,"incoming outer waits for fading fine");
+  assert.equal(fpsDistantCanopyOwnsFrame(forest,true,[]),true,"outer takes over immediately after fine retires");
+  assert.equal(fpsDistantCanopyOwnsFrame(forest,true,[adjacent]),true,"edge contact is not overlap");
 });
