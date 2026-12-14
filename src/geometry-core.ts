@@ -36,6 +36,8 @@ export type TileGeometry = {
   structures: Geometry;
   /** Extra canonical homes drawn only at High in first person. */
   fpsDistantHomes?: Geometry;
+  /** Sparse canonical forest crowns, visible only in High FPS. */
+  fpsDistantCanopy?: Geometry;
   /** Shallow rendered street/path ribbons over authoritative dry ground. */
   inspectionGroundOverlays?: readonly StructureSurfaceRange[];
   /** Base fine-mesh tops, excluding interleaved skirts and later water underlay. */

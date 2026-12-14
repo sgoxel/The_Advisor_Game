@@ -5,7 +5,7 @@ import { isGeometryLayer } from "./geometry-core.ts";
 import { convertTileGeometryToEnu } from "./render-frame.ts";
 import { refineTileSurfacePresentation } from "./surface-refinement.ts";
 import { rebuildNaturalSurface, NATURAL_MESH_LIMITS } from "./natural-surface-mesh.ts";
-import { buildVegetationGeometry } from "./vegetation-render.ts";
+import { buildVegetationGeometry, buildFpsDistantCanopy } from "./vegetation-render.ts";
 import { tileJobKey, type TileJob } from "./streaming-coverage.ts";
 import { continuityTelemetry, registerContinuityPatch } from "./continuity-runtime.ts";
 import { loadAssetMeshes } from "./asset-meshes.ts";
@@ -51,7 +51,11 @@ export async function renderTileJob(job: TileJob, started: number) {
     if (job.kind === 'detail') surfaceRefinementMs = performance.now() - refinementStarted;
     const groundDone = performance.now();
     let vegetation;
-    if(job.kind==='detail'){vegetation=buildVegetationGeometry(tile);data.nature=vegetation.geometry;}
+    if(job.kind==='detail'){
+      vegetation=buildVegetationGeometry(tile);data.nature=vegetation.geometry;
+      const canopy=buildFpsDistantCanopy(tile);
+      if(canopy)data.fpsDistantCanopy=canopy;
+    }
     if(job.kind==='detail'){ appendCriticalSiteGeometry(tile,data); appendWildernessGeometry(tile,data); }
     const precision = convertTileGeometryToEnu(tile, data), transfer: Transferable[] = [];
     for (const g of Object.values(data)) {

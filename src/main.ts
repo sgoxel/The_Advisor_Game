@@ -1417,7 +1417,7 @@ function uploadGeometry(
     layers: coverage ? [coverageTerrainLayer.id] : material === coarseTerrainMaterial ? [coarseTerrainLayer.id] : [pc.LAYERID_WORLD],
     // Close-up props (yard objects, Blender models, furniture) cast shadows too: they only exist at
     // Hero/Close zoom, where the shadow range is fitted tightly around the view (updateCamera).
-    castShadows: name !== "terrain" && !["nightGlow", "lampPools", "fpsDistantHomes"].includes(name),
+    castShadows: name !== "terrain" && !["nightGlow", "lampPools", "fpsDistantHomes", "fpsDistantCanopy"].includes(name),
     receiveShadows: true,
   });
   parent.addChild(entity);
@@ -1428,6 +1428,8 @@ function tileLayerVisible(name:string):boolean {
   if (name === "terrain") return true;
   if (name === "fpsDistantHomes")
     return Boolean(inspection) && graphicsPreferences.quality === "high" && layers.structures && settlementDetailVisible;
+  if (name === "fpsDistantCanopy")
+    return Boolean(inspection) && graphicsPreferences.quality === "high" && layers.nature && forestBodiesVisible;
   if (name === "nature") return layers.nature && reliefSceneryVisible(forestBodiesVisible, bridgeInspectionAngle);
   if (name === "streetTrees") return layers.nature && layers.structures && settlementDetailVisible && smallDetailsVisible && reliefSceneryVisible(forestBodiesVisible, bridgeInspectionAngle);
   if (name === "detail") return layers.structures && layers.nature && settlementDetailVisible && smallDetailsVisible;
@@ -1853,8 +1855,12 @@ function processStreaming(material: pc.StandardMaterial) {
     else record.entity.enabled=enabledFine.has(key);
     if(record.entity.enabled) {
       record.used=revision;
-      const supplemental = record.entity.findByName("fpsDistantHomes");
-      if(supplemental) supplemental.enabled=tileLayerVisible("fpsDistantHomes");
+      for (const name of ["fpsDistantHomes", "fpsDistantCanopy"]) {
+        const supplemental = record.entity.findByName(name);
+        // Old detail tiles may still fade under the new close ring. Do not
+        // draw a distant copy over a newly enabled fine tree during handoff.
+        if (supplemental) supplemental.enabled = (name !== "fpsDistantCanopy" || activeKeys.includes(key)) && tileLayerVisible(name);
+      }
     }
   }
   if (coverageComplete && firstCoherentTerrainSinceWorkersMs === null)
