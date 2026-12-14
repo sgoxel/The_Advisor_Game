@@ -1258,6 +1258,7 @@ function applyPresentation() {
     // globe. One retained surface owns each pixel throughout the handoff.
     material.setParameter("flatCoverage", material === terrainMaterial || material === forestTerrainMaterial || material === midForestTerrainMaterial || material === coarseTerrainMaterial ? 1 : 1 - projectionTransition);
   }
+  globe.updateStars(camera,fullGlobe);
   const backdrop = globe.backdropColor,
     t = projectionTransition;
   const surfaceOrigin = renderFrame.canonicalOrigin;
@@ -3064,9 +3065,9 @@ async function start() {
   // Allocate after the engine reserves World/Depth/Skybox/UI layer IDs.
   coarseTerrainLayer = new pc.Layer({name:"Coarse terrain background"});
   coverageTerrainLayer = new pc.Layer({name:"Current view terrain coverage"});
-  app.scene.layers.insertOpaque(coarseTerrainLayer, 1);
-  app.scene.layers.insertOpaque(coverageTerrainLayer, 2);
-  camera.camera!.layers = [globe.surfaceLayer.id, coarseTerrainLayer.id, coverageTerrainLayer.id, ...camera.camera!.layers];
+  app.scene.layers.insertOpaque(coarseTerrainLayer, 2);
+  app.scene.layers.insertOpaque(coverageTerrainLayer, 3);
+  camera.camera!.layers = [globe.starLayer.id, globe.surfaceLayer.id, coarseTerrainLayer.id, coverageTerrainLayer.id, ...camera.camera!.layers];
   const nightStars=createNightStarScene(app,WORLD_SEED);
   camera.camera!.layers=[nightStars.layer.id,...camera.camera!.layers];
   const mapShadowNormalOffset = .15;
@@ -4974,6 +4975,7 @@ async function start() {
   Object.defineProperty(window, "advisorWorld", {
     value: {
       seed: WORLD_SEED,
+      globeStarEvidence:()=>globe?.starEvidence(),
       nightStarEvidence:nightStars.evidence,
       graphicsEvidence:()=>({preferences:{...graphicsPreferences},
         ratio:app.graphicsDevice.maxPixelRatio, nativeRatio:devicePixelRatio||1,
