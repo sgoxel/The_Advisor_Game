@@ -24,7 +24,11 @@ varying starUv: vec2f;
  var o:VertexOutput;o.starUv=i.vertex_position.xy;o.position=vec4f(o.starUv,0.,1.);return o;}`;
 const fs=`varying vec2 starUv;
 uniform sampler2D starMap;
-uniform vec3 starForward,starRight,starUp,starBase;
+// PlayCanvas extracts one uniform per declaration, even when GLSL accepts a list.
+uniform vec3 starForward;
+uniform vec3 starRight;
+uniform vec3 starUp;
+uniform vec3 starBase;
 uniform vec4 starState;
 uniform vec3 skyWeather;
 uniform vec4 skyCaster;
