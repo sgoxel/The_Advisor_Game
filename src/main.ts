@@ -58,6 +58,7 @@ import { nearbyCriticalSites } from "./sites.ts";
 import { settlementHomeFor, settlementExteriorFor } from "./settlement-exterior.ts";
 import { daylightAt, daylightAtLongitude, advanceDaylight, type Daylight } from "./daylight.ts";
 import {createNightStarScene} from "./night-star-scene.ts";
+import {starTwinkleUniform} from "./star-twinkle.ts";
 import {nearSkySeedPhase} from "./near-sky-weather.ts";
 import {nearSkyCelestial} from "./near-sky-celestial.ts";
 import { FANTASY_DAY_SECONDS, clockLabel, fantasySecondOfDay, localDayIndex, localSecondOfDay, localWeekday, timeZoneOffsetHours } from "./clock.ts";
@@ -3052,6 +3053,7 @@ async function start() {
   app.scene.layers.insertOpaque(coverageTerrainLayer, 3);
   camera.camera!.layers = [globe.starLayer.id, globe.surfaceLayer.id, coarseTerrainLayer.id, coverageTerrainLayer.id, ...camera.camera!.layers];
   const nightStars=createNightStarScene(app,WORLD_SEED);
+  const reducedStarMotion=window.matchMedia("(prefers-reduced-motion: reduce)");
   camera.camera!.layers=[nightStars.layer.id,...camera.camera!.layers];
   const mapShadowNormalOffset = .15;
   // At FPS scale the inherited map bias displaces the receiver by 2.29 m,
@@ -4634,6 +4636,9 @@ async function start() {
       const p=inspectionViewPoint(inspection.frame,inspection.pose),focus=flatToLonLat(p.x,p.z);
       nightStars.update(camera,projectionTransition<=.001,localSecondOfDay(simulation.tick,focus.lon),focus.lat,displayedDaylight?.daylight??1,flatBackdrop,sun.up,fpsCaster);
     }else nightStars.update(camera,false,0,0,1,flatBackdrop);
+    const twinkle=starTwinkleUniform(simulationTick,TIME_SCALE,reducedStarMotion.matches);
+    globe?.setStarTwinkle(twinkle);
+    nightStars.setTwinkle(twinkle);
     sun.light!.castShadows =
       view.halfHeight < 500 && projectionTransition <= 0.001 && (!inspection || fpsCaster.strength>.001);
     const destinations =
