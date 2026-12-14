@@ -1417,7 +1417,7 @@ function uploadGeometry(
     layers: coverage ? [coverageTerrainLayer.id] : material === coarseTerrainMaterial ? [coarseTerrainLayer.id] : [pc.LAYERID_WORLD],
     // Close-up props (yard objects, Blender models, furniture) cast shadows too: they only exist at
     // Hero/Close zoom, where the shadow range is fitted tightly around the view (updateCamera).
-    castShadows: name !== "terrain" && !["nightGlow", "lampPools"].includes(name),
+    castShadows: name !== "terrain" && !["nightGlow", "lampPools", "fpsDistantHomes"].includes(name),
     receiveShadows: true,
   });
   parent.addChild(entity);
@@ -1426,6 +1426,8 @@ function uploadGeometry(
 }
 function tileLayerVisible(name:string):boolean {
   if (name === "terrain") return true;
+  if (name === "fpsDistantHomes")
+    return Boolean(inspection) && graphicsPreferences.quality === "high" && layers.structures && settlementDetailVisible;
   if (name === "nature") return layers.nature && reliefSceneryVisible(forestBodiesVisible, bridgeInspectionAngle);
   if (name === "streetTrees") return layers.nature && layers.structures && settlementDetailVisible && smallDetailsVisible && reliefSceneryVisible(forestBodiesVisible, bridgeInspectionAngle);
   if (name === "detail") return layers.structures && layers.nature && settlementDetailVisible && smallDetailsVisible;
@@ -1618,6 +1620,7 @@ function tryWolfNative():boolean{
   worker.postMessage(lease.job);
   return true;
 }
+let inspectionStartupDetail: readonly Tile[] | undefined;
 function refreshSelection() {
   // Reserve bounded capacity for old and incoming coverage during the 240 ms blend.
   view.cameraSideReach = cameraSideReliefReach(view, (x, z) => localVisibleSurfaceHeight(x, z), localVisibleSurfaceHeight(view.x, view.z));
@@ -1627,6 +1630,7 @@ function refreshSelection() {
   const coverageView=inspection?
     inspectionTerrainCoverageView(localView,view.aspect,view.pixels,inspection.touch,graphicsPreferences.distanceM) :view;
   coverageTiles=selectTiles(coverageView,Math.max(512,view.pixels*.75),16);
+  inspectionStartupDetail=undefined;
   inspectionFocusKeys=[];
   inspectionProtectedTiles.clear();
   if(inspectionDetail&&(inspectionInputSupported||touchInspectionRequested||inspection?.touch)&&inspectionAtLimit()){
@@ -1649,8 +1653,9 @@ function refreshSelection() {
       const reserve = inspection && graphicsPreferences.distanceM > 150
         ? Math.min(Math.floor(limit / 2), Math.max(0, limit - inspectionFocusKeys.length)) : 0;
       const nearTiles = [...preferred.values()].slice(0,limit - reserve);
+      inspectionStartupDetail = reserve ? nearTiles : undefined;
       wanted = reserve ? [...nearTiles,
-        ...inspectionSceneryFringe(coverageTiles, nearTiles, limit - nearTiles.length, tileAt)] : nearTiles;
+        ...inspectionSceneryFringe(coverageTiles, nearTiles, limit - nearTiles.length, tileAt, localView)] : nearTiles;
     }
   }
   inspectionPlanAnchor=inspection?.pose;
@@ -1846,7 +1851,11 @@ function processStreaming(material: pc.StandardMaterial) {
     if(record.kind==='coverage')record.entity.enabled=(retainCoverage || !complete || Boolean(lodTransition)) && background.has(key);
     else if(key===root.key)record.entity.enabled=emergencyTerrainRootVisible(complete,retainCoverage);
     else record.entity.enabled=enabledFine.has(key);
-    if(record.entity.enabled)record.used=revision;
+    if(record.entity.enabled) {
+      record.used=revision;
+      const supplemental = record.entity.findByName("fpsDistantHomes");
+      if(supplemental) supplemental.enabled=tileLayerVisible("fpsDistantHomes");
+    }
   }
   if (coverageComplete && firstCoherentTerrainSinceWorkersMs === null)
     firstCoherentTerrainSinceWorkersMs = performance.now() - workerStartedAt;
@@ -1981,8 +1990,12 @@ function processStreaming(material: pc.StandardMaterial) {
     Math.abs(projectionTransition - desiredProjectionTransition) <= 0.001;
   const residentFactPending = Boolean(residentRequest &&
     !residentQueries.readyFor(residentRequest.key, residentRequest.tick));
+  // Distant scenery streams behind the initial loading screen's local contract.
+  const startupDetailSettled = inspectionStartupDetail
+    ? !selectionDirty && inspectionStartupDetail.every(tile => activeKeys.includes(tile.key))
+    : currentDetailSettled;
   if (!initialWorldComplete && !startupInspectionPending && ready && initialWorldReady(
-    coverageComplete, currentDetailSettled, Boolean(residentRequest), !residentFactPending,
+    coverageComplete, startupDetailSettled, Boolean(residentRequest), !residentFactPending,
   )) {
     initialWorldComplete = true;
     setLoadingProgress(100);

@@ -1670,7 +1670,18 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     chimneyMouths:ChimneyMouth[]=[],
     inspectionGroundOverlays:StructureSurfaceRange[]=[],
     windowGlows = new Map<string, { builder: Builder; building: Omit<NightGlowBuilding, "geometry"> }>();
-  if (tile.size <= 512) for (const feature of featuresFor(tile) as any[]) {
+  const fpsDistantHomes = new Builder();
+  if (tile.size <= 512) for (const feature of featuresFor(tile, tile.size > 32)) {
+    if (feature.fpsSupplement) {
+      const width = feature.widthM ?? 8, depth = feature.depthM ?? 8, yaw = feature.yawRad ?? 0,
+        height = feature.house?.wallHeightM ?? 2.8, variant = feature.variant;
+      const wall = [color(185,174,145), color(167,160,139), color(196,181,149)][variant % 3];
+      const roof = [color(104,65,46), color(88,67,51), color(117,73,49)][(variant >>> 2) % 3];
+      fpsDistantHomes.placeAt(feature.x - originX, elevationToRenderY(feature.y), feature.z - originZ, feature.z, true);
+      fpsDistantHomes.boxYaw(0, -.05, 0, width, height, depth, yaw, wall);
+      fpsDistantHomes.boxYaw(0, height - .06, 0, width + .4, .55, depth + .4, yaw, roof);
+      continue;
+    }
     const physical = feature.widthM !== undefined || feature.kind === "roadside-tree";
     for (const builder of all) builder.placeAt(feature.x - originX, elevationToRenderY(feature.y), feature.z - originZ, feature.z, physical);
     let windowGlow: Builder | undefined;
@@ -1704,6 +1715,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     terrain: result.terrain,
     ...(result.inspectionTerrainTops?{inspectionTerrainTops:result.inspectionTerrainTops}:{}),
     structures: mergeGeometry(result.structures, layers.structures.finish()),
+    ...(fpsDistantHomes.i.length ? {fpsDistantHomes:fpsDistantHomes.finish()} : {}),
     nature: mergeGeometry(result.nature, layers.nature.finish()),
     streetTrees: layers.streetTrees.finish(),
     ...(inspectionGroundOverlays.length?{inspectionGroundOverlays}:{}),

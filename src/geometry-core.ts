@@ -34,6 +34,8 @@ export type StructureSurfaceRange = readonly [start:number,end:number];
 export type TileGeometry = {
   terrain: Geometry;
   structures: Geometry;
+  /** Extra canonical homes drawn only at High in first person. */
+  fpsDistantHomes?: Geometry;
   /** Shallow rendered street/path ribbons over authoritative dry ground. */
   inspectionGroundOverlays?: readonly StructureSurfaceRange[];
   /** Base fine-mesh tops, excluding interleaved skirts and later water underlay. */

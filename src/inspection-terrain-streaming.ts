@@ -1,4 +1,5 @@
 import {coverageKey,nextStreamingJob,type TileJob} from "./streaming-coverage.ts";
+import {wrapSourceX} from "./planet.ts";
 import type {Tile} from "./world.ts";
 
 /** Desktop perspective keeps the terrain-only background even once its close
@@ -24,7 +25,8 @@ export function emergencyTerrainRootVisible(fineComplete:boolean,desktopInspecti
  * same canonical hierarchy as terrain; split an overlapping ancestor instead
  * of drawing its buildings over the close tile. No extra collision tiles. */
 export function inspectionSceneryFringe(coverage: readonly Tile[], near: readonly Tile[],
-  limit: number, childAt: (level: number, x: number, z: number) => Tile): Tile[] {
+  limit: number, childAt: (level: number, x: number, z: number) => Tile,
+  focus?: Readonly<{x:number;z:number}>): Tile[] {
   const ancestor = (a: Tile, b: Tile) => {
     if (a.level > b.level) return false;
     const factor = 2 ** (b.level - a.level);
@@ -46,5 +48,11 @@ export function inspectionSceneryFringe(coverage: readonly Tile[], near: readonl
   for (const tile of coverage) visit(tile, near);
   // Coarse, disjoint outer regions first so tiny gaps in the near ring cannot
   // consume the entire budget before a farther town receives its first mesh.
-  return fringe.sort((a, b) => b.size - a.size).slice(0, Math.max(0, limit));
+  const selected = fringe.sort((a, b) => b.size - a.size).slice(0, Math.max(0, limit));
+  if (!focus) return selected;
+  const distance = (tile: Tile) => Math.hypot(
+    Math.max(0, Math.abs(wrapSourceX(tile.minX + tile.size / 2 - focus.x)) - tile.size / 2),
+    Math.max(0, Math.abs(tile.minZ + tile.size / 2 - focus.z) - tile.size / 2),
+  );
+  return selected.sort((a, b) => distance(a) - distance(b));
 }

@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {inspectionHalo,inspectionTerrainCoverageView} from "../src/inspection-view.ts";
 import {inspectionSceneryFringe} from "../src/inspection-terrain-streaming.ts";
-import {tileAt,tileForPosition,selectTiles} from "../src/world.ts";
+import {tileAt,tileForPosition,selectTiles,featuresFor} from "../src/world.ts";
 import {LocalRenderFrame} from "../src/render-frame.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as METRES,wrapSourceX} from "../src/planet.ts";
+
+import {buildTile} from "../src/geometry.ts";
+import {villages} from "../src/geography.ts";
 
 const inside=(point:{x:number;z:number},t:ReturnType<typeof tileAt>)=>
   Math.abs(wrapSourceX(point.x-t.minX-t.size/2))<t.size/2&&point.z>=t.minZ&&point.z<t.minZ+t.size;
@@ -30,4 +33,18 @@ test("the FPS far scenery selection is deterministic, bounded and disjoint",()=>
       assert.ok(far.some(t=>inside(p,t)),`misses ${distance}m at angle ${angle}, touch=${touch}`);
     }
   }
+});
+
+test("High supplements omitted canonical residences without duplicating map residences",()=>{
+  const village=villages[0], leaf=tileForPosition(village.x,village.z);
+  const level=11, factor=2**(leaf.level-level);
+  const tile=tileAt(level,Math.floor(leaf.x/factor),Math.floor(leaf.z/factor));
+  const current=featuresFor(tile), full=featuresFor(tile,true);
+  const extra=full.filter(f=>f.fpsSupplement);
+  assert.ok(extra.length>0);
+  assert.equal(new Set(full.map(f=>f.code)).size,full.length);
+  assert.deepEqual(full.filter(f=>!f.fpsSupplement),current);
+  assert.ok(extra.every(f=>f.kind==="residence"&&inside(f,tile)&&!current.some(c=>c.code===f.code)));
+  const added=buildTile(tile,{skipBaseTerrain:true}).fpsDistantHomes;
+  assert.equal(added?.indices.length,extra.length*60,"two open-bottom box silhouettes per added residence");
 });
