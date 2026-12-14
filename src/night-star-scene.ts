@@ -3,6 +3,7 @@ import {nightStarAngle,nightStarVisibility} from "./night-star-coordinates.ts";
 import {nearSkySeedPhase,nearSkyWeather} from "./near-sky-weather.ts";
 
 import {nasaStarTexture} from "./nasa-star-texture.ts";
+import {starTwinkleGLSL,starTwinkleWGSL} from "./star-twinkle.ts";
 import type {NearSkyCelestial} from "./near-sky-celestial.ts";
 const vs=`attribute vec3 vertex_position;varying vec2 starUv;
 void main(){starUv=vertex_position.xy;gl_Position=vec4(starUv,0.,1.);}`;
@@ -19,6 +20,8 @@ uniform vec4 starState;
 uniform vec3 skyWeather;
 uniform vec4 skyCaster;
 uniform float skyMoon;
+uniform vec2 starTwinkle;
+${starTwinkleGLSL}
 vec3 skyDisk(vec3 ray){
  vec3 dir=skyCaster.xyz;
  float r=mix(.010,.012,skyMoon);
@@ -52,7 +55,8 @@ void main(){
  float dec=asin(clamp(ray.y*latS+n*latC,-1.,1.));
  vec2 uv=vec2(.5-(starState.z-a)/tau,.5-dec/3.14159265);
  vec3 stars=texture2D(starMap,uv).rgb;
- stars=max(vec3(0.),stars-.085)*.92;
+ float gain=starTwinkleGain(uv,max(max(stars.r,stars.g),stars.b),starTwinkle);
+ stars=max(vec3(0.),stars-.085)*.92*gain;
  gl_FragColor=vec4(skyColor(ray)+stars*smoothstep(.012,.19,ray.y)*starState.w+skyDisk(ray),1.);
 }`;
 const fw=`
@@ -67,6 +71,8 @@ uniform starState: vec4f;
 uniform skyWeather: vec3f;
 uniform skyCaster: vec4f;
 uniform skyMoon: f32;
+uniform starTwinkle: vec2f;
+${starTwinkleWGSL}
 fn skyDisk(ray:vec3f)->vec3f{
  let dir=uniform.skyCaster.xyz;
  let moon=uniform.skyMoon;
@@ -101,7 +107,9 @@ fn skyColor(ray:vec3f)->vec3f{
  let a=atan2(-ray.x,ray.y*latC-n*latS);
  let dec=asin(clamp(ray.y*latS+n*latC,-1.,1.));
  let uv=vec2f(.5-(uniform.starState.z-a)/tau,.5-dec/3.14159265);
- let stars=max(vec3f(0.),textureSample(starMap,starMapSampler,uv).rgb-vec3f(.085))*.92;
+ let sampleColor=textureSample(starMap,starMapSampler,uv).rgb;
+ let gain=starTwinkleGain(uv,max(max(sampleColor.r,sampleColor.g),sampleColor.b),uniform.starTwinkle);
+ let stars=max(vec3f(0.),sampleColor-vec3f(.085))*.92*gain;
  o.color=vec4f(skyColor(ray)+stars*smoothstep(.012,.19,ray.y)*uniform.starState.w+skyDisk(ray),1.);return o;
 }`;
 export function createNightStarScene(app:pc.AppBase,worldSeed:string){
@@ -115,7 +123,8 @@ export function createNightStarScene(app:pc.AppBase,worldSeed:string){
  const draw=new pc.MeshInstance(mesh,mat);draw.cull=false;
  entity.addComponent("render",{meshInstances:[draw],layers:[layer.id],castShadows:false,receiveShadows:false});app.root.addChild(entity);
  const forward=new Float32Array(3),right=new Float32Array(3),up=new Float32Array(3),base=new Float32Array(3),state=new Float32Array(4);
- const caster=new Float32Array([0,1,0,0]);
+ const caster=new Float32Array([0,1,0,0]), twinkle=new Float32Array(2);
+ mat.setParameter("starTwinkle",twinkle);
  const weather=new Float32Array(3),seedPhase=nearSkySeedPhase(worldSeed);
  const blank=new pc.Texture(app.graphicsDevice,{width:1,height:1,format:pc.PIXELFORMAT_RGBA8,mipmaps:false});
  const blankPixels=blank.lock() as Uint8Array;blankPixels.set([0,0,0,255]);blank.unlock();
@@ -135,6 +144,7 @@ export function createNightStarScene(app:pc.AppBase,worldSeed:string){
  };
  app.once("destroy",()=>{disposed=true;entity.destroy();mesh.destroy();mat.destroy();blank.destroy();});
  return {layer,
+  setTwinkle(state:readonly [number,number]){twinkle[0]=state[0];twinkle[1]=weight>.001?state[1]:0;},
   update(camera:pc.Entity,active:boolean,second:number,latitude:number,daylight:number,sky:pc.Color,casterDirection?:pc.Vec3,celestial?:NearSkyCelestial){
    const c=camera.camera;
    weight=active?nightStarVisibility(daylight):0;
@@ -151,5 +161,5 @@ export function createNightStarScene(app:pc.AppBase,worldSeed:string){
    visibleCaster=celestial?.kind??"none";
    mat.setParameter("skyMoon",visibleCaster==="moon"?1:0);
   },
-  evidence:()=>({visible:entity.enabled&&!!tex&&weight>.001,angle,weight,loaded:!!tex,draws:entity.enabled?1:0,celestial:visibleCaster==="none"?null:{kind:visibleCaster,direction:[caster[0],caster[1],caster[2]],strength:caster[3]}})};
+  evidence:()=>({visible:entity.enabled&&!!tex&&weight>.001,angle,weight,twinkle:entity.enabled?[...twinkle]:null,loaded:!!tex,draws:entity.enabled?1:0,celestial:visibleCaster==="none"?null:{kind:visibleCaster,direction:[caster[0],caster[1],caster[2]],strength:caster[3]}})};
 }

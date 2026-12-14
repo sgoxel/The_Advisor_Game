@@ -1,5 +1,6 @@
 import * as pc from "playcanvas";
 import {nasaStarTexture} from "./nasa-star-texture.ts";
+import {starTwinkleGLSL,starTwinkleWGSL} from "./star-twinkle.ts";
 
 const vertexGLSL=`attribute vec3 vertex_position;varying vec2 uv;
 void main(){uv=vertex_position.xy;gl_Position=vec4(uv,0.,1.);}`;
@@ -12,10 +13,13 @@ varying uv: vec2f;
 const fragmentGLSL=`varying vec2 uv;
 uniform sampler2D starMap;
 uniform vec3 forwardRay,rightRay,upRay;
+uniform vec2 starTwinkle;
+${starTwinkleGLSL}
 void main(){
  vec3 d=normalize(forwardRay+uv.x*rightRay+uv.y*upRay);
  vec2 texel=vec2(.5+atan(d.x,d.z)/6.28318530718,.5-asin(clamp(d.y,-1.,1.))/3.14159265359);
- vec3 stars=max(vec3(0.),texture2D(starMap,texel).rgb-.085);
+ vec3 sampleColor=texture2D(starMap,texel).rgb;
+ vec3 stars=max(vec3(0.),sampleColor-.085)*starTwinkleGain(texel,max(max(sampleColor.r,sampleColor.g),sampleColor.b),starTwinkle);
  gl_FragColor=vec4(vec3(.029,.043,.043)+stars*.85,1.);
 }`;
 const fragmentWGSL=`
@@ -25,11 +29,14 @@ var starMapSampler: sampler;
 uniform forwardRay: vec3f;
 uniform rightRay: vec3f;
 uniform upRay: vec3f;
+uniform starTwinkle: vec2f;
+${starTwinkleWGSL}
 @fragment fn fragmentMain(i:FragmentInput)->FragmentOutput {
  var o:FragmentOutput;
  let d=normalize(uniform.forwardRay+i.uv.x*uniform.rightRay+i.uv.y*uniform.upRay);
  let texel=vec2f(.5+atan2(d.x,d.z)/6.28318530718,.5-asin(clamp(d.y,-1.,1.))/3.14159265359);
- let stars=max(vec3f(0.),textureSample(starMap,starMapSampler,texel).rgb-.085);
+ let sampleColor=textureSample(starMap,starMapSampler,texel).rgb;
+ let stars=max(vec3f(0.),sampleColor-.085)*starTwinkleGain(texel,max(max(sampleColor.r,sampleColor.g),sampleColor.b),uniform.starTwinkle);
  o.color=vec4f(vec3f(.029,.043,.043)+stars*.85,1.);return o;
 }`;
 
@@ -57,7 +64,8 @@ export function createGlobeStars(app:pc.AppBase){
  entity.addComponent("render",{meshInstances:[draw],layers:[layer.id],castShadows:false,receiveShadows:false});app.root.addChild(entity);
  const dirs=[new Float32Array(3),new Float32Array(3),new Float32Array(3)];
  ["forwardRay","rightRay","upRay"].forEach((name,i)=>mat.setParameter(name,dirs[i]));
- const rotation=new pc.Quat(), temp=new pc.Vec3();
+ const rotation=new pc.Quat(), temp=new pc.Vec3(), twinkle=new Float32Array(2);
+ mat.setParameter("starTwinkle",twinkle);
  let active=false, started=false, loaded=false, disposed=false;
  function write(arr:Float32Array,v:pc.Vec3,gain:number) {
   rotation.transformVector(v,temp);
@@ -65,6 +73,7 @@ export function createGlobeStars(app:pc.AppBase){
  }
  app.once("destroy",()=>{disposed=true;entity.destroy();mesh.destroy();mat.destroy();});
  return {layer,
+  setTwinkle(state:readonly [number,number]){if(active)twinkle.set(state);},
   update(camera:pc.Entity,globeRotation:pc.Quat,visible:boolean){
    active=visible;
    entity.enabled=active&&loaded;
@@ -77,6 +86,6 @@ export function createGlobeStars(app:pc.AppBase){
    write(dirs[0],fwd,1);write(dirs[1],right,GLOBE_STAR_SLOPE*(camera.camera?.aspectRatio??1));
    write(dirs[2],up,GLOBE_STAR_SLOPE);
   },
-  evidence:()=>({loaded,draws:entity.enabled?1:0,forward:[...dirs[0]],right:[...dirs[1]],up:[...dirs[2]]}),
+  evidence:()=>({loaded,draws:entity.enabled?1:0,twinkle:entity.enabled?[...twinkle]:null,forward:[...dirs[0]],right:[...dirs[1]],up:[...dirs[2]]}),
  };
 }

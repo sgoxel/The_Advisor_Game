@@ -267,6 +267,7 @@ export class GlobeView {
   }
 
   get starLayer(){return this.stars.layer;}
+  setStarTwinkle(state:readonly [number,number]){this.stars.setTwinkle(state);}
   starEvidence(){return { ...this.stars.evidence(), globe: [this.rotation.x,this.rotation.y,this.rotation.z,this.rotation.w] };}
   updateStars(camera:pc.Entity,fullGlobe:boolean){
     this.stars.update(camera,this.rotation,fullGlobe);
