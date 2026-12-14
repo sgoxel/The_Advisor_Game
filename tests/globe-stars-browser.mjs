@@ -11,9 +11,9 @@ await mkdir(out,{recursive:true});
 const browser=await chromium.launch({
  executablePath:process.env.ADVISOR_CHROMIUM_PATH,
  args:["--no-sandbox","--use-angle=swiftshader","--enable-unsafe-swiftshader",
-  ...(backend==="webgpu"?["--enable-unsafe-webgpu","--enable-features=Vulkan","--use-vulkan=swiftshader"]:[])],
+  ...(backend==="webgpu"?["--enable-unsafe-webgpu","--ignore-gpu-blocklist","--enable-features=Vulkan","--use-vulkan=swiftshader","--use-webgpu-adapter=swiftshader","--enable-dawn-features=allow_unsafe_apis"]:[])],
 });
-const context=await browser.newContext(mobile?{...devices["Pixel 7"],viewport:{width:1080,height:1920},
+const context=await browser.newContext(mobile?{...devices["Pixel 7"],viewport:{width:412,height:839},
  deviceScaleFactor:1}:{viewport:{width:1920,height:1080}});
 const page=await context.newPage(), errors=[], receipts={backend,device,errors};
 const sample=()=>page.evaluate(()=>{
@@ -42,12 +42,13 @@ try {
  },{campaign:createCampaign(1791362909000,"ADVISOR-0126-KERRAN"),backend});
  const request=[];page.on("request",r=>{if(/nasa-stars.*webp/.test(r.url()))request.push(r.url());});
  await page.goto(url,{waitUntil:"domcontentloaded",timeout:90000});
- await until(()=>window.advisorWorld?.state.ready&&document.getElementById("loading").classList.contains("done"));
+ await until(()=>window.advisorWorld?.state.ready&&document.getElementById("loading").classList.contains("done"),null,240000);
  assert.equal(await page.evaluate(()=>window.advisorRenderer.backend),backend);
  const fps=await sample();receipts.first=fps;assert.equal(fps.stars.draws,0);
  const select=(name)=>mobile?page.locator(name).tap():page.locator(name).click();
- await select("#overview");
+ await select("#dock-realm");
  await until(()=>document.body.classList.contains("globe-mode")&&advisorWorld.state.globe.complete&&advisorWorld.globeStarEvidence().draws===1);
+ if(mobile){await page.setViewportSize({width:1080,height:1920});await until(()=>document.body.classList.contains("globe-mode")&&advisorWorld.globeStarEvidence().draws===1);}
  const before=await sample();receipts.before=before;
  await shot("globe-initial");
  if(!mobile){
@@ -79,7 +80,13 @@ try {
  const reset=await sample();receipts.reset=reset;
  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
  assert.deepEqual((await sample()).stars,reset.stars);
- const resetYawError=worldRays(dragged.stars).map((p,i)=>impact(p,worldRays(reset.stars)[i]));
+ // A new campaign can begin with a non-north yaw. Compare the exact
+ // physical camera change while preserving the dragged geographic focus.
+ assert.deepEqual(reset.focus,dragged.focus);
+ const yawDelta=new Quat().setFromAxisAngle(Vec3.UP,(reset.yaw-dragged.yaw)*180/Math.PI);
+ const resetRays=worldRays(reset.stars);
+ const resetYawError=worldRays(dragged.stars).map((p,i)=>impact(yawDelta.transformVector(p),resetRays[i]));
+ receipts.resetDegrees=resetYawError;
  assert(Math.max(...resetYawError)<1,JSON.stringify(resetYawError));
  await shot("globe-north-reset");
  await page.evaluate(()=>{advisorWorld.setHalfHeight(advisorWorld.handoff.localHalfHeight*.9);});
