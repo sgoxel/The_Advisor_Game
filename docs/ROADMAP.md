@@ -150,6 +150,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 - WP-S010-003-016 — Keep phone menus anchored when rotating to portrait ([#1070](https://github.com/sgoxel/The_Advisor_Game/issues/1070))
 - WP-S010-003-017 — Widen portrait FPS framing without fisheye distortion ([#1071](https://github.com/sgoxel/The_Advisor_Game/issues/1071))
+- WP-S010-003-018 — Stop FPS residents flipping front-to-side or bouncing between positions ([#1085](https://github.com/sgoxel/The_Advisor_Game/issues/1085))
 
 ## STAGE S009 — Performance, Stability & Release Verification
 
