@@ -4452,9 +4452,6 @@ async function start() {
         characterVisuals.move(actor, .8, direction.east, direction.south);
       }
     }
-    // All true on-world 2D illustrated residents face the current camera;
-    // their feet, routes, identities and picker remain Simulation-authoritative.
-    for (const actor of actors) if (actor.enabled) characterVisuals.face(actor, camera);
     // Presentation-only crowd separation: two people can legitimately share a
     // doorway or handover spot, but the cut-outs must never draw as one figure.
     // Only the drawn position is nudged; Simulation coordinates are untouched.
@@ -4468,6 +4465,9 @@ async function start() {
         if (point) positionActor(actor, point.x, point.z);
       }
     }
+    // Face from the final drawn transform. FPS uses the camera's heading so a
+    // close pass cannot swing an upright illustration edge-on.
+    for (const actor of actors) if (actor.enabled) characterVisuals.face(actor, camera, !!inspection);
     // Nearby people occasionally trade a short line. This is scenery, not a
     // conversation with the Advisor and never a command or world fact. The
     // screen scan is throttled; bubbles still follow the cached anchors.

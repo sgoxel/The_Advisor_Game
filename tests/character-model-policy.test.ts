@@ -2,7 +2,7 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { mountNpcPortrait } from "../src/npc-portrait.ts";
 import assert from "node:assert/strict";
-import { characterModelManifest, characterModelFile, characterVisualFormat, characterMeshHasGeometry, characterDrawableMeshes, characterModelRenderable, characterModelFootPlacement, characterCutoutOrientation, characterCutoutScale, sameCharacterAssignment, characterModelVisibleOrInvalidate, loadSharedCharacterArtwork, loadSharedCharacterManifest, loadSharedOwnerModel, invalidateSharedOwnerModel, usableOwnerModel, summarizeCharacterPresentations } from "../src/character-model-policy.ts";
+import { characterModelManifest, characterModelFile, characterVisualFormat, characterMeshHasGeometry, characterDrawableMeshes, characterModelRenderable, characterModelFootPlacement, characterCutoutOrientation, characterFpsCutoutOrientation, characterCutoutScale, sameCharacterAssignment, characterModelVisibleOrInvalidate, loadSharedCharacterArtwork, loadSharedCharacterManifest, loadSharedOwnerModel, invalidateSharedOwnerModel, usableOwnerModel, summarizeCharacterPresentations } from "../src/character-model-policy.ts";
 
 test("S010 resident hitbox and selected label use the painted cutout world transform", () => {
   const characters = readFileSync(new URL("../src/default-character.ts", import.meta.url), "utf8");
@@ -342,6 +342,27 @@ test("WP #693 original 2D cutouts face raised Hero cameras without changing grou
     "orientation is presentation-only; Simulation/SEED ground anchor is immutable");
   assert.equal(characterCutoutOrientation(actor, { x: 0, y: 5, z: 0 }).pitch, -90,
     "straight-overhead camera does not collapse the pictured resident into a line");
+});
+
+test("FPS resident cutouts stay upright and aligned with the view during a close pass", () => {
+  const actor = { x: 0, y: 0, z: 0 };
+  const forward = { x: 0, z: -1 };
+  for (const x of [-0.1, -0.001, 0, 0.001, 0.1]) {
+    const eye = { x, y: 1.65, z: 0.01 };
+    if (x !== 0) assert.notEqual(characterCutoutOrientation(actor, eye).yaw, 0);
+    const fps = characterFpsCutoutOrientation(forward);
+    assert.ok(fps.yaw === 0);
+    assert.equal(fps.pitch, 0);
+  }
+  for (const yaw of [-135, -90, 45, 90, 135]) {
+    const rad = yaw * Math.PI / 180;
+    const facing = characterFpsCutoutOrientation({ x: -.25 * Math.sin(rad), z: -.25 * Math.cos(rad) });
+    assert.ok(Math.abs(facing.yaw - yaw) < 1e-10);
+    assert.equal(facing.pitch, 0);
+  }
+  const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+  const facingCall = main.indexOf("characterVisuals.face(actor, camera, !!inspection);");
+  assert.ok(facingCall > main.indexOf("if (point) positionActor(actor, point.x, point.z);"));
 });
 
 test("WP #693 parent-only foot alignment preserves imported GLB root transforms", () => {

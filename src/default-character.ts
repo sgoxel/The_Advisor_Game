@@ -2,7 +2,7 @@ import * as pc from "playcanvas";
 import { CHARACTER_TYPES } from "./characters.ts";
 import { loadNpcContainer } from "./npc-container.ts";
 import {
-  characterModelManifest, characterModelFile, characterVisualFormat, characterDrawableMeshes, characterModelRenderable, characterModelVisibleOrInvalidate, characterModelFootPlacement, characterCutoutOrientation, characterCutoutScale, sameCharacterAssignment, loadSharedCharacterArtwork, loadSharedCharacterManifest, loadSharedOwnerModel, invalidateSharedOwnerModel, usableOwnerModel,
+  characterModelManifest, characterModelFile, characterVisualFormat, characterDrawableMeshes, characterModelRenderable, characterModelVisibleOrInvalidate, characterModelFootPlacement, characterCutoutOrientation, characterFpsCutoutOrientation, characterCutoutScale, sameCharacterAssignment, loadSharedCharacterArtwork, loadSharedCharacterManifest, loadSharedOwnerModel, invalidateSharedOwnerModel, usableOwnerModel,
   type CharacterVisualFormat, type CharacterModelManifest,
 } from "./character-model-policy.ts";
 
@@ -235,14 +235,15 @@ export async function loadDefaultCharacter(app: pc.AppBase) {
       if (speedMps > 0 && Number.isFinite(dx) && Number.isFinite(dz) && Math.hypot(dx, dz) > 0)
         headings.set(actor, Math.atan2(dx, dz) * 180 / Math.PI);
     },
-    face(actor: pc.Entity, camera: pc.Entity) {
+    face(actor: pc.Entity, camera: pc.Entity, firstPerson = false) {
       // 2D sprites face the camera. Optional 3D models retain their movement
       // heading rather than changing NPC decisions with camera motion.
       if (hasVisibleModel(actor)) {
         actor.setEulerAngles(0, headings.get(actor) ?? 0, 0);
       } else {
-        const p = actor.getPosition(), c = camera.getPosition();
-        const facing = characterCutoutOrientation(p, c);
+        const facing = firstPerson
+          ? characterFpsCutoutOrientation(camera.forward)
+          : characterCutoutOrientation(actor.getPosition(), camera.getPosition());
         actor.setEulerAngles(0, facing.yaw, 0);
         // The artist's original upright cutout was yaw-only: from a 60°
         // elevated Hero camera its body collapsed into a squat silhouette.
