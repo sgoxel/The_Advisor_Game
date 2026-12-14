@@ -1,11 +1,11 @@
 // Browser presentation preference only; never belongs to campaign or world state.
 export const GRAPHICS_PREFERENCES_KEY = "advisor.graphics.v1";
-export const FPS_DISTANCES = [60, 90, 120, 150, 180] as const;
+export const FPS_DISTANCES = [60, 90, 120, 150, 180, 250, 500, 750, 1_000, 1_500, 2_000] as const;
 export const GRAPHICS_QUALITIES = ["auto", "low", "medium", "high"] as const;
 export type FpsDistance = typeof FPS_DISTANCES[number];
 export type GraphicsQuality = typeof GRAPHICS_QUALITIES[number];
 export type GraphicsPreferences = { distanceM: FpsDistance; quality: GraphicsQuality };
-export const DEFAULT_GRAPHICS = Object.freeze({ distanceM: 180, quality: "auto" } satisfies GraphicsPreferences);
+export const DEFAULT_GRAPHICS = Object.freeze({ distanceM: 500, quality: "auto" } satisfies GraphicsPreferences);
 
 export function validGraphicsPreferences(value: unknown): GraphicsPreferences {
   const input = (typeof value === "object" && value !== null ? value : {}) as Partial<GraphicsPreferences>;
