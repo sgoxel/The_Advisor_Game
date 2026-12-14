@@ -102,6 +102,12 @@ export function characterCutoutOrientation(
   };
 }
 
+/** First-person art remains upright and parallel to the yaw of the view plane.
+ * Actor-to-eye vectors are unstable when the player passes a cutout at arm's length. */
+export function characterFpsCutoutOrientation(cameraForward: Readonly<{ x: number; z: number }>) {
+  return { yaw: Math.atan2(-cameraForward.x, -cameraForward.z) * 180 / Math.PI, pitch: 0 };
+}
+
 /** Some original NPC paintings include a prop above the person's head.
  * The SEED actor and owner GLB use true body height, but the illustrated
  * quad must be taller AND proportionally wider so the body isn't squashed.
