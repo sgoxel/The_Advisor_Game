@@ -25,15 +25,15 @@ test("desktop FPS keeps 90 degrees horizontally, touch retains its lens and defa
   assert.equal(inspectionVerticalFov(true),124);
   assert.equal(INSPECTION_LENS.nearM,.08);
   assert.equal(INSPECTION_LENS.farM,60);
-  assert.equal(DEFAULT_GRAPHICS.distanceM,180);
-  assert.deepEqual([...FPS_DISTANCES],[60,90,120,150,180]);
+  assert.equal(DEFAULT_GRAPHICS.distanceM,500);
+  assert.deepEqual([...FPS_DISTANCES],[60,90,120,150,180,250,500,750,1000,1500,2000]);
 });
 
 test("capped terrain-only backgrounds cover both real FPS cones during walking and turning in Kerran",()=>{
   const eye={x:-30827,z:14950},aspect=16/9,pixels=900;
   const frame=new LocalRenderFrame(eye.x,eye.z);
   const coarse=new Map<string,number>();
-  for(const touch of [false,true])for(const farM of [60,180])for(const advance of [0,10]){
+  for(const touch of [false,true])for(const farM of [60,180,500,2000])for(const advance of [0,10]){
     const slope=Math.tan(inspectionVerticalFov(touch)*Math.PI/360);
     const origin=frame.renderToSource(advance/METRES,0);
     const view=inspectionTerrainCoverageView(origin,aspect,pixels,touch,farM);

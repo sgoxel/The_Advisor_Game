@@ -64,21 +64,21 @@ try {
   }
   await until(()=>{const i=advisorWorld.inspectionEvidence();return i.mode==="immersive"&&i.coherent&&advisorWorld.graphicsEvidence().coverageComplete;});
   const entered=await read();
-  assert.equal(entered.fps.farM,180);
+  assert.equal(entered.fps.farM,500);
   assert.equal(entered.fps.shadowDistanceM,60);
   assert.equal(entered.graphics.preferences.quality,"auto");
   assert.equal(entered.fps.fovDeg,mobile?124:2*Math.atan(9/16)*180/Math.PI);
   assert.equal(entered.pointer,mobile?null:"world");
   proof.entered=entered;
-  proof.original175m=coverageAt(entered,175);
-  console.log("180 m",profile,entered.graphics.coverage.length);
+  proof.default495m=coverageAt(entered,495);
+  console.log("500 m",profile,entered.graphics.coverage.length);
   const openGraphics=async()=>{
     if(mobile)await click("#graphics-settings-button");
     else await page.keyboard.press("KeyP");
     await until(()=>document.querySelector("#graphics-settings").open&&!document.pointerLockElement);
   };
   await openGraphics();
-  assert.equal(await page.locator("#graphics-distance").inputValue(),"180");
+  assert.equal(await page.locator("#graphics-distance").inputValue(),"500");
   assert.equal(await page.locator("#graphics-quality").inputValue(),"auto");
   await page.locator("#graphics-distance").selectOption("90");
   await page.locator("#graphics-quality").selectOption("low");
@@ -89,15 +89,15 @@ try {
   assert.deepEqual(reduced.fps.pose.feet,entered.fps.pose.feet);
   proof.reduced=reduced;
   await page.screenshot({path:out+"/graphics-panel.png",timeout:18000}).catch(e=>{proof.screenshotError=String(e);});
-  await page.locator("#graphics-distance").selectOption("180");
+  await page.locator("#graphics-distance").selectOption("2000");
   await page.locator("#graphics-quality").selectOption("high");
-  await until(()=>advisorWorld.graphicsEvidence().coverageComplete&&advisorWorld.inspectionEvidence().farM===180);
+  await until(()=>advisorWorld.graphicsEvidence().coverageComplete&&advisorWorld.inspectionEvidence().farM===2000);
   const restoredInFps=await read();
   assert.equal(restoredInFps.fps.projection,"perspective");
   assert.deepEqual(restoredInFps.fps.pose.feet,reduced.fps.pose.feet);
   assert.equal(restoredInFps.graphics.ratio,restoredInFps.graphics.nativeRatio);
   assert.notDeepEqual(restoredInFps.graphics.coverage,reduced.graphics.coverage);
-  proof.restore175m=coverageAt(restoredInFps,175);
+  proof.maximum1995m=coverageAt(restoredInFps,1995);
   await click("#graphics-done");
   await until(()=>advisorWorld.inspectionEvidence().mode==="immersive",null,18000);
   const resumed=await read();
@@ -119,11 +119,11 @@ try {
   await until(y=>Math.abs(advisorWorld.inspectionEvidence().pose.yaw-y)>.015,resumed.fps.pose.yaw,15000);
   await until(()=>advisorWorld.inspectionEvidence().coherent&&advisorWorld.graphicsEvidence().coverageComplete);
   const turned=await read();
-  proof.turned175m=coverageAt(turned,175);
+  proof.turned1995m=coverageAt(turned,1995);
   proof.turned={yaw:turned.fps.pose.yaw, range:turned.fps.farM, tiles:turned.graphics.coverage.length};
-  assert.equal(turned.fps.farM,180);
-  await page.screenshot({path:out+"/180m-turned.png",timeout:18000}).catch(e=>{proof.turnScreenshotError=String(e);});
-  console.log("90 → 180 m and turned",profile,JSON.stringify(proof.turned));
+  assert.equal(turned.fps.farM,2000);
+  await page.screenshot({path:out+"/2000m-turned.png",timeout:18000}).catch(e=>{proof.turnScreenshotError=String(e);});
+  console.log("90 → 2000 m and turned",profile,JSON.stringify(proof.turned));
   if (process.env.ADVISOR_GRAPHICS_RANGE_ONLY !== "1") {
     await openGraphics();
     await page.locator("#graphics-distance").selectOption("90");
@@ -142,7 +142,7 @@ try {
     await click("#graphics-reset");
     await click("#graphics-done");
     const reset=await read();
-    assert.deepEqual(reset.graphics.preferences,{distanceM:180,quality:"auto"});
+    assert.deepEqual(reset.graphics.preferences,{distanceM:500,quality:"auto"});
     assert.deepEqual(reset.journal,start.journal);
     assert.deepEqual(errors,[]);
     Object.assign(proof,{saved,reset,resumed,passed:true});

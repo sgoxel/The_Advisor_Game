@@ -25,7 +25,7 @@ try {
     await until(()=>document.elementFromPoint(innerWidth*.5,innerHeight*.5)?.id==='world',null,15000);
     const s=await read();
     assert.equal(s.fps.projection,'perspective'); assert.equal(s.fps.pose.grounded,true);
-    assert.equal(s.pointer,null); assert.equal(s.fps.farM,180);
+    assert.equal(s.pointer,null); assert.equal(s.fps.farM,500);
     return s;
   };
   await page.goto(url,{waitUntil:'domcontentloaded',timeout:90000});
