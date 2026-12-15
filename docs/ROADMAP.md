@@ -169,6 +169,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S009-005-001 — Preserve map focus and readiness while zooming ([#105](https://github.com/sgoxel/The_Advisor_Game/issues/105))
 - WP-S009-005-002 — Report unfinished terrain honestly when the opening map times out ([#886](https://github.com/sgoxel/The_Advisor_Game/issues/886))
 - WP-S009-005-003 — Show that the local map is loading after zooming in from the globe ([#897](https://github.com/sgoxel/The_Advisor_Game/issues/897))
+- WP-S009-005-004 — Let the world open when the external font service is blocked ([#1116](https://github.com/sgoxel/The_Advisor_Game/issues/1116))
 
 ## STAGE S010 — Advisor Gameplay, Interiors & Campaign Persistence
 

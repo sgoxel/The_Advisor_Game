@@ -151,8 +151,20 @@ function forcedGenerationFailure(): void {
   throw new Error(`Forced generation failure (test hook) for seed ${WORLD_SEED}`);
 }
 
+/** Presentation only: an unreachable font provider cannot fail the game CSS import. */
+function requestOptionalGameFonts(): void {
+  const sheet = document.createElement("link");
+  sheet.id = "optional-game-fonts";
+  sheet.rel = "stylesheet";
+  sheet.href = "https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=DM+Sans:wght@400;500;600;700&display=swap";
+  sheet.media = "print"; // A non-matching stylesheet never blocks the first paint.
+  sheet.addEventListener("load", () => { sheet.media = "all"; }, { once: true });
+  document.head.append(sheet);
+}
+
 async function start(): Promise<void> {
   mountBuildBadge();
+  requestOptionalGameFonts();
   watchStartupFailures();
   // A seed that failed on the previous load is reported once, in the dialog below.
   const previousFailure = consumeSeedFailure();
