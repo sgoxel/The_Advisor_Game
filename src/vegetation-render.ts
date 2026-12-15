@@ -1,4 +1,4 @@
-import { forestCoverForTile } from "./forest-cover.ts";
+import { forestCoverForTile, fpsForestCoverForTile } from "./forest-cover.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import {elevationToRenderY} from "./render-frame.ts";
 import type { ForestFamily, RGB } from "./climate.ts";
@@ -213,4 +213,19 @@ export function buildVegetationGeometry(tile: Tile): {
       drawCalls: triangles ? 1 : 0, materialCount: triangles ? 1 : 0,
     },
   };
+}
+
+// High FPS uses a bounded crown silhouette anchored on exactly the close tree.
+export function buildFpsDistantCanopy(tile: Tile): Geometry | undefined {
+  const { patches } = fpsForestCoverForTile(tile);
+  if (!patches.length) return;
+  const builder = new Builder(), x0 = tile.minX + tile.size / 2, z0 = tile.minZ + tile.size / 2;
+  for (const patch of patches) {
+    builder.placeAt(patch.x - x0, elevationToRenderY(patch.y), patch.z - z0, patch.z);
+    const tint = TREE_COLORS[patch.family], angle = variantAngle(patch.variant);
+    const h = patch.heightM, r = patch.radiusM;
+    builder.cone(0, .12 * h, 0, r, .75 * h, tint[0], 6, angle);
+    builder.cone(0, .44 * h, 0, .72 * r, .56 * h, tint[1], 6, angle + .25);
+  }
+  return builder.finish();
 }

@@ -56,3 +56,16 @@ export function inspectionSceneryFringe(coverage: readonly Tile[], near: readonl
   );
   return selected.sort((a, b) => distance(a) - distance(b));
 }
+
+
+/** A distant crown and its fine source must not be submitted in the same
+ * frame. Do not interfere with the existing terrain/near vegetation fade;
+ * the deferred outer batch is enabled as soon as the fine owner retires. */
+export function fpsDistantCanopyOwnsFrame(outer: Tile, active: boolean, outgoingFineTrees: readonly Tile[]): boolean {
+  if (!active) return false;
+  return !outgoingFineTrees.some(fine => {
+    const reach = (outer.size + fine.size) / 2;
+    return Math.abs(wrapSourceX(outer.minX + outer.size / 2 - fine.minX - fine.size / 2)) < reach &&
+      Math.abs(outer.minZ + outer.size / 2 - fine.minZ - fine.size / 2) < reach;
+  });
+}

@@ -93,7 +93,8 @@ export type GeometryBufferSet = Record<
 
 /** Known application-owned mesh-buffer bytes, used as a conservative cache estimate. */
 export function estimateGeometryBytes(data: object): number {
-  let bytes = 0;
+  const cropFields=(data as {fieldCropFields?:Float64Array}).fieldCropFields;
+  let bytes = cropFields?.byteLength ?? 0;
   // Skip the per-building window-glow table: it is a list, not one buffer set.
   for (const geometry of Object.values(data) as Partial<GeometryBufferSet[string]>[]) {
     if (!geometry?.positions || !ArrayBuffer.isView(geometry.positions)) continue;

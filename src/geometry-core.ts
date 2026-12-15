@@ -1,3 +1,4 @@
+import type { StreetlampPoolAnchor } from "./streetlamp-local.ts";
 import type {ChimneyMouth} from "./chimney-smoke.ts";
 import { roadWidthM, roadNormalSource } from "./road-dimensions.ts";
 import { landformAt } from './wilderness-terrain.ts';
@@ -36,21 +37,27 @@ export type TileGeometry = {
   structures: Geometry;
   /** Extra canonical homes drawn only at High in first person. */
   fpsDistantHomes?: Geometry;
+  /** Sparse canonical forest crowns, visible only in High FPS. */
+  fpsDistantCanopy?: Geometry;
   /** Shallow rendered street/path ribbons over authoritative dry ground. */
   inspectionGroundOverlays?: readonly StructureSurfaceRange[];
   /** Base fine-mesh tops, excluding interleaved skirts and later water underlay. */
   inspectionTerrainTops?: readonly StructureSurfaceRange[];
   /** Top faces of explicitly authored outdoor steps in the structure layer. */
   inspectionStairTreads?: readonly StructureSurfaceRange[];
+  /** Walkable top faces of the actual low mine rail beams in detail. */
+  inspectionRailTreads?: readonly StructureSurfaceRange[];
   nature: Geometry;
   streetTrees?: Geometry;
   detail: Geometry;
   closeDetail?: Geometry;
   nightGlow?: Geometry;
   lampPools?: Geometry;
+  streetlampPools?: StreetlampPoolAnchor[];
   /** Per-building window glow (close LOD only), so occupancy can gate it. */
   nightGlowByBuilding?: NightGlowBuilding[];
   chimneyMouths?: ChimneyMouth[];
+  fieldCropFields?: Float64Array;
 };
 /** One rendered building's own window glow plus the facts needed to decide occupancy. */
 export type NightGlowBuilding = {

@@ -25,6 +25,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S002-001-001 — Reference analysis and root contracts for canonical planet scale, pure-zoom UX, wrapped coordinates and performance budgets ([#4](https://github.com/sgoxel/The_Advisor_Game/issues/4))
 - WP-S002-002-001 — Globe Realm view: the Realm level rendered as a sphere ([#5](https://github.com/sgoxel/The_Advisor_Game/issues/5))
 - WP-S002-002-002 — Latency-bounded focus-preserving pure-zoom globe↔local handoff with destination-ready LOD and zero blank frames ([#6](https://github.com/sgoxel/The_Advisor_Game/issues/6))
+- WP-S002-002-002 — Rotate the NASA star backdrop with the Globe ([#1087](https://github.com/sgoxel/The_Advisor_Game/issues/1087))
 - WP-S002-002-003 — Responsive globe/local navigation HUD and Realm framing: truthful scale/ruler, wrap-safe input, labels and seven-viewport UX ([#7](https://github.com/sgoxel/The_Advisor_Game/issues/7))
 - WP-S002-002-004 — Pure-zoom orientation regression: consistent ENU/globe axes, drag/picking continuity and deployed evidence ([#56](https://github.com/sgoxel/The_Advisor_Game/issues/56))
 - WP-S002-003-001 — Canonical spherical coordinate and identity authority: remove legacy planar world truth with wrap/pole-safe reversible mapping ([#8](https://github.com/sgoxel/The_Advisor_Game/issues/8))
@@ -108,17 +109,27 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S007-004-001 — Show grass and shrubs at the closest map zoom ([#905](https://github.com/sgoxel/The_Advisor_Game/issues/905))
 - WP-S007-004-002 — Add gentle wind motion to grass, shrubs, and trees ([#922](https://github.com/sgoxel/The_Advisor_Game/issues/922))
 - WP-S007-004-003 — Keep the near forest pattern stable during the 32-to-64 tile zoom switch ([#923](https://github.com/sgoxel/The_Advisor_Game/issues/923))
+- WP-S007-004-006 — Vary tree crown heights and show lightweight branches in FPS ([#1039](https://github.com/sgoxel/The_Advisor_Game/issues/1039))
+- WP-S007-004-008 — Preserve distant forest canopy in High FPS ([#1108](https://github.com/sgoxel/The_Advisor_Game/issues/1108))
 
 ### Ambient details
 
 - WP-S007-005-001 — Show light chimney smoke at the closest zoom ([#909](https://github.com/sgoxel/The_Advisor_Game/issues/909))
 - WP-S007-005-002 — Add nearby rocks, stones and fallen logs as ground detail ([#948](https://github.com/sgoxel/The_Advisor_Game/issues/948))
 - WP-S007-005-003 — Add SEED-based cactus clusters to dry desert ([#950](https://github.com/sgoxel/The_Advisor_Game/issues/950))
+- WP-S007-005-004 — Render field crops with lightweight two-dimensional plant cards ([#999](https://github.com/sgoxel/The_Advisor_Game/issues/999))
+- WP-S007-005-006 — Apply metallic maps to all applicable world materials ([#1099](https://github.com/sgoxel/The_Advisor_Game/issues/1099))
+- WP-S007-005-005 — Add scene-lit normal maps to large world surfaces ([#1098](https://github.com/sgoxel/The_Advisor_Game/issues/1098))
 - WP-S010-005-005 — Tie home lighting to actual occupancy at fantasy 22:00–05:00; keep twilight cosmetic ([#545](https://github.com/sgoxel/The_Advisor_Game/issues/545))
 
 ### Sky & lighting
 
 - WP-S007-006-001 — Render local-time sky gradients, clouds, stars and a crescent moon ([#1001](https://github.com/sgoxel/The_Advisor_Game/issues/1001))
+- WP-S007-006-006 — Add subtle occlusion-aware sun glare in FPS ([#1093](https://github.com/sgoxel/The_Advisor_Game/issues/1093))
+- WP-S007-006-008 — Double streetlamp coverage and cast local object shadows ([#1097](https://github.com/sgoxel/The_Advisor_Game/issues/1097))
+- WP-S007-006-004 — Keep moonless FPS nights dark but readable ([#1091](https://github.com/sgoxel/The_Advisor_Game/issues/1091))
+- WP-S007-006-009 — Fix FPS sky shader compilation on WebGL2 ([#1106](https://github.com/sgoxel/The_Advisor_Game/issues/1106))
+- WP-S007-006-003 — Gently twinkle selected NASA stars in Globe and nighttime FPS ([#1090](https://github.com/sgoxel/The_Advisor_Game/issues/1090))
 
 ## STAGE S008 — Map Interface, Camera & Accessibility
 
@@ -142,6 +153,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S010-003-007 — Let FPS inspection cross sidewalks, roads and grass ([#987](https://github.com/sgoxel/The_Advisor_Game/issues/987))
 - WP-S010-003-008 — Add sprint, jump and crouch to FPS inspection ([#988](https://github.com/sgoxel/The_Advisor_Game/issues/988))
 - WP-S010-003-009 — Enter FPS outside the canonical house door ([#992](https://github.com/sgoxel/The_Advisor_Game/issues/992))
+- WP-S010-003-011 — Step over low traversable obstacles in FPS ([#1005](https://github.com/sgoxel/The_Advisor_Game/issues/1005))
 - WP-S010-003-012 — Open FPS automatically in phone landscape with touch controls ([#1021](https://github.com/sgoxel/The_Advisor_Game/issues/1021))
 - WP-S010-003-013 — Keep speech bubbles attached while they fade in ([#1050](https://github.com/sgoxel/The_Advisor_Game/issues/1050))
 - WP-S010-003-014 — Default FPS view distance to 500 m; allow 2,000 m in settings ([#1065](https://github.com/sgoxel/The_Advisor_Game/issues/1065))
@@ -166,9 +178,11 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 ### Readiness, audits & release verification
 
 - WP-S009-004-001 — Audit what the deployed game actually supports ([#38](https://github.com/sgoxel/The_Advisor_Game/issues/38))
+- WP-S009-004-002 — Restore the certified Alderwick eagle and conifer flock ([#1114](https://github.com/sgoxel/The_Advisor_Game/issues/1114))
 - WP-S009-005-001 — Preserve map focus and readiness while zooming ([#105](https://github.com/sgoxel/The_Advisor_Game/issues/105))
 - WP-S009-005-002 — Report unfinished terrain honestly when the opening map times out ([#886](https://github.com/sgoxel/The_Advisor_Game/issues/886))
 - WP-S009-005-003 — Show that the local map is loading after zooming in from the globe ([#897](https://github.com/sgoxel/The_Advisor_Game/issues/897))
+- WP-S009-005-004 — Let the world open when the external font service is blocked ([#1116](https://github.com/sgoxel/The_Advisor_Game/issues/1116))
 
 ## STAGE S010 — Advisor Gameplay, Interiors & Campaign Persistence
 
@@ -192,6 +206,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S010-008-001 — Document how campaign time and saved events stay consistent ([#509](https://github.com/sgoxel/The_Advisor_Game/issues/509))
 - WP-S010-008-002 — Create/resume player-SEED campaigns with real creation-time fantasy clock and persistent protagonist ([#510](https://github.com/sgoxel/The_Advisor_Game/issues/510))
 - WP-S010-008-003 — Restore saved game actions exactly once after restart ([#511](https://github.com/sgoxel/The_Advisor_Game/issues/511))
+- WP-S010-008-004 — Keep test clock and durable campaign saves mutually exclusive ([#1056](https://github.com/sgoxel/The_Advisor_Game/issues/1056))
 
 ## STAGE S011 — Living Fauna
 

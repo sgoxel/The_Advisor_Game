@@ -1,5 +1,7 @@
+import type { StreetlampPoolAnchor } from "./streetlamp-local.ts";
 import { attachedServiceShell } from "./settlement-service-entrance.ts";
 import { GATE_JAMB_HALF_M, gateClearHalfWidth, gatePostSpan, type GateWallTerminal } from "./settlement-gate-geometry.ts";
+import {FIELD_CROP_ROW_TOP_M,FIELD_CROP_STRIDE,FIELD_CROP_TILE_LIMIT,fieldCropReceipt,fieldCropRowCount} from "./field-crop-cards.ts";
 import {BUTCHER_ROOF,INN_ROOF} from "./inn-roof-layout.ts";
 import {residentialChimney,residentialChimneyMouth,type ChimneyMouth} from "./chimney-smoke.ts";
 import { facadeWindows } from "./street-lighting.ts";
@@ -21,9 +23,12 @@ import { CANONICAL_METRES_PER_SOURCE_UNIT, SOURCE_PRESENTATION_WIDTH } from "./p
 import { metresToSource, sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { assetFor, type AssetMesh } from "./asset-meshes.ts";
 
+import { WORLD_METAL, type WorldMaterialAlpha } from "./world-metal.ts";
+
 type Point = [number, number, number];
-type RGB = readonly [number, number, number];
+type RGB = readonly [number, number, number, WorldMaterialAlpha?];
 const color = (r: number, g: number, b: number): RGB => [r, g, b];
+const exposed = (r:number, g:number, b:number, metal:"iron"|"brass"="iron"):RGB => [r,g,b,WORLD_METAL[metal]];
 const PAVEMENT = color(168, 158, 134);
 
 class Builder {
@@ -56,8 +61,8 @@ class Builder {
       start = this.p.length / 3;
     this.p.push(ax, ay, az, bx, by, bz, cx, cy, cz);
     this.n.push(normalX, normalY, normalZ, normalX, normalY, normalZ, normalX, normalY, normalZ);
-    this.c.push(tintA[0], tintA[1], tintA[2], 255,
-      tintB[0], tintB[1], tintB[2], 255, tintC[0], tintC[1], tintC[2], 255);
+    this.c.push(tintA[0], tintA[1], tintA[2], tintA[3] ?? 255,
+      tintB[0], tintB[1], tintB[2], tintB[3] ?? 255, tintC[0], tintC[1], tintC[2], tintC[3] ?? 255);
     this.i.push(start, start + 1, start + 2);
   }
   quad(a: Point, b: Point, c: Point, d: Point, tint: RGB) { this.triangle(a, b, c, tint); this.triangle(a, c, d, tint); }
@@ -343,7 +348,7 @@ function seeded(seed: number) {
 type Rand = () => number;
 const pick = <T>(r: Rand, list: readonly T[]): T => list[Math.min(list.length - 1, Math.floor(r() * list.length))];
 
-const WOOD = color(139, 98, 58), DARK_WOOD = color(92, 64, 42), IRON = color(52, 50, 48), STONE = color(158, 152, 136),
+const WOOD = color(139, 98, 58), DARK_WOOD = color(92, 64, 42), IRON = exposed(52, 50, 48), STONE = color(158, 152, 136),
   PALE_STONE = color(182, 176, 160), SOIL = color(88, 64, 44), LEAF = color(70, 118, 58), LEAF_LIGHT = color(92, 140, 68),
   WATER = color(70, 120, 150), SPRAY = color(176, 208, 222), CREAM = color(232, 220, 190), WHITE = color(238, 234, 226),
   DECK = color(146, 108, 70), BURLAP = color(168, 144, 102), SAND = color(214, 192, 140);
@@ -419,7 +424,7 @@ function addTree(f: Frame, lx: number, lz: number, s: number, leaf = LEAF) {
 function addAssetMesh(f: Frame, mesh: AssetMesh) {
   const p = mesh.positions, at = (i: number) => pt(f, p[i * 3], p[i * 3 + 1], p[i * 3 + 2]);
   for (let t = 0; t < mesh.triangles; t++)
-    f.b.triangle(at(mesh.indices[t * 3]), at(mesh.indices[t * 3 + 1]), at(mesh.indices[t * 3 + 2]), [mesh.colors[t * 3], mesh.colors[t * 3 + 1], mesh.colors[t * 3 + 2]]);
+    f.b.triangle(at(mesh.indices[t * 3]), at(mesh.indices[t * 3 + 1]), at(mesh.indices[t * 3 + 2]), [mesh.colors[t * 3], mesh.colors[t * 3 + 1], mesh.colors[t * 3 + 2], mesh.surfaceAlpha?.[t] as WorldMaterialAlpha | undefined]);
 }
 /** Stone horse trough facing local +z: four stone walls, water surface and two end blocks; ~44 triangles. */
 function addTrough(f: Frame, lx: number, lz: number, w = 1.7, d = .7) {
@@ -566,7 +571,7 @@ function frustum(f: Frame, lx: number, ly: number, lz: number, r0: number, r1: n
   for (let k = 0; k < sides; k++) { const j = (k + 1) % sides; polygon(f.b, [lo[k], lo[j], hi[j], hi[k]], ref, tint); }
   if (top) polygon(f.b, hi, ref, tint);
 }
-const BRONZE = color(86, 108, 94), PLINTH = color(140, 134, 118), LAMP_METAL = color(55, 48, 39), LAMP_BRASS = color(142, 106, 57);
+const BRONZE = color(86, 108, 94), PLINTH = color(140, 134, 118), LAMP_METAL = exposed(55, 48, 39), LAMP_BRASS = exposed(142, 106, 57, "brass");
 /** Statue on a two-tier stepped plinth (footprint 3 x 3 m at s = 1): a verdigris figure or a stone obelisk, ~3.8 m; ~110 triangles. */
 function addStatue(f: Frame, lx: number, lz: number, s: number, obelisk: boolean) {
   const c = sub(f, lx, lz);
@@ -1310,7 +1315,7 @@ function addGateWallJoins(
 function addOpenGateLeaves(f: Frame, width: number, inward: -1 | 1, swing: number) {
   const clear=gateClearHalfWidth(width), length=clear+.13, hingeOffset=clear+.28,
     inside=.71*inward,
-    leafColor=color(114,76,48), iron=color(65,57,48), brace=color(99,65,41);
+    leafColor=color(114,76,48), iron=exposed(65,57,48), brace=color(99,65,41);
   for(const side of [-1,1]){
     // Both leaves swing more than 90° from closed into the inner verge; an
     // oblique street gets a wider fold so the leaf stays clear. Even the
@@ -1516,7 +1521,7 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       detail.boxYaw(trim.x, y - .035, trim.z, entrance.width + .16, entrance.height + .15, .062, doorYaw, color(96, 65, 42));
       detail.boxYaw(leaf.x, y - .023, leaf.z, entrance.width, entrance.height, .045, doorYaw, color(81, 53, 36));
       const pull = offsetLocal(leaf.x, leaf.z, doorYaw, entrance.width / 2 - .18, .033);
-      detail.boxYaw(pull.x, y + 1, pull.z, .062, .15, .025, doorYaw, color(52, 50, 48));
+      detail.boxYaw(pull.x, y + 1, pull.z, .062, .15, .025, doorYaw, IRON);
     }
     if (close && feature.service === "market") addBazaar(frameOf(closeDetail, yaw), width, depth, variant);
     else if (close && feature.service === "inn") addInnTerrace(frameOf(closeDetail, yaw), width, depth, variant);
@@ -1587,15 +1592,19 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
     }
   } else if (feature.kind === "field") {
     // Farmland in physical metres: a tilled plot, crop rows along its depth, a low rail fence.
-    const form = feature.fieldForm, soil = form === "pasture" ? color(118, 140, 74) : form === "orchard" ? color(104, 126, 66) : color(158, 132, 66),
-      crop = form === "vegetable" ? color(96, 132, 64) : form === "strip" ? color(196, 168, 88) : color(184, 158, 83);
+    const form = feature.fieldForm, soil = form === "pasture" ? color(118, 140, 74) : form === "orchard" ? color(104, 126, 66) : color(158, 132, 66);
     structures.boxYaw(x, y + .03, z, width, .12, depth, yaw, soil);
-    if (tileSize <= 64 && form !== "pasture") {
-      const rows = Math.max(2, Math.min(14, Math.floor(width / (form === "orchard" ? 5 : 2.4))));
+    if (tileSize <= 64 && (form === "orchard" || form === "strip" || form === "vegetable")) {
+      const rows = form === "orchard" ? Math.max(2, Math.min(14, Math.floor(width / 5))) : fieldCropRowCount(width);
       for (let row = 0; row < rows; row++) {
         const lx = -width * .5 + (row + .5) * width / rows, at = offsetLocal(x, z, yaw, lx, 0);
         if (form === "orchard") for (let k = -1; k <= 1; k++) { const tree = offsetLocal(at.x, at.z, yaw, 0, k * depth * .3); nature.cone(tree.x, y + .8, tree.z, 1.3, 2.4, color(79, 118, 62), 6); }
-        else detail.boxYaw(at.x, y + .12, at.z, Math.min(.9, width / rows * .45), .3, depth * .92, yaw, crop);
+        else {
+          // Overview furrow pigment, not raised crop boxes or collision.
+          const center=(row+.5-rows*.5)*(width-2)/rows, halfW=Math.min(.45,width/rows*.18), halfD=(depth-2)*.5;
+          const point=(u:number,v:number):Point=>{const p=offsetLocal(x,z,yaw,center+u*halfW,v*halfD);return [p.x,y+FIELD_CROP_ROW_TOP_M+.004,p.z];};
+          detail.quad(point(-1,-1),point(-1,1),point(1,1),point(1,-1),color(140,116,62));
+        }
       }
     }
     if (tileSize <= 32) for (const lz of [-depth * .5, depth * .5]) { const rail = offsetLocal(x, z, yaw, 0, lz); detail.boxYaw(rail.x, y + .9, rail.z, width, .12, .12, yaw, color(92, 68, 45)); }
@@ -1668,6 +1677,8 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     // Close LOD glows each building's windows separately so Simulation-backed
     // occupancy can gate them; street lamps keep the shared tile-level glow.
     chimneyMouths:ChimneyMouth[]=[],
+    streetlampPools:StreetlampPoolAnchor[]=[],
+    fieldCropFields:number[]=[],
     inspectionGroundOverlays:StructureSurfaceRange[]=[],
     windowGlows = new Map<string, { builder: Builder; building: Omit<NightGlowBuilding, "geometry"> }>();
   const fpsDistantHomes = new Builder();
@@ -1701,12 +1712,17 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     }
     const chimney=residentialChimneyMouth(feature,tile.size);
     if(chimney)chimneyMouths.push(chimney);
+    if(tile.size<=8&&feature.kind==="field"&&fieldCropFields.length<FIELD_CROP_STRIDE*FIELD_CROP_TILE_LIMIT)
+      fieldCropFields.push(...fieldCropReceipt(feature));
     const start=layers.structures.i.length;
     const addGroundOverlay = (start: number, end: number) => {
       const base = result.structures.indices.length;
       inspectionGroundOverlays.push([base + start, base + end]);
     };
+    const poolStart=layers.lampPools.i.length;
     drawFeature(feature, tile.size, layers, windowGlow, addGroundOverlay);
+    if(feature.kind==="street-lamp"&&layers.lampPools.i.length>poolStart)
+      streetlampPools.push({code:feature.code,x:feature.x,z:feature.z,y:feature.y,yaw:feature.yawRad,start:poolStart,end:layers.lampPools.i.length});
     if (tile.size <= 8 && layers.structures.i.length > start &&
         (feature.kind === "path" || feature.kind === "street" || feature.kind === "street-joint"))
       addGroundOverlay(start, layers.structures.i.length);
@@ -1724,7 +1740,9 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       closeDetail:layers.closeDetail.finish(),
       nightGlow:layers.nightGlow.finish(),
       lampPools:layers.lampPools.finish(),
+      ...(streetlampPools.length?{streetlampPools}:{}),
       chimneyMouths,
+      ...(fieldCropFields.length?{fieldCropFields:Float64Array.from(fieldCropFields)}:{}),
       nightGlowByBuilding: [...windowGlows.values()]
         .map(({ builder, building }) => ({ ...building, geometry: builder.finish() }))
         .filter((entry) => entry.geometry.positions.length > 0),

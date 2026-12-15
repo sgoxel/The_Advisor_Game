@@ -2,18 +2,9 @@ import * as pc from "playcanvas";
 import {nightStarAngle,nightStarVisibility} from "./night-star-coordinates.ts";
 import {nearSkySeedPhase,nearSkyWeather} from "./near-sky-weather.ts";
 
-// PlayCanvas recognizes ImageBitmap in _isImageBrowserInterface, and its
-// WebGPU uploader supports it; the public 2.23 type declaration omits it.
-declare module "playcanvas" {
- interface Texture {
-  setSource(source:ImageBitmap,mipLevel?:number):void;
- }
-}
-
-// Celestial-coordinate plate carrée projection (NASA SVS 3895), not galactic.
-// The encoded JPG-derived source retains the original orientation and full sphere.
+import {nasaStarTexture} from "./nasa-star-texture.ts";
+import {starTwinkleGLSL,starTwinkleWGSL} from "./star-twinkle.ts";
 import type {NearSkyCelestial} from "./near-sky-celestial.ts";
-const mapUrl=new URL("./assets/nasa-stars-2k.webp",import.meta.url).href;
 const vs=`attribute vec3 vertex_position;varying vec2 starUv;
 void main(){starUv=vertex_position.xy;gl_Position=vec4(starUv,0.,1.);}`;
 // PlayCanvas extracts WGSL interface declarations and shader resources one line at a time.
@@ -24,11 +15,17 @@ varying starUv: vec2f;
  var o:VertexOutput;o.starUv=i.vertex_position.xy;o.position=vec4f(o.starUv,0.,1.);return o;}`;
 const fs=`varying vec2 starUv;
 uniform sampler2D starMap;
-uniform vec3 starForward,starRight,starUp,starBase;
+// PlayCanvas extracts one uniform per declaration, even when GLSL accepts a list.
+uniform vec3 starForward;
+uniform vec3 starRight;
+uniform vec3 starUp;
+uniform vec3 starBase;
 uniform vec4 starState;
 uniform vec3 skyWeather;
 uniform vec4 skyCaster;
 uniform float skyMoon;
+uniform vec2 starTwinkle;
+${starTwinkleGLSL}
 vec3 skyDisk(vec3 ray){
  vec3 dir=skyCaster.xyz;
  float r=mix(.010,.012,skyMoon);
@@ -62,7 +59,8 @@ void main(){
  float dec=asin(clamp(ray.y*latS+n*latC,-1.,1.));
  vec2 uv=vec2(.5-(starState.z-a)/tau,.5-dec/3.14159265);
  vec3 stars=texture2D(starMap,uv).rgb;
- stars=max(vec3(0.),stars-.085)*.92;
+ float gain=starTwinkleGain(uv,max(max(stars.r,stars.g),stars.b),starTwinkle);
+ stars=max(vec3(0.),stars-.085)*.92*gain;
  gl_FragColor=vec4(skyColor(ray)+stars*smoothstep(.012,.19,ray.y)*starState.w+skyDisk(ray),1.);
 }`;
 const fw=`
@@ -77,6 +75,8 @@ uniform starState: vec4f;
 uniform skyWeather: vec3f;
 uniform skyCaster: vec4f;
 uniform skyMoon: f32;
+uniform starTwinkle: vec2f;
+${starTwinkleWGSL}
 fn skyDisk(ray:vec3f)->vec3f{
  let dir=uniform.skyCaster.xyz;
  let moon=uniform.skyMoon;
@@ -111,7 +111,9 @@ fn skyColor(ray:vec3f)->vec3f{
  let a=atan2(-ray.x,ray.y*latC-n*latS);
  let dec=asin(clamp(ray.y*latS+n*latC,-1.,1.));
  let uv=vec2f(.5-(uniform.starState.z-a)/tau,.5-dec/3.14159265);
- let stars=max(vec3f(0.),textureSample(starMap,starMapSampler,uv).rgb-vec3f(.085))*.92;
+ let sampleColor=textureSample(starMap,starMapSampler,uv).rgb;
+ let gain=starTwinkleGain(uv,max(max(sampleColor.r,sampleColor.g),sampleColor.b),uniform.starTwinkle);
+ let stars=max(vec3f(0.),sampleColor-vec3f(.085))*.92*gain;
  o.color=vec4f(skyColor(ray)+stars*smoothstep(.012,.19,ray.y)*uniform.starState.w+skyDisk(ray),1.);return o;
 }`;
 export function createNightStarScene(app:pc.AppBase,worldSeed:string){
@@ -125,39 +127,28 @@ export function createNightStarScene(app:pc.AppBase,worldSeed:string){
  const draw=new pc.MeshInstance(mesh,mat);draw.cull=false;
  entity.addComponent("render",{meshInstances:[draw],layers:[layer.id],castShadows:false,receiveShadows:false});app.root.addChild(entity);
  const forward=new Float32Array(3),right=new Float32Array(3),up=new Float32Array(3),base=new Float32Array(3),state=new Float32Array(4);
- const caster=new Float32Array([0,1,0,0]);
+ const caster=new Float32Array([0,1,0,0]), twinkle=new Float32Array(2);
+ mat.setParameter("starTwinkle",twinkle);
  const weather=new Float32Array(3),seedPhase=nearSkySeedPhase(worldSeed);
  const blank=new pc.Texture(app.graphicsDevice,{width:1,height:1,format:pc.PIXELFORMAT_RGBA8,mipmaps:false});
  const blankPixels=blank.lock() as Uint8Array;blankPixels.set([0,0,0,255]);blank.unlock();
  mat.setParameter("starMap",blank);mat.setParameter("skyWeather",weather);mat.setParameter("skyCaster",caster);mat.setParameter("skyMoon",0);
  mat.setParameter("starForward",forward);mat.setParameter("starRight",right);mat.setParameter("starUp",up);
  mat.setParameter("starBase",base);mat.setParameter("starState",state);
- let tex:pc.Texture|undefined,bitmap:ImageBitmap|undefined,started=false,disposed=false,angle=0,weight=0;
+ let tex:pc.Texture|undefined,started=false,disposed=false,angle=0,weight=0;
  let visibleCaster:NearSkyCelestial["kind"]="none";
  const basis=(out:Float32Array,v:pc.Vec3,gain=1)=>{out[0]=v.x*gain;out[1]=v.y*gain;out[2]=v.z*gain;};
  const load=()=>{
   started=true;
-  const image=new Image();
-  image.onload=async()=>{
-   if(disposed||image.naturalWidth!==2048||image.naturalHeight!==1024)return;
-   // WebGPU uploads ImageBitmap/Canvas pixel data, not a detached HTMLImageElement.
-   // Retain the bitmap for device restoration and release it with the texture.
-   if(app.graphicsDevice.isWebGPU){
-    try{bitmap=await createImageBitmap(image);}
-    catch(e){console.warn("Night star texture decode failed",e);return;}
-    if(disposed){bitmap.close();bitmap=undefined;return;}
-   }
-   tex=new pc.Texture(app.graphicsDevice,{
-      name:"NASA SVS 3895 celestial star map",width:2048,height:1024,mipmaps:true,flipY:false,
-      addressU:pc.ADDRESS_REPEAT,addressV:pc.ADDRESS_CLAMP_TO_EDGE,
-      minFilter:pc.FILTER_LINEAR_MIPMAP_LINEAR,magFilter:pc.FILTER_LINEAR});
-   if(bitmap)tex.setSource(bitmap);else tex.setSource(image);
-   mat.setParameter("starMap",tex);
-  };
-  image.src=mapUrl;
+  void nasaStarTexture(app).then(shared=>{
+   if(disposed||!shared)return;
+   tex=shared;
+   mat.setParameter("starMap",shared);
+  });
  };
- app.once("destroy",()=>{disposed=true;entity.destroy();mesh.destroy();mat.destroy();tex?.destroy();blank.destroy();bitmap?.close();});
+ app.once("destroy",()=>{disposed=true;entity.destroy();mesh.destroy();mat.destroy();blank.destroy();});
  return {layer,
+  setTwinkle(state:readonly [number,number]){twinkle[0]=state[0];twinkle[1]=weight>.001?state[1]:0;},
   update(camera:pc.Entity,active:boolean,second:number,latitude:number,daylight:number,sky:pc.Color,casterDirection?:pc.Vec3,celestial?:NearSkyCelestial){
    const c=camera.camera;
    weight=active?nightStarVisibility(daylight):0;
@@ -174,5 +165,5 @@ export function createNightStarScene(app:pc.AppBase,worldSeed:string){
    visibleCaster=celestial?.kind??"none";
    mat.setParameter("skyMoon",visibleCaster==="moon"?1:0);
   },
-  evidence:()=>({visible:entity.enabled&&!!tex&&weight>.001,angle,weight,loaded:!!tex,draws:entity.enabled?1:0,celestial:visibleCaster==="none"?null:{kind:visibleCaster,direction:[caster[0],caster[1],caster[2]],strength:caster[3]}})};
+  evidence:()=>({visible:entity.enabled&&!!tex&&weight>.001,angle,weight,twinkle:entity.enabled?[...twinkle]:null,loaded:!!tex,draws:entity.enabled?1:0,celestial:visibleCaster==="none"?null:{kind:visibleCaster,direction:[caster[0],caster[1],caster[2]],strength:caster[3]}})};
 }

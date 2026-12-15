@@ -6,6 +6,8 @@
  * those triangles into their close-up layer exactly like the procedural kits. Assets are loaded once
  * per worker before it reports ready; a tile built without an asset falls back to the procedural kit.
  */
+import { yardMaterialAlpha, WORLD_METAL } from "./world-metal.ts";
+
 export type AssetMesh = {
   /** x, y, z per vertex, metres. */
   positions: Float32Array;
@@ -13,6 +15,8 @@ export type AssetMesh = {
   indices: Uint32Array;
   /** One 0-255 RGB colour per triangle. */
   colors: Uint8Array;
+  /** One audited material flag per triangle; omitted when all are dielectric. */
+  surfaceAlpha?: Uint8Array;
   triangles: number;
 };
 
@@ -75,17 +79,19 @@ export function parseGlb(buffer: ArrayBuffer): AssetMesh {
       default: throw new Error(`Unsupported accessor component type ${accessor.componentType}`);
     }
   };
-  const positions: number[] = [], indices: number[] = [], colors: number[] = [];
+  const positions: number[] = [], indices: number[] = [], colors: number[] = [], alpha: number[] = [];
   for (const mesh of json.meshes || []) for (const primitive of mesh.primitives) {
     if ((primitive.mode ?? 4) !== 4) continue;
     const base = positions.length / 3, position = read(primitive.attributes.POSITION),
       list = primitive.indices === undefined ? Array.from({ length: position.length / 3 }, (_, i) => i) : read(primitive.indices),
-      factor = json.materials?.[primitive.material]?.pbrMetallicRoughness?.baseColorFactor ?? [.8, .8, .8, 1],
+      material = json.materials?.[primitive.material], flag = yardMaterialAlpha(material),
+      factor = material?.pbrMetallicRoughness?.baseColorFactor ?? [.8, .8, .8, 1],
       rgb = [0, 1, 2].map((k) => Math.round(Math.max(0, Math.min(1, factor[k])) * 255));
     for (let i = 0; i < position.length; i++) positions.push(position[i]);
-    for (let i = 0; i < list.length; i += 3) { indices.push(base + list[i], base + list[i + 1], base + list[i + 2]); colors.push(...rgb); }
+    for (let i = 0; i < list.length; i += 3) { indices.push(base + list[i], base + list[i + 1], base + list[i + 2]); colors.push(...rgb); alpha.push(flag); }
   }
-  return { positions: new Float32Array(positions), indices: new Uint32Array(indices), colors: new Uint8Array(colors), triangles: indices.length / 3 };
+  return { positions: new Float32Array(positions), indices: new Uint32Array(indices), colors: new Uint8Array(colors),
+    ...(alpha.some(v=>v!==WORLD_METAL.none)?{surfaceAlpha:new Uint8Array(alpha)}:{}), triangles: indices.length / 3 };
 }
 
 /** Load every asset once; failures are reported and leave the procedural fallback in place. */

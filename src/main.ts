@@ -1,10 +1,15 @@
+import { localLampCandidates, unownedPoolIndices, type StreetlampPoolAnchor } from "./streetlamp-local.ts";
+import { createStreetlampLocalScene } from "./streetlamp-local-scene.ts";
+import {buildFpsForestGeometry} from "./fps-forest-scene.ts";
 import {createTouchInspectionInput,mountTouchInspection,touchInspectionPhone} from "./inspection-touch.ts";
 import { movementReleaseSettings } from "./movement-release-settings.ts";
-import { applyEvidencePin, evidenceAllowsSave, type EvidenceClockState } from "./evidence-clock.ts";
+import { applyEvidencePin, evidenceAllowsPin, evidenceAllowsSave, runEvidenceSafeSave, type EvidenceClockState } from "./evidence-clock.ts";
 import {createInspectionInput} from "./inspection-input.ts";
 import { DEFAULT_GRAPHICS, FPS_DISTANCES, GRAPHICS_PREFERENCES_KEY, GRAPHICS_QUALITIES,
   fixedGraphicsRatio, readGraphicsPreferences, storeGraphicsPreferences, validGraphicsPreferences,
   type GraphicsPreferences } from "./graphics-preferences.ts";
+import {FIELD_CROP_CLOSE_M} from "./field-crop-cards.ts";
+import type {CropTile,createFieldCropScene} from "./field-crop-scene.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
 import {beginDoorInspection,inspectionEntryPlanAt} from "./inspection-entry-target.ts";
@@ -43,7 +48,7 @@ import { nearbyWilderness } from "./wilderness.ts";
 import { compareText } from "./compare-text.ts";
 import {SETTLEMENT_ICON_FROM_SCALE, settlementSmallDetailsVisible} from "./political-presentation.ts";
 import {closeLightingEnabled, closeLightingWeight, eveningLightWeight} from "./street-lighting.ts";
-import {emergencyTerrainRootVisible,nextForegroundTerrainJob,inspectionSceneryFringe} from "./inspection-terrain-streaming.ts";
+import {emergencyTerrainRootVisible,nextForegroundTerrainJob,fpsDistantCanopyOwnsFrame, inspectionSceneryFringe} from "./inspection-terrain-streaming.ts";
 import {coverageKey, tileJobKey, progressiveDetailKeys, visibleCoverageKeys, type TileJobKind} from "./streaming-coverage.ts";
 import { terrainProgressText, terrainLoadingMessage, residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus, zoomPreparationLabel } from "./readiness-presentation.ts";
 import {elevationToRenderY, visibleSurfaceElevation, tiltedGroundPickDistance, firstComposedSurfaceRayHitDistance} from "./render-frame.ts";
@@ -57,9 +62,13 @@ import { metresToSource } from "./physical-scale.ts";
 import { nearbyCriticalSites } from "./sites.ts";
 import { settlementHomeFor, settlementExteriorFor } from "./settlement-exterior.ts";
 import { daylightAt, daylightAtLongitude, advanceDaylight, type Daylight } from "./daylight.ts";
+import {fpsNightExposure} from "./fps-night-exposure.ts";
 import {createNightStarScene} from "./night-star-scene.ts";
+import {starTwinkleUniform} from "./star-twinkle.ts";
+import {roadNormalDirectWeight, rockNormalDirectWeight} from "./surface-detail.ts";
 import {nearSkySeedPhase} from "./near-sky-weather.ts";
 import {nearSkyCelestial} from "./near-sky-celestial.ts";
+import {createFpsSunGlareScene} from "./fps-sun-glare-scene.ts";
 import { FANTASY_DAY_SECONDS, clockLabel, fantasySecondOfDay, localDayIndex, localSecondOfDay, localWeekday, timeZoneOffsetHours } from "./clock.ts";
 import { anchorNames, buildingPopupCode, updateBuildingPopupOccupants, hideNpcPopup, npcPopupCode, residentObservationPoint, residentFocusPoint, setPopupNavigator, setPopupResidentFocus, setSiteVisitAdvisor, setItemGiveAdvisor, setBelongingsReader, popupFocusHalfHeight, popupOwnedHomeFacing, ownedDoorPinAtFocus, type OwnedDoorViewPin, showBuildingPopup, showNpcPopup, showSettlementPopup, showWildernessPopup, type BuildingInfo } from "./npc-popup.ts";
 import type { Resident } from "./simulation.ts";
@@ -361,6 +370,8 @@ let surfaceDetail = 1;
 let lodTransition: { oldKeys: string[]; newKeys: string[]; started: number } | undefined;
 type CachedTile = {
   billboardInput?: BillboardInput;
+  fpsForest?: {treeCount:number; replacement:pc.Entity; replacementBytes:number};
+  noFpsForest?:boolean;
   inspectionSource?:InspectionTileSource;
   kind: TileJobKind;
   tile: Tile;
@@ -372,8 +383,11 @@ type CachedTile = {
   workerSeed?:string;
   nativeAdaptive?:boolean;
   chimneyMouths?:readonly ChimneyMouth[];
+  streetlampPools?:{geometry:Uint32Array;mesh:pc.Mesh;anchors:readonly StreetlampPoolAnchor[];localKey:string;instance?:pc.MeshInstance};
+  fieldCropFields?:Float64Array;
 };
 const tileCache = new Map<string, CachedTile>();
+const activeFpsForest = new Set<string>();
 let dogGameFeed:ReturnType<typeof createDogGameFeed>|undefined;
 let wolfGame:ReturnType<typeof startCampaignWolves>|undefined;
 let wolfWork:{lease:NativeEvidenceLease;worker:Worker | null}|undefined;
@@ -1258,6 +1272,7 @@ function applyPresentation() {
     // globe. One retained surface owns each pixel throughout the handoff.
     material.setParameter("flatCoverage", material === terrainMaterial || material === forestTerrainMaterial || material === midForestTerrainMaterial || material === coarseTerrainMaterial ? 1 : 1 - projectionTransition);
   }
+  globe.updateStars(camera,fullGlobe);
   const backdrop = globe.backdropColor,
     t = projectionTransition;
   const surfaceOrigin = renderFrame.canonicalOrigin;
@@ -1417,7 +1432,7 @@ function uploadGeometry(
     layers: coverage ? [coverageTerrainLayer.id] : material === coarseTerrainMaterial ? [coarseTerrainLayer.id] : [pc.LAYERID_WORLD],
     // Close-up props (yard objects, Blender models, furniture) cast shadows too: they only exist at
     // Hero/Close zoom, where the shadow range is fitted tightly around the view (updateCamera).
-    castShadows: name !== "terrain" && !["nightGlow", "lampPools", "fpsDistantHomes"].includes(name),
+    castShadows: name !== "terrain" && !["nightGlow", "lampPools", "fpsDistantHomes", "fpsDistantCanopy"].includes(name),
     receiveShadows: true,
   });
   parent.addChild(entity);
@@ -1428,6 +1443,9 @@ function tileLayerVisible(name:string):boolean {
   if (name === "terrain") return true;
   if (name === "fpsDistantHomes")
     return Boolean(inspection) && graphicsPreferences.quality === "high" && layers.structures && settlementDetailVisible;
+  if (name === "fpsDistantCanopy")
+    return Boolean(inspection) && graphicsPreferences.quality === "high" && layers.nature && forestBodiesVisible;
+  if (name === "fpsNature") return false; // updateFpsForest owns this layer.
   if (name === "nature") return layers.nature && reliefSceneryVisible(forestBodiesVisible, bridgeInspectionAngle);
   if (name === "streetTrees") return layers.nature && layers.structures && settlementDetailVisible && smallDetailsVisible && reliefSceneryVisible(forestBodiesVisible, bridgeInspectionAngle);
   if (name === "detail") return layers.structures && layers.nature && settlementDetailVisible && smallDetailsVisible;
@@ -1729,6 +1747,54 @@ function refreshSelection() {
       : "The wild marches";
   updateNavigationHud();
 }
+/** Swap one batch for one batch. At most the nine existing inspection tiles,
+ * one upload per frame; release specialized GPU buffers when leaving the halo. */
+function updateFpsForest(material:pc.StandardMaterial) {
+  const point=inspection&&tileLayerVisible("nature")?inspectionViewPoint(inspection.frame,inspection.pose):undefined;
+  if (!point && !activeFpsForest.size) return;
+  const near=point&&inspectionTile(point.x,point.z);
+  const halo=near?[near,...(inspectionHalo(near)??[]).filter(tile=>tile.key!==near.key)]:[];
+  const wanted=new Set(halo.map(tile=>tile.key));
+  for (const key of activeFpsForest) {
+    const record=tileCache.get(key), close=record?.fpsForest;
+    if (record?.entity.enabled && wanted.has(key) && close?.replacement) continue;
+    if (record && close?.replacement) {
+      close.replacement.destroy();
+      record.bytes-=close.replacementBytes;cachedGeometryBytes-=close.replacementBytes;
+      record.fpsForest=undefined;
+      const standard=record.entity.findByName("nature");
+      if (standard) standard.enabled=tileLayerVisible("nature");
+    }
+    activeFpsForest.delete(key);
+  }
+  let built=false;
+  for (const tile of halo) {
+    const record=tileCache.get(tile.key);
+    if (!record?.entity.enabled || record.noFpsForest || record.tile.size!==2) continue;
+    const standard=record.entity.findByName("nature");
+    if (!standard) {record.noFpsForest=true;continue;}
+    if (!record.fpsForest && !built && !captureStreamingQuiesced &&
+        uploadsThisFrame<streamingBudget.maxUploadsPerFrame) {
+      const {cpuBytes,gpuBytes}=terrainAdmissionEstimate();
+      if(!streamingMemoryReservationFits(cpuBytes,gpuBytes,512*1024,streamingBudget)) continue;
+      built=true;
+      const close=buildFpsForestGeometry(record.tile);
+      if(!close){record.noFpsForest=true;continue;}
+      uploadGeometry(close.geometry,record.entity,"fpsNature",material);
+      const replacement=record.entity.findByName("fpsNature") as pc.Entity|null;
+      if (replacement) {
+        const replacementBytes=estimateGeometryBytes({mesh:close.geometry});
+        record.fpsForest={treeCount:close.treeCount,replacement,replacementBytes};
+        cachedGeometryBytes+=replacementBytes;record.bytes+=replacementBytes;
+        uploadsThisFrame++;
+        maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
+        activeFpsForest.add(tile.key);
+      }
+    }
+    if (record.fpsForest) {standard.enabled=false;record.fpsForest.replacement.enabled=true;}
+  }
+}
+
 function processStreaming(material: pc.StandardMaterial) {
   uploadsThisFrame = 0;
   dispatchResidentQuery();
@@ -1752,11 +1818,16 @@ function processStreaming(material: pc.StandardMaterial) {
     const bytes = estimateGeometryBytes(next.data);
     const entity = new pc.Entity(next.tile.key),
       meshes: pc.Mesh[] = [];
+    let streetlampPools:CachedTile["streetlampPools"];
     for (const [name, g] of Object.entries(next.data)) {
       if (!isGeometryLayer(g)) continue;
       const mesh = uploadGeometry(g, entity, name, name === "terrain" ?
         (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : g.forestCoarseTint ? (next.tile.size === 512 ? midForestTerrainMaterial! : forestTerrainMaterial!) : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! : material, next.kind === "coverage");
-      if (mesh) meshes.push(mesh);
+      if (mesh){
+        meshes.push(mesh);
+        if(name==="lampPools"&&next.data.streetlampPools?.length)
+          streetlampPools={geometry:g.indices,mesh,anchors:next.data.streetlampPools,localKey:"",instance:(entity.findByName("lampPools") as pc.Entity|null)?.render?.meshInstances[0]};
+      }
     }
     entity.enabled = false;
     applyTileRenderTransform(next.tile, entity);
@@ -1795,7 +1866,8 @@ function processStreaming(material: pc.StandardMaterial) {
       bytes,
       serial: uploadSerial,
       billboardInput,inspectionSource,
-      chimneyMouths: next.data.chimneyMouths,
+      chimneyMouths: next.data.chimneyMouths,streetlampPools,
+      fieldCropFields: next.data.fieldCropFields,
       workerSeed:next.workerSeed,
       nativeAdaptive:next.natural?.replaced===true,
     });
@@ -1854,7 +1926,7 @@ function processStreaming(material: pc.StandardMaterial) {
     if(record.entity.enabled) {
       record.used=revision;
       const supplemental = record.entity.findByName("fpsDistantHomes");
-      if(supplemental) supplemental.enabled=tileLayerVisible("fpsDistantHomes");
+      if (supplemental) supplemental.enabled = tileLayerVisible("fpsDistantHomes");
     }
   }
   if (coverageComplete && firstCoherentTerrainSinceWorkersMs === null)
@@ -1936,6 +2008,7 @@ function processStreaming(material: pc.StandardMaterial) {
         if (!overCacheBudget()) break;
         // MeshInstance destruction releases its mesh reference and GPU buffers.
         record.entity.destroy();
+        activeFpsForest.delete(key);
         tileCache.delete(key);
         inspectionDetail?.drop(key);
         inspectionCachedSourceBytes-=(record.inspectionSource?.charge??0);
@@ -1963,6 +2036,23 @@ function processStreaming(material: pc.StandardMaterial) {
       if (progress === 1) record.entity.enabled = incoming.has(key);
     }
     if (progress === 1) lodTransition = undefined;
+  }
+  // This runs after the terrain transition retires its old entities so a
+  // distant canopy can take ownership in the exact frame the fine owner ends.
+  const canopyAllowed = tileLayerVisible("fpsDistantCanopy");
+  const currentCanopyOwners = new Set(activeKeys);
+  const outgoingFineTrees: Tile[] = [];
+  if (canopyAllowed) for (const key of lodTransition?.oldKeys ?? []) {
+    if (currentCanopyOwners.has(key)) continue;
+    const record = tileCache.get(key);
+    if (record && record.tile.size <= 8 && record.entity.enabled &&
+        record.entity.findByName("nature")?.enabled) outgoingFineTrees.push(record.tile);
+  }
+  for (const key of enabledFine) {
+    const record = tileCache.get(key);
+    const canopy = record?.entity.findByName("fpsDistantCanopy");
+    if (record && canopy) canopy.enabled = canopyAllowed &&
+      fpsDistantCanopyOwnsFrame(record.tile, currentCanopyOwners.has(key), outgoingFineTrees);
   }
   const poleFeedback =
     poleLimit && performance.now() < poleLimitUntil
@@ -3064,11 +3154,50 @@ async function start() {
   // Allocate after the engine reserves World/Depth/Skybox/UI layer IDs.
   coarseTerrainLayer = new pc.Layer({name:"Coarse terrain background"});
   coverageTerrainLayer = new pc.Layer({name:"Current view terrain coverage"});
-  app.scene.layers.insertOpaque(coarseTerrainLayer, 1);
-  app.scene.layers.insertOpaque(coverageTerrainLayer, 2);
-  camera.camera!.layers = [globe.surfaceLayer.id, coarseTerrainLayer.id, coverageTerrainLayer.id, ...camera.camera!.layers];
+  app.scene.layers.insertOpaque(coarseTerrainLayer, 2);
+  app.scene.layers.insertOpaque(coverageTerrainLayer, 3);
+  camera.camera!.layers = [globe.starLayer.id, globe.surfaceLayer.id, coarseTerrainLayer.id, coverageTerrainLayer.id, ...camera.camera!.layers];
   const nightStars=createNightStarScene(app,WORLD_SEED);
+  const reducedStarMotion=window.matchMedia("(prefers-reduced-motion: reduce)");
   camera.camera!.layers=[nightStars.layer.id,...camera.camera!.layers];
+  const localStreetlamps=createStreetlampLocalScene(app,camera.camera!,(x,z)=>visibleSurfaceElevation(finalSurfaceAt(x,z)));
+  let lampOwners=new Set<string>(), lampPatched=new Set<NonNullable<CachedTile["streetlampPools"]>>();
+  function updateLocalStreetlamps(focus:{x:number;z:number}|undefined,opacity:number){
+    if(!focus&&!lampOwners.size)return;
+    const owners=new Map<NonNullable<CachedTile["streetlampPools"]>,readonly StreetlampPoolAnchor[]>();
+    const available:StreetlampPoolAnchor[]=[];
+    if(focus)for(const k of new Set([...activeKeys,...(lodTransition?.oldKeys??[])])){
+      const entry=tileCache.get(k);
+      if(!entry?.entity.enabled||!entry.streetlampPools)continue;
+      owners.set(entry.streetlampPools,entry.streetlampPools.anchors);
+      available.push(...entry.streetlampPools.anchors);
+    }
+    const lamps=localLampCandidates(available,focus,lampOwners), wanted=new Set(lamps.map(a=>a.code));
+    const reset=lampPatched;
+    lampPatched=new Set();
+    for(const [entry,anchors] of owners){
+      const key=anchors.filter(a=>wanted.has(a.code)).map(a=>a.code).join("|");
+      if(key)lampPatched.add(entry);
+      reset.delete(entry);
+      // The stock pool isn't drawn underneath a selected real receiver.
+      if(key===entry.localKey)continue;
+      entry.localKey=key;
+      const indices=unownedPoolIndices(entry.geometry,entry.anchors,wanted);
+      if(entry.instance)entry.instance.visible=indices.length>0;
+      if(indices.length){entry.mesh.setIndices(indices);entry.mesh.update(pc.PRIMITIVE_TRIANGLES);}
+    }
+    for(const entry of reset){
+      // An evicted tile's VB/IB already belongs to destruction, not a late reset.
+      if(!entry.instance?.node?.parent)continue;
+      entry.localKey="";
+      entry.mesh.setIndices(entry.geometry);entry.mesh.update(pc.PRIMITIVE_TRIANGLES);
+      entry.instance.visible=true;
+    }
+    lampOwners=wanted;
+    localStreetlamps.update(lamps,renderFrame,opacity);
+  }
+
+  const sunGlare=createFpsSunGlareScene(app,camera);
   const mapShadowNormalOffset = .15;
   // At FPS scale the inherited map bias displaces the receiver by 2.29 m,
   // erasing most of a human-scale cast shadow. Use a physical 12 cm offset.
@@ -3110,6 +3239,8 @@ async function start() {
     if(hadGlow!==(eveningGlow>GLOW_VISIBILITY_EPSILON))setLayers();
     refreshBuildingGlow(tick);
     const fpsFocus=inspection&&projectionTransition<=.001&&inspectionViewPoint(inspection.frame,inspection.pose);
+    updateLocalStreetlamps(fpsFocus&&hadGlow&&glowOpacity>.1?fpsFocus:undefined,glowOpacity);
+
     if(fpsFocus){
       sun.light!.normalOffsetBias=fpsShadowNormalOffset;
       fpsCaster=nearSkyCelestial(localSecondOfDay(tick,flatToLonLat(fpsFocus.x,fpsFocus.z).lon),celestialSeed);
@@ -3124,10 +3255,17 @@ async function start() {
       sun.setEulerAngles(light.sunPitch,light.sunYaw,0);
     }
     characterVisuals.setLighting(sun.up, light.terrainTint);
+    worldMaterial?.setParameter("wsMetalEnabled",fpsFocus?1:0);
     // A directional light shines along its -Y axis, so its +Y axis points at the sun.
     const towardsSun=sun.up;sunDirUniform[0]=towardsSun.x;sunDirUniform[1]=towardsSun.y;sunDirUniform[2]=towardsSun.z;
+    const exposure = fpsNightExposure(Boolean(fpsFocus), light.daylight, fpsCaster, sun.light!.intensity);
+    const roadNormalWeight = roadNormalDirectWeight(Boolean(fpsFocus), sun.light!.intensity);
+    const rockNormalWeight = rockNormalDirectWeight(Boolean(fpsFocus), sun.light!.intensity);
     for(const material of [terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) {
+      material?.setParameter("sdMoonGroundRGB", exposure.moon);
       material?.setParameter("sdSunDir",sunDirUniform);
+      material?.setParameter("sdRoadDirectWeight",roadNormalWeight);
+      material?.setParameter("sdRockDirectWeight",rockNormalWeight);
       material?.setParameter("sdSunDaylight",light.daylight);
       // The visible FPS caster and material light share this direction.
       material?.setParameter("sdShadowStrength",0.45*Math.min(1,Math.max(0,(towardsSun.y-0.02)/0.25))*Math.min(1,sun.light!.intensity/0.6));
@@ -3135,9 +3273,9 @@ async function start() {
     // Moving water ripples (presentation time, wrapped to keep shader precision).
     const rippleTime=(performance.now()/1000)%600;
     for(const material of [worldMaterial,terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
-    app.scene.ambientLight.set(...light.ambient);
+    app.scene.ambientLight.set(light.ambient[0] * exposure.floor,light.ambient[1] * exposure.floor,light.ambient[2] * exposure.floor);
     flatBackdrop.set(...light.sky,1);
-    daylightTintUniform.set(light.terrainTint);
+    daylightTintUniform.set([light.terrainTint[0] * exposure.floor,light.terrainTint[1] * exposure.floor,light.terrainTint[2] * exposure.floor]);
     for(const material of [terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("surfaceDaylightTint",daylightTintUniform);
     globe?.setDaylightTint(light.terrainTint);
   };
@@ -3824,10 +3962,12 @@ async function start() {
       return;
     }
     const { focusCheckpointStore, residentFocusStorageKey } = await import("./resident-focus-storage.ts");
+    if (!evidenceAllowsSave(evidenceClock)) return;
     const storage = focusCheckpointStore(journalStorage, campaign, WORLD_FOUNDATION_VERSION);
     // Keep the same campaign writer for this document's lifetime. A second tab
     // can still display the game, but cannot load or recreate a divergent walk.
     await navigator.locks.request(residentFocusStorageKey(campaign, WORLD_FOUNDATION_VERSION), { ifAvailable: true }, async lock => {
+      if (!evidenceAllowsSave(evidenceClock)) return;
       if (!lock) { focusSaveUnavailable("Another tab owns this campaign's movement preview save."); return; }
       const loaded = storage.load();
       if (loaded.kind === "invalid") { focusSaveUnavailable(loaded.reason); return; }
@@ -3841,7 +3981,10 @@ async function start() {
       hadCarriedFocus = simulation.residentFocusWalkCount > 0;
       writeFocusSave = () => {
         const receipt = simulation.residentFocusCheckpoint(campaign);
-        if (!receipt || storage.save(receipt) === "refused") {
+        const write = runEvidenceSafeSave(evidenceClock, () => receipt ? storage.save(receipt) : "refused");
+        evidenceClock = write.state;
+        if (write.result === "blocked") return;
+        if (!receipt || write.result === "refused") {
           focusSaveUnavailable("Current movement could not be saved. The previous movement save was kept.");
           return;
         }
@@ -3856,7 +3999,8 @@ async function start() {
     });
   };
   const beginFocusSave = () => { void startFocusSave().catch(() => {
-    focusSaveUnavailable("The browser could not open the movement preview save.");
+    if (evidenceAllowsSave(evidenceClock))
+      focusSaveUnavailable("The browser could not open the movement preview save.");
   }); };
   if (residentFocusPreview) document.addEventListener("visibilitychange", () => {
     if (!focusPreviewReady) return;
@@ -4016,6 +4160,7 @@ async function start() {
   let resolutionFrames = 0, resolutionSeconds = 0;
   let cpuFrameStartedAt = 0;
   let groundBillboards:ReturnType<typeof createGroundBillboardDriver>|undefined, groundBillboardRequested=false;
+  let fieldCrops:ReturnType<typeof createFieldCropScene>|undefined,cropRequested=false,cropTiles:CropTile[]=[],cropKey="";
   let billboardSelectionKey="", billboardTiles:readonly BillboardInput[]=[];
   app.on("update", (dt: number) => {
     if (rendererState.phase === "lost") return;
@@ -4076,6 +4221,23 @@ async function start() {
       }).catch(error=>console.warn("Decorative vegetation could not be displayed",error));
     }
     groundBillboards?.update(spritesVisible,billboardTiles,camera,performance.now()/1000,daylightTintUniform,inspection?inspectionViewPoint(inspection.frame,inspection.pose):{x:view.x,z:view.z});
+    const cropsVisible=ready&&projectionTransition<=.001&&!bridgeInspectionAngle&&
+      tileLayerVisible("detail")&&rabbitHalfHeightM<=FIELD_CROP_CLOSE_M;
+    const cropTileKey=cropsVisible?activeKeys.map(k=>{const t=tileCache.get(k);return t?.entity.enabled&&t.fieldCropFields?t.serial:0;})
+      .filter(serial=>serial!==0).join(","):"";
+    if(cropTileKey!==cropKey){
+      cropKey=cropTileKey;
+      cropTiles=cropsVisible?activeKeys.flatMap(k=>{
+        const t=tileCache.get(k);return t?.entity.enabled&&t.fieldCropFields?[{serial:t.serial,receipts:t.fieldCropFields}]:[];
+      }):[];
+    }
+    if(cropTiles.length&&!cropRequested){
+      cropRequested=true;
+      void import("./field-crop-scene.ts").then(({createFieldCropScene})=>{fieldCrops=createFieldCropScene(app,flatRoot,renderFrame);})
+        .catch(error=>console.warn("Field crop cards could not be displayed",error));
+    }
+    fieldCrops?.update(cropsVisible,cropTiles,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,camera,daylightTintUniform);
+
 
     // Once the close camera is ready, the geometric margin counts even if
     // scenery hides an animal or the nature layer is switched off.
@@ -4650,6 +4812,10 @@ async function start() {
       const p=inspectionViewPoint(inspection.frame,inspection.pose),focus=flatToLonLat(p.x,p.z);
       nightStars.update(camera,projectionTransition<=.001,localSecondOfDay(simulation.tick,focus.lon),focus.lat,displayedDaylight?.daylight??1,flatBackdrop,sun.up,fpsCaster);
     }else nightStars.update(camera,false,0,0,1,flatBackdrop);
+    const twinkle=starTwinkleUniform(simulationTick,TIME_SCALE,reducedStarMotion.matches);
+    globe?.setStarTwinkle(twinkle);
+    nightStars.setTwinkle(twinkle);
+    sunGlare.update(Boolean(inspection&&projectionTransition<=.001&&coverageComplete&&!lodTransition),sun.up,fpsCaster);
     sun.light!.castShadows =
       view.halfHeight < 500 && projectionTransition <= 0.001 && (!inspection || fpsCaster.strength>.001);
     const destinations =
@@ -4867,7 +5033,7 @@ async function start() {
     };
     updateRouteOverlay(projectOverlay);
     updateContinuityOverlay(projectOverlay, flatToLonLat(view.x, view.z), { pending: inFlight, prepared: uploads.length, active: activeKeys.length, cached: tileCache.size });
-    if (!errorText) processStreaming(material);
+    if (!errorText) {processStreaming(material);updateFpsForest(material);}
     if (layers.grid && !globeShown)
       for (const key of activeKeys) {
         const t = tileCache.get(key)!.tile;
@@ -4974,7 +5140,9 @@ async function start() {
   Object.defineProperty(window, "advisorWorld", {
     value: {
       seed: WORLD_SEED,
+      globeStarEvidence:()=>globe?.starEvidence(),
       nightStarEvidence:nightStars.evidence,
+      fpsSunGlareEvidence:sunGlare.evidence,
       graphicsEvidence:()=>({preferences:{...graphicsPreferences},
         ratio:app.graphicsDevice.maxPixelRatio, nativeRatio:devicePixelRatio||1,
         coverage:coverageTiles.map(t=>({key:t.key,minX:t.minX,minZ:t.minZ,size:t.size})), coverageComplete}),
@@ -4991,6 +5159,8 @@ async function start() {
         map:{x:view.x,z:view.z,halfHeight:view.halfHeight,yaw:view.yaw},
         pose:inspection?.pose??null, source:inspection&&inspectionViewPoint(inspection.frame,inspection.pose),
         eyeM:inspection?inspectionViewLine(inspection.frame,inspection.pose).eyeM:null,
+        forestDetailTiles: [...activeFpsForest],
+        forestDetailTrees: [...activeFpsForest].reduce((count,key)=>count+(tileCache.get(key)?.fpsForest?.treeCount??0),0),
         direction:{x:camera.forward.x,y:camera.forward.y,z:camera.forward.z},
         entryDoor:inspection&&inspectionEntryProbe?.plan.kind==="door"
           ? {code:inspectionEntryProbe.plan.code,...inspectionEntryProbe.plan.door}:null,
@@ -5010,6 +5180,7 @@ async function start() {
       setWindPhaseForEvidence:(phase:number|null)=>{groundBillboards?.setSyntheticPhase(phase);return groundBillboards?.evidence()??null;},
       /** The continuous breeze phase a real-time second count produces. */
       windPhaseAt:(seconds:number)=>windPhase(seconds),
+      fieldCrops:()=>fieldCrops?.evidence()??null,
       workerSeeds: () => Object.fromEntries(workerSeeds),
       chimneySmoke:()=>({visible:!!smokeScene&&smokeMouths.length>0,mouths:smokeMouths,...smokeScene?.evidence()}),
       wolfScene: () => wolfGame ? {...wolfGame.evidence(),foregroundReused:wolfForegroundReused,preparedBytes:wolfPreparedBytes}:null,
@@ -5172,19 +5343,6 @@ async function start() {
        * flowing time. Never affects gameplay and is never persisted.
        */
       setEvidenceTick(hour: number | undefined) {
-        // A durable movement-preview checkpoint must never contain evidence time.
-        // Refusing the clock here used to disable every capture tool, because the
-        // movement preview is enabled by default. Disabling the durable save is both
-        // sufficient and safer: the pin works, and no checkpoint written afterwards
-        // can contain evidence time. Saving is suppressed for the rest of the
-        // session, never merely for the pinned moment.
-        if (hour !== undefined) {
-          evidenceClock = applyEvidencePin(evidenceClock, hour);
-          if (!evidenceAllowsSave(evidenceClock) && writeFocusSave) {
-            writeFocusSave = undefined;
-            focusSaveStatus = "disabled — evidence clock";
-          }
-        }
         if (hour === undefined) {
           // Release: keep the instant the world reached, expressed as an offset on
           // the real clock, so Fantasy Time resumes flowing from there instead of
@@ -5195,7 +5353,12 @@ async function start() {
           lastSimulationRealSecond = -1;
           return true;
         }
-        if (!Number.isFinite(hour) || hour < 0 || hour > 24) return false;
+        if (!Number.isFinite(hour) || hour < 0 || hour > 24 || !evidenceAllowsPin(evidenceClock)) return false;
+        evidenceClock = applyEvidencePin(evidenceClock, hour);
+        if (residentFocusSavePreview) {
+          writeFocusSave = undefined;
+          focusSaveStatus = "disabled — evidence clock";
+        }
         // Move FORWARD to the next occurrence of the requested hour. Authoritative
         // Simulation time is monotonic, so a pin that asked to go backwards used to
         // clamp while the local-time label still followed the request — producing
