@@ -58,6 +58,7 @@ import { nearbyCriticalSites } from "./sites.ts";
 import { settlementHomeFor, settlementExteriorFor } from "./settlement-exterior.ts";
 import { daylightAt, daylightAtLongitude, advanceDaylight, type Daylight } from "./daylight.ts";
 import {createNightStarScene} from "./night-star-scene.ts";
+import {roadNormalDirectWeight, rockNormalDirectWeight} from "./surface-detail.ts";
 import {nearSkySeedPhase} from "./near-sky-weather.ts";
 import {nearSkyCelestial} from "./near-sky-celestial.ts";
 import { FANTASY_DAY_SECONDS, clockLabel, fantasySecondOfDay, localDayIndex, localSecondOfDay, localWeekday, timeZoneOffsetHours } from "./clock.ts";
@@ -3126,8 +3127,12 @@ async function start() {
     characterVisuals.setLighting(sun.up, light.terrainTint);
     // A directional light shines along its -Y axis, so its +Y axis points at the sun.
     const towardsSun=sun.up;sunDirUniform[0]=towardsSun.x;sunDirUniform[1]=towardsSun.y;sunDirUniform[2]=towardsSun.z;
+    const roadNormalWeight = roadNormalDirectWeight(Boolean(fpsFocus), sun.light!.intensity);
+    const rockNormalWeight = rockNormalDirectWeight(Boolean(fpsFocus), sun.light!.intensity);
     for(const material of [terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) {
       material?.setParameter("sdSunDir",sunDirUniform);
+      material?.setParameter("sdRoadDirectWeight",roadNormalWeight);
+      material?.setParameter("sdRockDirectWeight",rockNormalWeight);
       material?.setParameter("sdSunDaylight",light.daylight);
       // The visible FPS caster and material light share this direction.
       material?.setParameter("sdShadowStrength",0.45*Math.min(1,Math.max(0,(towardsSun.y-0.02)/0.25))*Math.min(1,sun.light!.intensity/0.6));
