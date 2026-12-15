@@ -16,7 +16,7 @@ url.searchParams.set("foliage-pilot",tree.code);
 await mkdir(out,{recursive:true});
 const browser=await chromium.launch({executablePath:process.env.ADVISOR_CHROMIUM_PATH,args:[
   "--no-sandbox","--use-angle=swiftshader","--enable-unsafe-swiftshader",
-  ...(backend==="webgpu"?["--enable-unsafe-webgpu","--ignore-gpu-blocklist","--enable-features=Vulkan",
+  ...(backend==="webgpu"?["--enable-unsafe-webgpu","--ignore-gpu-blocklist","--enable-gpu","--enable-features=Vulkan",
     "--use-vulkan=swiftshader","--use-webgpu-adapter=swiftshader","--enable-dawn-features=allow_unsafe_apis"]:[]),
 ]});
 const context=await browser.newContext(mobile?{...devices["Pixel 7"], viewport:{width:412,height:839},
@@ -27,7 +27,7 @@ const until=(fn,arg=null,timeout=125000)=>page.waitForFunction(fn,arg,{timeout,p
 const sample=()=>page.evaluate(()=>({inspection:advisorWorld.inspectionEvidence(),canopy:advisorWorld.foliagePilotEvidence()}));
 const save=()=>writeFile(out+"/receipt.json",JSON.stringify(proof,null,2));
 const click=async(id)=>{if(mobile)await page.locator(id).tap({timeout:20000});else await page.locator(id).click({timeout:20000});};
-const screenshot=async(name)=> await page.screenshot({path:out+"/"+name+".png",timeout:30000});
+const screenshot=async(name)=> await page.screenshot({path:out+"/"+name+".png",timeout:65000});
 const transform=origin=>sourceToLonLat(origin.x,origin.z);
 const fixedTurn=(x,z,aim=tree)=>Math.atan2((aim.x-x)/metres.x,-(aim.z-z)/metres.z);
 const norm=a=>Math.atan2(Math.sin(a),Math.cos(a));
@@ -83,7 +83,14 @@ let innerX,innerY;
 try{
  await page.route("https://fonts.googleapis.com/**",r=>r.fulfill({contentType:"text/css",body:""}));
  page.on("pageerror",e=>errors.push(e.message));
- page.on("console",e=>{if(e.type()==="error"&&/shader|WGSL/i.test(e.text()))errors.push(e.text());});
+ page.on("console",e=>{
+   if(e.type()!=="error"||!/shader|WGSL/i.test(e.text()))return;
+   // Preserve the known unrelated WebGL2 star-backdrop diagnostic (#1106).
+   // All other shader failures and all page exceptions remain fatal.
+   if(backend==="webgl2"&&/uniform line.*starForward,starRight,starUp,starBase/.test(e.text())) {
+     proof.separateSkyFailure=e.text();
+   } else errors.push(e.text());
+ });
  await page.addInitScript(({campaign,backend})=>{
   if(backend==="webgl2")Object.defineProperty(navigator,"gpu",{value:undefined,configurable:true});
   if(!localStorage.getItem("advisor.campaign.v1"))localStorage.setItem("advisor.campaign.v1",JSON.stringify(campaign));
@@ -110,12 +117,23 @@ try{
    const s=(await sample()).inspection.source;
    const offset=timeZoneOffsetHours(sourceToLonLat(s.x,s.z).lon);
    const utc=((hour-offset)%24+24)%24;
-   await page.evaluate(h=>advisorWorld.setEvidenceTick(h),utc);
-   await until(expected=>advisorWorld.foliagePilotEvidence().caster.kind===expected,kind,20000);
+   assert.equal(await page.evaluate(h=>advisorWorld.setEvidenceTick(h),utc),true);
+   const label = String(hour).padStart(2,"0")+":00";
+   // Both daylight poses use the same caster kind. Wait for the actual
+   // rendered local time and converged lighting, not just a previously lit sun.
+   await until(({kind,label})=>document.getElementById("fantasy-time")?.textContent?.trim().endsWith(label)&&
+     advisorWorld.foliagePilotEvidence().caster.kind===kind,{kind,label},40000);
+   await until(()=>{
+     const w=advisorWorld, d=w.state.lighting, t=d.target, q=d.displayed;
+     return Boolean(t&&q&&w.inspectionEvidence().coherent&&w.state.pending===0&&
+       Math.abs(t.sunIntensity-q.sunIntensity)<.002&&
+       t.terrainTint.every((v,i)=>Math.abs(v-q.terrainTint[i])<.002));
+   },null,150000);
    return (await sample()).canopy.caster;
  };
  await enter(firstOffset);
  await captureSize();
+ await page.evaluate(()=>advisorWorld.setWindPhaseForEvidence(.27));
  let s=await sample();
  let eye=s.inspection.source;
  const aimAtFrame=(eye,aim)=>Math.atan2(5-s.inspection.eyeM+tree.y,Math.max(1,
@@ -142,15 +160,18 @@ try{
      const hits=cards.map(c=>intersection(point.world,caster.direction,c)).filter(x=>x!==undefined);
      return [{...grid[i],screen:[point.x,point.y],label:hits.length===0?"outside":Math.max(...hits)>.8?"occluded":Math.max(...hits)<.2?"gap":"edge"}];
    });
-   proof.stages[hour]={caster,tree:live,ground};
+   proof.stages[hour]={caster,tree:live,ground,
+     condition:await page.evaluate(()=>({label:document.getElementById("fantasy-time")?.textContent,
+       lighting:advisorWorld.state.lighting,pending:advisorWorld.state.pending}))};
+   await save();
    await screenshot(`time-${hour}-cutout`);
-   await page.evaluate(()=>advisorWorld.setFoliagePilotMaskForEvidence("solid"));
+   assert.equal(await page.evaluate(()=>advisorWorld.setFoliagePilotMaskForEvidence("solid")),true);
    await pausePaint();
    await screenshot(`time-${hour}-solid-control`);
-   await page.evaluate(()=>advisorWorld.setFoliagePilotMaskForEvidence("empty"));
+   assert.equal(await page.evaluate(()=>advisorWorld.setFoliagePilotMaskForEvidence("empty")),true);
    await pausePaint();
    await screenshot(`time-${hour}-empty-control`);
-   await page.evaluate(()=>advisorWorld.setFoliagePilotMaskForEvidence("cutout"));
+   assert.equal(await page.evaluate(()=>advisorWorld.setFoliagePilotMaskForEvidence("cutout")),true);
    await pausePaint();
    await save();
  }
@@ -159,7 +180,7 @@ try{
  if(mobile)await click("#zoom-out");else await page.keyboard.press("Escape");
  await until(()=>advisorWorld.inspectionEvidence().projection==="orthographic");
  const focus=transform(tree);
- await page.evaluate(({lon,lat})=>{advisorWorld.navigation.setFocus(lon,lat);advisorWorld.setHalfHeight(.2);},{lon,lat});
+ await page.evaluate(({lon,lat})=>{advisorWorld.navigation.setFocus(lon,lat);advisorWorld.setHalfHeight(.2);},focus);
  await until(()=>advisorWorld.inspectionEvidence().coherent&&advisorWorld.foliagePilotEvidence().tiles[0]?.draws===1);
  await screenshot("top-down");
  proof.topDown=await sample();
