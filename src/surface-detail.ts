@@ -16,6 +16,23 @@ import { CANONICAL_METRES_PER_SOURCE_UNIT } from "./planet.ts";
  * render frame only re-centres after ~2 km of panning).
  */
 export type SurfaceDetailMode = "terrain" | "lit";
+/** Near roads already have a metre-anchored normal pattern. Suppress only
+ * its direct-light response when the directional caster delivers no energy.
+ * Map and the fully lit scene retain their established presentation. */
+export function roadNormalDirectWeight(nearFps: boolean, directionalIntensity: number): number {
+  if (!nearFps) return 1;
+  return Number.isFinite(directionalIntensity) ? Math.max(0, Math.min(1, directionalIntensity / .22)) : 0;
+}
+/** Negative marks the untouched map path. Dim direct light gives subdued
+ * relief, and zero-energy FPS light cannot shade ground grain. The full
+ * moon is the reference for a stable normal strength; the existing darker
+ * night base colour still keeps the resulting moon relief much subtler. */
+export function rockNormalDirectWeight(nearFps: boolean, directionalIntensity: number): number {
+  if (!nearFps) return -1;
+  return Number.isFinite(directionalIntensity)
+    ? Math.sqrt(Math.max(0, Math.min(1, directionalIntensity / 0.22)))
+    : 0;
+}
 
 const M = CANONICAL_METRES_PER_SOURCE_UNIT.toFixed(6);
 
@@ -84,6 +101,9 @@ uniform float sdStrength;
 uniform float sdTime;
 uniform float sdSunDaylight;
 uniform float sdShadowStrength;
+uniform vec3 sdMoonGroundRGB;
+uniform float sdRoadDirectWeight;
+uniform float sdRockDirectWeight;
 vec3 sdMul = vec3(1.0);
 vec3 sdGrad = vec3(0.0);
 float sdShade = 1.0;
@@ -273,6 +293,7 @@ const glslMainStart = (mode: SurfaceDetailMode) => `
   vec3 sdP = vPositionW * ${M};
   vec3 sdDx = dFdx(sdP); vec3 sdDy = dFdy(sdP);
   float sdFp = max(length(sdDx), length(sdDy));
+  ${mode === "lit" ? "sdMetalFootprint = sdFp;" : ""}
   vec3 sdN = cross(sdDx, sdDy); sdN = sdN / max(length(sdN), 1e-12);
   ${mode === "terrain" ? "if (sdN.y < 0.0) { sdN = -sdN; }" : ""}
   float sdNy = abs(sdN.y);
@@ -321,8 +342,18 @@ const glslMainStart = (mode: SurfaceDetailMode) => `
   float sdCliffFacets = (1.0 - smoothstep(0.25, 0.65, sdNy)) *
     (1.0 - step(0.5, abs(sdKind - 3.0)));
   float sdFacetGain = mix(0.55, 0.32, sdCliffFacets);
+  float sdNormalLight = sdKind == 4.0 ? sdRoadDirectWeight : 1.0;
+  // Reuse the same established world-space grain. Only non-cliff rock
+  // gains more readable normals; never boost or retune slope geometry.
+  float sdGroundRock = sdKind == 3.0 && sdRockDirectWeight >= 0.0 ? smoothstep(0.70, 0.90, sdNy) : 0.0;
+  float sdNormalDelta = (dot(sdNb, sdL) - dot(sdN, sdL)) * sdNormalLight;
+  if (sdGroundRock > 0.0) {
+    vec3 sdRockN = normalize(sdN - sdGrad * 10.0);
+    sdNormalDelta = mix(sdNormalDelta,
+      (dot(sdRockN, sdL) - dot(sdN, sdL)) * sdRockDirectWeight, sdGroundRock);
+  }
   sdShade = clamp(1.0 + (sdFacetGain * (dot(sdN, sdL) - sdL.y) +
-    1.3 * (dot(sdNb, sdL) - dot(sdN, sdL))) * sdDay, 0.55, 1.45);
+    1.3 * sdNormalDelta) * sdDay, 0.55, 1.45);
   // Sun glints on water, wet mud and snow (the terrain is unlit, so the highlight is added here).
   vec3 sdV = normalize(view_position - vPositionW);
   float sdSpecDot = max(dot(reflect(-sdL, sdNb), sdV), 0.0);
@@ -360,6 +391,9 @@ uniform sdStrength: f32;
 uniform sdTime: f32;
 uniform sdSunDaylight: f32;
 uniform sdShadowStrength: f32;
+uniform sdMoonGroundRGB: vec3f;
+uniform sdRoadDirectWeight: f32;
+uniform sdRockDirectWeight: f32;
 var<private> sdMul: vec3f = vec3f(1.0);
 var<private> sdGrad: vec3f = vec3f(0.0);
 var<private> sdShade: f32 = 1.0;
@@ -547,6 +581,7 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
   let sdP = vPositionW * ${M};
   let sdDx = dpdx(sdP); let sdDy = dpdy(sdP);
   let sdFp = max(length(sdDx), length(sdDy));
+  ${mode === "lit" ? "sdMetalFootprint = sdFp;" : ""}
   var sdN = cross(sdDx, sdDy); sdN = sdN / max(length(sdN), 1e-12);
   ${mode === "terrain" ? "if (sdN.y < 0.0) { sdN = -sdN; }" : ""}
   let sdNy = abs(sdN.y);
@@ -589,8 +624,16 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
   let sdCliffFacets = (1.0 - smoothstep(0.25, 0.65, sdNy)) *
     (1.0 - step(0.5, abs(sdKind - 3.0)));
   let sdFacetGain = mix(0.55, 0.32, sdCliffFacets);
+  let sdNormalLight = select(1.0, uniform.sdRoadDirectWeight, sdKind == 4.0);
+  let sdGroundRock = select(0.0, smoothstep(0.70, 0.90, sdNy), sdKind == 3.0 && uniform.sdRockDirectWeight >= 0.0);
+  var sdNormalDelta = (dot(sdNb, sdL) - dot(sdN, sdL)) * sdNormalLight;
+  if (sdGroundRock > 0.0) {
+    let sdRockN = normalize(sdN - sdGrad * 10.0);
+    sdNormalDelta = mix(sdNormalDelta,
+      (dot(sdRockN, sdL) - dot(sdN, sdL)) * uniform.sdRockDirectWeight, sdGroundRock);
+  }
   sdShade = clamp(1.0 + (sdFacetGain * (dot(sdN, sdL) - sdL.y) +
-    1.3 * (dot(sdNb, sdL) - dot(sdN, sdL))) * sdDay, 0.55, 1.45);
+    1.3 * sdNormalDelta) * sdDay, 0.55, 1.45);
   let sdV = normalize(uniform.view_position - vPositionW);
   let sdSpecDot = max(dot(reflect(-sdL, sdNb), sdV), 0.0);
   let sdSnow = step(5.5, sdKind) * step(sdKind, 6.5);
@@ -676,11 +719,13 @@ export const TERRAIN_SAVE_COLOR_GLSL = `sdOutColor = gl_FragColor.rgb;`;
 export const TERRAIN_SAVE_COLOR_WGSL = `sdOutColor = output.color.rgb;`;
 export const TERRAIN_APPLY_SHADOW_GLSL = `
 #ifdef LIT_SHADOW_CATCHER
-  gl_FragColor.rgb = sdOutColor * mix(1.0, gl_FragColor.r, sdShadowStrength);
+  float groundVisibility = clamp(gl_FragColor.r, 0.0, 1.0);
+  gl_FragColor.rgb = sdOutColor * (vec3(mix(1.0, groundVisibility, sdShadowStrength)) + sdMoonGroundRGB * groundVisibility);
 #endif
 `;
 export const TERRAIN_APPLY_SHADOW_WGSL = `
 #ifdef LIT_SHADOW_CATCHER
-  output.color = vec4f(sdOutColor * mix(1.0, output.color.r, uniform.sdShadowStrength), output.color.a);
+  let groundVisibility = clamp(output.color.r, 0.0, 1.0);
+  output.color = vec4f(sdOutColor * (vec3f(mix(1.0, groundVisibility, uniform.sdShadowStrength)) + uniform.sdMoonGroundRGB * groundVisibility), output.color.a);
 #endif
 `;

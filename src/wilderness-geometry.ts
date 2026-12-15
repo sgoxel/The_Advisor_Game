@@ -138,7 +138,7 @@ export function appendWaterfall(site:WildernessSite,x:number,z:number,originX:nu
 export function appendWildernessGeometry(tile: Tile, data: TileGeometry) {
   if (tile.size > 128) return;
   const originX=tile.minX+tile.size/2,originZ=tile.minZ+tile.size/2,body=new SiteBuilder(),detail=new SiteBuilder();
-  const stairTreads:StructureSurfaceRange[]=[];
+  const stairTreads:StructureSurfaceRange[]=[], railTreads:StructureSurfaceRange[]=[];
   for(const site of nearbyWilderness(originX,originZ,tile.size+4,18)) {
     const x=originX+wrapSourceX(site.x-originX),z=site.z;
     if(x<tile.minX||x>=tile.minX+tile.size||z<tile.minZ||z>=tile.minZ+tile.size)continue;
@@ -177,7 +177,15 @@ export function appendWildernessGeometry(tile: Tile, data: TileGeometry) {
       else {rock(-3,1,0,3.4,5,4.8);rock(3.1,1.4,0,3.5,5.2,5.4);rock(0,2.6,3.1,5.8,5,2.8);
         box(body,0,0,.1,3.3,3.1,.18,dark);
         if(site.kind==="mine"){box(body,-2,-.5,0,.55,3.8,.65,timber);box(body,2,-.5,0,.55,3.8,.65,timber);box(body,0,-.5,3.4,4.8,.55,.7,timber);
-          if(tile.size<=16)for(const a of [-.6,.6])box(detail,a,-4,.07,.1,.08,6,[74,76,72]);}
+          if(tile.size<=16)for(const a of [-.6,.6]){
+            const start=detail.indexCount;
+            box(detail,a,-4,.07,.1,.08,6,[74,76,72]);
+            // Only authored top faces participate in the existing checked
+            // step-up. The eight side triangles remain ordinary solids.
+            if(tile.size===2)railTreads.push([data.detail.indices.length+start+24,
+              data.detail.indices.length+detail.indexCount]);
+          }
+        }
       }
     } else if(site.kind==="waterfall") {
       appendWaterfall(site,x,z,originX,originZ,body);
@@ -187,5 +195,6 @@ export function appendWildernessGeometry(tile: Tile, data: TileGeometry) {
     // Forest/hill/lake/waterfall markers describe existing natural surfaces, not substitute fake terrain.
   }
   if(stairTreads.length)data.inspectionStairTreads=stairTreads;
+  if(railTreads.length)data.inspectionRailTreads=railTreads;
   data.structures=mergeGeometry(data.structures,body.finish());data.detail=mergeGeometry(data.detail,detail.finish());
 }

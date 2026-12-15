@@ -1,17 +1,26 @@
 import * as pc from "playcanvas";
 import { PLANET_RADIUS } from "./planet.ts";
 import { LON_SEGMENTS, LAT_SEGMENTS } from "./globe-view.ts";
-import { LIT_DIFFUSE_GLSL, LIT_DIFFUSE_WGSL, LIT_GLOSS_GLSL, LIT_GLOSS_WGSL, LIT_NORMAL_GLSL, LIT_NORMAL_WGSL, LIT_SPECULAR_GLSL, LIT_SPECULAR_WGSL, TERRAIN_APPLY_SHADOW_GLSL, TERRAIN_APPLY_SHADOW_WGSL, TERRAIN_SAVE_COLOR_GLSL, TERRAIN_SAVE_COLOR_WGSL, surfaceDetailChunks, type SurfaceDetailMode } from "./surface-detail.ts";
+import { LIT_DIFFUSE_GLSL, LIT_DIFFUSE_WGSL, LIT_NORMAL_GLSL, LIT_NORMAL_WGSL, LIT_SPECULAR_GLSL, LIT_SPECULAR_WGSL, TERRAIN_APPLY_SHADOW_GLSL, TERRAIN_APPLY_SHADOW_WGSL, TERRAIN_SAVE_COLOR_GLSL, TERRAIN_SAVE_COLOR_WGSL, surfaceDetailChunks, type SurfaceDetailMode } from "./surface-detail.ts";
+
+import { WORLD_METAL_GLSL, WORLD_METAL_WGSL, WORLD_METAL_MODULATE_GLSL, WORLD_METAL_MODULATE_WGSL, WORLD_METAL_GLOSS_GLSL, WORLD_METAL_GLOSS_WGSL } from "./world-metal.ts";
 
 /** Lit world material (buildings, props): detail tints the albedo and bends the normal. */
 export function installLitSurfaceDetail(material: pc.StandardMaterial) {
   installLodCoverage(material, "lit");
+  material.useMetalness = true;
+  material.useMetalnessSpecularColor = true;
+  material.setParameter("wsMetalEnabled",0);
+  material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("metalnessPS", WORLD_METAL_GLSL);
+  material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("metalnessPS", WORLD_METAL_WGSL);
+  material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("metalnessModulatePS", WORLD_METAL_MODULATE_GLSL);
+  material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("metalnessModulatePS", WORLD_METAL_MODULATE_WGSL);
   material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("diffusePS", LIT_DIFFUSE_GLSL);
   material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("diffusePS", LIT_DIFFUSE_WGSL);
   material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("normalMapPS", LIT_NORMAL_GLSL);
   material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("normalMapPS", LIT_NORMAL_WGSL);
-  material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("glossPS", LIT_GLOSS_GLSL);
-  material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("glossPS", LIT_GLOSS_WGSL);
+  material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("glossPS", WORLD_METAL_GLOSS_GLSL);
+  material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("glossPS", WORLD_METAL_GLOSS_WGSL);
   material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("specularPS", LIT_SPECULAR_GLSL);
   material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("specularPS", LIT_SPECULAR_WGSL);
 }
@@ -49,14 +58,14 @@ export function installLodCoverage(material: pc.StandardMaterial, detail?: Surfa
     material.setParameter("sdSunDaylight", 1);
     material.setParameter("sdStrength", 1);
   }
-  material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("litUserDeclarationPS", "uniform float lodCoverage; uniform float flatCoverage;" + (sd?.glslDeclaration ?? ""));
+  material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("litUserDeclarationPS", "uniform float lodCoverage; uniform float flatCoverage;" + (sd?.glslDeclaration ?? "") + (detail==="lit" ? "float sdMetalFootprint = 1.0;" : ""));
   material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("litUserMainStartPS", (sd?.glslMainStart ?? "") + `
     float pixelNoise = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
     if (pixelNoise >= flatCoverage) discard;
     if ((lodCoverage >= 0.0 && pixelNoise >= lodCoverage) ||
         (lodCoverage < 0.0 && pixelNoise < -lodCoverage)) discard;
   `);
-  material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("litUserDeclarationPS", "uniform lodCoverage: f32; uniform flatCoverage: f32;" + (sd?.wgslDeclaration ?? ""));
+  material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("litUserDeclarationPS", "uniform lodCoverage: f32; uniform flatCoverage: f32;" + (sd?.wgslDeclaration ?? "") + (detail==="lit" ? "var<private> sdMetalFootprint: f32 = 1.0;" : ""));
   material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("litUserMainStartPS", (sd?.wgslMainStart ?? "") + `
     let pixelNoise = fract(52.9829189 * fract(dot(floor(input.position.xy), vec2f(0.06711056, 0.00583715))));
     if (pixelNoise >= uniform.flatCoverage) { discard; }
@@ -82,6 +91,9 @@ export function createTerrainMaterial(surface: pc.Texture, forestBlend = false):
   material.specular.set(0, 0, 0);
   material.ambient.set(0, 0, 0);
   material.setParameter("sdShadowStrength", 0.45);
+  material.setParameter("sdMoonGroundRGB", [0, 0, 0]);
+  material.setParameter("sdRoadDirectWeight", 1);
+  material.setParameter("sdRockDirectWeight", -1);
   material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("debugOutputPS", TERRAIN_SAVE_COLOR_GLSL);
   material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("debugOutputPS", TERRAIN_SAVE_COLOR_WGSL);
   material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("outlineOutputPS", TERRAIN_APPLY_SHADOW_GLSL);
