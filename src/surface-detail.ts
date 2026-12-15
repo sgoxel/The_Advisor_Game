@@ -84,6 +84,7 @@ uniform float sdStrength;
 uniform float sdTime;
 uniform float sdSunDaylight;
 uniform float sdShadowStrength;
+uniform vec3 sdMoonGroundRGB;
 vec3 sdMul = vec3(1.0);
 vec3 sdGrad = vec3(0.0);
 float sdShade = 1.0;
@@ -360,6 +361,7 @@ uniform sdStrength: f32;
 uniform sdTime: f32;
 uniform sdSunDaylight: f32;
 uniform sdShadowStrength: f32;
+uniform sdMoonGroundRGB: vec3f;
 var<private> sdMul: vec3f = vec3f(1.0);
 var<private> sdGrad: vec3f = vec3f(0.0);
 var<private> sdShade: f32 = 1.0;
@@ -676,11 +678,13 @@ export const TERRAIN_SAVE_COLOR_GLSL = `sdOutColor = gl_FragColor.rgb;`;
 export const TERRAIN_SAVE_COLOR_WGSL = `sdOutColor = output.color.rgb;`;
 export const TERRAIN_APPLY_SHADOW_GLSL = `
 #ifdef LIT_SHADOW_CATCHER
-  gl_FragColor.rgb = sdOutColor * mix(1.0, gl_FragColor.r, sdShadowStrength);
+  float groundVisibility = clamp(gl_FragColor.r, 0.0, 1.0);
+  gl_FragColor.rgb = sdOutColor * (vec3(mix(1.0, groundVisibility, sdShadowStrength)) + sdMoonGroundRGB * groundVisibility);
 #endif
 `;
 export const TERRAIN_APPLY_SHADOW_WGSL = `
 #ifdef LIT_SHADOW_CATCHER
-  output.color = vec4f(sdOutColor * mix(1.0, output.color.r, uniform.sdShadowStrength), output.color.a);
+  let groundVisibility = clamp(output.color.r, 0.0, 1.0);
+  output.color = vec4f(sdOutColor * (vec3f(mix(1.0, groundVisibility, uniform.sdShadowStrength)) + uniform.sdMoonGroundRGB * groundVisibility), output.color.a);
 #endif
 `;

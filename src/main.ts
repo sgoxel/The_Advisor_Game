@@ -57,6 +57,7 @@ import { metresToSource } from "./physical-scale.ts";
 import { nearbyCriticalSites } from "./sites.ts";
 import { settlementHomeFor, settlementExteriorFor } from "./settlement-exterior.ts";
 import { daylightAt, daylightAtLongitude, advanceDaylight, type Daylight } from "./daylight.ts";
+import {fpsNightExposure} from "./fps-night-exposure.ts";
 import {createNightStarScene} from "./night-star-scene.ts";
 import {nearSkySeedPhase} from "./near-sky-weather.ts";
 import {nearSkyCelestial} from "./near-sky-celestial.ts";
@@ -3126,7 +3127,9 @@ async function start() {
     characterVisuals.setLighting(sun.up, light.terrainTint);
     // A directional light shines along its -Y axis, so its +Y axis points at the sun.
     const towardsSun=sun.up;sunDirUniform[0]=towardsSun.x;sunDirUniform[1]=towardsSun.y;sunDirUniform[2]=towardsSun.z;
+    const exposure = fpsNightExposure(Boolean(fpsFocus), light.daylight, fpsCaster, sun.light!.intensity);
     for(const material of [terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) {
+      material?.setParameter("sdMoonGroundRGB", exposure.moon);
       material?.setParameter("sdSunDir",sunDirUniform);
       material?.setParameter("sdSunDaylight",light.daylight);
       // The visible FPS caster and material light share this direction.
@@ -3135,9 +3138,9 @@ async function start() {
     // Moving water ripples (presentation time, wrapped to keep shader precision).
     const rippleTime=(performance.now()/1000)%600;
     for(const material of [worldMaterial,terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
-    app.scene.ambientLight.set(...light.ambient);
+    app.scene.ambientLight.set(light.ambient[0] * exposure.floor,light.ambient[1] * exposure.floor,light.ambient[2] * exposure.floor);
     flatBackdrop.set(...light.sky,1);
-    daylightTintUniform.set(light.terrainTint);
+    daylightTintUniform.set([light.terrainTint[0] * exposure.floor,light.terrainTint[1] * exposure.floor,light.terrainTint[2] * exposure.floor]);
     for(const material of [terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("surfaceDaylightTint",daylightTintUniform);
     globe?.setDaylightTint(light.terrainTint);
   };

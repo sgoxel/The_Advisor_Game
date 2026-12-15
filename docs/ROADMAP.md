@@ -119,6 +119,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 ### Sky & lighting
 
 - WP-S007-006-001 — Render local-time sky gradients, clouds, stars and a crescent moon ([#1001](https://github.com/sgoxel/The_Advisor_Game/issues/1001))
+- WP-S007-006-004 — Keep moonless FPS nights dark but readable ([#1091](https://github.com/sgoxel/The_Advisor_Game/issues/1091))
 
 ## STAGE S008 — Map Interface, Camera & Accessibility
 
