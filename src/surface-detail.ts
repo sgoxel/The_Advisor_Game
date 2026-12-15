@@ -23,7 +23,14 @@ export function roadNormalDirectWeight(nearFps: boolean, directionalIntensity: n
   if (!nearFps) return 1;
   return Number.isFinite(directionalIntensity) ? Math.max(0, Math.min(1, directionalIntensity / .22)) : 0;
 }
-
+/** Negative marks the untouched map path. Dim direct light gives subdued
+ * relief, and zero-energy FPS light cannot shade ground grain. */
+export function rockNormalDirectWeight(nearFps: boolean, directionalIntensity: number): number {
+  if (!nearFps) return -1;
+  return Number.isFinite(directionalIntensity)
+    ? Math.sqrt(Math.max(0, Math.min(1, directionalIntensity / 0.65)))
+    : 0;
+}
 
 const M = CANONICAL_METRES_PER_SOURCE_UNIT.toFixed(6);
 
@@ -93,6 +100,7 @@ uniform float sdTime;
 uniform float sdSunDaylight;
 uniform float sdShadowStrength;
 uniform float sdRoadDirectWeight;
+uniform float sdRockDirectWeight;
 vec3 sdMul = vec3(1.0);
 vec3 sdGrad = vec3(0.0);
 float sdShade = 1.0;
@@ -331,8 +339,17 @@ const glslMainStart = (mode: SurfaceDetailMode) => `
     (1.0 - step(0.5, abs(sdKind - 3.0)));
   float sdFacetGain = mix(0.55, 0.32, sdCliffFacets);
   float sdNormalLight = sdKind == 4.0 ? sdRoadDirectWeight : 1.0;
+  // Reuse the same established world-space grain. Only non-cliff rock
+  // gains more readable normals; never boost or retune slope geometry.
+  float sdGroundRock = sdKind == 3.0 && sdRockDirectWeight >= 0.0 ? smoothstep(0.70, 0.90, sdNy) : 0.0;
+  float sdNormalDelta = (dot(sdNb, sdL) - dot(sdN, sdL)) * sdNormalLight;
+  if (sdGroundRock > 0.0) {
+    vec3 sdRockN = normalize(sdN - sdGrad * 6.0);
+    sdNormalDelta = mix(sdNormalDelta,
+      (dot(sdRockN, sdL) - dot(sdN, sdL)) * sdRockDirectWeight, sdGroundRock);
+  }
   sdShade = clamp(1.0 + (sdFacetGain * (dot(sdN, sdL) - sdL.y) +
-    1.3 * (dot(sdNb, sdL) - dot(sdN, sdL)) * sdNormalLight) * sdDay, 0.55, 1.45);
+    1.3 * sdNormalDelta) * sdDay, 0.55, 1.45);
   // Sun glints on water, wet mud and snow (the terrain is unlit, so the highlight is added here).
   vec3 sdV = normalize(view_position - vPositionW);
   float sdSpecDot = max(dot(reflect(-sdL, sdNb), sdV), 0.0);
@@ -371,6 +388,7 @@ uniform sdTime: f32;
 uniform sdSunDaylight: f32;
 uniform sdShadowStrength: f32;
 uniform sdRoadDirectWeight: f32;
+uniform sdRockDirectWeight: f32;
 var<private> sdMul: vec3f = vec3f(1.0);
 var<private> sdGrad: vec3f = vec3f(0.0);
 var<private> sdShade: f32 = 1.0;
@@ -601,8 +619,15 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
     (1.0 - step(0.5, abs(sdKind - 3.0)));
   let sdFacetGain = mix(0.55, 0.32, sdCliffFacets);
   let sdNormalLight = select(1.0, uniform.sdRoadDirectWeight, sdKind == 4.0);
+  let sdGroundRock = select(0.0, smoothstep(0.70, 0.90, sdNy), sdKind == 3.0 && uniform.sdRockDirectWeight >= 0.0);
+  var sdNormalDelta = (dot(sdNb, sdL) - dot(sdN, sdL)) * sdNormalLight;
+  if (sdGroundRock > 0.0) {
+    let sdRockN = normalize(sdN - sdGrad * 6.0);
+    sdNormalDelta = mix(sdNormalDelta,
+      (dot(sdRockN, sdL) - dot(sdN, sdL)) * uniform.sdRockDirectWeight, sdGroundRock);
+  }
   sdShade = clamp(1.0 + (sdFacetGain * (dot(sdN, sdL) - sdL.y) +
-    1.3 * (dot(sdNb, sdL) - dot(sdN, sdL)) * sdNormalLight) * sdDay, 0.55, 1.45);
+    1.3 * sdNormalDelta) * sdDay, 0.55, 1.45);
   let sdV = normalize(uniform.view_position - vPositionW);
   let sdSpecDot = max(dot(reflect(-sdL, sdNb), sdV), 0.0);
   let sdSnow = step(5.5, sdKind) * step(sdKind, 6.5);

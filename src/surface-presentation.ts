@@ -83,6 +83,7 @@ export function createTerrainMaterial(surface: pc.Texture, forestBlend = false):
   material.ambient.set(0, 0, 0);
   material.setParameter("sdShadowStrength", 0.45);
   material.setParameter("sdRoadDirectWeight", 1);
+  material.setParameter("sdRockDirectWeight", -1);
   material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("debugOutputPS", TERRAIN_SAVE_COLOR_GLSL);
   material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("debugOutputPS", TERRAIN_SAVE_COLOR_WGSL);
   material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("outlineOutputPS", TERRAIN_APPLY_SHADOW_GLSL);

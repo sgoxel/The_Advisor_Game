@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {roadNormalDirectWeight, surfaceDetailChunks} from "../src/surface-detail.ts";
+import {roadNormalDirectWeight, rockNormalDirectWeight, surfaceDetailChunks} from "../src/surface-detail.ts";
 
 test("close road normal contribution follows real directional energy", ()=>{
   assert.equal(roadNormalDirectWeight(true,0),0);
@@ -19,4 +19,19 @@ test("both renderers gate only the road micro-normal delta, not shape or albedo"
   }
   assert.doesNotMatch(lit.glslMainStart,/sdNormalLight/);
   assert.doesNotMatch(lit.wgslMainStart,/sdNormalLight/);
+});
+test("walkable rock uses existing grain under real FPS light; map and cliffs keep their original path", ()=>{
+  assert.equal(rockNormalDirectWeight(false,.9),-1);
+  assert.equal(rockNormalDirectWeight(true,0),0);
+  assert.equal(rockNormalDirectWeight(true,NaN),0);
+  assert.ok(rockNormalDirectWeight(true,.22)>0 && rockNormalDirectWeight(true,.22)<1);
+  assert.equal(rockNormalDirectWeight(true,.9),1);
+  const terrain = surfaceDetailChunks("terrain"), lit = surfaceDetailChunks("lit");
+  for (const s of [terrain.glslMainStart,terrain.wgslMainStart]){
+    assert.match(s,/sdKind == 3\.0 && (uniform\.)?sdRockDirectWeight >= 0\.0/);
+    assert.match(s,/smoothstep\(0\.70, 0\.90, sdNy\)/);
+    assert.match(s,/if \(sdGroundRock > 0\.0\)/);
+  }
+  assert.doesNotMatch(lit.glslMainStart,/sdGroundRock/);
+  assert.doesNotMatch(lit.wgslMainStart,/sdGroundRock/);
 });
