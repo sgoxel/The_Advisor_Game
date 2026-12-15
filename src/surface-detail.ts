@@ -11,8 +11,8 @@ import { CANONICAL_METRES_PER_SOURCE_UNIT } from "./planet.ts";
  * grooves, mortar and seams answer the sun and lamp light.
  *
  * Cost control: patterns are laid out in metres and each feature fades out when it would be smaller
- * than a few pixels, so they never shimmer; above ~0.45 m per pixel (beyond Close zoom) nothing is
- * evaluated at all. Patterns follow world position, so they are stable while the camera moves (the
+ * than a few pixels, so they never shimmer; above ~0.45 m per pixel (beyond Close zoom) the fine patterns stop. The map water
+ * reflection band is sparse and fades out at its own coarser footprint limit. Patterns follow world position, so they are stable while the camera moves (the
  * render frame only re-centres after ~2 km of panning).
  */
 export type SurfaceDetailMode = "terrain" | "lit";
@@ -100,6 +100,7 @@ uniform vec3 sdSunDir;
 uniform float sdStrength;
 uniform float sdTime;
 uniform float sdSunDaylight;
+uniform float sdWaterCaster;
 uniform float sdShadowStrength;
 uniform vec3 sdMoonGroundRGB;
 uniform float sdRoadDirectWeight;
@@ -363,22 +364,39 @@ const glslMainStart = (mode: SurfaceDetailMode) => `
   sdGlint = vec3(1.0, 0.96, 0.88) * sdGlintAmt * sdDay * sdFade;
   if (sdKind > 13.5 && sdKind < 14.5 && sdFade > 0.0 && sdBeachMask < 1.0) {
     float sdWaterFade = sdFade * (1.0 - sdBeachMask);
+    float waterCaster = sdWaterCaster < 0.0 ? 1.0 : sdWaterCaster;
     // Use the actual day/night blend, not the light elevation: the moon is also above the horizon.
     float day = sdSunDaylight;
     float mirror = max(dot(reflect(-sdL, sdN), sdV), 0.0);
-    float daylightGlint = pow(sdSpecDot, 55.0) * 0.30 + pow(sdSpecDot, 16.0) * 0.035;
-    // A narrow directional sheen, broken into irregular sparkles by moving wavelets.
-    float crosswind = dot(sdUv, vec2(1.84, 1.23));
-    float downwind = dot(sdUv, vec2(-1.26, 1.89));
-    float blink = sdNoise(vec2(crosswind * 0.72 + sdTime * 0.53, downwind * 2.5 - sdTime * 0.48));
-    float facet = smoothstep(0.81, 0.99, sdSpecDot);
-    float pin = smoothstep(0.80, 0.965, blink) * facet * sdVis(0.56, sdFp);
+    // Crest positions stay in world space; local phases control brief flashes.
+    vec2 crestUv = sdUv * vec2(2.4, 3.4);
+    float crest = sdNoise(crestUv);
+    float offset = sdNoise(crestUv * 0.54 + vec2(31.8, 14.4));
+    float blink = 0.5 + 0.5 * cos(sdTime * (2.8 + 2.9 * offset) + 6.283185 * offset);
+    float flash = smoothstep(0.70, 0.91, crest) * smoothstep(0.44, 0.95, blink) * sdVis(0.56, sdFp);
+    float facet = smoothstep(0.83, 0.995, sdSpecDot);
+    float pin = flash * facet;
     float facing = pow(mirror, 24.0);
+    float daylightGlint = pow(mirror, 18.0) * 0.004 + pow(sdSpecDot, 46.0) * flash * 0.40;
     // Treat almost-white glints as reflected light, not blue-tinted water pigment.
-    sdMoonSparkle = vec3(0.78, 0.87, 1.0) * (0.0009 + pin * pin * 0.46) * facing * (1.0 - day) * sdWaterFade;
-    sdGlint = vec3(1.0, 0.97, 0.91) * daylightGlint * day * sdWaterFade;
+    sdMoonSparkle = vec3(0.78, 0.87, 1.0) * (pin * pin * 0.46) * facing * (1.0 - day) * sdWaterFade * waterCaster;
+    sdGlint = vec3(1.0, 0.97, 0.91) * daylightGlint * day * sdWaterFade * waterCaster;
     sdMul = sdMul * mix(mix(0.84, 1.0, day), 1.0, sdBeachMask);
     sdShade = mix(1.0, sdShade, mix(0.1, 0.48, day));
+  }
+  // Map-only band bridges the gap where terrain microdetail has faded out.
+  if (sdWaterCaster < 0.0 && sdKind > 13.5 && sdKind < 14.5 && sdFp >= 0.25 && sdFp < 2.20 && sdBeachMask < 1.0) {
+    float resolveBand = smoothstep(0.25,0.55,sdFp) * (1.0-smoothstep(1.45,2.2,sdFp));
+    vec2 swellUV = sdUv * vec2(0.153,0.207);
+    float cluster = sdNoise(swellUV);
+    float phaseOffset = sdNoise(swellUV*0.57+vec2(31.8,14.4));
+    float pulse = 0.5+0.5*cos(sdTime*(3.4+phaseOffset*2.3)+6.283185*phaseOffset);
+    float breakup = smoothstep(0.72,0.93,cluster)*smoothstep(0.56,0.96,pulse);
+    // Bright water needs a wider solar lobe to keep separated flashes readable.
+    float alignment = pow(max(dot(reflect(-sdL,sdN),sdV),0.0),mix(24.0,16.0,sdSunDaylight));
+    float broad = resolveBand * breakup * alignment * (1.0-sdBeachMask) * sdStrength;
+    sdMoonSparkle += vec3(0.78,0.87,1.0) * broad * (1.0-sdSunDaylight) * 0.012;
+    sdGlint += vec3(1.0,0.97,0.91) * broad * sdSunDaylight * 0.055;
   }
   sdShade = mix(sdShade, 1.0, sdBeachMask);` : ""}
 }
@@ -390,6 +408,7 @@ uniform sdSunDir: vec3f;
 uniform sdStrength: f32;
 uniform sdTime: f32;
 uniform sdSunDaylight: f32;
+uniform sdWaterCaster: f32;
 uniform sdShadowStrength: f32;
 uniform sdMoonGroundRGB: vec3f;
 uniform sdRoadDirectWeight: f32;
@@ -642,22 +661,39 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
   sdGlint = vec3f(1.0, 0.96, 0.88) * sdGlintAmt * sdDay * sdFade;
   if (sdKind > 13.5 && sdKind < 14.5 && sdFade > 0.0 && sdBeachMask < 1.0) {
     let sdWaterFade = sdFade * (1.0 - sdBeachMask);
+    let waterCaster = select(uniform.sdWaterCaster, 1.0, uniform.sdWaterCaster < 0.0);
     // Use the actual day/night blend, not the light elevation: the moon is also above the horizon.
     let day = uniform.sdSunDaylight;
     let mirror = max(dot(reflect(-sdL, sdN), sdV), 0.0);
-    let daylightGlint = pow(sdSpecDot, 55.0) * 0.30 + pow(sdSpecDot, 16.0) * 0.035;
-    // A narrow directional sheen, broken into irregular sparkles by moving wavelets.
-    let crosswind = dot(sdUv, vec2f(1.84, 1.23));
-    let downwind = dot(sdUv, vec2f(-1.26, 1.89));
-    let blink = sdNoise(vec2f(crosswind * 0.72 + uniform.sdTime * 0.53, downwind * 2.5 - uniform.sdTime * 0.48));
-    let facet = smoothstep(0.81, 0.99, sdSpecDot);
-    let pin = smoothstep(0.80, 0.965, blink) * facet * sdVis(0.56, sdFp);
+    // Crest positions stay in world space; local phases control brief flashes.
+    let crestUv = sdUv * vec2f(2.4, 3.4);
+    let crest = sdNoise(crestUv);
+    let offset = sdNoise(crestUv * 0.54 + vec2f(31.8, 14.4));
+    let blink = 0.5 + 0.5 * cos(uniform.sdTime * (2.8 + 2.9 * offset) + 6.283185 * offset);
+    let flash = smoothstep(0.70, 0.91, crest) * smoothstep(0.44, 0.95, blink) * sdVis(0.56, sdFp);
+    let facet = smoothstep(0.83, 0.995, sdSpecDot);
+    let pin = flash * facet;
     let facing = pow(mirror, 24.0);
+    let daylightGlint = pow(mirror, 18.0) * 0.004 + pow(sdSpecDot, 46.0) * flash * 0.40;
     // Treat almost-white glints as reflected light, not blue-tinted water pigment.
-    sdMoonSparkle = vec3f(0.78, 0.87, 1.0) * (0.0009 + pin * pin * 0.46) * facing * (1.0 - day) * sdWaterFade;
-    sdGlint = vec3f(1.0, 0.97, 0.91) * daylightGlint * day * sdWaterFade;
+    sdMoonSparkle = vec3f(0.78, 0.87, 1.0) * (pin * pin * 0.46) * facing * (1.0 - day) * sdWaterFade * waterCaster;
+    sdGlint = vec3f(1.0, 0.97, 0.91) * daylightGlint * day * sdWaterFade * waterCaster;
     sdMul = sdMul * mix(mix(0.84, 1.0, day), 1.0, sdBeachMask);
     sdShade = mix(1.0, sdShade, mix(0.1, 0.48, day));
+  }
+  // Map-only band bridges the gap where terrain microdetail has faded out.
+  if (uniform.sdWaterCaster < 0.0 && sdKind > 13.5 && sdKind < 14.5 && sdFp >= 0.25 && sdFp < 2.20 && sdBeachMask < 1.0) {
+    let resolveBand = smoothstep(0.25,0.55,sdFp) * (1.0-smoothstep(1.45,2.2,sdFp));
+    let swellUV = sdUv * vec2f(0.153,0.207);
+    let cluster = sdNoise(swellUV);
+    let phaseOffset = sdNoise(swellUV*0.57+vec2f(31.8,14.4));
+    let pulse = 0.5+0.5*cos(uniform.sdTime*(3.4+phaseOffset*2.3)+6.283185*phaseOffset);
+    let breakup = smoothstep(0.72,0.93,cluster)*smoothstep(0.56,0.96,pulse);
+    // Bright water needs a wider solar lobe to keep separated flashes readable.
+    let alignment = pow(max(dot(reflect(-sdL,sdN),sdV),0.0),mix(24.0,16.0,uniform.sdSunDaylight));
+    let broad = resolveBand * breakup * alignment * (1.0-sdBeachMask) * uniform.sdStrength;
+    sdMoonSparkle += vec3f(0.78,0.87,1.0) * broad * (1.0-uniform.sdSunDaylight) * 0.012;
+    sdGlint += vec3f(1.0,0.97,0.91) * broad * uniform.sdSunDaylight * 0.055;
   }
   sdShade = mix(sdShade, 1.0, sdBeachMask);` : ""}
 }

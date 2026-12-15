@@ -1,0 +1,32 @@
+# WP-S007-003-004 water reflection verification
+
+Issue: [#1012](https://github.com/sgoxel/The_Advisor_Game/issues/1012). Comparison base: `014439f`.
+Scene: Kerran river (`ADVISOR-0126-KERRAN`; map center −49.26290°, −47.59513°). The clock and camera stay fixed per case. Water-highlight-on and highlight-off are paired at the same 12 animation phases, 125 ms apart. The test switch suppresses only water glints, not the underlying water colour, wave pattern, scene light or geometry.
+
+The two strips are fixed crops of rendered frames at original brightness; they do not show a difference mask.
+
+- [Noon map frame strip](map-day-tuned-wgsl.webp)
+- [Sunset first-person frame strip](fps-day-tuned-wgsl.webp)
+
+| View / local time | Backend | Observation |
+|---|---|---|
+| Top-down, 12:00 | WebGL2 | 627–2,353 pixels above +2 luma per phase, 5,957 at least once, none throughout all phases. Largest connected component: 103 pixels. |
+| Top-down, 12:00 | WebGPU | 623–2,352 above +2 per phase, 5,953 at least once, none throughout. Largest component: 103 pixels. |
+| Grounded first-person, 18:30 | WebGL2 | Same 1 m-radius river patch: 220 pixels lit at least once, none throughout, peak +43.54 luma. |
+| Grounded first-person, 18:30 | WebGPU | Same patch: 216 lit at least once, none throughout, peak +44.47 luma. |
+
+Both noon runs projected canonical wet and dry samples from the actual rendered Kerran terrain. Across 78 coherent dry samples adjacent to the river, the extra brightness was exactly zero in every phase. The ground camera at 18:30 had a reflection-vector dot product of +0.9868 in both backends. Near-water ripples still animate in the off-control. The shader change does not add a mesh, texture, or draw. These browser runs use software renderers, not physical device benchmarks.
+
+## Moonlight and view angle
+
+At 01:39 the exact same 1 m river patch was viewed from two dry, grounded eye positions. A reflection-vector dot of +0.9824 activates intermittent light; −0.5474 looks into the same patch from outside the reflected lobe. This tests the physical view angle, not merely rotating the camera from one position.
+
+| First-person case | Backend | Ever above +2 luma | Persistent across 12 intervals | Peak luma gain |
+|---|---|---:|---:|---:|
+| Aligned | WebGL2 | 234 | 0 | 178.04 |
+| Aligned | WebGPU | 221 | 0 | 178.04 |
+| Off-angle | WebGPU | 0 | 0 | 0 |
+
+The separate 01:16 map captures (pre-solar tuning) showed soft, intermittent glints in both renderers. The subsequent solar adjustment changes only the day-weighted map response; it leaves the FPS path and night-only setting intact. Comparison against the deployed 01:39 FPS control found about 21,000 persistent bright pixels before removing the steady moonlight sheen, versus zero afterward in the matched controlled viewport. The 05:00 no-caster WebGL2 capture found zero added brightness across 349,327 coherent water-colored samples.
+
+To review in play: use the Kerran seed, approach the named riverbank, look along and then across the moon or sun reflection, and switch between first-person and the closest top-down view. The white sheet should not return, the shoreline should not flash, and the underlying small ripples should still be visible.
