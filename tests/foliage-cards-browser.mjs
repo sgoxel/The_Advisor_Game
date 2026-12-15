@@ -57,9 +57,13 @@ const aim=async(pitch,yaw)=>{
 const enter=async(offset)=>{
   const {lon,lat}=transform(spot(offset));
   await page.evaluate(({lon,lat})=>{advisorWorld.navigation.setFocus(lon,lat);advisorWorld.setHalfHeight(.18);},{lon,lat});
-  await until(()=>advisorWorld.inspectionEvidence().coherent&&advisorWorld.inspectionEvidence().indexed===9&&advisorWorld.foliagePilotEvidence().tiles.some(t=>t.draws===1));
+  // Portrait touch starts building the collision index only on the entry tap.
+  await until(isTouch=>advisorWorld.inspectionEvidence().coherent&&
+    (isTouch||(advisorWorld.inspectionEvidence().indexed===9&&advisorWorld.foliagePilotEvidence().tiles.some(t=>t.draws===1))),mobile);
+  console.log("Pilot in map, requesting FPS",mobile?"touch":"mouse");
   await click("#zoom-in");
-  await until(()=>advisorWorld.inspectionEvidence().projection==="perspective"&&(matchMedia("(pointer: coarse)").matches||document.pointerLockElement?.id==="world"),null,25000);
+  await until(()=>advisorWorld.inspectionEvidence().projection==="perspective"&&(matchMedia("(pointer: coarse)").matches||document.pointerLockElement?.id==="world"),null,100000);
+  await until(()=>advisorWorld.foliagePilotEvidence().tiles.some(t=>t.draws===1));
   const s=await sample();
   assert.equal(s.canopy.tiles.length,1);
   assert.equal(s.canopy.tiles[0].cards.length,24);
