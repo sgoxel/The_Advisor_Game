@@ -1,0 +1,74 @@
+{
+  "place": "Alderwick",
+  "tree": {
+    "code": "ADVISOR-0126-KERRAN/FOREST/TREE/29810/433247",
+    "x": -30920.53199569795,
+    "z": 14905.271971790306,
+    "y": 22.42529524345075,
+    "radiusM": 4.6,
+    "heightM": 14.5,
+    "family": "warm-dry-woodland",
+    "variant": 91359645
+  },
+  "near": [
+    {
+      "code": "ADVISOR-0126-KERRAN/FOREST/TREE/29810/433248",
+      "x": -30920.08080842638,
+      "z": 14905.199315433763,
+      "y": 22.423566797762362,
+      "radiusM": 4.8,
+      "heightM": 11.9,
+      "family": "warm-dry-woodland",
+      "variant": 1787306879
+    },
+    {
+      "code": "ADVISOR-0126-KERRAN/FOREST/TREE/29811/433246",
+      "x": -30920.400024038394,
+      "z": 14905.785829437431,
+      "y": 22.425794286764006,
+      "radiusM": 4.1,
+      "heightM": 15.8,
+      "family": "warm-dry-woodland",
+      "variant": 4267663608
+    }
+  ],
+  "land": [
+    [
+      -12,
+      9
+    ],
+    [
+      10,
+      12
+    ],
+    [
+      13,
+      0
+    ],
+    [
+      -12,
+      -9
+    ],
+    [
+      0,
+      -12
+    ],
+    [
+      -18,
+      12
+    ],
+    [
+      0,
+      14
+    ]
+  ],
+  "detail": {
+    "level": 17,
+    "x": 50075,
+    "z": 72988,
+    "key": "ADVISOR-0126-KERRAN/PLANET/v5/F4/L21/88960/518015/PATCH",
+    "size": 2,
+    "minX": -30922,
+    "minZ": 14904
+  }
+}

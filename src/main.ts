@@ -102,6 +102,9 @@ import {
 } from "./geography.ts";
 import type { Geometry, TileGeometry } from "./geometry.ts";
 import { isGeometryLayer } from "./geometry-core.ts";
+import { createFoliageCardMaterial, setFoliageMaskForEvidence } from "./foliage-card-material.ts";
+import { foliagePilotTree } from "./foliage-cards.ts";
+import { applyFoliagePilot, foliagePilotTarget } from "./foliage-pilot-presentation.ts";
 import { terrainTint } from "./geometry.ts";
 import { macroLakes, mountainSystems } from "./macro-geography.ts";
 import { climateSampleAt } from "./climate.ts";
@@ -282,6 +285,9 @@ let projectionTransition = 0,
   detailedMaxHorizontalM = 0,
   detailedMaxFloat32ErrorM = 0;
 let worldMaterial: pc.StandardMaterial | undefined;
+let foliageCardMaterial: pc.StandardMaterial | undefined;
+const exactFoliagePilotTree = foliagePilotTree(new URLSearchParams(location.search).get("foliage-pilot"), WORLD_SEED);
+const foliagePilotTargetKey = exactFoliagePilotTree && foliagePilotTarget(exactFoliagePilotTree)?.key;
 let nightGlowMaterial: pc.StandardMaterial | undefined, lampPoolMaterial: pc.StandardMaterial | undefined;
 const GLOW_VISIBILITY_EPSILON = 1e-4;
 let eveningGlow = 0;
@@ -372,6 +378,7 @@ type CachedTile = {
   workerSeed?:string;
   nativeAdaptive?:boolean;
   chimneyMouths?:readonly ChimneyMouth[];
+  foliageTrees?: readonly import("./forest-cover.ts").ForestCover[];
 };
 const tileCache = new Map<string, CachedTile>();
 let dogGameFeed:ReturnType<typeof createDogGameFeed>|undefined;
@@ -1253,7 +1260,7 @@ function applyPresentation() {
       if (sunLight) sunLight.shadowDistance = Math.min(420, distance + below);
     }
   }
-  for (const material of [worldMaterial, terrainMaterial, forestTerrainMaterial, midForestTerrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) if (material) {
+  for (const material of [worldMaterial, foliageCardMaterial, terrainMaterial, forestTerrainMaterial, midForestTerrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) if (material) {
     // Replace terrain pixels rather than stacking translucent skirts over the
     // globe. One retained surface owns each pixel throughout the handoff.
     material.setParameter("flatCoverage", material === terrainMaterial || material === forestTerrainMaterial || material === midForestTerrainMaterial || material === coarseTerrainMaterial ? 1 : 1 - projectionTransition);
@@ -1749,13 +1756,17 @@ function processStreaming(material: pc.StandardMaterial) {
   if (!next) break;
   {
     const uploadJobStarted = performance.now();
-    const bytes = estimateGeometryBytes(next.data);
+    const pilot = exactFoliagePilotTree && next.kind === "detail" && next.jobKey === foliagePilotTargetKey
+      ? applyFoliagePilot(next.tile,next.data.nature,exactFoliagePilotTree) : undefined;
+    const presentation = pilot ? {...next.data,nature:pilot.geometry} : next.data;
+    const bytes = estimateGeometryBytes(presentation);
     const entity = new pc.Entity(next.tile.key),
       meshes: pc.Mesh[] = [];
-    for (const [name, g] of Object.entries(next.data)) {
+    for (const [name, g] of Object.entries(presentation)) {
       if (!isGeometryLayer(g)) continue;
       const mesh = uploadGeometry(g, entity, name, name === "terrain" ?
-        (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : g.forestCoarseTint ? (next.tile.size === 512 ? midForestTerrainMaterial! : forestTerrainMaterial!) : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! : material, next.kind === "coverage");
+        (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : g.forestCoarseTint ? (next.tile.size === 512 ? midForestTerrainMaterial! : forestTerrainMaterial!) : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! :
+        name === "nature" && pilot && foliageCardMaterial ? foliageCardMaterial : material, next.kind === "coverage");
       if (mesh) meshes.push(mesh);
     }
     entity.enabled = false;
@@ -1796,6 +1807,7 @@ function processStreaming(material: pc.StandardMaterial) {
       serial: uploadSerial,
       billboardInput,inspectionSource,
       chimneyMouths: next.data.chimneyMouths,
+      foliageTrees: pilot ? [pilot.tree] : undefined,
       workerSeed:next.workerSeed,
       nativeAdaptive:next.natural?.replaced===true,
     });
@@ -2091,7 +2103,7 @@ function measureAssetBytes(): { textures: number; meshes: number; byClass: Recor
   let meshes = 0;
   const seen = new Set<unknown>();
 
-  const addTexture = (texture: unknown, label: string) => {
+  const addTexture = (texture: unknown, label: string, mipChain = true) => {
     if (!texture || seen.has(texture)) return;
     seen.add(texture);
     const tex = texture as { width?: number; height?: number; name?: string; levels?: unknown[] };
@@ -2099,7 +2111,7 @@ function measureAssetBytes(): { textures: number; meshes: number; byClass: Recor
     const height = Number(tex.height) || 0;
     if (!width || !height) return;
     // RGBA8 base level plus ~33% for a generated mip chain.
-    const bytes = Math.ceil(width * height * 4 * 1.33);
+    const bytes = Math.ceil(width * height * 4 * (mipChain ? 1.33 : 1));
     textures += bytes;
     byClass[label] = (byClass[label] ?? 0) + bytes;
   };
@@ -2132,6 +2144,7 @@ function measureAssetBytes(): { textures: number; meshes: number; byClass: Recor
     }
   };
 
+  addTexture(foliageCardMaterial?.opacityMap, "diagnostic:foliageMask", false);
   try {
     for (const asset of app.assets.list()) {
       const type = String((asset as { type?: string }).type ?? "unknown");
@@ -2179,7 +2192,8 @@ function rebuildRendererResources(): RebuildTarget[] {
     rebuilt.push("globe-surface");
   } catch { /* report truthfully by omission */ }
   try {
-    for (const material of [worldMaterial, terrainMaterial, forestTerrainMaterial, midForestTerrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) {
+    foliageCardMaterial?.opacityMap?.upload();
+    for (const material of [worldMaterial, foliageCardMaterial, terrainMaterial, forestTerrainMaterial, midForestTerrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) {
       material?.update();
     }
     rebuilt.push("materials");
@@ -3134,7 +3148,7 @@ async function start() {
     }
     // Moving water ripples (presentation time, wrapped to keep shader precision).
     const rippleTime=(performance.now()/1000)%600;
-    for(const material of [worldMaterial,terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
+    for(const material of [worldMaterial,foliageCardMaterial,terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
     app.scene.ambientLight.set(...light.ambient);
     flatBackdrop.set(...light.sky,1);
     daylightTintUniform.set(light.terrainTint);
@@ -3150,6 +3164,7 @@ async function start() {
   material.cull = pc.CULLFACE_NONE;
   installLitSurfaceDetail(material);
   material.update();
+  if (exactFoliagePilotTree) foliageCardMaterial = createFoliageCardMaterial(app.graphicsDevice, material);
   const makeGlowMaterial = (pool:boolean) => {
     const glow = new pc.StandardMaterial();
     glow.diffuse = new pc.Color(0, 0, 0);
@@ -5003,6 +5018,53 @@ async function start() {
         bytes:inspectionDetail?.bytes??0, receipts:inspectionCachedSourceBytes,
         motionSeconds:inspection?.motionSeconds??0, movementSeconds:inspection?.movementSeconds??0,
       }),
+      ...(exactFoliagePilotTree ? {
+      // A controlled A/B ceiling for proving light travels through the gaps.
+      // Only enabled by the exact tree diagnostic, never by ordinary gameplay.
+      setFoliagePilotMaskForEvidence(value: "cutout"|"solid"|"empty") {
+        if (!foliageCardMaterial?.opacityMap || !["cutout","solid","empty"].includes(value)) return false;
+        setFoliageMaskForEvidence(foliageCardMaterial.opacityMap,value);
+        return true;
+      },
+      foliagePilotGroundForEvidence(points: readonly {x:number;z:number}[]) {
+        return points.slice(0,1200).map(({x,z}) => {
+          const ground = renderFrame.sourceToRender(x,z,localVisibleSurfaceHeight(x,z));
+          const screen = camera.camera!.worldToScreen(new pc.Vec3(ground.x,ground.y,ground.z));
+          return {x:screen.x,y:screen.y,depth:screen.z,world:[ground.x,ground.y,ground.z]};
+        });
+      },
+      foliagePilotEvidence: () => {
+        const tiles = [...tileCache.values()].filter(tile => tile.entity.enabled && tile.foliageTrees?.length);
+        return {
+          code: exactFoliagePilotTree,
+          eye: [camera.getPosition().x,camera.getPosition().y,camera.getPosition().z],
+          tiles: tiles.map(tile => {
+            const nature = tile.entity.findComponents("render").find(render => render.entity.name === "nature");
+            const instance = nature?.meshInstances[0], positions:number[]=[], uvs:number[]=[];
+            instance?.mesh?.getPositions(positions);
+            instance?.mesh?.getUvs(0,uvs);
+            // Exact rendered card vertices, with streamed tile ENU placement
+            // and camera-origin transforms applied, not a second geometric model.
+            const cards=[];
+            for(let i=0;i<uvs.length/2;i++){
+              if(uvs[i*2]>=.5)continue;
+              const point=nature?.entity.getWorldTransform().transformPoint(
+                new pc.Vec3(positions[i*3],positions[i*3+1],positions[i*3+2]));
+              if(point)cards.push({point:[point.x,point.y,point.z],uv:uvs.slice(i*2,i*2+2)});
+            }
+            return {cards,
+              key: tile.tile.key, trees: tile.foliageTrees,
+              draws: nature?.enabled && nature.entity.enabled ? nature.meshInstances.length : 0,
+              castShadows: nature?.castShadows ?? false,
+              alphaTest: instance?.material?.alphaTest ?? 0,
+              triangles: (instance?.mesh?.primitive[0].count ?? 0) / 3,
+              crownTriangles: (tile.foliageTrees?.length ?? 0) * 8,
+            };
+          }),
+          caster: { kind: inspection ? fpsCaster.kind : "map", direction: [...sunDirUniform],
+            strength: sun.light!.intensity, casts: sun.light!.castShadows }
+        };
+      }} : {}),
       groundBillboards:()=>groundBillboards?.evidence()??null,
       /** Evidence only: pin the breeze to an exact phase (radians), or null for real
        * time, so a capture can inspect the wrap at 599.99 s and 600.01 s instead of
