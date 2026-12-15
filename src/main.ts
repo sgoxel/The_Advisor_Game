@@ -3124,6 +3124,7 @@ async function start() {
       sun.setEulerAngles(light.sunPitch,light.sunYaw,0);
     }
     characterVisuals.setLighting(sun.up, light.terrainTint);
+    worldMaterial?.setParameter("wsMetalEnabled",fpsFocus?1:0);
     // A directional light shines along its -Y axis, so its +Y axis points at the sun.
     const towardsSun=sun.up;sunDirUniform[0]=towardsSun.x;sunDirUniform[1]=towardsSun.y;sunDirUniform[2]=towardsSun.z;
     for(const material of [terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) {
