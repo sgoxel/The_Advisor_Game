@@ -21,9 +21,12 @@ import { CANONICAL_METRES_PER_SOURCE_UNIT, SOURCE_PRESENTATION_WIDTH } from "./p
 import { metresToSource, sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { assetFor, type AssetMesh } from "./asset-meshes.ts";
 
+import { WORLD_METAL, type WorldMaterialAlpha } from "./world-metal.ts";
+
 type Point = [number, number, number];
-type RGB = readonly [number, number, number];
+type RGB = readonly [number, number, number, WorldMaterialAlpha?];
 const color = (r: number, g: number, b: number): RGB => [r, g, b];
+const exposed = (r:number, g:number, b:number, metal:"iron"|"brass"="iron"):RGB => [r,g,b,WORLD_METAL[metal]];
 const PAVEMENT = color(168, 158, 134);
 
 class Builder {
@@ -56,8 +59,8 @@ class Builder {
       start = this.p.length / 3;
     this.p.push(ax, ay, az, bx, by, bz, cx, cy, cz);
     this.n.push(normalX, normalY, normalZ, normalX, normalY, normalZ, normalX, normalY, normalZ);
-    this.c.push(tintA[0], tintA[1], tintA[2], 255,
-      tintB[0], tintB[1], tintB[2], 255, tintC[0], tintC[1], tintC[2], 255);
+    this.c.push(tintA[0], tintA[1], tintA[2], tintA[3] ?? 255,
+      tintB[0], tintB[1], tintB[2], tintB[3] ?? 255, tintC[0], tintC[1], tintC[2], tintC[3] ?? 255);
     this.i.push(start, start + 1, start + 2);
   }
   quad(a: Point, b: Point, c: Point, d: Point, tint: RGB) { this.triangle(a, b, c, tint); this.triangle(a, c, d, tint); }
@@ -343,7 +346,7 @@ function seeded(seed: number) {
 type Rand = () => number;
 const pick = <T>(r: Rand, list: readonly T[]): T => list[Math.min(list.length - 1, Math.floor(r() * list.length))];
 
-const WOOD = color(139, 98, 58), DARK_WOOD = color(92, 64, 42), IRON = color(52, 50, 48), STONE = color(158, 152, 136),
+const WOOD = color(139, 98, 58), DARK_WOOD = color(92, 64, 42), IRON = exposed(52, 50, 48), STONE = color(158, 152, 136),
   PALE_STONE = color(182, 176, 160), SOIL = color(88, 64, 44), LEAF = color(70, 118, 58), LEAF_LIGHT = color(92, 140, 68),
   WATER = color(70, 120, 150), SPRAY = color(176, 208, 222), CREAM = color(232, 220, 190), WHITE = color(238, 234, 226),
   DECK = color(146, 108, 70), BURLAP = color(168, 144, 102), SAND = color(214, 192, 140);
@@ -419,7 +422,7 @@ function addTree(f: Frame, lx: number, lz: number, s: number, leaf = LEAF) {
 function addAssetMesh(f: Frame, mesh: AssetMesh) {
   const p = mesh.positions, at = (i: number) => pt(f, p[i * 3], p[i * 3 + 1], p[i * 3 + 2]);
   for (let t = 0; t < mesh.triangles; t++)
-    f.b.triangle(at(mesh.indices[t * 3]), at(mesh.indices[t * 3 + 1]), at(mesh.indices[t * 3 + 2]), [mesh.colors[t * 3], mesh.colors[t * 3 + 1], mesh.colors[t * 3 + 2]]);
+    f.b.triangle(at(mesh.indices[t * 3]), at(mesh.indices[t * 3 + 1]), at(mesh.indices[t * 3 + 2]), [mesh.colors[t * 3], mesh.colors[t * 3 + 1], mesh.colors[t * 3 + 2], mesh.surfaceAlpha?.[t] as WorldMaterialAlpha | undefined]);
 }
 /** Stone horse trough facing local +z: four stone walls, water surface and two end blocks; ~44 triangles. */
 function addTrough(f: Frame, lx: number, lz: number, w = 1.7, d = .7) {
@@ -566,7 +569,7 @@ function frustum(f: Frame, lx: number, ly: number, lz: number, r0: number, r1: n
   for (let k = 0; k < sides; k++) { const j = (k + 1) % sides; polygon(f.b, [lo[k], lo[j], hi[j], hi[k]], ref, tint); }
   if (top) polygon(f.b, hi, ref, tint);
 }
-const BRONZE = color(86, 108, 94), PLINTH = color(140, 134, 118), LAMP_METAL = color(55, 48, 39), LAMP_BRASS = color(142, 106, 57);
+const BRONZE = color(86, 108, 94), PLINTH = color(140, 134, 118), LAMP_METAL = exposed(55, 48, 39), LAMP_BRASS = exposed(142, 106, 57, "brass");
 /** Statue on a two-tier stepped plinth (footprint 3 x 3 m at s = 1): a verdigris figure or a stone obelisk, ~3.8 m; ~110 triangles. */
 function addStatue(f: Frame, lx: number, lz: number, s: number, obelisk: boolean) {
   const c = sub(f, lx, lz);
@@ -1310,7 +1313,7 @@ function addGateWallJoins(
 function addOpenGateLeaves(f: Frame, width: number, inward: -1 | 1, swing: number) {
   const clear=gateClearHalfWidth(width), length=clear+.13, hingeOffset=clear+.28,
     inside=.71*inward,
-    leafColor=color(114,76,48), iron=color(65,57,48), brace=color(99,65,41);
+    leafColor=color(114,76,48), iron=exposed(65,57,48), brace=color(99,65,41);
   for(const side of [-1,1]){
     // Both leaves swing more than 90° from closed into the inner verge; an
     // oblique street gets a wider fold so the leaf stays clear. Even the
@@ -1516,7 +1519,7 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       detail.boxYaw(trim.x, y - .035, trim.z, entrance.width + .16, entrance.height + .15, .062, doorYaw, color(96, 65, 42));
       detail.boxYaw(leaf.x, y - .023, leaf.z, entrance.width, entrance.height, .045, doorYaw, color(81, 53, 36));
       const pull = offsetLocal(leaf.x, leaf.z, doorYaw, entrance.width / 2 - .18, .033);
-      detail.boxYaw(pull.x, y + 1, pull.z, .062, .15, .025, doorYaw, color(52, 50, 48));
+      detail.boxYaw(pull.x, y + 1, pull.z, .062, .15, .025, doorYaw, IRON);
     }
     if (close && feature.service === "market") addBazaar(frameOf(closeDetail, yaw), width, depth, variant);
     else if (close && feature.service === "inn") addInnTerrace(frameOf(closeDetail, yaw), width, depth, variant);

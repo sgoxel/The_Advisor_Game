@@ -273,6 +273,7 @@ const glslMainStart = (mode: SurfaceDetailMode) => `
   vec3 sdP = vPositionW * ${M};
   vec3 sdDx = dFdx(sdP); vec3 sdDy = dFdy(sdP);
   float sdFp = max(length(sdDx), length(sdDy));
+  ${mode === "lit" ? "sdMetalFootprint = sdFp;" : ""}
   vec3 sdN = cross(sdDx, sdDy); sdN = sdN / max(length(sdN), 1e-12);
   ${mode === "terrain" ? "if (sdN.y < 0.0) { sdN = -sdN; }" : ""}
   float sdNy = abs(sdN.y);
@@ -547,6 +548,7 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
   let sdP = vPositionW * ${M};
   let sdDx = dpdx(sdP); let sdDy = dpdy(sdP);
   let sdFp = max(length(sdDx), length(sdDy));
+  ${mode === "lit" ? "sdMetalFootprint = sdFp;" : ""}
   var sdN = cross(sdDx, sdDy); sdN = sdN / max(length(sdN), 1e-12);
   ${mode === "terrain" ? "if (sdN.y < 0.0) { sdN = -sdN; }" : ""}
   let sdNy = abs(sdN.y);
