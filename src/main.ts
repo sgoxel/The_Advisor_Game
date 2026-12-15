@@ -1,3 +1,5 @@
+import { localLampCandidates, unownedPoolIndices, type StreetlampPoolAnchor } from "./streetlamp-local.ts";
+import { createStreetlampLocalScene } from "./streetlamp-local-scene.ts";
 import {createTouchInspectionInput,mountTouchInspection,touchInspectionPhone} from "./inspection-touch.ts";
 import { movementReleaseSettings } from "./movement-release-settings.ts";
 import { applyEvidencePin, evidenceAllowsSave, type EvidenceClockState } from "./evidence-clock.ts";
@@ -372,6 +374,7 @@ type CachedTile = {
   workerSeed?:string;
   nativeAdaptive?:boolean;
   chimneyMouths?:readonly ChimneyMouth[];
+  streetlampPools?:{geometry:Uint32Array;mesh:pc.Mesh;anchors:readonly StreetlampPoolAnchor[];localKey:string;instance?:pc.MeshInstance};
 };
 const tileCache = new Map<string, CachedTile>();
 let dogGameFeed:ReturnType<typeof createDogGameFeed>|undefined;
@@ -1752,11 +1755,16 @@ function processStreaming(material: pc.StandardMaterial) {
     const bytes = estimateGeometryBytes(next.data);
     const entity = new pc.Entity(next.tile.key),
       meshes: pc.Mesh[] = [];
+    let streetlampPools:CachedTile["streetlampPools"];
     for (const [name, g] of Object.entries(next.data)) {
       if (!isGeometryLayer(g)) continue;
       const mesh = uploadGeometry(g, entity, name, name === "terrain" ?
         (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : g.forestCoarseTint ? (next.tile.size === 512 ? midForestTerrainMaterial! : forestTerrainMaterial!) : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! : material, next.kind === "coverage");
-      if (mesh) meshes.push(mesh);
+      if (mesh){
+        meshes.push(mesh);
+        if(name==="lampPools"&&next.data.streetlampPools?.length)
+          streetlampPools={geometry:g.indices,mesh,anchors:next.data.streetlampPools,localKey:"",instance:(entity.findByName("lampPools") as pc.Entity|null)?.render?.meshInstances[0]};
+      }
     }
     entity.enabled = false;
     applyTileRenderTransform(next.tile, entity);
@@ -1795,7 +1803,7 @@ function processStreaming(material: pc.StandardMaterial) {
       bytes,
       serial: uploadSerial,
       billboardInput,inspectionSource,
-      chimneyMouths: next.data.chimneyMouths,
+      chimneyMouths: next.data.chimneyMouths,streetlampPools,
       workerSeed:next.workerSeed,
       nativeAdaptive:next.natural?.replaced===true,
     });
@@ -3069,6 +3077,43 @@ async function start() {
   camera.camera!.layers = [globe.surfaceLayer.id, coarseTerrainLayer.id, coverageTerrainLayer.id, ...camera.camera!.layers];
   const nightStars=createNightStarScene(app,WORLD_SEED);
   camera.camera!.layers=[nightStars.layer.id,...camera.camera!.layers];
+  const localStreetlamps=createStreetlampLocalScene(app,camera.camera!,(x,z)=>visibleSurfaceElevation(finalSurfaceAt(x,z)));
+  let lampOwners=new Set<string>(), lampPatched=new Set<NonNullable<CachedTile["streetlampPools"]>>();
+  function updateLocalStreetlamps(focus:{x:number;z:number}|undefined,opacity:number){
+    if(!focus&&!lampOwners.size)return;
+    const owners=new Map<NonNullable<CachedTile["streetlampPools"]>,readonly StreetlampPoolAnchor[]>();
+    const available:StreetlampPoolAnchor[]=[];
+    if(focus)for(const k of new Set([...activeKeys,...(lodTransition?.oldKeys??[])])){
+      const entry=tileCache.get(k);
+      if(!entry?.entity.enabled||!entry.streetlampPools)continue;
+      owners.set(entry.streetlampPools,entry.streetlampPools.anchors);
+      available.push(...entry.streetlampPools.anchors);
+    }
+    const lamps=localLampCandidates(available,focus,lampOwners), wanted=new Set(lamps.map(a=>a.code));
+    const reset=lampPatched;
+    lampPatched=new Set();
+    for(const [entry,anchors] of owners){
+      const key=anchors.filter(a=>wanted.has(a.code)).map(a=>a.code).join("|");
+      if(key)lampPatched.add(entry);
+      reset.delete(entry);
+      // The stock pool isn't drawn underneath a selected real receiver.
+      if(key===entry.localKey)continue;
+      entry.localKey=key;
+      const indices=unownedPoolIndices(entry.geometry,entry.anchors,wanted);
+      if(entry.instance)entry.instance.visible=indices.length>0;
+      if(indices.length){entry.mesh.setIndices(indices);entry.mesh.update(pc.PRIMITIVE_TRIANGLES);}
+    }
+    for(const entry of reset){
+      // An evicted tile's VB/IB already belongs to destruction, not a late reset.
+      if(!entry.instance?.node?.parent)continue;
+      entry.localKey="";
+      entry.mesh.setIndices(entry.geometry);entry.mesh.update(pc.PRIMITIVE_TRIANGLES);
+      entry.instance.visible=true;
+    }
+    lampOwners=wanted;
+    localStreetlamps.update(lamps,renderFrame,opacity);
+  }
+
   const mapShadowNormalOffset = .15;
   // At FPS scale the inherited map bias displaces the receiver by 2.29 m,
   // erasing most of a human-scale cast shadow. Use a physical 12 cm offset.
@@ -3110,6 +3155,8 @@ async function start() {
     if(hadGlow!==(eveningGlow>GLOW_VISIBILITY_EPSILON))setLayers();
     refreshBuildingGlow(tick);
     const fpsFocus=inspection&&projectionTransition<=.001&&inspectionViewPoint(inspection.frame,inspection.pose);
+    updateLocalStreetlamps(fpsFocus&&hadGlow&&glowOpacity>.1?fpsFocus:undefined,glowOpacity);
+
     if(fpsFocus){
       sun.light!.normalOffsetBias=fpsShadowNormalOffset;
       fpsCaster=nearSkyCelestial(localSecondOfDay(tick,flatToLonLat(fpsFocus.x,fpsFocus.z).lon),celestialSeed);

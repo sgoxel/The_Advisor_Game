@@ -1,3 +1,4 @@
+import type { StreetlampPoolAnchor } from "./streetlamp-local.ts";
 import { attachedServiceShell } from "./settlement-service-entrance.ts";
 import { GATE_JAMB_HALF_M, gateClearHalfWidth, gatePostSpan, type GateWallTerminal } from "./settlement-gate-geometry.ts";
 import {BUTCHER_ROOF,INN_ROOF} from "./inn-roof-layout.ts";
@@ -1668,6 +1669,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     // Close LOD glows each building's windows separately so Simulation-backed
     // occupancy can gate them; street lamps keep the shared tile-level glow.
     chimneyMouths:ChimneyMouth[]=[],
+    streetlampPools:StreetlampPoolAnchor[]=[],
     inspectionGroundOverlays:StructureSurfaceRange[]=[],
     windowGlows = new Map<string, { builder: Builder; building: Omit<NightGlowBuilding, "geometry"> }>();
   const fpsDistantHomes = new Builder();
@@ -1706,7 +1708,10 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       const base = result.structures.indices.length;
       inspectionGroundOverlays.push([base + start, base + end]);
     };
+    const poolStart=layers.lampPools.i.length;
     drawFeature(feature, tile.size, layers, windowGlow, addGroundOverlay);
+    if(feature.kind==="street-lamp"&&layers.lampPools.i.length>poolStart)
+      streetlampPools.push({code:feature.code,x:feature.x,z:feature.z,y:feature.y,yaw:feature.yawRad,start:poolStart,end:layers.lampPools.i.length});
     if (tile.size <= 8 && layers.structures.i.length > start &&
         (feature.kind === "path" || feature.kind === "street" || feature.kind === "street-joint"))
       addGroundOverlay(start, layers.structures.i.length);
@@ -1724,6 +1729,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       closeDetail:layers.closeDetail.finish(),
       nightGlow:layers.nightGlow.finish(),
       lampPools:layers.lampPools.finish(),
+      ...(streetlampPools.length?{streetlampPools}:{}),
       chimneyMouths,
       nightGlowByBuilding: [...windowGlows.values()]
         .map(({ builder, building }) => ({ ...building, geometry: builder.finish() }))

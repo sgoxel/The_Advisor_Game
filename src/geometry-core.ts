@@ -1,3 +1,4 @@
+import type { StreetlampPoolAnchor } from "./streetlamp-local.ts";
 import type {ChimneyMouth} from "./chimney-smoke.ts";
 import { roadWidthM, roadNormalSource } from "./road-dimensions.ts";
 import { landformAt } from './wilderness-terrain.ts';
@@ -48,6 +49,7 @@ export type TileGeometry = {
   closeDetail?: Geometry;
   nightGlow?: Geometry;
   lampPools?: Geometry;
+  streetlampPools?: StreetlampPoolAnchor[];
   /** Per-building window glow (close LOD only), so occupancy can gate it. */
   nightGlowByBuilding?: NightGlowBuilding[];
   chimneyMouths?: ChimneyMouth[];
