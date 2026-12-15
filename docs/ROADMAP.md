@@ -166,6 +166,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 ### Readiness, audits & release verification
 
 - WP-S009-004-001 — Audit what the deployed game actually supports ([#38](https://github.com/sgoxel/The_Advisor_Game/issues/38))
+- WP-S009-004-002 — Restore the certified Alderwick eagle and conifer flock ([#1114](https://github.com/sgoxel/The_Advisor_Game/issues/1114))
 - WP-S009-005-001 — Preserve map focus and readiness while zooming ([#105](https://github.com/sgoxel/The_Advisor_Game/issues/105))
 - WP-S009-005-002 — Report unfinished terrain honestly when the opening map times out ([#886](https://github.com/sgoxel/The_Advisor_Game/issues/886))
 - WP-S009-005-003 — Show that the local map is loading after zooming in from the globe ([#897](https://github.com/sgoxel/The_Advisor_Game/issues/897))
