@@ -24,11 +24,13 @@ export function roadNormalDirectWeight(nearFps: boolean, directionalIntensity: n
   return Number.isFinite(directionalIntensity) ? Math.max(0, Math.min(1, directionalIntensity / .22)) : 0;
 }
 /** Negative marks the untouched map path. Dim direct light gives subdued
- * relief, and zero-energy FPS light cannot shade ground grain. */
+ * relief, and zero-energy FPS light cannot shade ground grain. The full
+ * moon is the reference for a stable normal strength; the existing darker
+ * night base colour still keeps the resulting moon relief much subtler. */
 export function rockNormalDirectWeight(nearFps: boolean, directionalIntensity: number): number {
   if (!nearFps) return -1;
   return Number.isFinite(directionalIntensity)
-    ? Math.sqrt(Math.max(0, Math.min(1, directionalIntensity / 0.65)))
+    ? Math.sqrt(Math.max(0, Math.min(1, directionalIntensity / 0.22)))
     : 0;
 }
 
@@ -344,7 +346,7 @@ const glslMainStart = (mode: SurfaceDetailMode) => `
   float sdGroundRock = sdKind == 3.0 && sdRockDirectWeight >= 0.0 ? smoothstep(0.70, 0.90, sdNy) : 0.0;
   float sdNormalDelta = (dot(sdNb, sdL) - dot(sdN, sdL)) * sdNormalLight;
   if (sdGroundRock > 0.0) {
-    vec3 sdRockN = normalize(sdN - sdGrad * 6.0);
+    vec3 sdRockN = normalize(sdN - sdGrad * 10.0);
     sdNormalDelta = mix(sdNormalDelta,
       (dot(sdRockN, sdL) - dot(sdN, sdL)) * sdRockDirectWeight, sdGroundRock);
   }
@@ -622,7 +624,7 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
   let sdGroundRock = select(0.0, smoothstep(0.70, 0.90, sdNy), sdKind == 3.0 && uniform.sdRockDirectWeight >= 0.0);
   var sdNormalDelta = (dot(sdNb, sdL) - dot(sdN, sdL)) * sdNormalLight;
   if (sdGroundRock > 0.0) {
-    let sdRockN = normalize(sdN - sdGrad * 6.0);
+    let sdRockN = normalize(sdN - sdGrad * 10.0);
     sdNormalDelta = mix(sdNormalDelta,
       (dot(sdRockN, sdL) - dot(sdN, sdL)) * uniform.sdRockDirectWeight, sdGroundRock);
   }

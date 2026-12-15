@@ -24,7 +24,8 @@ test("walkable rock uses existing grain under real FPS light; map and cliffs kee
   assert.equal(rockNormalDirectWeight(false,.9),-1);
   assert.equal(rockNormalDirectWeight(true,0),0);
   assert.equal(rockNormalDirectWeight(true,NaN),0);
-  assert.ok(rockNormalDirectWeight(true,.22)>0 && rockNormalDirectWeight(true,.22)<1);
+  assert.ok(rockNormalDirectWeight(true,.055)>0 && rockNormalDirectWeight(true,.055)<1);
+  assert.equal(rockNormalDirectWeight(true,.22),1);
   assert.equal(rockNormalDirectWeight(true,.9),1);
   const terrain = surfaceDetailChunks("terrain"), lit = surfaceDetailChunks("lit");
   for (const s of [terrain.glslMainStart,terrain.wgslMainStart]){
