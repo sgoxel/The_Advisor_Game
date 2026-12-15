@@ -60,6 +60,7 @@ import { daylightAt, daylightAtLongitude, advanceDaylight, type Daylight } from 
 import {createNightStarScene} from "./night-star-scene.ts";
 import {nearSkySeedPhase} from "./near-sky-weather.ts";
 import {nearSkyCelestial} from "./near-sky-celestial.ts";
+import {createFpsSunGlareScene} from "./fps-sun-glare-scene.ts";
 import { FANTASY_DAY_SECONDS, clockLabel, fantasySecondOfDay, localDayIndex, localSecondOfDay, localWeekday, timeZoneOffsetHours } from "./clock.ts";
 import { anchorNames, buildingPopupCode, updateBuildingPopupOccupants, hideNpcPopup, npcPopupCode, residentObservationPoint, residentFocusPoint, setPopupNavigator, setPopupResidentFocus, setSiteVisitAdvisor, setItemGiveAdvisor, setBelongingsReader, popupFocusHalfHeight, popupOwnedHomeFacing, ownedDoorPinAtFocus, type OwnedDoorViewPin, showBuildingPopup, showNpcPopup, showSettlementPopup, showWildernessPopup, type BuildingInfo } from "./npc-popup.ts";
 import type { Resident } from "./simulation.ts";
@@ -3069,6 +3070,7 @@ async function start() {
   camera.camera!.layers = [globe.surfaceLayer.id, coarseTerrainLayer.id, coverageTerrainLayer.id, ...camera.camera!.layers];
   const nightStars=createNightStarScene(app,WORLD_SEED);
   camera.camera!.layers=[nightStars.layer.id,...camera.camera!.layers];
+  const sunGlare=createFpsSunGlareScene(app,camera);
   const mapShadowNormalOffset = .15;
   // At FPS scale the inherited map bias displaces the receiver by 2.29 m,
   // erasing most of a human-scale cast shadow. Use a physical 12 cm offset.
@@ -4650,6 +4652,7 @@ async function start() {
       const p=inspectionViewPoint(inspection.frame,inspection.pose),focus=flatToLonLat(p.x,p.z);
       nightStars.update(camera,projectionTransition<=.001,localSecondOfDay(simulation.tick,focus.lon),focus.lat,displayedDaylight?.daylight??1,flatBackdrop,sun.up,fpsCaster);
     }else nightStars.update(camera,false,0,0,1,flatBackdrop);
+    sunGlare.update(Boolean(inspection&&projectionTransition<=.001&&coverageComplete&&!lodTransition),sun.up,fpsCaster);
     sun.light!.castShadows =
       view.halfHeight < 500 && projectionTransition <= 0.001 && (!inspection || fpsCaster.strength>.001);
     const destinations =
@@ -4975,6 +4978,7 @@ async function start() {
     value: {
       seed: WORLD_SEED,
       nightStarEvidence:nightStars.evidence,
+      fpsSunGlareEvidence:sunGlare.evidence,
       graphicsEvidence:()=>({preferences:{...graphicsPreferences},
         ratio:app.graphicsDevice.maxPixelRatio, nativeRatio:devicePixelRatio||1,
         coverage:coverageTiles.map(t=>({key:t.key,minX:t.minX,minZ:t.minZ,size:t.size})), coverageComplete}),
