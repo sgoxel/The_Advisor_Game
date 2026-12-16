@@ -1,5 +1,26 @@
 # WP-S007-003-004 water reflection verification
 
+## Bridge-release integration (WebGL2, EVPC)
+
+Public base: `6b24e1cf854aae3b9580ff2c52bc8933b61ac0ef`. Water shader blob: `6dca081f04cf3f419d65699acfa60bf3f9bb1284`. The existing terrain UV0 anchors both glint bands to the map rather than the camera origin. The existing small-ripple shading, wet-material guard, and shoreline blend remain in place. No new mesh, texture, sampler, or draw is required.
+
+[Rendered frame review](evpc-anchor-v2-frames.jpg): the same view across each row at three animation phases. These are resized compositor frames, with brightness unmodified and no difference overlay. The measurements below compare highlight-on and highlight-off compositor frames at 12 identical phases, spaced 125 ms apart. Scene: `ADVISOR-0126-KERRAN`, Kerran river near 49.26290 S, 47.59513 W.
+
+| View | Wet witnesses | At least one gain >2 luma | At every phase | Peak gain |
+|---|---:|---:|---:|---:|
+| 12:00 map, aligned | 10,699 | 949 | 0 | 3.64 |
+| 01:16 map, aligned | 11,360 | 1,877 | 2 | 83.76 |
+| 18:30 grounded FPS, aligned (+0.994 reflection dot) | 422 | 7 | 0 | 19.84 |
+| 18:30 grounded FPS, off angle (-0.005) | 619 | 0 | 0 | 0 |
+| 01:39 grounded FPS, aligned (+0.967) | 163 | 8 | 0 | 124.59 |
+| 01:39 grounded FPS, off angle (+0.085) | 169 | 0 | 0 | 0 |
+
+The FPS controls are two dry, grounded eye positions viewing the same river patch, not simply rotating in place. In the noon map check, no dry witness of 13,012 gained above 2 luma. In the moonlit map check, one of 13,659 canonically dry projected witnesses next to the shoreline gained +4.35; its screen position was ~3 pixels from the nearest wet witness. This comparison samples the projected canonical surface, not the render triangle that owns a boundary pixel.
+
+With fixed camera, clock, and four matched phases, a real ~92 m render recenter changed witness projection by at most 0.043 px. Positive wet-point overlap (Jaccard) was 0.710–0.754, versus 0.004–0.019 before anchoring. This is strong but not pixel-identical agreement. The 16 focused tests and strict production build passed. The WebGPU entries below are earlier draft results, not validation of this exact shader blob.
+
+## Earlier draft measurements (historical)
+
 Issue: [#1012](https://github.com/sgoxel/The_Advisor_Game/issues/1012). Comparison base: `014439f`.
 Scene: Kerran river (`ADVISOR-0126-KERRAN`; map center −49.26290°, −47.59513°). The clock and camera stay fixed per case. Water-highlight-on and highlight-off are paired at the same 12 animation phases, 125 ms apart. The test switch suppresses only water glints, not the underlying water colour, wave pattern, scene light or geometry.
 

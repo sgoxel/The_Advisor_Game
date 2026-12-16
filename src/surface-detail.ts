@@ -1,4 +1,4 @@
-import { CANONICAL_METRES_PER_SOURCE_UNIT } from "./planet.ts";
+import { CANONICAL_METRES_PER_SOURCE_UNIT, CANONICAL_PLANET_CIRCUMFERENCE } from "./planet.ts";
 
 /**
  * Procedural surface detail (presentation only, no textures).
@@ -369,15 +369,19 @@ const glslMainStart = (mode: SurfaceDetailMode) => `
     float day = sdSunDaylight;
     float mirror = max(dot(reflect(-sdL, sdN), sdV), 0.0);
     // Crest positions stay in world space; local phases control brief flashes.
-    vec2 crestUv = sdUv * vec2(2.4, 3.4);
+    // Reuse canonical terrain UV0 so that moving the render origin cannot move glint cells.
+    vec2 sdWaterXZ = (vUv0 - vec2(0.5)) * vec2(${CANONICAL_PLANET_CIRCUMFERENCE.toFixed(1)}, ${(CANONICAL_PLANET_CIRCUMFERENCE/2).toFixed(1)});
+    vec2 crestUv = sdWaterXZ * vec2(2.4, 3.4);
     float crest = sdNoise(crestUv);
     float offset = sdNoise(crestUv * 0.54 + vec2(31.8, 14.4));
     float blink = 0.5 + 0.5 * cos(sdTime * (2.8 + 2.9 * offset) + 6.283185 * offset);
     float flash = smoothstep(0.70, 0.91, crest) * smoothstep(0.44, 0.95, blink) * sdVis(0.56, sdFp);
-    float facet = smoothstep(0.83, 0.995, sdSpecDot);
+    float facet = smoothstep(0.83, 0.995, mirror);
     float pin = flash * facet;
     float facing = pow(mirror, 24.0);
-    float daylightGlint = pow(mirror, 18.0) * 0.004 + pow(sdSpecDot, 46.0) * flash * 0.40;
+    float daylightGlint = pow(mirror, 18.0) * 0.004 + pow(mirror, 46.0) * flash * 0.40;
+    // Glint envelopes use the stable surface normal and canonical wave phase.
+    // Keep the camera-local legacy micro-ripple shading out of the flash gate.
     // Treat almost-white glints as reflected light, not blue-tinted water pigment.
     sdMoonSparkle = vec3(0.78, 0.87, 1.0) * (pin * pin * 0.46) * facing * (1.0 - day) * sdWaterFade * waterCaster;
     sdGlint = vec3(1.0, 0.97, 0.91) * daylightGlint * day * sdWaterFade * waterCaster;
@@ -387,7 +391,9 @@ const glslMainStart = (mode: SurfaceDetailMode) => `
   // Map-only band bridges the gap where terrain microdetail has faded out.
   if (sdWaterCaster < 0.0 && sdKind > 13.5 && sdKind < 14.5 && sdFp >= 0.25 && sdFp < 2.20 && sdBeachMask < 1.0) {
     float resolveBand = smoothstep(0.25,0.55,sdFp) * (1.0-smoothstep(1.45,2.2,sdFp));
-    vec2 swellUV = sdUv * vec2(0.153,0.207);
+    // Reuse canonical terrain UV0 so that moving the render origin cannot move glint cells.
+    vec2 sdWaterXZ = (vUv0 - vec2(0.5)) * vec2(${CANONICAL_PLANET_CIRCUMFERENCE.toFixed(1)}, ${(CANONICAL_PLANET_CIRCUMFERENCE/2).toFixed(1)});
+    vec2 swellUV = sdWaterXZ * vec2(0.153,0.207);
     float cluster = sdNoise(swellUV);
     float phaseOffset = sdNoise(swellUV*0.57+vec2(31.8,14.4));
     float pulse = 0.5+0.5*cos(sdTime*(3.4+phaseOffset*2.3)+6.283185*phaseOffset);
@@ -666,15 +672,19 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
     let day = uniform.sdSunDaylight;
     let mirror = max(dot(reflect(-sdL, sdN), sdV), 0.0);
     // Crest positions stay in world space; local phases control brief flashes.
-    let crestUv = sdUv * vec2f(2.4, 3.4);
+    // Reuse canonical terrain UV0 so that moving the render origin cannot move glint cells.
+    let sdWaterXZ = (input.vUv0 - vec2f(0.5)) * vec2f(${CANONICAL_PLANET_CIRCUMFERENCE.toFixed(1)}, ${(CANONICAL_PLANET_CIRCUMFERENCE/2).toFixed(1)});
+    let crestUv = sdWaterXZ * vec2f(2.4, 3.4);
     let crest = sdNoise(crestUv);
     let offset = sdNoise(crestUv * 0.54 + vec2f(31.8, 14.4));
     let blink = 0.5 + 0.5 * cos(uniform.sdTime * (2.8 + 2.9 * offset) + 6.283185 * offset);
     let flash = smoothstep(0.70, 0.91, crest) * smoothstep(0.44, 0.95, blink) * sdVis(0.56, sdFp);
-    let facet = smoothstep(0.83, 0.995, sdSpecDot);
+    let facet = smoothstep(0.83, 0.995, mirror);
     let pin = flash * facet;
     let facing = pow(mirror, 24.0);
-    let daylightGlint = pow(mirror, 18.0) * 0.004 + pow(sdSpecDot, 46.0) * flash * 0.40;
+    let daylightGlint = pow(mirror, 18.0) * 0.004 + pow(mirror, 46.0) * flash * 0.40;
+    // Glint envelopes use the stable surface normal and canonical wave phase.
+    // Keep the camera-local legacy micro-ripple shading out of the flash gate.
     // Treat almost-white glints as reflected light, not blue-tinted water pigment.
     sdMoonSparkle = vec3f(0.78, 0.87, 1.0) * (pin * pin * 0.46) * facing * (1.0 - day) * sdWaterFade * waterCaster;
     sdGlint = vec3f(1.0, 0.97, 0.91) * daylightGlint * day * sdWaterFade * waterCaster;
@@ -684,7 +694,9 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
   // Map-only band bridges the gap where terrain microdetail has faded out.
   if (uniform.sdWaterCaster < 0.0 && sdKind > 13.5 && sdKind < 14.5 && sdFp >= 0.25 && sdFp < 2.20 && sdBeachMask < 1.0) {
     let resolveBand = smoothstep(0.25,0.55,sdFp) * (1.0-smoothstep(1.45,2.2,sdFp));
-    let swellUV = sdUv * vec2f(0.153,0.207);
+    // Reuse canonical terrain UV0 so that moving the render origin cannot move glint cells.
+    let sdWaterXZ = (input.vUv0 - vec2f(0.5)) * vec2f(${CANONICAL_PLANET_CIRCUMFERENCE.toFixed(1)}, ${(CANONICAL_PLANET_CIRCUMFERENCE/2).toFixed(1)});
+    let swellUV = sdWaterXZ * vec2f(0.153,0.207);
     let cluster = sdNoise(swellUV);
     let phaseOffset = sdNoise(swellUV*0.57+vec2f(31.8,14.4));
     let pulse = 0.5+0.5*cos(uniform.sdTime*(3.4+phaseOffset*2.3)+6.283185*phaseOffset);

@@ -125,6 +125,13 @@ test("water wavelets are warped the same way on both renderers and moonlight is 
       "an elevated moon is not daylight");
     assert.ok(main.includes("pow(mirror, 24.0)") && main.includes("smoothstep(0.44, 0.95, blink)"),
       "moonlight needs a facing reflection and localized moving glints");
+    assert.match(main, /sdWaterXZ = \((?:input\.)?vUv0 - /,
+      "phase cells are anchored to the canonical terrain UV, not the render origin");
+    assert.match(main, /crestUv = sdWaterXZ \*/);
+    assert.match(main, /swellUV = sdWaterXZ \*/);
+    assert.match(main, /facet = smoothstep\(0\.83, 0\.995, mirror\)/,
+      "the flash angle uses the stable reflection, not the local ripple normal");
+    assert.match(main, /pow\(mirror, 46\.0\) \* flash/);
     assert.ok(main.includes("crestUv * 0.54") && main.includes("sdWaterFade * waterCaster"),
       "stationary wavelet positions pulse according to the active water-light source");
     assert.ok(!main.includes("0.0009 +") && !main.includes("float crosswind") && !main.includes("let crosswind"),
