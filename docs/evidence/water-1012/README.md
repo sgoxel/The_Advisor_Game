@@ -1,6 +1,6 @@
 # WP-S007-003-004 water reflection verification
 
-## Bridge-release integration (WebGL2, EVPC)
+## Bridge-release integration (native Chrome on EVPC)
 
 Public base: `6b24e1cf854aae3b9580ff2c52bc8933b61ac0ef`. Water shader blob: `6dca081f04cf3f419d65699acfa60bf3f9bb1284`. The existing terrain UV0 anchors both glint bands to the map rather than the camera origin. The existing small-ripple shading, wet-material guard, and shoreline blend remain in place. No new mesh, texture, sampler, or draw is required.
 
@@ -19,7 +19,11 @@ The FPS controls are two dry, grounded eye positions viewing the same river patc
 
 The denser 24-phase moonlit repeat (250 ms spacing, 5.75 s) found **zero gain on all 13,717 dry-only projected pixels**. The earlier boundary witness was one of 35 pixels to which both wet and dry canonical samples projected; it is not an unambiguous land pixel. Of 11,493 wet-only pixels, 1,919 gained above +2 luma at least once, and one did so through all 24 phases. This supports localized flashes rather than a persistent sheet.
 
-With fixed camera, clock, and four matched phases, a real ~92 m render recenter changed witness projection by at most 0.043 px. Positive wet-point overlap (Jaccard) was 0.710–0.754, versus 0.004–0.019 before anchoring. This is strong but not pixel-identical agreement. The 16 focused tests and strict production build passed. The WebGPU entries below are earlier draft results, not validation of this exact shader blob.
+With fixed camera, clock, and four matched phases, a real ~92 m render recenter changed witness projection by at most 0.043 px. Positive wet-point overlap (Jaccard) was 0.710–0.754, versus 0.004–0.019 before anchoring. This is strong but not pixel-identical agreement. The 16 focused tests and strict production build passed. The earlier draft section is historical and is not used to validate this shader blob.
+
+### Native WebGPU moon verification
+
+At the same 12 paired phases, native WebGPU captured 24 map and 48 FPS frames at 1280 × 720, with no page error or fallback. In the 01:16 settled map, 1,836 of 11,360 wet witnesses flashed above +2 luma (peak +84.04), none at every phase. Two coarse nominally dry projections gained above +2; both were Riverbank within 3 screen pixels of the closest wet witness, including the pixel independently confirmed ambiguous in the denser WebGL2 check. The GPU test does not claim pixel-perfect shoreline identity. At 01:39 grounded FPS, the aligned view gave 10/163 intermittent wet witnesses (peak +124.59), none persistent. The off-angle control had zero above +2 among 169 wet witnesses. Results are functional graphics checks, not performance benchmarks.
 
 ## Earlier draft measurements (historical)
 
