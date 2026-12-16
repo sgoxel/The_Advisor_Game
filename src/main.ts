@@ -83,6 +83,7 @@ import {
   cellSeed,
   heightAt,
   finalSurfaceAt,
+  inspectionDryBridgeLandingHeightAt,
   resolvedSettlementHomeDoorFor,
   finalSurfaceEvidenceAnchors,
   selectTiles,
@@ -706,6 +707,7 @@ function offerInspection(touch=false, startup=false){
     return;
   }
   const frame=new LocalRenderFrame(view.x,view.z);
+  let entered = false;
   const world=createInspectionNativeWorld({
     frame, tileAtSource:p=>inspectionTile(p.x,p.z), neighbourhood:inspectionHalo,
     index(tile){
@@ -713,9 +715,19 @@ function offerInspection(touch=false, startup=false){
       return r?.entity.enabled&&r.kind==="detail"&&r.tile.size===2&&r.workerSeed===WORLD_SEED
         ? inspectionDetail.get(tile.key,r.serial):undefined;
     },
-    isDryWalkable(p){
-      const surface=finalSurfaceAt(p.x,p.z);
-      return surface.walkable&&surface.water.kind==="none"&&surface.deckHeight===null;
+    classifySupport(p){
+      const s=finalSurfaceAt(p.x,p.z);
+      if(!s.walkable){
+        if(!entered || s.water.kind!=="none" || s.deckHeight!==null || s.groundMaterial!=="Road")return;
+        const heightM=inspectionDryBridgeLandingHeightAt(p.x,p.z);
+        if(heightM!==undefined)return {kind:"dryBridgeLanding",heightM};
+        return;
+      }
+      const dry=s.water.kind==="none";
+      if(s.deckHeight===null)return dry?{kind:"dry"}:undefined;
+      if(entered&&s.traversal==="bridge"&&s.deckOwnerIds.length)
+        return {kind:"bridge",heightM:s.deckHeight,owners:s.deckOwnerIds,
+          dryLanding:dry&&s.groundMaterial==="Road"&&Math.abs(s.groundHeight-s.deckHeight)<=.15};
     },
   });
   const pose=plan.kind==="door"?beginDoorInspection(plan,frame,world):
@@ -724,6 +736,7 @@ function offerInspection(touch=false, startup=false){
     showInspectionHint("No safe footing here. Zoom out to choose another spot.");
     return "unavailable";
   }
+  entered = true;
   if(touch||startup){
     startupInspectionPending=false;
     inspectionArmed=false;

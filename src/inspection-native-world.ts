@@ -17,7 +17,10 @@ type Input=Readonly<{
   // Includes the centre and every potential neighbouring emitter. No centre
   // or incomplete supply shall mean "ordinary, no nearby walls".
   neighbourhood(tile:Tile):readonly Tile[]|undefined;
-  isDryWalkable(p:SourcePoint):boolean;
+  isDryWalkable?(p:SourcePoint):boolean;
+  classifySupport?(p:SourcePoint): {kind:"dry"} | {kind:"dryBridgeLanding";heightM:number} | {
+    kind:"bridge";heightM:number;owners:readonly string[];dryLanding:boolean;
+  } | undefined;
 }>;
 
 export function createInspectionNativeWorld(input:Input):InspectionCollision {
@@ -59,8 +62,42 @@ export function createInspectionNativeWorld(input:Input):InspectionCollision {
       if(!tile)return;
       const idx=input.index(tile);
       if(!idx)return;
-      const q=local(at(tile),x,z), g=idx.support(q.x,q.z);
-      return g&&input.isDryWalkable(p)?g:undefined;
+      const support=input.classifySupport ? input.classifySupport(p) :
+        input.isDryWalkable?.(p) ? {kind:"dry" as const} : undefined;
+      if(!support)return;
+      if(support.kind==="bridge"){
+        // A rendered bridge quad can cross its midpoint-owner tile boundary.
+        // Accept only loaded, tagged triangles for the canonical road.
+        const ring=ringAt(x,z);
+        if(!ring)return;
+        let floor:InspectionGround|undefined;
+        for(const ownerTile of ring){
+          const ix=input.index(ownerTile);
+          if(!ix)return;
+          if(!ix.hasDecks)continue;
+          const q=local(at(ownerTile),x,z), hit=ix.deck(q.x,q.z,support.owners);
+          if(!hit)continue;
+          if(Math.abs(hit.heightM-support.heightM)>.15 || (floor&&Math.abs(hit.heightM-floor.heightM)>.012))return;
+          if(!floor||hit.slope>floor.slope)floor=hit;
+        }
+        if(floor||!support.dryLanding)return floor;
+        // Ownership can begin slightly before the rendered deck. On the dry,
+        // graded road only, use the native terrain until the timber starts.
+        // No synthetic height and no fallback over the river or missing tiles.
+        const q=local(at(tile),x,z),ground=idx.support(q.x,q.z);
+        if(ground&&Math.abs(ground.heightM-support.heightM)<=.15)return ground;
+        return;
+      }
+      const q=local(at(tile),x,z);
+      const native=idx.support(q.x,q.z);
+      if(support.kind==="dryBridgeLanding"){
+        // Continuity must be confirmed by the actual loaded, low-grade
+        // road mesh. The ordinary swept-body/rail tests still apply.
+        if(!native?.walkable||!Number.isFinite(support.heightM)||
+          !Number.isFinite(native.slope)||native.slope<0||native.slope>.12||
+          Math.abs(native.heightM-support.heightM)>.10)return;
+      }
+      return native;
     },
     tread(x,z,r){
       const ring=ringAt(x,z);

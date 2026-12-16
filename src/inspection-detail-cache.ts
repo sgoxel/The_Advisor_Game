@@ -13,14 +13,17 @@ export type InspectionTileSource=Readonly<{layerArgs:Layers;charge:number}>;
 export function captureInspectionTileSource(topVertices:number,data:TileGeometry):InspectionTileSource|undefined{
   if(!Number.isInteger(topVertices)||topVertices<0||(!topVertices&&!data.inspectionTerrainTops?.length)||
     topVertices*3>data.terrain.positions.length)return;
-  const solid:Layers[2][number][]=[{...data.structures,groundOverlays:data.inspectionGroundOverlays,
-    stairTreads:data.inspectionStairTreads},{...data.detail,stairTreads:data.inspectionRailTreads}];
+  const renderOnly = data.inspectionBridgeShell?.length
+    ? [...(data.inspectionGroundOverlays ?? []), ...data.inspectionBridgeShell]
+    : data.inspectionGroundOverlays;
+  const solid:Layers[2][number][]=[{...data.structures,groundOverlays:renderOnly,
+    stairTreads:data.inspectionStairTreads,bridgeTops:data.inspectionBridgeTops},{...data.detail,stairTreads:data.inspectionRailTreads}];
   if(data.closeDetail)solid.push({...data.closeDetail,groundOverlays:undefined});
   // Keep only position/index buffers and provenance, not normals, UVs or entity instances.
-  const select=({positions,indices,groundOverlays,stairTreads}:Layers[2][number])=>({positions,indices,groundOverlays,stairTreads});
+  const select=({positions,indices,groundOverlays,stairTreads,bridgeTops}:Layers[2][number])=>({positions,indices,groundOverlays,stairTreads,bridgeTops});
   const ground={...select(data.terrain),surfaceRanges:data.inspectionTerrainTops},shapes=solid.map(select);
   const charge=[ground,...shapes].reduce((n,m)=>n+m.positions.byteLength+m.indices.byteLength+
-    ((m.groundOverlays?.length??0)+(m.stairTreads?.length??0))*48,256)+(ground.surfaceRanges?.length??0)*48;
+    ((m.groundOverlays?.length??0)+(m.stairTreads?.length??0)+(m.bridgeTops?.length??0))*48,256)+(ground.surfaceRanges?.length??0)*48;
   return {layerArgs:[ground,topVertices,shapes,SCALE],charge};
 }
 
