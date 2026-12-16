@@ -18,3 +18,11 @@ The Alderwick scoped native support checks passed (6/6), and the existing crow f
 In a separate parent replay the player reached dry ground but stopped 0.38 m short of the scripted outbound marker. That replay was not used for the image comparison, and no change to the walking fix is claimed here.
 
 These results do not establish hardware performance or resolve the separate flicker report (#1010).
+
+## Final walking regression on EVPC (#1121)
+
+The hardware retest found a genuine remaining stop at the far exit (+87.6255 m), not a rendering timeout. On eight footprint contacts the conservative one-metre slope check rejected a dry, already graded bridge approach even though the loaded native road floor was walkable. The fix accepts only the matching owner's dry carriageway within two metres of its landing, with loaded native walkable support, grade at most 12%, and height agreement within 10 cm. Rails, water, unknown support, and normal spawn rules remain unchanged.
+
+On `ADVISOR-0126-KERRAN`, desktop Chrome / RTX 4070 / WebGL2, the normal 500 m FPS view and actual pointer lock with keyboard movement reached +88.085 m outbound and −0.299 m after return relative to the route origin. Independent surface lookup confirmed both endpoints were grounded on dry Road without a bridge deck or deck owner. All 126 wet frames in each direction were grounded. Returning to map worked, and there were no page errors. The regression covered 54 native contacts, including the eight previously rejected ones; 27 focused tests passed.
+
+The eagle worker's support and solid geometry hashes were unchanged; six native checks and all 28 flight legs passed. The compiled crow worker returned 29/29 unchanged collision receipts across the two detail tiers, used all nine assets, and passed four focused tests. These are release regression checks, not changes to the birds.
