@@ -423,6 +423,7 @@ const boundedEarthwork = (
 ) => Math.max(existing - maxCut, Math.min(existing + maxFill, desired));
 
 function surfaceModifiersAt(x: number, z: number, base: SurfaceBase) {
+  let dryBridgeLandingOwner: string | undefined;
   const modifiers: SurfaceModifier[] = [],
     place = nearestSurfacePlace(x, z),
     roadMatch = surfaceRoadAt(x, z);
@@ -536,6 +537,10 @@ function surfaceModifiersAt(x: number, z: number, base: SurfaceBase) {
         }
         else if(base.water.kind==='none'){
           const gapM=Math.max(left,-right)*crossing.metresPerUnit;
+          // Keep a bounded certificate for the generated *carriageway* immediately
+          // beyond a legal deck. A bank-spanning grade stencil can reject an
+          // otherwise gently graded strip here. This is metadata, not a terrain edit.
+          if(gapM<=2 && distance<=carriagewayRadius)dryBridgeLandingOwner=road.code;
           // A 24 m smoothstep can exceed an 8% walkable approach grade even with a legal deck.
           // Use a longer linear, cut/fill-bounded roadbed transition on the SAME canonical route.
           if(gapM<80){const supportHeight=left>0?a.height:b.height;roadHeight=boundedEarthwork(lerp(supportHeight,roadHeight,clamp01(gapM/80)),base.groundHeight,4,3);}
@@ -560,6 +565,7 @@ function surfaceModifiersAt(x: number, z: number, base: SurfaceBase) {
   return {
     modifiers,
     candidateCount: roadMatch.candidateCount + (place ? 2 : 0) + siteCandidateCount,
+    dryBridgeLandingOwner,
   };
 }
 
@@ -578,6 +584,7 @@ function uncachedComposePointAt(x: number, z: number) {
     base,
     modifiers: modifierQuery.modifiers,
     candidateCount: modifierQuery.candidateCount,
+    dryBridgeLandingOwner: modifierQuery.dryBridgeLandingOwner,
     final: composeFinalSurface(base, modifierQuery.modifiers),
   };
 }
@@ -675,6 +682,16 @@ export function finalSurfaceAt(x: number, z: number): FinalSurface {
   if (finalSurfaceCache.size > FINAL_SURFACE_CACHE_LIMIT)
     finalSurfaceCache.delete(finalSurfaceCache.keys().next().value!);
   return result;
+}
+
+/** Only FPS can ask the loaded native floor to resolve disagreement on this
+ * narrow, dry part of the same owned bridge road. An explicit pre-grade
+ * traversal blocker, another owner, or water cannot get a certificate. */
+export function inspectionDryBridgeLandingHeightAt(x: number, z: number): number | undefined {
+  const {final: f, dryBridgeLandingOwner: owner}=composePointAt(x,z);
+  if(owner && f.walkable && f.water.kind==="none" && f.deckHeight===null &&
+    f.groundMaterial==="Road" && f.groundMaterialOwnerId===owner && f.reservedUse===owner)
+    return f.groundHeight;
 }
 
 /** Render-only channels use the same composed SEED surface, without four

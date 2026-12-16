@@ -83,6 +83,7 @@ import {
   cellSeed,
   heightAt,
   finalSurfaceAt,
+  inspectionDryBridgeLandingHeightAt,
   resolvedSettlementHomeDoorFor,
   finalSurfaceEvidenceAnchors,
   selectTiles,
@@ -716,7 +717,12 @@ function offerInspection(touch=false, startup=false){
     },
     classifySupport(p){
       const s=finalSurfaceAt(p.x,p.z);
-      if(!s.walkable)return;
+      if(!s.walkable){
+        if(!entered || s.water.kind!=="none" || s.deckHeight!==null || s.groundMaterial!=="Road")return;
+        const heightM=inspectionDryBridgeLandingHeightAt(p.x,p.z);
+        if(heightM!==undefined)return {kind:"dryBridgeLanding",heightM};
+        return;
+      }
       const dry=s.water.kind==="none";
       if(s.deckHeight===null)return dry?{kind:"dry"}:undefined;
       if(entered&&s.traversal==="bridge"&&s.deckOwnerIds.length)

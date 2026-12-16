@@ -18,7 +18,7 @@ type Input=Readonly<{
   // or incomplete supply shall mean "ordinary, no nearby walls".
   neighbourhood(tile:Tile):readonly Tile[]|undefined;
   isDryWalkable?(p:SourcePoint):boolean;
-  classifySupport?(p:SourcePoint): {kind:"dry"} | {
+  classifySupport?(p:SourcePoint): {kind:"dry"} | {kind:"dryBridgeLanding";heightM:number} | {
     kind:"bridge";heightM:number;owners:readonly string[];dryLanding:boolean;
   } | undefined;
 }>;
@@ -89,7 +89,15 @@ export function createInspectionNativeWorld(input:Input):InspectionCollision {
         return;
       }
       const q=local(at(tile),x,z);
-      return idx.support(q.x,q.z);
+      const native=idx.support(q.x,q.z);
+      if(support.kind==="dryBridgeLanding"){
+        // Continuity must be confirmed by the actual loaded, low-grade
+        // road mesh. The ordinary swept-body/rail tests still apply.
+        if(!native?.walkable||!Number.isFinite(support.heightM)||
+          !Number.isFinite(native.slope)||native.slope<0||native.slope>.12||
+          Math.abs(native.heightM-support.heightM)>.10)return;
+      }
+      return native;
     },
     tread(x,z,r){
       const ring=ringAt(x,z);

@@ -81,3 +81,28 @@ test('a dry graded landing may use loaded terrain before the owned deck starts, 
   missing=true;
   assert.equal(world.ground(.35,0,.26),undefined);
 });
+
+
+test('the owned dry bridge landing still requires loaded low-grade physical floor and ordinary clearance', async()=>{
+  const {createInspectionNativeWorld}=await import('../src/inspection-native-world.ts');
+  const {CANONICAL_METRES_PER_SOURCE_UNIT:S}=await import('../src/planet.ts');
+  type I=Parameters<typeof createInspectionNativeWorld>[0];
+  const l=2/S;
+  const flat=mesh([-l,0,-l,l,0,-l,-l,0,l,l,0,l],[0,2,1,1,2,3]);
+  const steep=mesh([-l,0,-l,l,1/S,-l,-l,0,l,l,1/S,l],[0,2,1,1,2,3]);
+  const rail=mesh([.55/S,0,-l,.55/S,1/S,-l,.55/S,1/S,l],[0,1,2]);
+  const plain=buildInspectionNativeIndex(flat,4,[rail],S)!;
+  const sloped=buildInspectionNativeIndex(steep,4,[],S)!;
+  const ring=Array.from({length:9},(_,i)=>({key:String(i),level:21})) as NonNullable<ReturnType<I['neighbourhood']>>;
+  const frame={renderToSource:(x:number,z:number)=>({x,z}),patchTransform:()=>({x:0,z:0,yawDegrees:0})} as I['frame'];
+  let source:ReturnType<NonNullable<I['classifySupport']>>={kind:'dryBridgeLanding',heightM:0};
+  let idx:typeof plain|undefined=plain;
+  const world=createInspectionNativeWorld({frame,tileAtSource:()=>ring[0],neighbourhood:()=>ring,index:t=>t.key==='0'?idx:plain,classifySupport:()=>source});
+  assert.equal(world.ground(0,0,.26)?.heightM,0);
+  const foot={x:0,y:0,z:0};
+  assert.notEqual(world.clear(foot,{...foot,x:.8},INSPECTION_BODY),true);
+  source={kind:'dryBridgeLanding',heightM:.21}; assert.equal(world.ground(0,0,.26),undefined);
+  source={kind:'dryBridgeLanding',heightM:.5}; idx=sloped; assert.equal(world.ground(0,0,.26),undefined);
+  source={kind:'dryBridgeLanding',heightM:0}; idx=undefined; assert.equal(world.ground(0,0,.26),undefined);
+  idx=plain; source=undefined; assert.equal(world.ground(0,0,.26),undefined);
+});
