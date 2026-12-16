@@ -41,3 +41,43 @@ test('only marked overlay triangles are nonblocking, with malformed metadata rej
   for(const range of [[0,2],[0,6],[-3,3],[3,3]] as const)
     assert.equal(buildInspectionNativeIndex(terrain,4,[{...pad,groundOverlays:[range]}],1),undefined);
 });
+
+test('bridge support comes only from tagged native top faces of the matching owner',()=>{
+  const layer=mesh([-1,.1,-1,-1,.1,1,1,.1,-1,1,.1,1,1,1,1,1,1,-1],[0,1,2,2,1,3,2,3,4,2,4,5]);
+  const deck=buildInspectionNativeIndex(terrain,4,[{...layer,bridgeTops:[[0,6,'road/a']]}],1)!;
+  assert.equal(deck.hasDecks,true);
+  assert.ok(Math.abs(deck.deck(.2,.1,['road/a'])!.heightM-.1)<1e-6);
+  assert.equal(deck.deck(.2,.1,['road/b']),undefined);
+  assert.equal(deck.deck(1.01,.1,['road/a']),undefined);
+  assert.equal(deck.obstacles({minX:-.4,maxX:.4,minY:0,maxY:1,minZ:-.4,maxZ:.4})?.length,0);
+  assert.equal(deck.obstacles({minX:.95,maxX:1.05,minY:.15,maxY:.9,minZ:-.2,maxZ:.2})?.length,2);
+  assert.equal(buildInspectionNativeIndex(terrain,4,[{...layer,bridgeTops:[[0,6,'']]}],1),undefined);
+  assert.equal(buildInspectionNativeIndex(terrain,4,[{...layer,bridgeTops:[[0,6,'road/a']],groundOverlays:[[0,3]]}],1),undefined);
+});
+
+test('a dry graded landing may use loaded terrain before the owned deck starts, never the wet bed', async()=>{
+  const {createInspectionNativeWorld}=await import('../src/inspection-native-world.ts');
+  const {CANONICAL_METRES_PER_SOURCE_UNIT:SCALE}=await import('../src/planet.ts');
+  type Input=Parameters<typeof createInspectionNativeWorld>[0];
+  const limit=2/SCALE, h=.1/SCALE;
+  const levelBed=mesh([-limit,0,-limit,limit,0,-limit,-limit,0,limit,limit,0,limit],[0,2,1,1,2,3]);
+  const deck=mesh([0,h,-limit,limit,h,-limit,0,h,limit,limit,h,limit],[0,2,1,1,2,3]);
+  const wetIndex=buildInspectionNativeIndex(levelBed,4,[],SCALE)!;
+  const deckIndex=buildInspectionNativeIndex(levelBed,4,[{...deck,bridgeTops:[[0,6,'road/a']]}],SCALE)!;
+  const ring=Array.from({length:9},(_,i)=>({key:String(i),level:21})) as ReturnType<NonNullable<Input["neighbourhood"]>>;
+  assert.ok(ring);
+  const frame={renderToSource:(x:number,z:number)=>({x,z}),patchTransform:()=>({x:0,z:0,yawDegrees:0})} as Input['frame'];
+  let dryLanding=true, missing=false, owner='road/a';
+  const world=createInspectionNativeWorld({frame,tileAtSource:()=>ring[0],neighbourhood:()=>ring,
+    index:t=>t.key==='8'?(missing?undefined:deckIndex):wetIndex,
+    classifySupport:()=>({kind:'bridge',heightM:0,owners:[owner],dryLanding})});
+  assert.equal(world.ground(-.35,0,.26)?.heightM,0);
+  dryLanding=false;
+  assert.equal(world.ground(-.35,0,.26),undefined);
+  assert.ok(Math.abs(world.ground(.35,0,.26)!.heightM-.1)<1e-6);
+  owner='road/b';
+  assert.equal(world.ground(.35,0,.26),undefined);
+  owner='road/a';
+  missing=true;
+  assert.equal(world.ground(.35,0,.26),undefined);
+});

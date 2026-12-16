@@ -182,6 +182,7 @@ test("an actual natural-water road crossing refines to a narrow authoritative de
   );
 
   // Upright guardrails add real height, not a 6 cm floating line.
+  let railTopVertices = 0;
   const railColumns = new Map<string, { low: number; high: number }>();
   for (let vertex = 0; vertex < refined.structures.positions.length / 3; vertex++) {
     const c = vertex * 4;
@@ -190,12 +191,18 @@ test("an actual natural-water road crossing refines to a narrow authoritative de
     const p = vertex * 3,
       key = `${refined.structures.positions[p].toFixed(4)}/${refined.structures.positions[p + 2].toFixed(4)}`,
       y = refined.structures.positions[p + 1],
-      column = railColumns.get(key);
+      column = railColumns.get(key),
+      normalY = refined.structures.normals[p + 1];
+    if (Math.abs(normalY) > 0.8) {
+      assert.ok(normalY > 0, "timber rail tops must face upward after moving away from the lane");
+      railTopVertices++;
+    }
     if (column) {
       column.low = Math.min(column.low, y);
       column.high = Math.max(column.high, y);
     } else railColumns.set(key, { low: y, high: y });
   }
+  assert.ok(railTopVertices > 0, "bridge must include visible top rail faces");
   // Geometry positions use render units; the 1.1 m rail requirement is physical.
   assert.ok([...railColumns.values()].some(({ low, high }) =>
     (high - low) * CANONICAL_METRES_PER_SOURCE_UNIT >= 1.1),

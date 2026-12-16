@@ -165,6 +165,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S010-003-018 - Keep 2D NPCs from turning edge-on in first person ([#1101](https://github.com/sgoxel/The_Advisor_Game/issues/1101))
 - WP-S010-003-020 - Render distant buildings within FPS view distance ([#1104](https://github.com/sgoxel/The_Advisor_Game/issues/1104))
 
+- WP-S010-003-021 — Let first-person walking cross verified bridge decks ([#1121](https://github.com/sgoxel/The_Advisor_Game/issues/1121))
+
 ## STAGE S009 — Performance, Stability & Release Verification
 
 ### Device performance & runtime reliability

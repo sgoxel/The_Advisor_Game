@@ -1,5 +1,6 @@
 import { roadWidthM, roadNormalSource } from "./road-dimensions.ts";
 import {elevationToRenderY} from "./render-frame.ts";
+import type { OwnedBridgeTopRange } from "./geometry-core.ts";
 import type { Geometry, TileGeometry } from "./geometry.ts";
 import { terrainTint } from "./geometry.ts";
 import { roads, type Road } from "./geography.ts";
@@ -410,6 +411,7 @@ function addRoadAndBridgeRibbons(
   ground: ExtraGeometry,
   prepared: ExtraGeometry,
   matches: readonly { road: Road; shiftX: number }[],
+  bridgeTops: OwnedBridgeTopRange[],
 ) {
   for (const { road, shiftX } of matches) {
     const vx = road.toX - road.fromX,
@@ -469,29 +471,34 @@ function addRoadAndBridgeRibbons(
           b: Point = [x1 + bridgeNx, y1, z1 + bridgeNz],
           c: Point = [x1 - bridgeNx, y1, z1 - bridgeNz],
           d: Point = [x0 - bridgeNx, y0, z0 - bridgeNz];
+        const firstTop = prepared.indices.length;
         pushQuad(prepared, tile, a, b, c, d, REFINED_BRIDGE_RGB);
+        if (tile.size === 2) bridgeTops.push([firstTop, prepared.indices.length, road.code]);
         // Contrasting timber rail surfaces stay legible against the deck in 3D.
         // Narrow edge strips make the crossing read as a bridge without adding
         // collision-only geometry or broadening its authoritative deck support.
-        const rail = 0.7 / CANONICAL_METRES_PER_SOURCE_UNIT,
+        // Rail caps project away from the deck using the same metric normal.
+        // Mirroring an uncorrected source-space tangent pointed inward and
+        // put a waist-high solid across the narrow part of the FPS passage.
+        const rail = roadNormalSource(vx, vz, (road.fromZ + road.toZ) / 2, .7),
           railHeightM = 1.15,
           edgeTint: RGB = [181, 143, 92];
         pushQuad(
           prepared,
           tile,
           [x0 + bridgeNx, y0 + railHeightM, z0 + bridgeNz],
+          [x0 + bridgeNx + rail.x, y0 + railHeightM, z0 + bridgeNz + rail.z],
+          [x1 + bridgeNx + rail.x, y1 + railHeightM, z1 + bridgeNz + rail.z],
           [x1 + bridgeNx, y1 + railHeightM, z1 + bridgeNz],
-          [x1 + bridgeNx + uz * rail, y1 + railHeightM, z1 + bridgeNz - ux * rail],
-          [x0 + bridgeNx + uz * rail, y0 + railHeightM, z0 + bridgeNz - ux * rail],
           edgeTint,
         );
         pushQuad(
           prepared,
           tile,
-          [x0 - bridgeNx - uz * rail, y0 + railHeightM, z0 - bridgeNz + ux * rail],
-          [x1 - bridgeNx - uz * rail, y1 + railHeightM, z1 - bridgeNz + ux * rail],
-          [x1 - bridgeNx, y1 + railHeightM, z1 - bridgeNz],
+          [x0 - bridgeNx - rail.x, y0 + railHeightM, z0 - bridgeNz - rail.z],
           [x0 - bridgeNx, y0 + railHeightM, z0 - bridgeNz],
+          [x1 - bridgeNx, y1 + railHeightM, z1 - bridgeNz],
+          [x1 - bridgeNx - rail.x, y1 + railHeightM, z1 - bridgeNz - rail.z],
           edgeTint,
         );
         // Physical guardrail faces are visual only: deck width, grade,
@@ -616,11 +623,16 @@ export function refineTileSurfacePresentation(
   const ground = emptyExtra(true),
     prepared = emptyExtra(false);
   if (!preserveGround) addGroundRefinement(tile, ground, resolution, matches.length > 0 && waterBoundary);
-  addRoadAndBridgeRibbons(tile, ground, prepared, matches);
+  const bridgeTops: OwnedBridgeTopRange[] = [];
+  addRoadAndBridgeRibbons(tile, ground, prepared, matches, bridgeTops);
   data.terrain = mergeGeometry(data.terrain, ground);
   const removed:number[]|undefined=data.inspectionGroundOverlays?[]:undefined;
-  data.structures = mergeGeometry(stripLegacyBridgeDeck(data.structures,
-    removed?offset=>removed.push(offset):undefined), prepared);
+  const baseStructures = stripLegacyBridgeDeck(data.structures, removed?offset=>removed.push(offset):undefined);
+  data.structures = mergeGeometry(baseStructures, prepared);
+  if (bridgeTops.length) {
+    const offset = baseStructures.indices.length;
+    data.inspectionBridgeTops = bridgeTops.map(([a,b,owner]) => [offset+a,offset+b,owner]);
+  }
   // Bridge stripping preserves order but compacts offsets. Later layer merges
   // append geometry, so remap the existing exact ranges here and only here.
   if(removed?.length&&data.inspectionGroundOverlays){

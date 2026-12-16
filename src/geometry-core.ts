@@ -32,7 +32,10 @@ export type Geometry = {
 };
 /** Half-open index-buffer offsets, always on triangle boundaries. */
 export type StructureSurfaceRange = readonly [start:number,end:number];
+export type OwnedBridgeTopRange = readonly [start:number,end:number,roadCode:string];
 export type TileGeometry = {
+  /** Exact refined structure triangles, never rails or terrain. */
+  inspectionBridgeTops?: readonly OwnedBridgeTopRange[];
   terrain: Geometry;
   structures: Geometry;
   /** Extra canonical homes drawn only at High in first person. */
