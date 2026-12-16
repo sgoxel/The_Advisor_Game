@@ -36,6 +36,8 @@ export type OwnedBridgeTopRange = readonly [start:number,end:number,roadCode:str
 export type TileGeometry = {
   /** Exact refined structure triangles, never rails or terrain. */
   inspectionBridgeTops?: readonly OwnedBridgeTopRange[];
+  /** Visible bridge fascia and underside, not additional inspection solids. */
+  inspectionBridgeShell?: readonly StructureSurfaceRange[];
   terrain: Geometry;
   structures: Geometry;
   /** Extra canonical homes drawn only at High in first person. */

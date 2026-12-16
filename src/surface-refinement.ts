@@ -1,6 +1,6 @@
 import { roadWidthM, roadNormalSource } from "./road-dimensions.ts";
 import {elevationToRenderY} from "./render-frame.ts";
-import type { OwnedBridgeTopRange } from "./geometry-core.ts";
+import type { OwnedBridgeTopRange, StructureSurfaceRange } from "./geometry-core.ts";
 import type { Geometry, TileGeometry } from "./geometry.ts";
 import { terrainTint } from "./geometry.ts";
 import { roads, type Road } from "./geography.ts";
@@ -18,6 +18,8 @@ import { finalSurfaceAt, finalSurfaceRenderChannelsAt, type Tile } from "./world
  */
 const LEGACY_BRIDGE_RGB = [115, 88, 56] as const;
 export const REFINED_BRIDGE_RGB = [108, 79, 45] as const;
+export const BRIDGE_FASCIA_RGB = [102, 74, 43] as const;
+export const BRIDGE_UNDERSIDE_RGB = [88, 62, 35] as const;
 export const REFINED_ROAD_RGB = [143, 122, 84] as const;
 export const REFINED_BRIDGE_HALF_WIDTH_SOURCE = 7 / CANONICAL_METRES_PER_SOURCE_UNIT;
 export const REFINED_ROAD_HALF_WIDTH_SOURCE = 3 / CANONICAL_METRES_PER_SOURCE_UNIT;
@@ -412,6 +414,7 @@ function addRoadAndBridgeRibbons(
   prepared: ExtraGeometry,
   matches: readonly { road: Road; shiftX: number }[],
   bridgeTops: OwnedBridgeTopRange[],
+  bridgeShell: StructureSurfaceRange[],
 ) {
   for (const { road, shiftX } of matches) {
     const vx = road.toX - road.fromX,
@@ -474,6 +477,16 @@ function addRoadAndBridgeRibbons(
         const firstTop = prepared.indices.length;
         pushQuad(prepared, tile, a, b, c, d, REFINED_BRIDGE_RGB);
         if (tile.size === 2) bridgeTops.push([firstTop, prepared.indices.length, road.code]);
+        // The existing upper edge is shared exactly, including on grades.
+        // Adjacent stations meet at their common cross-section; do not add
+        // internal end walls or another coplanar walking surface.
+        const below = ([x, y, z]: Point): Point => [x, y - 0.48, z],
+          a0 = below(a), b0 = below(b), c0 = below(c), d0 = below(d);
+        const firstShell = prepared.indices.length;
+        pushQuad(prepared, tile, a, a0, b0, b, BRIDGE_FASCIA_RGB);
+        pushQuad(prepared, tile, c, c0, d0, d, BRIDGE_FASCIA_RGB);
+        pushQuad(prepared, tile, d0, c0, b0, a0, BRIDGE_UNDERSIDE_RGB);
+        if (tile.size === 2) bridgeShell.push([firstShell, prepared.indices.length]);
         // Contrasting timber rail surfaces stay legible against the deck in 3D.
         // Narrow edge strips make the crossing read as a bridge without adding
         // collision-only geometry or broadening its authoritative deck support.
@@ -624,7 +637,8 @@ export function refineTileSurfacePresentation(
     prepared = emptyExtra(false);
   if (!preserveGround) addGroundRefinement(tile, ground, resolution, matches.length > 0 && waterBoundary);
   const bridgeTops: OwnedBridgeTopRange[] = [];
-  addRoadAndBridgeRibbons(tile, ground, prepared, matches, bridgeTops);
+  const bridgeShell: StructureSurfaceRange[] = [];
+  addRoadAndBridgeRibbons(tile, ground, prepared, matches, bridgeTops, bridgeShell);
   data.terrain = mergeGeometry(data.terrain, ground);
   const removed:number[]|undefined=data.inspectionGroundOverlays?[]:undefined;
   const baseStructures = stripLegacyBridgeDeck(data.structures, removed?offset=>removed.push(offset):undefined);
@@ -632,6 +646,7 @@ export function refineTileSurfacePresentation(
   if (bridgeTops.length) {
     const offset = baseStructures.indices.length;
     data.inspectionBridgeTops = bridgeTops.map(([a,b,owner]) => [offset+a,offset+b,owner]);
+    data.inspectionBridgeShell = bridgeShell.map(([a,b]) => [offset+a,offset+b]);
   }
   // Bridge stripping preserves order but compacts offsets. Later layer merges
   // append geometry, so remap the existing exact ranges here and only here.

@@ -13,7 +13,10 @@ export type InspectionTileSource=Readonly<{layerArgs:Layers;charge:number}>;
 export function captureInspectionTileSource(topVertices:number,data:TileGeometry):InspectionTileSource|undefined{
   if(!Number.isInteger(topVertices)||topVertices<0||(!topVertices&&!data.inspectionTerrainTops?.length)||
     topVertices*3>data.terrain.positions.length)return;
-  const solid:Layers[2][number][]=[{...data.structures,groundOverlays:data.inspectionGroundOverlays,
+  const renderOnly = data.inspectionBridgeShell?.length
+    ? [...(data.inspectionGroundOverlays ?? []), ...data.inspectionBridgeShell]
+    : data.inspectionGroundOverlays;
+  const solid:Layers[2][number][]=[{...data.structures,groundOverlays:renderOnly,
     stairTreads:data.inspectionStairTreads,bridgeTops:data.inspectionBridgeTops},{...data.detail,stairTreads:data.inspectionRailTreads}];
   if(data.closeDetail)solid.push({...data.closeDetail,groundOverlays:undefined});
   // Keep only position/index buffers and provenance, not normals, UVs or entity instances.

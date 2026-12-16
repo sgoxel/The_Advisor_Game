@@ -1,4 +1,5 @@
 import {CANONICAL_METRES_PER_SOURCE_UNIT, wrapSourceX} from "../src/planet.ts";
+import {captureInspectionTileSource} from "../src/inspection-detail-cache.ts";
 import {convertTileGeometryToEnu} from "../src/render-frame.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -6,6 +7,8 @@ import { buildTile, terrainTint } from "../src/geometry.ts";
 import { roads, roadDistanceAt } from "../src/geography.ts";
 import { siteAccessRoads } from "../src/sites.ts";
 import {
+  BRIDGE_FASCIA_RGB,
+  BRIDGE_UNDERSIDE_RGB,
   REFINED_BRIDGE_HALF_WIDTH_SOURCE,
   REFINED_BRIDGE_RGB,
   REFINED_ROAD_HALF_WIDTH_SOURCE,
@@ -328,4 +331,43 @@ test("bridge stripping avoids ordinary-tile copying and retains exact legacy rem
   assert.deepEqual([...result.normals], [...normals.slice(9)]);
   assert.deepEqual([...result.colors], [...legacyColors.slice(12)]);
   assert.deepEqual([...result.indices], [0, 1, 2]);
+});
+
+test("refined bridge shell joins the owned top without adding a second floor", () => {
+  const { bridge } = finalSurfaceEvidenceAnchors();
+  const tile = tileForPosition(bridge.x, bridge.z);
+  const data = refineTileSurfacePresentation(tile, buildTile(tile));
+  const mesh = data.structures;
+  const {inspectionBridgeTops: tops, inspectionBridgeShell: shells} = data;
+  assert.ok(tops?.length);
+  assert.equal(shells?.length, tops.length);
+  const inspection = captureInspectionTileSource(data.terrain.positions.length / 3, data);
+  assert.ok(inspection);
+  const layer = inspection.layerArgs[2][0];
+  assert.deepEqual(layer.groundOverlays, [...(data.inspectionGroundOverlays ?? []), ...shells!]);
+  assert.deepEqual(layer.bridgeTops, tops, "only the existing top remains walkable");
+
+  const position = (i: number) => [...mesh.positions.subarray(mesh.indices[i] * 3, mesh.indices[i] * 3 + 3)];
+  const normal = (i: number) => [...mesh.normals.subarray(mesh.indices[i] * 3, mesh.indices[i] * 3 + 3)];
+  const rgb = (i: number) => [...mesh.colors.subarray(mesh.indices[i] * 4, mesh.indices[i] * 4 + 3)];
+  for (const [i, [topFrom, topTo]] of tops.entries()) {
+    const [from, to] = shells![i];
+    assert.equal(topTo - topFrom, 6);
+    assert.equal(from, topTo);
+    assert.equal(to - from, 18);
+    for (let k = from; k < to; k++) {
+      const [x, y, z] = position(k);
+      const top = Array.from({length:6}, (_, j) => position(topFrom+j)).find(p => p[0] === x && p[2] === z);
+      assert.ok(top, "the shell stays within the exact deck footprint");
+      const below = (top[1] - y) * CANONICAL_METRES_PER_SOURCE_UNIT;
+      const underside = k >= from + 12;
+      assert.deepEqual(rgb(k), underside ? [...BRIDGE_UNDERSIDE_RGB] : [...BRIDGE_FASCIA_RGB]);
+      assert.ok(Math.abs(below - .48) < 1e-3 || (!underside && below === 0), "no added upper face");
+      assert.ok(underside ? normal(k)[1] < -.9 : Math.abs(normal(k)[1]) < 1e-6);
+    }
+    const [leftX, , leftZ] = normal(from), [rightX, , rightZ] = normal(from+6);
+    const left = position(topFrom), right = position(topTo-1);
+    assert.ok(leftX * (left[0]-right[0]) + leftZ * (left[2]-right[2]) > 0);
+    assert.ok(rightX * (right[0]-left[0]) + rightZ * (right[2]-left[2]) > 0);
+  }
 });

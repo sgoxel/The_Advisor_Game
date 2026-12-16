@@ -63,6 +63,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 ### Streets, bridges & building access
 
 - WP-S005-001-001 — Lawful SEED multi-road travel: grade-safe bridges, actual resident arrival & honest route preview ([#25](https://github.com/sgoxel/The_Advisor_Game/issues/25))
+#### [WP-S005-002-003 — Give the existing bridge deck visible side depth](https://github.com/sgoxel/The_Advisor_Game/issues/1011)
+
 - WP-S005-002-001 — Join both bridge ends to dry land without a gap ([#546](https://github.com/sgoxel/The_Advisor_Game/issues/546))
 - WP-S005-002-002 — Merge nearly parallel approaches in the intercity road network ([#899](https://github.com/sgoxel/The_Advisor_Game/issues/899))
 - WP-S010-004-002 — Keep the path from the street to the home usable ([#356](https://github.com/sgoxel/The_Advisor_Game/issues/356))
