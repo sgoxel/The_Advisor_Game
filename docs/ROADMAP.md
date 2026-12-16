@@ -63,6 +63,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 ### Streets, bridges & building access
 
 - WP-S005-001-001 — Lawful SEED multi-road travel: grade-safe bridges, actual resident arrival & honest route preview ([#25](https://github.com/sgoxel/The_Advisor_Game/issues/25))
+#### [WP-S005-002-003 — Give the existing bridge deck visible side depth](https://github.com/sgoxel/The_Advisor_Game/issues/1011)
+
 - WP-S005-002-001 — Join both bridge ends to dry land without a gap ([#546](https://github.com/sgoxel/The_Advisor_Game/issues/546))
 - WP-S005-002-002 — Merge nearly parallel approaches in the intercity road network ([#899](https://github.com/sgoxel/The_Advisor_Game/issues/899))
 - WP-S010-004-002 — Keep the path from the street to the home usable ([#356](https://github.com/sgoxel/The_Advisor_Game/issues/356))
@@ -166,6 +168,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S010-003-017 — Widen portrait FPS framing without fisheye distortion ([#1071](https://github.com/sgoxel/The_Advisor_Game/issues/1071))
 - WP-S010-003-018 - Keep 2D NPCs from turning edge-on in first person ([#1101](https://github.com/sgoxel/The_Advisor_Game/issues/1101))
 - WP-S010-003-020 - Render distant buildings within FPS view distance ([#1104](https://github.com/sgoxel/The_Advisor_Game/issues/1104))
+
+- WP-S010-003-021 — Let first-person walking cross verified bridge decks ([#1121](https://github.com/sgoxel/The_Advisor_Game/issues/1121))
 
 ## STAGE S009 — Performance, Stability & Release Verification
 
