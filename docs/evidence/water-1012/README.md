@@ -17,6 +17,8 @@ Public base: `6b24e1cf854aae3b9580ff2c52bc8933b61ac0ef`. Water shader blob: `6dc
 
 The FPS controls are two dry, grounded eye positions viewing the same river patch, not simply rotating in place. In the noon map check, no dry witness of 13,012 gained above 2 luma. In the moonlit map check, one of 13,659 canonically dry projected witnesses next to the shoreline gained +4.35; its screen position was ~3 pixels from the nearest wet witness. This comparison samples the projected canonical surface, not the render triangle that owns a boundary pixel.
 
+The denser 24-phase moonlit repeat (250 ms spacing, 5.75 s) found **zero gain on all 13,717 dry-only projected pixels**. The earlier boundary witness was one of 35 pixels to which both wet and dry canonical samples projected; it is not an unambiguous land pixel. Of 11,493 wet-only pixels, 1,919 gained above +2 luma at least once, and one did so through all 24 phases. This supports localized flashes rather than a persistent sheet.
+
 With fixed camera, clock, and four matched phases, a real ~92 m render recenter changed witness projection by at most 0.043 px. Positive wet-point overlap (Jaccard) was 0.710–0.754, versus 0.004–0.019 before anchoring. This is strong but not pixel-identical agreement. The 16 focused tests and strict production build passed. The WebGPU entries below are earlier draft results, not validation of this exact shader blob.
 
 ## Earlier draft measurements (historical)
