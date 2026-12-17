@@ -1,3 +1,5 @@
+import { createFoliageCardMaterial } from "./foliage-card-material.ts";
+import { buildNearWoodlandMapGeometry } from "./woodland-map-presentation.ts";
 import { localLampCandidates, unownedPoolIndices, type StreetlampPoolAnchor } from "./streetlamp-local.ts";
 import { createStreetlampLocalScene } from "./streetlamp-local-scene.ts";
 import {buildFpsForestGeometry} from "./fps-forest-scene.ts";
@@ -292,6 +294,7 @@ let projectionTransition = 0,
   detailedMaxHorizontalM = 0,
   detailedMaxFloat32ErrorM = 0;
 let worldMaterial: pc.StandardMaterial | undefined;
+let foliageCardMaterial: pc.StandardMaterial | undefined;
 let nightGlowMaterial: pc.StandardMaterial | undefined, lampPoolMaterial: pc.StandardMaterial | undefined;
 const GLOW_VISIBILITY_EPSILON = 1e-4;
 let eveningGlow = 0;
@@ -1280,7 +1283,7 @@ function applyPresentation() {
       if (sunLight) sunLight.shadowDistance = Math.min(420, distance + below);
     }
   }
-  for (const material of [worldMaterial, terrainMaterial, forestTerrainMaterial, midForestTerrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) if (material) {
+  for (const material of [worldMaterial, foliageCardMaterial, terrainMaterial, forestTerrainMaterial, midForestTerrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) if (material) {
     // Replace terrain pixels rather than stacking translucent skirts over the
     // globe. One retained surface owns each pixel throughout the handoff.
     material.setParameter("flatCoverage", material === terrainMaterial || material === forestTerrainMaterial || material === midForestTerrainMaterial || material === coarseTerrainMaterial ? 1 : 1 - projectionTransition);
@@ -1791,9 +1794,9 @@ function updateFpsForest(material:pc.StandardMaterial) {
       const {cpuBytes,gpuBytes}=terrainAdmissionEstimate();
       if(!streamingMemoryReservationFits(cpuBytes,gpuBytes,512*1024,streamingBudget)) continue;
       built=true;
-      const close=buildFpsForestGeometry(record.tile);
+      const close=buildFpsForestGeometry(record.tile,undefined,true);
       if(!close){record.noFpsForest=true;continue;}
-      uploadGeometry(close.geometry,record.entity,"fpsNature",material);
+      uploadGeometry(close.geometry,record.entity,"fpsNature",close.geometry.uvs ? foliageCardMaterial! : material);
       const replacement=record.entity.findByName("fpsNature") as pc.Entity|null;
       if (replacement) {
         const replacementBytes=estimateGeometryBytes({mesh:close.geometry});
@@ -1828,14 +1831,17 @@ function processStreaming(material: pc.StandardMaterial) {
   if (!next) break;
   {
     const uploadJobStarted = performance.now();
-    const bytes = estimateGeometryBytes(next.data);
+    const woodland = next.kind==="detail" && next.workerSeed===WORLD_SEED && next.data.nature && foliageCardMaterial
+      ? buildNearWoodlandMapGeometry(next.tile,next.data.nature) : undefined;
+    const renderData = woodland ? {...next.data,nature:woodland} : next.data;
+    const bytes = estimateGeometryBytes(renderData);
     const entity = new pc.Entity(next.tile.key),
       meshes: pc.Mesh[] = [];
     let streetlampPools:CachedTile["streetlampPools"];
-    for (const [name, g] of Object.entries(next.data)) {
+    for (const [name, g] of Object.entries(renderData)) {
       if (!isGeometryLayer(g)) continue;
       const mesh = uploadGeometry(g, entity, name, name === "terrain" ?
-        (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : g.forestCoarseTint ? (next.tile.size === 512 ? midForestTerrainMaterial! : forestTerrainMaterial!) : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! : material, next.kind === "coverage");
+        (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : g.forestCoarseTint ? (next.tile.size === 512 ? midForestTerrainMaterial! : forestTerrainMaterial!) : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! : name === "nature" && woodland ? foliageCardMaterial! : material, next.kind === "coverage");
       if (mesh){
         meshes.push(mesh);
         if(name==="lampPools"&&next.data.streetlampPools?.length)
@@ -2245,6 +2251,11 @@ function measureAssetBytes(): { textures: number; meshes: number; byClass: Recor
     /* registry unavailable: those classes stay unmeasured */
   }
 
+  if (foliageCardMaterial?.opacityMap) {
+    const bytes=foliageCardMaterial.opacityMap.width*foliageCardMaterial.opacityMap.height*4;
+    textures+=bytes;
+    byClass["nature:woodlandMask"]=bytes;
+  }
   return { textures, meshes, byClass };
 }
 let lastRendererRecovery: RecoveryReport | undefined;
@@ -2282,7 +2293,8 @@ function rebuildRendererResources(): RebuildTarget[] {
     rebuilt.push("globe-surface");
   } catch { /* report truthfully by omission */ }
   try {
-    for (const material of [worldMaterial, terrainMaterial, forestTerrainMaterial, midForestTerrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) {
+    foliageCardMaterial?.opacityMap?.upload();
+    for (const material of [worldMaterial, foliageCardMaterial, terrainMaterial, forestTerrainMaterial, midForestTerrainMaterial, coarseTerrainMaterial, nightGlowMaterial, lampPoolMaterial]) {
       material?.update();
     }
     rebuilt.push("materials");
@@ -3269,6 +3281,7 @@ async function start() {
     }
     characterVisuals.setLighting(sun.up, light.terrainTint);
     worldMaterial?.setParameter("wsMetalEnabled",fpsFocus?1:0);
+    foliageCardMaterial?.setParameter("wsMetalEnabled",fpsFocus?1:0);
     // A directional light shines along its -Y axis, so its +Y axis points at the sun.
     const towardsSun=sun.up;sunDirUniform[0]=towardsSun.x;sunDirUniform[1]=towardsSun.y;sunDirUniform[2]=towardsSun.z;
     const exposure = fpsNightExposure(Boolean(fpsFocus), light.daylight, fpsCaster, sun.light!.intensity);
@@ -3287,7 +3300,7 @@ async function start() {
     }
     // Moving water ripples (presentation time, wrapped to keep shader precision).
     const rippleTime=(performance.now()/1000)%600;
-    for(const material of [worldMaterial,terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
+    for(const material of [worldMaterial,foliageCardMaterial,terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
     app.scene.ambientLight.set(light.ambient[0] * exposure.floor,light.ambient[1] * exposure.floor,light.ambient[2] * exposure.floor);
     flatBackdrop.set(...light.sky,1);
     daylightTintUniform.set([light.terrainTint[0] * exposure.floor,light.terrainTint[1] * exposure.floor,light.terrainTint[2] * exposure.floor]);
@@ -3303,6 +3316,7 @@ async function start() {
   material.cull = pc.CULLFACE_NONE;
   installLitSurfaceDetail(material);
   material.update();
+  foliageCardMaterial = createFoliageCardMaterial(app.graphicsDevice,material);
   const makeGlowMaterial = (pool:boolean) => {
     const glow = new pc.StandardMaterial();
     glow.diffuse = new pc.Color(0, 0, 0);

@@ -1,3 +1,4 @@
+import { emitWoodlandCrownCards, foliageBatchUvs, type FoliageUvSlice } from "./foliage-cards.ts";
 import { forestCoverForTile, type ForestCover } from "./forest-cover.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import {convertTileGeometryToEnu,elevationToRenderY} from "./render-frame.ts";
@@ -13,6 +14,7 @@ export type VegetationGeometry = {
   normals: Float32Array;
   colors: Uint8Array;
   indices: Uint32Array;
+  uvs?: Float32Array;
 };
 
 const TREE_COLORS: Readonly<Record<ForestFamily, readonly [RGB, RGB]>> = {
@@ -40,6 +42,14 @@ class Builder {
   private normals: number[] = [];
   private colors: number[] = [];
   private indices: number[] = [];
+  private foliage: FoliageUvSlice[] = [];
+
+  woodlandCards(angle:number, radius:number, bottom:number, top:number, shades:readonly RGB[]) {
+    emitWoodlandCrownCards(angle,radius,bottom,top,([a,b,c,d],uv,side)=>{
+      this.foliage.push({offset:this.indices.length,uv});
+      this.quad([...a],[...b],[...c],[...d],shades[side%2]);
+    });
+  }
 
   private triangle(a: Point, b: Point, c: Point, tint: RGB) {
     // Dense Hero/Close forests emit thousands of triangles. Retain the exact
@@ -131,6 +141,7 @@ class Builder {
       normals: new Float32Array(this.normals),
       colors: new Uint8Array(this.colors),
       indices: new Uint32Array(this.indices),
+      ...(this.foliage.length ? {uvs: foliageBatchUvs(this.indices.length,this.foliage)} : {}),
     };
   }
 }
@@ -154,7 +165,7 @@ export function closeForestTreeProfile(patch: Pick<ForestCover,"variant"|"height
     firstFoliageM,branches:2 + ((v >>> 14) % 3)};
 }
 
-function drawCloseForestTree(builder: Builder, patch: ForestCover, timber: RGB) {
+function drawCloseForestTree(builder: Builder, patch: ForestCover, timber: RGB, woodlandCards: boolean) {
   const p = closeForestTreeProfile(patch), h = p.heightM, low = p.firstFoliageM;
   const r = patch.radiusM, angle = variantAngle(patch.variant), colors = TREE_COLORS[patch.family];
   builder.box(0,-.05,0,.48,low + (h-low)*.52 + .05,.48,timber);
@@ -162,7 +173,9 @@ function drawCloseForestTree(builder: Builder, patch: ForestCover, timber: RGB) 
     const rootY = low * (.58 + .11 * i), length = r * (.39 + .07 * ((patch.variant >>> (i * 3)) % 4));
     builder.branch(rootY,angle + i*2.399963, length, Math.max(.4,low-rootY+.16+i*.075),timber);
   }
-  if (patch.family === "conifer-boreal") {
+  if (woodlandCards && patch.family === "warm-dry-woodland") {
+    builder.woodlandCards(angle,r,low,h,colors);
+  } else if (patch.family === "conifer-boreal") {
     const upper = low + (h-low)*.44;
     builder.cone(0,low,0,r,(h-low)*.83,colors[0],6,angle,0,0,true);
     builder.cone(0,upper,0,r*.74,h-upper,colors[1],6,angle+.25,0,0,true);
@@ -175,12 +188,12 @@ function drawCloseForestTree(builder: Builder, patch: ForestCover, timber: RGB) 
 }
 
 
-export function buildCloseForestTrees(tile: Tile, trees: readonly ForestCover[]) {
+export function buildCloseForestTrees(tile: Tile, trees: readonly ForestCover[], woodlandCards = false) {
   const builder = new Builder(), timber: RGB = [78,59,42];
   for (const tree of trees) {
     builder.placeAt(tree.x-tile.minX-tile.size/2,elevationToRenderY(tree.y),
       tree.z-tile.minZ-tile.size/2,tree.z);
-    drawCloseForestTree(builder,tree,timber);
+    drawCloseForestTree(builder,tree,timber,woodlandCards && tile.size === 2);
   }
   return builder.finish();
 }
@@ -189,13 +202,13 @@ export function buildCloseForestTrees(tile: Tile, trees: readonly ForestCover[])
  * Preserve the existing rock/isolated-tree prefix exactly: the standard
  * builder appends forest stands last (4x side + top box, then crown cones).
  * Do not change the native worker or any authoritative terrain input. */
-export function buildFpsForestGeometry(tile: Tile, forest = forestCoverForTile(tile)) {
+export function buildFpsForestGeometry(tile: Tile, forest = forestCoverForTile(tile), woodlandCards = false) {
   if (!forest.patches.length) return;
   const {geometry:base} = buildVegetationGeometry(tile);
   const forestVertices=forest.patches.reduce((n,tree)=>n+3*(tree.family==="conifer-boreal"?22:29),0);
   const prefix=base.indices.length-forestVertices;
   if (prefix<0||base.indices.length!==base.positions.length/3||base.indices[prefix-1]>=prefix) return;
-  const close = buildCloseForestTrees(tile,forest.patches);
+  const close = buildCloseForestTrees(tile,forest.patches,woodlandCards);
   const positions = new Float32Array(prefix*3+close.positions.length),
     normals = new Float32Array(prefix*3+close.normals.length),
     colors = new Uint8Array(prefix*4+close.colors.length),
@@ -205,7 +218,11 @@ export function buildFpsForestGeometry(tile: Tile, forest = forestCoverForTile(t
   colors.set(base.colors.subarray(0,prefix*4)); colors.set(close.colors,prefix*4);
   indices.set(base.indices.subarray(0,prefix));
   for (let i=0;i<close.indices.length;i++) indices[prefix+i]=close.indices[i]+prefix;
-  const geometry={positions,normals,colors,indices};
+  const geometry:VegetationGeometry={positions,normals,colors,indices};
+  if (close.uvs) {
+    geometry.uvs = foliageBatchUvs(indices.length);
+    geometry.uvs.set(close.uvs,prefix*2);
+  }
   const empty={positions:new Float32Array(),normals:new Float32Array(),colors:new Uint8Array(),indices:new Uint32Array()};
   convertTileGeometryToEnu(tile,{terrain:empty,structures:empty,nature:geometry,detail:empty});
   return {geometry,treeCount:forest.patches.length,nonForestVertices:prefix};
