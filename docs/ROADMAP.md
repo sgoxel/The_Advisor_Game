@@ -102,6 +102,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 ### Water & shore visuals
 
+#### [WP-S007-003-004 — Make water highlights flash with wave reflections in map and FPS](https://github.com/sgoxel/The_Advisor_Game/issues/1012)
+
 - WP-S007-003-001 — Replace the repeating water grid with small ripples and restrained moonlight ([#900](https://github.com/sgoxel/The_Advisor_Game/issues/900))
 - WP-S007-003-002 — Replace the solid lake-edge strip with a naturally curved shallow-water transition ([#903](https://github.com/sgoxel/The_Advisor_Game/issues/903))
 - WP-S007-003-003 — Blend sandy ocean shallows along natural S-curves ([#913](https://github.com/sgoxel/The_Advisor_Game/issues/913))

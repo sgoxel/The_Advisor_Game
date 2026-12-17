@@ -123,8 +123,27 @@ test("water wavelets are warped the same way on both renderers and moonlight is 
   for (const main of [terrain.glslMainStart, terrain.wgslMainStart]) {
     assert.ok(main.includes("sdSunDaylight") && main.includes("facing * (1.0 - day)"),
       "an elevated moon is not daylight");
-    assert.ok(main.includes("pow(mirror, 24.0)") && main.includes("smoothstep(0.80, 0.965, blink)"),
+    assert.ok(main.includes("pow(mirror, 24.0)") && main.includes("smoothstep(0.44, 0.95, blink)"),
       "moonlight needs a facing reflection and localized moving glints");
+    assert.match(main, /sdWaterXZ = \((?:input\.)?vUv0 - /,
+      "phase cells are anchored to the canonical terrain UV, not the render origin");
+    assert.match(main, /crestUv = sdWaterXZ \*/);
+    assert.match(main, /swellUV = sdWaterXZ \*/);
+    assert.match(main, /facet = smoothstep\(0\.83, 0\.995, mirror\)/,
+      "the flash angle uses the stable reflection, not the local ripple normal");
+    assert.match(main, /pow\(mirror, 46\.0\) \* flash/);
+    assert.ok(main.includes("crestUv * 0.54") && main.includes("sdWaterFade * waterCaster"),
+      "stationary wavelet positions pulse according to the active water-light source");
+    assert.ok(!main.includes("0.0009 +") && !main.includes("float crosswind") && !main.includes("let crosswind"),
+      "no permanent moon sheen or wholesale translation of its sparkle mask");
+    assert.match(main, /sdWaterCaster < 0\.0 && sdKind > 13\.5 && sdKind < 14\.5 && sdFp >= 0\.25 && sdFp < 2\.20/,
+      "the bounded coarse glint band is map-water-only");
+    assert.match(main, /broad = resolveBand .*\(1\.0-sdBeachMask\)/,
+      "coarse reflections respect the same beach transition");
+    assert.match(main, /mix\(24\.0,16\.0,(?:uniform\.)?sdSunDaylight\)/,
+      "daytime map reflections broaden without changing the night-only peak");
+    assert.match(main, /broad \* (?:uniform\.)?sdSunDaylight \* 0\.055/,
+      "the brightness gain is restricted to the map's solar contribution");
   }
   assert.ok(!lit.glslMainStart.includes("sdMoonSparkle") && !lit.wgslMainStart.includes("sdMoonSparkle"),
     "do not change lighting on buildings or props");

@@ -198,6 +198,7 @@ export function createTerrainMaterial(surface: pc.Texture, forestBlend = false):
     wgsl.set("litUserDeclarationVS", "attribute vertex_forestCoarseTint: vec4f; uniform forestCoarseWeight: f32; uniform forestParentWeight: f32;");
     wgsl.set("litUserMainEndVS", "output.vVertexColor = vec4f(mix(output.vVertexColor.rgb, pow(input.vertex_forestCoarseTint.rgb, vec3f(2.2)), mix(uniform.forestCoarseWeight, uniform.forestParentWeight, (1.0 - step(0.0018, abs(input.vertex_forestCoarseTint.a - 160.0 / 255.0))))), output.vVertexColor.a);");
   }
+  material.setParameter("sdWaterCaster", -1);
   material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("emissivePS", `
     uniform float surfaceDetailWeight;
     uniform float surfaceRoadVisibility;

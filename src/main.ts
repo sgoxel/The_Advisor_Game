@@ -3280,6 +3280,8 @@ async function start() {
       material?.setParameter("sdRoadDirectWeight",roadNormalWeight);
       material?.setParameter("sdRockDirectWeight",rockNormalWeight);
       material?.setParameter("sdSunDaylight",light.daylight);
+      // The map keeps its own directional light. FPS water gets only the active caster.
+      material?.setParameter("sdWaterCaster", fpsFocus ? fpsCaster.strength : -1);
       // The visible FPS caster and material light share this direction.
       material?.setParameter("sdShadowStrength",0.45*Math.min(1,Math.max(0,(towardsSun.y-0.02)/0.25))*Math.min(1,sun.light!.intensity/0.6));
     }
