@@ -207,6 +207,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S010-005-002 — Let residents enter a public service and reach its workstation ([#359](https://github.com/sgoxel/The_Advisor_Game/issues/359))
 - WP-S010-005-003 — Keep the same NPC when crossing between outdoors and indoors ([#360](https://github.com/sgoxel/The_Advisor_Game/issues/360))
 - WP-S010-005-004 — Restore a real interior change after leaving and reloading ([#361](https://github.com/sgoxel/The_Advisor_Game/issues/361))
+- WP-S010-005-009 — Prepare enterable interiors with one shared 5 m proximity rule ([#1135](https://github.com/sgoxel/The_Advisor_Game/issues/1135))
 
 ### Campaign & replay
 
