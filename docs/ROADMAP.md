@@ -115,6 +115,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S007-004-003 — Keep the near forest pattern stable during the 32-to-64 tile zoom switch ([#923](https://github.com/sgoxel/The_Advisor_Game/issues/923))
 - WP-S007-004-006 — Vary tree crown heights and show lightweight branches in FPS ([#1039](https://github.com/sgoxel/The_Advisor_Game/issues/1039))
 - WP-S007-004-008 — Preserve distant forest canopy in High FPS ([#1108](https://github.com/sgoxel/The_Advisor_Game/issues/1108))
+- WP-S007-004-009 — Let sunlight and moonlight pass through warm-dry woodland crowns in normal play ([#1127](https://github.com/sgoxel/The_Advisor_Game/issues/1127))
 
 ### Ambient details
 
