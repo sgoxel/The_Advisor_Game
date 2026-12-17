@@ -127,6 +127,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S007-005-005 — Add scene-lit normal maps to large world surfaces ([#1098](https://github.com/sgoxel/The_Advisor_Game/issues/1098))
 - WP-S010-005-005 — Tie home lighting to actual occupancy at fantasy 22:00–05:00; keep twilight cosmetic ([#545](https://github.com/sgoxel/The_Advisor_Game/issues/545))
 
+#### [WP-S007-005-007 — Pilot low-cost near-FPS material finish on one street](https://github.com/sgoxel/The_Advisor_Game/issues/1129)
+
 ### Sky & lighting
 
 - WP-S007-006-001 — Render local-time sky gradients, clouds, stars and a crescent moon ([#1001](https://github.com/sgoxel/The_Advisor_Game/issues/1001))
