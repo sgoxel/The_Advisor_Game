@@ -23,6 +23,7 @@ test("Millwell's emitted recessed leaf is a real stock FPS obstacle, not the str
   const {INSPECTION_BODY}=await import("../src/inspection-locomotion.ts");
   const {placeResidenceEntry}=await import("../src/residence-entry-placement.ts");
   const {buildResidenceEntryPlan}=await import("../src/residence-entry-plan.ts");
+  const {buildResidenceEntryFloor}=await import("../src/residence-entry-floor.ts");
   const {inspectionTile}=await import("../src/inspection-view.ts");
   const {renderTileJob}=await import("../src/tile-render-worker.ts");
   const {LocalRenderFrame}=await import("../src/render-frame.ts");
@@ -104,6 +105,39 @@ test("Millwell's emitted recessed leaf is a real stock FPS obstacle, not the str
   }
   assert.equal(all.clear(crossing[0].feet,crossing.at(-1)!.feet,INSPECTION_BODY),false,"stock inbound remains sealed");
   assert.equal(all.clear(crossing.at(-1)!.feet,crossing[0].feet,INSPECTION_BODY),false,"stock outbound remains sealed");
+  // Feed independently sampled stock heights through exactly the worker's tile frame.
+  // Keep room and stock receipts separate; equal-height geometry does not convey
+  // ownership, visual precedence, or permission. This test installs neither.
+  const outsideY=crossing[0].feet.y,insideY=crossing.at(-1)!.feet.y;
+  const slab=buildResidenceEntryFloor(WORLD_SEED,src,{outsideY,insideY},
+    p=>frame.sourceToRender(p.x,p.z,p.y));
+  assert.ok(slab);
+  const room=buildInspectionNativeIndex(slab,slab.topVertexCount,[],scale);
+  assert.ok(room);
+  const stockIndex=buildInspectionNativeIndex(ground,top,layers,scale);
+  assert.ok(stockIndex);
+  const probeRoom=(across:number,inward:number)=>{
+    const point=at(across,inward);
+    return room.support(point.x,point.z);
+  };
+  for(const inward of [-.85,-.15])assert.equal(probeRoom(0,inward),undefined,
+    "room floor cannot provide exterior support");
+  assert.equal(probeRoom(plan.floor.halfWidthM+.15,1.20),undefined,"no floor past the side");
+  assert.equal(probeRoom(0,plan.floor.depthM+.15),undefined,"no floor past the back");
+  const roomOnly=inspectionCollision({supports:room.support,solids:room.obstacles});
+  const interiorPoints=[.85,1.20,plan.floor.depthM-.85].map(inward=>{
+    const point=at(0,inward);
+    const indoors=roomOnly.ground(point.x,point.z,INSPECTION_BODY.radiusM);
+    const stock=stockIndex.support(point.x,point.z);
+    assert.ok(indoors?.walkable&&stock?.walkable);
+    assert.ok(Math.abs(indoors.heightM-stock.heightM)<=.012,"distinct slabs overlap at effectively the same level");
+    return {inward,interiorM:indoors.heightM,stockM:stock.heightM};
+  });
+  // A raw merged native support result has no owner. Do not use it as
+  // permission to render two coplanar surfaces or to select one implicitly.
+  assert.strictEqual(roomOnly.ground(a.x,a.z,INSPECTION_BODY.radiusM),undefined);
+  assert.equal(all.clear(atHeight(a),atHeight(b),INSPECTION_BODY),false);
+  console.log(JSON.stringify({roomFloorOwner:slab.portalKey,interiorPoints}));
   console.log(JSON.stringify({tile:tile.key,portal:src.interiorId,ground:supported.heightM,authoredY:src.centreY,
     crossing:crossing.map(({inwardM,feet,slope})=>({inwardM,y:feet.y,slope})),
     detailIndexRange:range,closedLeafRecessM:placement.fromWorld(placement.closedLeaf.centerBottom).inwardM}));
