@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import test from "node:test";
+import type {TileGeometry} from "../src/geometry-core.ts";
+
+test("Millwell's emitted recessed leaf is a real stock FPS obstacle, not the structural jamb",async t=>{
+  Object.assign(globalThis,{__ADVISOR_SEED__:"ADVISOR-0126-KERRAN"});
+  const previous=Object.getOwnPropertyDescriptor(globalThis,"self"), fetchBefore=globalThis.fetch;
+  let packet: {data?:TileGeometry;natural?:{surfaceVertices:number};error?:string}|undefined;
+  Object.defineProperty(globalThis,"self",{configurable:true,value:{postMessage(p:typeof packet){packet=p;}}});
+  globalThis.fetch=async (input,init)=>{
+    const url=typeof input==="string"?new URL(input):input instanceof URL?input:new URL(input.url);
+    return url.protocol==="file:"?new Response(await readFile(url)):fetchBefore(input,init);
+  };
+  t.after(()=>{
+    globalThis.fetch=fetchBefore;
+    if(previous)Object.defineProperty(globalThis,"self",previous);else Reflect.deleteProperty(globalThis,"self");
+  });
+  const {WORLD_SEED,featuresFor}=await import("../src/world.ts");
+  const {captureInspectionTileSource}=await import("../src/inspection-detail-cache.ts");
+  const {buildInspectionNativeIndex}=await import("../src/inspection-native-index.ts");
+  const {inspectionCollision}=await import("../src/inspection-contact.ts");
+  const {INSPECTION_BODY}=await import("../src/inspection-locomotion.ts");
+  const {placeResidenceEntry}=await import("../src/residence-entry-placement.ts");
+  const {buildResidenceEntryPlan}=await import("../src/residence-entry-plan.ts");
+  const {inspectionTile}=await import("../src/inspection-view.ts");
+  const {renderTileJob}=await import("../src/tile-render-worker.ts");
+  const {LocalRenderFrame}=await import("../src/render-frame.ts");
+  const {CANONICAL_METRES_PER_SOURCE_UNIT:SCALE}=await import("../src/planet.ts");
+  assert.equal(WORLD_SEED,"ADVISOR-0126-KERRAN");
+  const x=-30818.430299504722,z=14953.6824095376,tile=inspectionTile(x,z);
+  assert.ok(tile);
+  const house=featuresFor(tile).find(f=>f.kind==="residence"&&Math.abs(f.x-x)<1e-6&&Math.abs(f.z-z)<1e-6);
+  assert.equal(house?.name,"Millwell House");
+  await renderTileJob({tile,kind:"detail",includeResidenceInteriorSources:true},performance.now());
+  const {data,natural,error}=packet??{};
+  assert.ok(data&&natural,error);
+  const src=data.residenceInteriorSources?.find(s=>s.interiorId===house?.code);
+  assert.ok(src);
+  const plan=buildResidenceEntryPlan(WORLD_SEED,src);
+  assert.ok(plan);
+  const placement=placeResidenceEntry(WORLD_SEED,src,plan,src.centreY);
+  assert.ok(placement);
+  const receipt=captureInspectionTileSource(natural.surfaceVertices,data);
+  assert.ok(receipt);
+  const [ground,top,layers,scale]=receipt.layerArgs;
+  assert.ok(layers.length>=2&&layers[1].indices.length);
+  const frame=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2);
+  const at=(across:number,inward:number)=>{
+    const p=placement.toWorld(across,inward);
+    const r=frame.sourceToRender(p.x,p.z,p.y);
+    return {x:r.x*SCALE,z:r.z*SCALE,y:r.y*SCALE};
+  };
+  const a=at(0,-.85), approach=at(0,-1.15), b=at(0,.85);
+  const make=(selected:typeof layers)=>{
+    const index=buildInspectionNativeIndex(ground,top,selected,scale);
+    assert.ok(index);
+    return inspectionCollision({supports:index.support,solids:index.obstacles});
+  };
+  const all=make(layers);
+  const supported=all.ground(a.x,a.z,INSPECTION_BODY.radiusM);
+  assert.ok(supported?.walkable,"the actual worker gives support just outside the doorway");
+  assert.ok(Math.abs(supported.heightM-src.centreY)<.10,"record stock approach delta; do not flatten it");
+  const atHeight=(p:typeof a)=>({...p,y:supported.heightM});
+  assert.equal(all.clear(atHeight(approach),atHeight(a),INSPECTION_BODY),true,"unobstructed approach");
+  assert.equal(all.clear(atHeight(a),atHeight(b),INSPECTION_BODY),false,"closed stock path");
+  assert.equal(make([layers[1]]).clear(atHeight(a),atHeight(b),INSPECTION_BODY),false,"stock detail layer contains a closed blocker");
+  assert.equal(make(layers.filter((_,i)=>i!==1)).clear(atHeight(a),atHeight(b),INSPECTION_BODY),true,
+    "diagnostic only: without the detail layer the centered sweep clears the jambs; this does not authorize entry");
+  assert.equal(make(layers.filter((_,i)=>i!==1)).clear(atHeight(at(1.1,-.85)),atHeight(at(1.1,.85)),INSPECTION_BODY),false,
+    "diagnostic only: structural side wall still blocks a sweep outside the opening");
+  console.log(JSON.stringify({tile:tile.key,portal:src.interiorId,ground:supported.heightM,authoredY:src.centreY,
+    closedLeafRecessM:placement.fromWorld(placement.closedLeaf.centerBottom).inwardM}));
+});
