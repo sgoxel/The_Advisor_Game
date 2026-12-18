@@ -1,4 +1,6 @@
 import type { Geometry } from "./geometry.ts";
+import { riverShoreInwardM } from "./river-shore-edge.ts";
+import { riverShoreBedMix, riverShoreSeedPhase, riverShoreWidthM } from "./river-shore-optics.ts";
 import { landformAt, nearbyLandforms, wildernessTerrainAt } from './wilderness-terrain.ts';
 import { sourceUnitsPerMetreAt } from './physical-scale.ts';
 import { terrainTint } from "./geometry.ts";
@@ -191,8 +193,14 @@ type NaturalSurfaceMesh = {
 
 class NaturalSurfaceBudgetExceeded extends RangeError {}
 
-export function rebuildNaturalSurface(tile: Tile, original: Geometry): NaturalSurfaceMesh {
-  if (tile.size !== 256 && tile.size !== 512 && tile.size !== 1024 && tile.size !== 2048) return buildNaturalSurface(tile, original, false);
+/** Explicit opt-in for a surveyed natural bank; never selected by a terrain worker. */
+export interface RiverShorePigmentProof {
+  readonly seed: string;
+  readonly isSurveyedNaturalBank: (x: number, z: number) => boolean;
+}
+
+export function rebuildNaturalSurface(tile: Tile, original: Geometry, riverProof?: RiverShorePigmentProof): NaturalSurfaceMesh {
+  if (tile.size !== 256 && tile.size !== 512 && tile.size !== 1024 && tile.size !== 2048) return buildNaturalSurface(tile, original, false, tile.size <= 16 ? riverProof : undefined);
   try {
     return buildNaturalSurface(tile, original, true);
   } catch (error) {
@@ -203,7 +211,7 @@ export function rebuildNaturalSurface(tile: Tile, original: Geometry): NaturalSu
   }
 }
 
-function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment: boolean): NaturalSurfaceMesh {
+function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment: boolean, riverProof?: RiverShorePigmentProof): NaturalSurfaceMesh {
   const unchanged = {
     geometry: original,
     replaced: false,
@@ -285,6 +293,7 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
 
   // The early 8x8 shoreline probe and unused adaptive samples never emit
   // vertices; defer their identical SEED-derived tint until vertex emission.
+  const riverPhase = riverProof ? riverShoreSeedPhase(riverProof.seed) : 0;
   const tint = (point: Sample): readonly number[] => {
     if (point.tint) return point.tint;
     const natural = terrainTint(point.x, point.z,32,undefined,0,false,point.surface);
@@ -298,6 +307,20 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
         point.beachCoverage = visibility;
         return point.tint = natural.map((value,i)=>value+(shorelineSand[i]-value)*visibility);
       }
+    }
+    if (riverProof && point.wet === "river" && point.surface.groundMaterial === "River" &&
+        riverProof.isSurveyedNaturalBank(point.x, point.z)) {
+      const distance = riverShoreInwardM(point.x, point.z, point.wet, true, segments);
+      if (distance !== null && distance < 1.56) {
+        const depth = point.surface.water.level - point.surface.groundHeight;
+        const mix = riverShoreBedMix(distance, depth, riverShoreWidthM(point.x, point.z, riverPhase), true);
+        if (mix > 0) {
+          // Pigment-only proof. The material/actual bed blend is a separate verification.
+          const bedPigment = [110, 126, 102];
+          return point.tint = natural.map((value, i) => value + (bedPigment[i] - value) * mix);
+        }
+      }
+      return point.tint = natural;
     }
     if (point.wet !== "lake") return point.tint=natural;
     const depth = Math.abs(shoreDistance(point));
