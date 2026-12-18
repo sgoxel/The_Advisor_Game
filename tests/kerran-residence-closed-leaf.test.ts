@@ -85,6 +85,26 @@ test("Millwell's emitted recessed leaf is a real stock FPS obstacle, not the str
     "only the exact emitted leaf range blocks the centered sweep");
   assert.equal(withoutLeaf.clear(atHeight(at(1.1,-.85)),atHeight(at(1.1,.85)),INSPECTION_BODY),false,
     "the adjoining wall still blocks the side sweep");
+  // This is stock ground underneath the threshold, not a furnished interior floor
+  // and not a permission check. Sample each footprint independently at its real height.
+  const crossing = [-.85,-.45,-.20,0,.20,.45,.85,1.20].map(inwardM=>{
+    const point=at(0,inwardM);
+    const floor=all.ground(point.x,point.z,INSPECTION_BODY.radiusM);
+    assert.ok(floor?.walkable,`known native terrain support at ${inwardM}m`);
+    assert.ok(floor.slope<=Math.tan(INSPECTION_BODY.maxSlopeDeg*Math.PI/180));
+    assert.deepEqual(withoutLeaf.ground(point.x,point.z,INSPECTION_BODY.radiusM),floor,
+      "diagnostic leaf exclusion must not become a support provider");
+    return {inwardM,feet:{...point,y:floor.heightM},slope:floor.slope};
+  });
+  for(let i=1;i<crossing.length;i++){
+    const a=crossing[i-1].feet,b=crossing[i].feet;
+    assert.ok(Math.abs(b.y-a.y)<=INSPECTION_BODY.maxStepM,"no height jump along the loaded threshold");
+    assert.equal(withoutLeaf.clear(a,b,INSPECTION_BODY),true,"diagnostic inward sweep at true native heights");
+    assert.equal(withoutLeaf.clear(b,a,INSPECTION_BODY),true,"diagnostic outward sweep at true native heights");
+  }
+  assert.equal(all.clear(crossing[0].feet,crossing.at(-1)!.feet,INSPECTION_BODY),false,"stock inbound remains sealed");
+  assert.equal(all.clear(crossing.at(-1)!.feet,crossing[0].feet,INSPECTION_BODY),false,"stock outbound remains sealed");
   console.log(JSON.stringify({tile:tile.key,portal:src.interiorId,ground:supported.heightM,authoredY:src.centreY,
+    crossing:crossing.map(({inwardM,feet,slope})=>({inwardM,y:feet.y,slope})),
     detailIndexRange:range,closedLeafRecessM:placement.fromWorld(placement.closedLeaf.centerBottom).inwardM}));
 });
