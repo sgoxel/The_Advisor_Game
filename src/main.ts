@@ -118,7 +118,7 @@ import { terrainTint } from "./geometry.ts";
 import { macroLakes, mountainSystems } from "./macro-geography.ts";
 import { climateSampleAt } from "./climate.ts";
 import { drainageRecipes, hydrologyTelemetry, hydrologyTopology, freshwaterAccessAt, naturalSurfaceAt } from "./hydrology.ts";
-import { forestBodiesVisibleAtScale, roadRepresentationAtScale, roadVisibleAtScale, reliefSceneryVisible, LOD_BLEND_SECONDS, SURFACE_PRESENTATION, createTerrainMaterial, installLodCoverage, installLitSurfaceDetail, localDetailWeight } from "./surface-presentation.ts";
+import { forestBodiesVisibleAtScale, roadRepresentationAtScale, roadVisibleAtScale, reliefSceneryVisible, LOD_BLEND_SECONDS, SURFACE_PRESENTATION, createTerrainMaterial, installLodCoverage, installLitSurfaceDetail, installFoliageSway, localDetailWeight } from "./surface-presentation.ts";
 import { AdvisorPanel } from "./advisor-panel.ts";
 import { getProtagonistCode, restoreProtagonist, setProtagonistCode, subscribeProtagonist } from "./protagonist.ts";
 import { adviceVerdict, eveningAdviceFor, loadCharacter, saveCharacter } from "./character-state.ts";
@@ -295,6 +295,12 @@ let projectionTransition = 0,
   detailedMaxFloat32ErrorM = 0;
 let worldMaterial: pc.StandardMaterial | undefined;
 let foliageCardMaterial: pc.StandardMaterial | undefined;
+/** Lit material for tree canopies that carry a per-vertex breeze weight. */
+let foliageMaterial: pc.StandardMaterial | undefined;
+/** Evidence-only pinned canopy phase; null follows real time. */
+let leafSwayPhaseOverride: number | null = null;
+/** Counts taken at upload time: what the GPU was actually given for canopy sway. */
+const foliageUploadStats = { foliageMeshes: 0, swayVertices: 0, swayPeak: 0 };
 let nightGlowMaterial: pc.StandardMaterial | undefined, lampPoolMaterial: pc.StandardMaterial | undefined;
 const GLOW_VISIBILITY_EPSILON = 1e-4;
 let eveningGlow = 0;
@@ -1440,6 +1446,16 @@ function uploadGeometry(
   mesh.setColors32(g.colors);
   if (g.uvs) mesh.setUvs(0, g.uvs);
   if (g.forestCoarseTint) mesh.setVertexStream(pc.SEMANTIC_ATTR8, g.forestCoarseTint, 4, undefined, pc.TYPE_UINT8, true);
+  // Tree-canopy breeze weight; only foliage geometry has it, and only the foliage
+  // material reads it, so no other mesh or material is affected.
+  // Float32 with one component => a 4-byte vertex stride. WebGPU requires the stride
+  // to be a multiple of 4; a 1-byte Uint8 stream made it reject the pipeline.
+  if (g.leafSway) mesh.setVertexStream(pc.SEMANTIC_ATTR8, g.leafSway, 1, undefined, pc.TYPE_FLOAT32, false);
+  if (g.leafSway) {
+    foliageUploadStats.foliageMeshes++;
+    for (let v = 0; v < g.leafSway.length; v++) if (g.leafSway[v] > 0) foliageUploadStats.swayVertices++;
+    for (let v = 0; v < g.leafSway.length; v++) if (g.leafSway[v] > foliageUploadStats.swayPeak) foliageUploadStats.swayPeak = g.leafSway[v];
+  }
   mesh.setIndices(g.indices);
   mesh.update(pc.PRIMITIVE_TRIANGLES);
   const entity = new pc.Entity(name);
@@ -1841,7 +1857,7 @@ function processStreaming(material: pc.StandardMaterial) {
     for (const [name, g] of Object.entries(renderData)) {
       if (!isGeometryLayer(g)) continue;
       const mesh = uploadGeometry(g, entity, name, name === "terrain" ?
-        (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : g.forestCoarseTint ? (next.tile.size === 512 ? midForestTerrainMaterial! : forestTerrainMaterial!) : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! : name === "nature" && woodland ? foliageCardMaterial! : material, next.kind === "coverage");
+        (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : g.forestCoarseTint ? (next.tile.size === 512 ? midForestTerrainMaterial! : forestTerrainMaterial!) : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! : name === "nature" && woodland ? foliageCardMaterial! : g.leafSway && foliageMaterial ? foliageMaterial : material, next.kind === "coverage");
       if (mesh){
         meshes.push(mesh);
         if(name==="lampPools"&&next.data.streetlampPools?.length)
@@ -3307,16 +3323,26 @@ async function start() {
     for(const material of [terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("surfaceDaylightTint",daylightTintUniform);
     globe?.setDaylightTint(light.terrainTint);
   };
-  const material = (worldMaterial = new pc.StandardMaterial());
-  material.diffuse = new pc.Color(1, 1, 1);
-  material.diffuseVertexColor = true;
-  (material as pc.StandardMaterial & { vertexColorGamma: boolean }).vertexColorGamma = true;
-  material.specular = new pc.Color(0.04, 0.04, 0.04);
-  material.shininess = 4;
-  material.cull = pc.CULLFACE_NONE;
-  installLitSurfaceDetail(material);
+  const makeWorldMaterial = () => {
+    const m = new pc.StandardMaterial();
+    m.diffuse = new pc.Color(1, 1, 1);
+    m.diffuseVertexColor = true;
+    (m as pc.StandardMaterial & { vertexColorGamma: boolean }).vertexColorGamma = true;
+    m.specular = new pc.Color(0.04, 0.04, 0.04);
+    m.shininess = 4;
+    m.cull = pc.CULLFACE_NONE;
+    installLitSurfaceDetail(m);
+    return m;
+  };
+  const material = (worldMaterial = makeWorldMaterial());
   material.update();
   foliageCardMaterial = createFoliageCardMaterial(app.graphicsDevice,material);
+  // Same configuration, plus the canopy breeze. Built from the same factory rather
+  // than cloned, so every lit shader chunk is certainly present. Not an extra draw
+  // pass: each tile still submits exactly the meshes it did before.
+  foliageMaterial = makeWorldMaterial();
+  installFoliageSway(foliageMaterial);
+  foliageMaterial.update();
   const makeGlowMaterial = (pool:boolean) => {
     const glow = new pc.StandardMaterial();
     glow.diffuse = new pc.Color(0, 0, 0);
@@ -4216,6 +4242,9 @@ async function start() {
     if(ready)updateWilderness(view.x,view.z,view.halfHeight,scaleValueForHalfHeight(view.halfHeight),projectionTransition,projectTransportGround);
     const smokeHalfHeightM=view.halfHeight*CANONICAL_METRES_PER_SOURCE_UNIT;
     const smokeSeconds=performance.now()/1000,smokePhase=Math.floor(smokeSeconds*15);
+    // One shared, continuous breeze phase for every foliage surface (tree canopies
+    // and the grass/shrub billboards), so nothing snaps at any clock wrap.
+    if (foliageMaterial) foliageMaterial.setParameter("leafSwayPhase", leafSwayPhaseOverride ?? windPhase(smokeSeconds));
     if(ready && projectionTransition<=.001 && tileLayerVisible("detail") && smokeHalfHeightM<=CHIMNEY_SMOKE_LIMITS.halfHeightM){
       if(lastSmokeSelection!==smokePhase){
         lastSmokeSelection=smokePhase;
@@ -5203,10 +5232,27 @@ async function start() {
         motionSeconds:inspection?.motionSeconds??0, movementSeconds:inspection?.movementSeconds??0,
       }),
       groundBillboards:()=>groundBillboards?.evidence()??null,
+      /** Read-only: is the canopy breeze actually wired into the loaded scene?
+       * Counts are taken where the meshes and vertex streams are created, so this
+       * reports what was really uploaded rather than what was intended. */
+      foliageEvidence:()=>({
+        phase: leafSwayPhaseOverride ?? windPhase(performance.now()/1000),
+        foliageMaterialBound: !!foliageMaterial,
+        ...foliageUploadStats,
+        mode: leafSwayPhaseOverride === null ? "live" : "pinned",
+      }),
       /** Evidence only: pin the breeze to an exact phase (radians), or null for real
        * time, so a capture can inspect the wrap at 599.99 s and 600.01 s instead of
        * waiting ten minutes for it. */
-      setWindPhaseForEvidence:(phase:number|null)=>{groundBillboards?.setSyntheticPhase(phase);return groundBillboards?.evidence()??null;},
+      setWindPhaseForEvidence:(phase:number|null)=>{
+        groundBillboards?.setSyntheticPhase(phase);
+        // Pin the tree-canopy breeze to the same exact phase, so a capture can
+        // compare two angles without waiting for real time to drift.
+        leafSwayPhaseOverride = typeof phase === "number" && Number.isFinite(phase) ? phase : null;
+        if (foliageMaterial && leafSwayPhaseOverride !== null)
+          foliageMaterial.setParameter("leafSwayPhase", leafSwayPhaseOverride);
+        return groundBillboards?.evidence()??null;
+      },
       /** The continuous breeze phase a real-time second count produces. */
       windPhaseAt:(seconds:number)=>windPhase(seconds),
       fieldCrops:()=>fieldCrops?.evidence()??null,

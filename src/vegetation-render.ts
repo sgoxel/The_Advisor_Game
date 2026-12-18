@@ -14,6 +14,9 @@ type Geometry = {
   normals: Float32Array;
   colors: Uint8Array;
   indices: Uint32Array;
+  /** Per-vertex breeze weight, 0 on trunks and rocks up to 1 at a crown tip.
+   * Float32Array so the vertex stride is 4 bytes, which WebGPU requires. */
+  leafSway?: Float32Array;
 };
 
 const TREE_COLORS: Readonly<Record<ForestFamily, readonly [RGB, RGB]>> = {
@@ -33,6 +36,12 @@ const TREE_COLORS: Readonly<Record<ForestFamily, readonly [RGB, RGB]>> = {
 
 class Builder {
   private origin = { x: 0, y: 0, z: 0, sx: 1, sy: 1, sz: 1 };
+  /** Vertices emitted so far; used to record crown ranges for the breeze. */
+  get vertexCount() { return this.positions.length / 3; }
+  /** Vertical origin and scale of the tree being emitted; crown ranges must be
+   * recorded in final vertex units, which are source units, not metres. */
+  get yBase() { return this.origin.y; }
+  get yScale() { return this.origin.sy; }
   placeAt(x: number, y: number, z: number, sourceZ: number) {
     const metric = sourceUnitsPerMetreAt(sourceZ);
     this.origin = { x, y, z, sx: metric.x, sy: metric.z, sz: metric.z };
@@ -136,7 +145,10 @@ export function buildVegetationGeometry(tile: Tile): {
     originX = tile.minX + tile.size / 2,
     originZ = tile.minZ + tile.size / 2,
     timber: RGB = [78, 59, 42],
-    rock: RGB = [126, 132, 116];
+    rock: RGB = [126, 132, 116],
+    /** Vertex ranges [start, end, baseY, topY] of tree crowns, so leaves can sway
+     * while trunks stay planted. */
+    crownRanges: [number, number, number, number][] = [];
 
   for (const feature of features) {
     if (feature.family) continue; // Forests use dense, physically scaled crowns below.
@@ -177,8 +189,12 @@ export function buildVegetationGeometry(tile: Tile): {
 
     const colors=TREE_COLORS["temperate-deciduous-mixed"],h=(7.2+(feature.variant%5))*size,r=2.6*size;
     builder.box(x,y-.05,z,.6*size,h*.5,.6*size,timber);
+    // Crown vertices are recorded so only leaves can sway; the trunk never does.
+    const crownStart=builder.vertexCount,
+      crownBase=builder.yBase+(y+h*.35)*builder.yScale, crownTop=builder.yBase+(y+h*.5+h*.45)*builder.yScale;
     builder.cone(x,y+h*.35,z,r,h*.55,colors[0],8,angle);
     builder.cone(x+r*.4,y+h*.5,z,r*.7,h*.45,colors[1],7,angle+.3);
+    crownRanges.push([crownStart,builder.vertexCount,crownBase,crownTop]);
   }
 
   const cover = forestCoverForTile(tile);
@@ -186,6 +202,8 @@ export function buildVegetationGeometry(tile: Tile): {
     builder.placeAt(patch.x-originX,elevationToRenderY(patch.y),patch.z-originZ,patch.z);
     const colors = TREE_COLORS[patch.family], r = patch.radiusM, h = patch.heightM, angle = variantAngle(patch.variant);
     builder.box(0,-.05,0,.48,h*.55,.48,timber);
+    const crownStart=builder.vertexCount,
+      crownBase=builder.yBase+(h*.18)*builder.yScale, crownTop=builder.yBase+h*builder.yScale;
     if (patch.family === "conifer-boreal") {
       builder.cone(0,h*.18,0,r,h*.7,colors[0],6,angle);
       builder.cone(0,h*.46,0,r*.74,h*.54,colors[1],6,angle+.25);
@@ -194,12 +212,27 @@ export function buildVegetationGeometry(tile: Tile): {
       builder.cone(r*.4,h*.48,r*.15,r*.7,h*.45,colors[1],6,angle+.4);
       builder.cone(-r*.32,h*.45,-r*.22,r*.68,h*.42,colors[0],6,angle-.3);
     }
+    crownRanges.push([crownStart,builder.vertexCount,crownBase,crownTop]);
   }
   const geometry = builder.finish(),
     triangles = geometry.indices.length / 3,
     estimatedVertices = triangles * 3,
     estimatedBytes =
       estimatedVertices * (3 * 4 + 3 * 4 + 4) + triangles * 3 * 4;
+  // Breeze weight per vertex: zero everywhere, rising to 1 at the crown tip so a
+  // shared material can move leaves without moving trunks, rocks or props. Only
+  // emitted when this tile actually has trees.
+  if (crownRanges.length) {
+    const sway = new Float32Array(geometry.positions.length / 3);
+    for (const [start, end, baseY, topY] of crownRanges) {
+      const span = Math.max(1e-6, topY - baseY);
+      for (let v = start; v < end; v++) {
+        const height = (geometry.positions[v * 3 + 1] - baseY) / span;
+        sway[v] = Math.max(0, Math.min(1, height));
+      }
+    }
+    geometry.leafSway = sway;
+  }
   return {
     geometry,
     telemetry: {
