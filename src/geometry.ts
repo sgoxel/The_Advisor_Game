@@ -5,6 +5,7 @@ import {FIELD_CROP_ROW_TOP_M,FIELD_CROP_STRIDE,FIELD_CROP_TILE_LIMIT,fieldCropRe
 import {BUTCHER_ROOF,INN_ROOF} from "./inn-roof-layout.ts";
 import {residentialChimney,residentialChimneyMouth,type ChimneyMouth} from "./chimney-smoke.ts";
 import { facadeWindows } from "./street-lighting.ts";
+import { residenceInteriorSource, type ResidenceInteriorSource } from "./residence-interior-source.ts";
 export * from "./geometry-core.ts";
 
 import {
@@ -1669,7 +1670,7 @@ export function buildPropForTest(feature: any, tileSize = 8): Record<keyof Layer
 }
 
 /** S004 detail overlay: semantic settlement identity is owned by world.ts; geometry only visualizes it. */
-export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBaseTerrain?: boolean } = {}): TileGeometry {
+export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBaseTerrain?: boolean; includeResidenceInteriorSources?: boolean } = {}): TileGeometry {
   if (options.terrainOnly) return buildTerrainOnly(tile);
   const result = coreBuildTile(tile, { skipBaseTerrain: options.skipBaseTerrain }),
     layers: LayerBuilders = { structures: new Builder(), nature: new Builder(), detail: new Builder(), closeDetail: new Builder(), nightGlow: new Builder(), lampPools: new Builder(), streetTrees: new Builder() },
@@ -1682,6 +1683,8 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     inspectionGroundOverlays:StructureSurfaceRange[]=[],
     windowGlows = new Map<string, { builder: Builder; building: Omit<NightGlowBuilding, "geometry"> }>();
   const fpsDistantHomes = new Builder();
+  const interiorSources: ResidenceInteriorSource[] | undefined =
+    options.includeResidenceInteriorSources && tile.size <= 8 ? [] : undefined;
   if (tile.size <= 512) for (const feature of featuresFor(tile, tile.size > 32)) {
     if (feature.fpsSupplement) {
       const width = feature.widthM ?? 8, depth = feature.depthM ?? 8, yaw = feature.yawRad ?? 0,
@@ -1721,6 +1724,10 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     };
     const poolStart=layers.lampPools.i.length;
     drawFeature(feature, tile.size, layers, windowGlow, addGroundOverlay);
+    if (interiorSources && feature.kind === "residence" && layers.structures.i.length > start) {
+      const source = residenceInteriorSource(feature, tile.size);
+      if (source) interiorSources.push(source);
+    }
     if(feature.kind==="street-lamp"&&layers.lampPools.i.length>poolStart)
       streetlampPools.push({code:feature.code,x:feature.x,z:feature.z,y:feature.y,yaw:feature.yawRad,start:poolStart,end:layers.lampPools.i.length});
     if (tile.size <= 8 && layers.structures.i.length > start &&
@@ -1732,6 +1739,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     ...(result.inspectionTerrainTops?{inspectionTerrainTops:result.inspectionTerrainTops}:{}),
     structures: mergeGeometry(result.structures, layers.structures.finish()),
     ...(fpsDistantHomes.i.length ? {fpsDistantHomes:fpsDistantHomes.finish()} : {}),
+    ...(interiorSources?.length ? { residenceInteriorSources: interiorSources } : {}),
     nature: mergeGeometry(result.nature, layers.nature.finish()),
     streetTrees: layers.streetTrees.finish(),
     ...(inspectionGroundOverlays.length?{inspectionGroundOverlays}:{}),
