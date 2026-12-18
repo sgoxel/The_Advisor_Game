@@ -2031,12 +2031,16 @@ function processStreaming(material: pc.StandardMaterial) {
     while(!captureStreamingQuiesced && idleWorkers.length && generationReadyInUse()<generationLimit()){
       const before=inFlight, job=nextForegroundTerrainJob(root,wanted,coverageTiles,cachedOrPending,retainCoverage);
       if(job)request(job.tile,job.kind);
-      // Nothing urgent left: keep warming the cache around the player in the background.
-      else if (ready && !lodTransition &&
-        canPrefetchStreamingJob(inFlight+residentRunningWorkers(),uploads.length,idleWorkers.length,streamingBudget) &&
-        !residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready).inspect) {
-        const wolfTaken=!residentQueries.busy&&residentBatches.size===0&&tryWolfNative();
-        if(!wolfTaken&&measuredStreamingFps>=30)prefetchNext(root);
+      else {
+        // Authoritative residents and on-screen terrain get first claim. An idle
+        // entrance plan gets a chance before speculative neighbours can occupy it.
+        probeResidencePrewarm();
+        if (ready && !lodTransition &&
+          canPrefetchStreamingJob(inFlight+residentRunningWorkers(),uploads.length,idleWorkers.length,streamingBudget) &&
+          !residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready).inspect) {
+          const wolfTaken=!residentQueries.busy&&residentBatches.size===0&&tryWolfNative();
+          if(!wolfTaken&&measuredStreamingFps>=30)prefetchNext(root);
+        }
       }
       if(inFlight===before)break;
     }
@@ -5112,7 +5116,7 @@ async function start() {
     };
     updateRouteOverlay(projectOverlay);
     updateContinuityOverlay(projectOverlay, flatToLonLat(view.x, view.z), { pending: inFlight, prepared: uploads.length, active: activeKeys.length, cached: tileCache.size });
-    if (!errorText) {processStreaming(material);updateFpsForest(material);probeResidencePrewarm();}
+    if (!errorText) {processStreaming(material);updateFpsForest(material);}
     if (layers.grid && !globeShown)
       for (const key of activeKeys) {
         const t = tileCache.get(key)!.tile;
