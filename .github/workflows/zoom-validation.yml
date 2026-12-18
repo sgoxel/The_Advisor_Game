@@ -140,9 +140,10 @@ jobs:
             COUNTRY_ARGS+=(--headed)
           fi
           XVFB_ARGS=(-a)
-          # WP-S007-002-010: first portrait experiment changes only the virtual display.
+          # WP-S007-002-010: portrait WebGL2 uses the larger display and headed compositor.
           if [[ "${{ matrix.backend }}" == webgl2 && "${{ matrix.profile }}" == fullhd-portrait ]]; then
             XVFB_ARGS+=(-s '-screen 0 1440x2304x24')
+            COUNTRY_ARGS+=(--headed)
           fi
           timeout --signal=TERM --kill-after=30s 12m xvfb-run "${XVFB_ARGS[@]}" python tools/screenshot_tool.py "$PREVIEW_URL" --out "$OUT" --scenario zoom-country --profile "${{ matrix.profile }}" --renderer "${{ matrix.backend }}" --timeout 240 "${COUNTRY_ARGS[@]}"
           python - "$OUT" "${{ matrix.backend }}" "${{ matrix.profile }}" <<'PY_CAPTURE'
