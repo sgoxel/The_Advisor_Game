@@ -1823,10 +1823,18 @@ function updateFpsForest(material:pc.StandardMaterial) {
   }
 }
 
+// This specific proof prepares a five-wall CPU recipe; it does not start a worker,
+// upload geometry, or consume a generation slot. Foreground dispatch runs first.
+function roomForResidencePrewarmProbe() {
+  // Only local ground and the enabled canonical source decide safety for
+  // this CPU-only recipe. Distant coverage/LOD continues independently.
+  return ready && !captureStreamingQuiesced && idleWorkers.length > 0 && !document.hidden;
+}
+
 function probeResidencePrewarm() {
   const pool = residencePrewarmProof, current = inspection;
-  if (!pool || !ready || !current || !inspectionAtLimit() || document.hidden ||
-      !current.pose.grounded || generationReadyInUse() !== 0 || selectionDirty || lodTransition) return;
+  if (!pool || !current || !inspectionAtLimit() || !current.pose.grounded) return;
+  if (!roomForResidencePrewarmProbe()) return;
   const now = performance.now();
   if (now < nextResidencePrewarmProbe) return;
   nextResidencePrewarmProbe = now + 125;
@@ -1848,7 +1856,7 @@ function probeResidencePrewarm() {
   if (!nearby.size) return;
   pool.setCampaign(WORLD_SEED);
   void pool.request("ground-fps", [...nearby.values()].map(record => record.candidate),
-    () => generationReadyInUse() === 0,
+    roomForResidencePrewarmProbe,
     identity => {
       const record = nearby.get(identity.interiorId);
       const plan = record && buildResidenceEntryPlan(identity.campaignSeed, record.source);
@@ -2032,9 +2040,6 @@ function processStreaming(material: pc.StandardMaterial) {
       const before=inFlight, job=nextForegroundTerrainJob(root,wanted,coverageTiles,cachedOrPending,retainCoverage);
       if(job)request(job.tile,job.kind);
       else {
-        // Authoritative residents and on-screen terrain get first claim. An idle
-        // entrance plan gets a chance before speculative neighbours can occupy it.
-        probeResidencePrewarm();
         if (ready && !lodTransition &&
           canPrefetchStreamingJob(inFlight+residentRunningWorkers(),uploads.length,idleWorkers.length,streamingBudget) &&
           !residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready).inspect) {
@@ -5116,7 +5121,11 @@ async function start() {
     };
     updateRouteOverlay(projectOverlay);
     updateContinuityOverlay(projectOverlay, flatToLonLat(view.x, view.z), { pending: inFlight, prepared: uploads.length, active: activeKeys.length, cached: tileCache.size });
-    if (!errorText) {processStreaming(material);updateFpsForest(material);}
+    if (!errorText) {
+      processStreaming(material);
+      updateFpsForest(material);
+      probeResidencePrewarm();
+    }
     if (layers.grid && !globeShown)
       for (const key of activeKeys) {
         const t = tileCache.get(key)!.tile;
