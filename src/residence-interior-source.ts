@@ -33,6 +33,8 @@ export interface ResidenceInteriorSource {
   readonly entranceZ: number;
   readonly openingWidthM: number;
   readonly openingHeightM: number;
+  /** Half-open offsets in the exact emitted detail index buffer. Not an open-door flag. */
+  readonly closedLeafDetailRange?: readonly [start: number, end: number];
 }
 
 const localOffset = (source: ResidenceInteriorSource, x: number, z: number) => {

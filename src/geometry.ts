@@ -1334,7 +1334,7 @@ function addOpenGateLeaves(f: Frame, width: number, inward: -1 | 1, swing: numbe
 type LayerBuilders = { structures: Builder; nature: Builder; detail: Builder; closeDetail: Builder; nightGlow: Builder; lampPools: Builder; streetTrees: Builder };
 
 /** Draws one feature into the builders (already placed at the feature origin). */
-function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void) {
+function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void, closedResidenceLeaf?: (range: StructureSurfaceRange) => void) {
   const { structures, nature, detail, closeDetail, nightGlow, lampPools } = layers, close = tileSize <= 8;
   const x = 0, z = 0, y = 0, yaw = feature.yawRad || 0,
     width = feature.widthM ?? feature.footprintWidth ?? 8, depth = feature.depthM ?? feature.footprintDepth ?? 8, variant = feature.variant || 0;
@@ -1400,7 +1400,9 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       // it), and connect the original wall thickness to its back plane.
       const recess = .34, back = depth / 2 - recess, front = depth / 2;
       const inside = offsetLocal(x, z, yaw, 0, back);
+      const closedLeafStart = detail.i.length;
       detail.boxYaw(inside.x, y - .075, inside.z, gap + .04, height + .095, .07, yaw, color(55, 43, 34));
+      closedResidenceLeaf?.([closedLeafStart, detail.i.length]);
       const extension = recess - thickness;
       for (const side of [-1, 1]) {
         const jamb = offsetLocal(x, z, yaw, side * (gap / 2 + .045), front + .015);
@@ -1723,11 +1725,12 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       inspectionGroundOverlays.push([base + start, base + end]);
     };
     const poolStart=layers.lampPools.i.length;
-    drawFeature(feature, tile.size, layers, windowGlow, addGroundOverlay);
-    if (interiorSources && feature.kind === "residence" && layers.structures.i.length > start) {
-      const source = residenceInteriorSource(feature, tile.size);
-      if (source) interiorSources.push(source);
-    }
+    const source = interiorSources ? residenceInteriorSource(feature, tile.size) : undefined;
+    drawFeature(feature, tile.size, layers, windowGlow, addGroundOverlay,
+      source ? ([start, end]) => {
+        const base = result.detail.indices.length;
+        interiorSources?.push({ ...source, closedLeafDetailRange: [base + start, base + end] });
+      } : undefined);
     if(feature.kind==="street-lamp"&&layers.lampPools.i.length>poolStart)
       streetlampPools.push({code:feature.code,x:feature.x,z:feature.z,y:feature.y,yaw:feature.yawRad,start:poolStart,end:layers.lampPools.i.length});
     if (tile.size <= 8 && layers.structures.i.length > start &&

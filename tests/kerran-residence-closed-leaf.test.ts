@@ -65,10 +65,26 @@ test("Millwell's emitted recessed leaf is a real stock FPS obstacle, not the str
   assert.equal(all.clear(atHeight(approach),atHeight(a),INSPECTION_BODY),true,"unobstructed approach");
   assert.equal(all.clear(atHeight(a),atHeight(b),INSPECTION_BODY),false,"closed stock path");
   assert.equal(make([layers[1]]).clear(atHeight(a),atHeight(b),INSPECTION_BODY),false,"stock detail layer contains a closed blocker");
-  assert.equal(make(layers.filter((_,i)=>i!==1)).clear(atHeight(a),atHeight(b),INSPECTION_BODY),true,
-    "diagnostic only: without the detail layer the centered sweep clears the jambs; this does not authorize entry");
-  assert.equal(make(layers.filter((_,i)=>i!==1)).clear(atHeight(at(1.1,-.85)),atHeight(at(1.1,.85)),INSPECTION_BODY),false,
-    "diagnostic only: structural side wall still blocks a sweep outside the opening");
+  const range=src.closedLeafDetailRange;
+  assert.ok(range,"worker reports the exact emitted leaf");
+  const [start,end]=range;
+  assert.ok(Number.isInteger(start) && start>=0 && end<=layers[1].indices.length && start%3===0,
+    `range [${start},${end}) in ${layers[1].indices.length} emitted detail indices`);
+  assert.ok(layers[1].indices.length>end-start,"tile has additional detail geometry");
+  assert.equal(end-start,30,"boxYaw emits four sides and a top; range must omit adjacent trim");
+  assert.strictEqual(data.detail.indices,layers[1].indices);
+  const original=layers[1].indices;
+  const leaf=original.slice(start,end);
+  assert.equal(make([{...layers[1],indices:leaf}]).clear(atHeight(a),atHeight(b),INSPECTION_BODY),false);
+  const preserved=original.slice();
+  // Degenerate those triangles in the diagnostic copy so other range offsets stay unchanged.
+  for(let i=start;i<end;i+=3)preserved.fill(preserved[i],i+1,i+3);
+  // Diagnostic only: a temporary index copy; gameplay continues using the sealed stock leaf.
+  const withoutLeaf=make(layers.map((layer,i)=>i!==1?layer:{...layer,indices:preserved}));
+  assert.equal(withoutLeaf.clear(atHeight(a),atHeight(b),INSPECTION_BODY),true,
+    "only the exact emitted leaf range blocks the centered sweep");
+  assert.equal(withoutLeaf.clear(atHeight(at(1.1,-.85)),atHeight(at(1.1,.85)),INSPECTION_BODY),false,
+    "the adjoining wall still blocks the side sweep");
   console.log(JSON.stringify({tile:tile.key,portal:src.interiorId,ground:supported.heightM,authoredY:src.centreY,
-    closedLeafRecessM:placement.fromWorld(placement.closedLeaf.centerBottom).inwardM}));
+    detailIndexRange:range,closedLeafRecessM:placement.fromWorld(placement.closedLeaf.centerBottom).inwardM}));
 });
