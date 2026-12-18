@@ -1,4 +1,4 @@
-import { forestCoverForTile, fpsForestCoverForTile } from "./forest-cover.ts";
+import { forestCoverForTile, fpsForestCoverForTile, type ForestCover } from "./forest-cover.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import {elevationToRenderY} from "./render-frame.ts";
 import type { ForestFamily, RGB } from "./climate.ts";
@@ -131,6 +131,35 @@ function variantAngle(variant: number) {
   return (((variant >>> 8) % 4096) / 4096) * Math.PI * 2;
 }
 
+/** The same tree retains its large cone/lobe landmarks through the first FPS
+ * canopy handoff. A distant proxy changes only ring resolution per lobe. */
+export function stockForestCrown(
+  patch: Pick<ForestCover,"family"|"radiusM"|"heightM"|"variant">,
+  detail:"stock"|"distant",
+) {
+  const { family, radiusM:r, heightM:h, variant } = patch;
+  const a=variantAngle(variant), shades=TREE_COLORS[family];
+  const lobe=(x:number,y:number,z:number,radius:number,height:number,tint:RGB,sides:number,angle:number,tipX=0) =>
+    ({x,y,z,radius,height,tint,sides,angle,tipX});
+  if (family==="conifer-boreal") return [
+    lobe(0,h*.18,0,r,h*.7,shades[0],6,a),
+    lobe(0,h*.46,0,r*.74,h*.54,shades[1],6,a+.25),
+  ];
+  const distant=detail==="distant";
+  return [
+    lobe(0,h*.4,0,r,h*.5,shades[0],distant?4:7,a,r*.12),
+    lobe(r*.4,h*.48,r*.15,r*.7,h*.45,shades[1],distant?4:6,a+.4),
+    lobe(-r*.32,h*.45,-r*.22,r*.68,h*.42,shades[0],distant?4:6,a-.3),
+  ];
+}
+
+function emitStockForestCrown(builder:Builder,patch:ForestCover,detail:"stock"|"distant") {
+  for (const lobe of stockForestCrown(patch,detail)) {
+    const {x,y,z,radius,height,tint,sides,angle,tipX}=lobe;
+    builder.cone(x,y,z,radius,height,tint,sides,angle,tipX);
+  }
+}
+
 /**
  * Presentation-only mesh variation for canonical vegetation records. Logical
  * positions and exclusion remain in vegetation.ts / forest-cover.ts; this
@@ -200,18 +229,11 @@ export function buildVegetationGeometry(tile: Tile): {
   const cover = forestCoverForTile(tile);
   for (const patch of cover.patches) {
     builder.placeAt(patch.x-originX,elevationToRenderY(patch.y),patch.z-originZ,patch.z);
-    const colors = TREE_COLORS[patch.family], r = patch.radiusM, h = patch.heightM, angle = variantAngle(patch.variant);
+    const h = patch.heightM;
     builder.box(0,-.05,0,.48,h*.55,.48,timber);
     const crownStart=builder.vertexCount,
       crownBase=builder.yBase+(h*.18)*builder.yScale, crownTop=builder.yBase+h*builder.yScale;
-    if (patch.family === "conifer-boreal") {
-      builder.cone(0,h*.18,0,r,h*.7,colors[0],6,angle);
-      builder.cone(0,h*.46,0,r*.74,h*.54,colors[1],6,angle+.25);
-    } else {
-      builder.cone(0,h*.4,0,r,h*.5,colors[0],7,angle,r*.12,0);
-      builder.cone(r*.4,h*.48,r*.15,r*.7,h*.45,colors[1],6,angle+.4);
-      builder.cone(-r*.32,h*.45,-r*.22,r*.68,h*.42,colors[0],6,angle-.3);
-    }
+    emitStockForestCrown(builder,patch,"stock");
     crownRanges.push([crownStart,builder.vertexCount,crownBase,crownTop]);
   }
   const geometry = builder.finish(),
@@ -255,10 +277,7 @@ export function buildFpsDistantCanopy(tile: Tile): Geometry | undefined {
   const builder = new Builder(), x0 = tile.minX + tile.size / 2, z0 = tile.minZ + tile.size / 2;
   for (const patch of patches) {
     builder.placeAt(patch.x - x0, elevationToRenderY(patch.y), patch.z - z0, patch.z);
-    const tint = TREE_COLORS[patch.family], angle = variantAngle(patch.variant);
-    const h = patch.heightM, r = patch.radiusM;
-    builder.cone(0, .12 * h, 0, r, .75 * h, tint[0], 6, angle);
-    builder.cone(0, .44 * h, 0, .72 * r, .56 * h, tint[1], 6, angle + .25);
+    emitStockForestCrown(builder,patch,"distant");
   }
   return builder.finish();
 }
