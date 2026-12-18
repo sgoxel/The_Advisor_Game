@@ -25,7 +25,44 @@ export function installLitSurfaceDetail(material: pc.StandardMaterial) {
   material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("specularPS", LIT_SPECULAR_WGSL);
 }
 
-/** Presentation only; never used to choose canonical terrain or feature identity. */
+/** Breeze for tree canopies, sharing one material with no extra draw pass.
+ *
+ * Trees are merged into the shared lit material, so the sway must come from the
+ * geometry: `vertex_leafSway` is 0 on a trunk, rock or prop and rises to 1 at a
+ * crown tip. The displacement is applied in clip space after projection, which is
+ * exactly a world-space translation of that vertex, and the phase comes from the
+ * shared continuous breeze (src/wind.ts), so nothing snaps at any clock wrap.
+ *
+ * Only geometry that actually carries the attribute may use this material; every
+ * other mesh keeps the plain material unchanged. */
+export function installFoliageSway(material: pc.StandardMaterial) {
+  material.name = "Foliage breeze surface";
+  material.setAttribute("vertex_leafSway", pc.SEMANTIC_ATTR8);
+  material.setParameter("leafSwayPhase", 0);
+  material.setParameter("leafSwayLean", new Float32Array([0.11, 0, 0.05]));
+  material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("litUserDeclarationVS",
+    "attribute float vertex_leafSway; uniform float leafSwayPhase; uniform vec3 leafSwayLean;");
+  material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("litUserMainEndVS", `
+    if (vertex_leafSway > 0.001) {
+      // Two incommensurate harmonics read as a light, uneven breeze.
+      float gust = sin(leafSwayPhase + vertex_position.x * 0.11 + vertex_position.z * 0.17)
+                 + 0.45 * sin(leafSwayPhase * 1.7 - vertex_position.z * 0.23);
+      vec3 sway = leafSwayLean * (gust * vertex_leafSway);
+      gl_Position.xyz += (matrix_viewProjection * vec4(sway, 0.0)).xyz;
+    }
+  `);
+  material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("litUserDeclarationVS",
+    "attribute vertex_leafSway: f32; uniform leafSwayPhase: f32; uniform leafSwayLean: vec3f;");
+  material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("litUserMainEndVS", `
+    if (input.vertex_leafSway > 0.001) {
+      let gust = sin(uniform.leafSwayPhase + input.vertex_position.x * 0.11 + input.vertex_position.z * 0.17)
+               + 0.45 * sin(uniform.leafSwayPhase * 1.7 - input.vertex_position.z * 0.23);
+      let sway = uniform.leafSwayLean * (gust * input.vertex_leafSway);
+      output.position = vec4f(output.position.xyz + (uniform.matrix_viewProjection * vec4f(sway, 0.0)).xyz, output.position.w);
+    }
+  `);
+}
+
 export const LOD_BLEND_SECONDS = 0.24;
 export const roadVisibleAtScale = (denominator:number) => denominator <= 100;
 export const forestBodiesVisibleAtScale = (denominator:number) => denominator < 1;

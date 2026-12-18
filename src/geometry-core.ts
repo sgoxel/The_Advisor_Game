@@ -29,6 +29,16 @@ export type Geometry = {
   indices: Uint32Array;
   uvs?: Float32Array;
   forestCoarseTint?: Uint8Array;
+  /** Optional per-vertex breeze weight, 0 (rigid) to 1 (crown tip). Only
+   * tree-canopy geometry sets it, so a shared material can sway leaves while
+   * trunks, rocks and every other prop stay planted. Consumed as SEMANTIC_ATTR8
+   * on a dedicated foliage material; absent everywhere else.
+   *
+   * Stored as floats on purpose: WebGPU requires a vertex buffer's array stride to
+   * be a multiple of 4 bytes. A one-component Uint8 stream had a stride of 1 and
+   * WebGPU rejected the whole foliage render pipeline, drawing nothing (the
+   * intermittent dark-green frame). One float per vertex gives a 4-byte stride. */
+  leafSway?: Float32Array;
 };
 /** Half-open index-buffer offsets, always on triangle boundaries. */
 export type StructureSurfaceRange = readonly [start:number,end:number];
