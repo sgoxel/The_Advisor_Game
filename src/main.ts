@@ -1,3 +1,6 @@
+import { INTERIOR_PREWARM_RADIUS_M, InteriorPrewarmResidency } from "./interior-prewarm.ts";
+import { residencePrewarmCandidate, type ResidenceInteriorSource } from "./residence-interior-source.ts";
+import { buildResidenceEntryPlan, type ResidenceEntryPlan } from "./residence-entry-plan.ts";
 import { createFoliageCardMaterial } from "./foliage-card-material.ts";
 import { buildNearWoodlandMapGeometry } from "./woodland-map-presentation.ts";
 import { localLampCandidates, unownedPoolIndices, type StreetlampPoolAnchor } from "./streetlamp-local.ts";
@@ -389,8 +392,15 @@ type CachedTile = {
   chimneyMouths?:readonly ChimneyMouth[];
   streetlampPools?:{geometry:Uint32Array;mesh:pc.Mesh;anchors:readonly StreetlampPoolAnchor[];localKey:string;instance?:pc.MeshInstance};
   fieldCropFields?:Float64Array;
+  residenceInteriorSources?: readonly ResidenceInteriorSource[];
 };
 const tileCache = new Map<string, CachedTile>();
+// Local proof only: this does not create/enable interior meshes or alter an entrance.
+const residencePrewarmProof = (location.hostname === "localhost" || location.hostname === "127.0.0.1") &&
+  new URLSearchParams(location.search).has("residence-prewarm-proof")
+  ? new InteriorPrewarmResidency<ResidenceEntryPlan>() : undefined;
+let nextResidencePrewarmProbe = 0, residencePrewarmCompleted = 0;
+let lastResidencePrewarm: { id: string; distanceSquaredM: number } | undefined;
 const activeFpsForest = new Set<string>();
 let dogGameFeed:ReturnType<typeof createDogGameFeed>|undefined;
 let wolfGame:ReturnType<typeof startCampaignWolves>|undefined;
@@ -1593,6 +1603,8 @@ function request(tile: Tile, kind: TileJobKind = "detail") {
     const homes=dogGameFeed.homes(tile);
     if(homes.length)job.dogSurveyHomes=homes;
   }
+  if (residencePrewarmProof && kind === "detail" && tile.size <= 8)
+    job.includeResidenceInteriorSources = true;
   pending.add(key);
   inFlight++;
   maxGenerationReadyObserved = Math.max(maxGenerationReadyObserved, generationReadyInUse());
@@ -1811,6 +1823,42 @@ function updateFpsForest(material:pc.StandardMaterial) {
   }
 }
 
+function probeResidencePrewarm() {
+  const pool = residencePrewarmProof, current = inspection;
+  if (!pool || !ready || !current || !inspectionAtLimit() || document.hidden ||
+      !current.pose.grounded || generationReadyInUse() !== 0 || selectionDirty || lodTransition) return;
+  const now = performance.now();
+  if (now < nextResidencePrewarmProbe) return;
+  nextResidencePrewarmProbe = now + 125;
+  const { feet } = current.pose;
+  const support = current.world.ground(feet.x, feet.z, .22);
+  if (!support?.walkable || Math.abs(feet.y - support.heightM) > .08) return;
+  const point = inspectionViewPoint(current.frame, current.pose);
+  const nearby = new Map<string, { source: ResidenceInteriorSource; candidate: ReturnType<typeof residencePrewarmCandidate> }>();
+  for (const key of inspectionFocusKeys) {
+    const row = tileCache.get(key);
+    if (!row?.entity.enabled || row.workerSeed !== WORLD_SEED) continue;
+    for (const source of row.residenceInteriorSources ?? []) {
+      if (nearby.has(source.interiorId)) continue;
+      const candidate = residencePrewarmCandidate(source, point.x, point.z);
+      if (candidate.distanceSquaredM < INTERIOR_PREWARM_RADIUS_M ** 2)
+        nearby.set(source.interiorId, { source, candidate });
+    }
+  }
+  if (!nearby.size) return;
+  pool.setCampaign(WORLD_SEED);
+  void pool.request("ground-fps", [...nearby.values()].map(record => record.candidate),
+    () => generationReadyInUse() === 0,
+    identity => {
+      const record = nearby.get(identity.interiorId);
+      const plan = record && buildResidenceEntryPlan(identity.campaignSeed, record.source);
+      if (!record || !plan) throw new Error("No compatible residence entry plan");
+      lastResidencePrewarm = { id: identity.interiorId, distanceSquaredM: record.candidate.distanceSquaredM };
+      residencePrewarmCompleted++;
+      return plan;
+    });
+}
+
 function processStreaming(material: pc.StandardMaterial) {
   uploadsThisFrame = 0;
   dispatchResidentQuery();
@@ -1887,6 +1935,8 @@ function processStreaming(material: pc.StandardMaterial) {
       billboardInput,inspectionSource,
       chimneyMouths: next.data.chimneyMouths,streetlampPools,
       fieldCropFields: next.data.fieldCropFields,
+      ...(residencePrewarmProof && next.workerSeed === WORLD_SEED && next.kind === "detail" && next.tile.size <= 8
+        && next.data.residenceInteriorSources?.length ? { residenceInteriorSources: next.data.residenceInteriorSources } : {}),
       workerSeed:next.workerSeed,
       nativeAdaptive:next.natural?.replaced===true,
     });
@@ -5062,7 +5112,7 @@ async function start() {
     };
     updateRouteOverlay(projectOverlay);
     updateContinuityOverlay(projectOverlay, flatToLonLat(view.x, view.z), { pending: inFlight, prepared: uploads.length, active: activeKeys.length, cached: tileCache.size });
-    if (!errorText) {processStreaming(material);updateFpsForest(material);}
+    if (!errorText) {processStreaming(material);updateFpsForest(material);probeResidencePrewarm();}
     if (layers.grid && !globeShown)
       for (const key of activeKeys) {
         const t = tileCache.get(key)!.tile;
@@ -5169,6 +5219,9 @@ async function start() {
   Object.defineProperty(window, "advisorWorld", {
     value: {
       seed: WORLD_SEED,
+      ...(residencePrewarmProof ? { residencePrewarmEvidence: () => ({
+        completed: residencePrewarmCompleted, last: lastResidencePrewarm ?? null,
+      }) } : {}),
       globeStarEvidence:()=>globe?.starEvidence(),
       nightStarEvidence:nightStars.evidence,
       fpsSunGlareEvidence:sunGlare.evidence,
