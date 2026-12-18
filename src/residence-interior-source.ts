@@ -1,4 +1,4 @@
-import { rectangularInteriorDistanceSquaredM, type InteriorPrewarmSource } from "./interior-prewarm.ts";
+import { INTERIOR_PREWARM_RADIUS_M, rectangularInteriorDistanceSquaredM, type InteriorPrewarmSource } from "./interior-prewarm.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { wrapSourceX } from "./planet.ts";
 
@@ -68,10 +68,14 @@ export function residenceInteriorSource(feature: ResidenceFeature, tileSize: num
 /** Preparation eligibility is separate from permission to enter. */
 export function residencePrewarmCandidate(source: ResidenceInteriorSource, x: number, z: number): InteriorPrewarmSource {
   const [lx, lz] = localOffset(source, x, z);
+  const distanceSquaredM = rectangularInteriorDistanceSquaredM(lx, lz, [source.halfWidthM, source.halfDepthM], "exterior-wall");
+  const limitSquaredM = INTERIOR_PREWARM_RADIUS_M ** 2;
+  // Map wrapping and local-axis conversion can put the exact boundary
+  // a few nanometres inside it. Canonicalize only that round-off interval.
   return {
     interiorId: source.interiorId,
     recipeVersion: source.recipeVersion,
-    distanceSquaredM: rectangularInteriorDistanceSquaredM(lx, lz, [source.halfWidthM, source.halfDepthM], "exterior-wall"),
+    distanceSquaredM: Math.abs(distanceSquaredM - limitSquaredM) <= 1e-7 ? limitSquaredM : distanceSquaredM,
     mayPrepare: true,
   };
 }

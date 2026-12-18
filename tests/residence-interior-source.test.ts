@@ -45,3 +45,15 @@ test("crossing the wrapped world seam does not split a residence's metric footpr
   const position = point(feature, 0, 8.5);
   assert.ok(Math.abs(residencePrewarmCandidate(src, ...position).distanceSquaredM - 16) < 1e-7);
 });
+
+test("rotated Kerran side and rear reject exactly five metres after source-coordinate conversion", () => {
+  const src = residenceInteriorSource(measured, 8);
+  assert.ok(src);
+  const sides = [(d: number) => [3 + d, 0], (d: number) => [-3 - d, 0], (d: number) => [0, -4.5 - d]];
+  for (const side of sides) for (const m of [4.99, 5, 5.01]) {
+    const [x, z] = side(m);
+    const actual = residencePrewarmCandidate(src, ...point(measured, x, z)).distanceSquaredM;
+    assert.ok(Math.abs(actual - m * m) < 1e-7, `${x}, ${z}: ${actual}`);
+    assert.equal(actual < 25, m < 5, `${x}, ${z}: ${actual}`);
+  }
+});
