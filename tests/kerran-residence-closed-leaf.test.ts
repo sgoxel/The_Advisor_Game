@@ -24,6 +24,7 @@ test("Millwell's emitted recessed leaf is a real stock FPS obstacle, not the str
   const {placeResidenceEntry}=await import("../src/residence-entry-placement.ts");
   const {buildResidenceEntryPlan}=await import("../src/residence-entry-plan.ts");
   const {buildResidenceEntryFloor}=await import("../src/residence-entry-floor.ts");
+  const {chooseResidenceSupport}=await import("../src/residence-support-owner.ts");
   const {inspectionTile}=await import("../src/inspection-view.ts");
   const {renderTileJob}=await import("../src/tile-render-worker.ts");
   const {LocalRenderFrame}=await import("../src/render-frame.ts");
@@ -133,6 +134,31 @@ test("Millwell's emitted recessed leaf is a real stock FPS obstacle, not the str
     assert.ok(Math.abs(indoors.heightM-stock.heightM)<=.012,"distinct slabs overlap at effectively the same level");
     return {inward,interiorM:indoors.heightM,stockM:stock.heightM};
   });
+  const ownedFootprint={portalKey:slab.portalKey,halfWidthM:plan.floor.halfWidthM,depthM:plan.floor.depthM};
+  const resolveOwned=(active:string|undefined,across:number,inward:number)=>{
+    const point=at(across,inward);
+    const terrainHit=stockIndex.support(point.x,point.z);
+    const roomHit=room.support(point.x,point.z);
+    const selected=chooseResidenceSupport(active,ownedFootprint,across,inward,
+      terrainHit===undefined?undefined:{owner:"terrain",hit:terrainHit},
+      ()=>roomHit===undefined?undefined:{owner:"room",hit:roomHit});
+    return {selected,terrainHit,roomHit};
+  };
+  for(const {inward} of interiorPoints){
+    const {selected,roomHit}=resolveOwned(slab.portalKey,0,inward);
+    assert.equal(selected?.owner,"room");
+    assert.strictEqual(selected?.hit,roomHit);
+    for(const active of [undefined, "different key"]){
+      const sealed=resolveOwned(active,0,inward);
+      assert.equal(sealed.selected?.owner,"terrain");
+      assert.strictEqual(sealed.selected?.hit,sealed.terrainHit);
+    }
+  }
+  for(const inward of [-.85,0]){
+    const seam=resolveOwned(slab.portalKey,0,inward);
+    assert.equal(seam.selected?.owner,"terrain");
+    assert.strictEqual(seam.selected?.hit,seam.terrainHit);
+  }
   // A raw merged native support result has no owner. Do not use it as
   // permission to render two coplanar surfaces or to select one implicitly.
   assert.strictEqual(roomOnly.ground(a.x,a.z,INSPECTION_BODY.radiusM),undefined);
