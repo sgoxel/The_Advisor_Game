@@ -1,3 +1,6 @@
+import { holdLeafyForestHalo } from "./fps-leafy-lod.ts";
+import { installFpsLeafyWind } from "./fps-leafy-wind-material.ts";
+import { LEAFY_SWAY_CULL_PAD,leafyWindClock } from "./fps-leafy-wind.ts";
 import { createFoliageCardMaterial } from "./foliage-card-material.ts";
 import { buildNearWoodlandMapGeometry } from "./woodland-map-presentation.ts";
 import { localLampCandidates, unownedPoolIndices, type StreetlampPoolAnchor } from "./streetlamp-local.ts";
@@ -299,6 +302,11 @@ let worldMaterial: pc.StandardMaterial | undefined;
 let foliageCardMaterial: pc.StandardMaterial | undefined;
 /** Alpha-tested woodland leaf cards that also carry the shared canopy breeze. */
 let woodlandCardMaterial: pc.StandardMaterial | undefined;
+let animatedLeafyCardMaterial: pc.StandardMaterial | undefined;
+const fpsLeafyWindClock=new Float32Array(2);
+let fpsLeafyPhaseOverride:number|null=null;
+const leafyFpsDiagnostic = location.hostname === "127.0.0.1" &&
+  new URLSearchParams(location.search).has("leafy-fps-proof");
 /** Lit material for tree canopies that carry a per-vertex breeze weight. */
 let foliageMaterial: pc.StandardMaterial | undefined;
 /** Evidence-only pinned canopy phase; null follows real time. */
@@ -402,6 +410,8 @@ type CachedTile = {
 };
 const tileCache = new Map<string, CachedTile>();
 const activeFpsForest = new Set<string>();
+let leafyForestHaloCenter:Tile|undefined;
+let foliageInspectionSelected=false;
 let dogGameFeed:ReturnType<typeof createDogGameFeed>|undefined;
 let wolfGame:ReturnType<typeof startCampaignWolves>|undefined;
 let wolfWork:{lease:NativeEvidenceLease;worker:Worker | null}|undefined;
@@ -1330,7 +1340,9 @@ function updateCamera() {
   const showSmallDetails = settlementSmallDetailsVisible(scaleValueForHalfHeight(view.halfHeight));
   const showLighting = closeLightingEnabled(scaleValueForHalfHeight(view.halfHeight));
   const showForestBodies = forestBodiesVisibleAtScale(scaleValueForHalfHeight(view.halfHeight));
-  if (showDetails !== settlementDetailVisible || showLighting !== closeLightingVisible || showSmallDetails !== smallDetailsVisible || showForestBodies !== forestBodiesVisible) {
+  const inspecting=Boolean(inspection);
+  if (inspecting !== foliageInspectionSelected || showDetails !== settlementDetailVisible || showLighting !== closeLightingVisible || showSmallDetails !== smallDetailsVisible || showForestBodies !== forestBodiesVisible) {
+    foliageInspectionSelected=inspecting;
     settlementDetailVisible = showDetails;
     smallDetailsVisible = showSmallDetails;
     closeLightingVisible = showLighting;
@@ -1461,11 +1473,16 @@ function uploadGeometry(
     for (let v = 0; v < g.leafSway.length; v++) if (g.leafSway[v] > 0) foliageUploadStats.swayVertices++;
     for (let v = 0; v < g.leafSway.length; v++) if (g.leafSway[v] > foliageUploadStats.swayPeak) foliageUploadStats.swayPeak = g.leafSway[v];
   }
+  if(g.leafyWind) mesh.setVertexStream(pc.SEMANTIC_ATTR9,g.leafyWind,2,undefined,pc.TYPE_FLOAT32,false);
   mesh.setIndices(g.indices);
   mesh.update(pc.PRIMITIVE_TRIANGLES);
+  const bounds=g.leafyWind?mesh.aabb.clone():undefined;
+  if(bounds){bounds.halfExtents.x+=LEAFY_SWAY_CULL_PAD;bounds.halfExtents.z+=LEAFY_SWAY_CULL_PAD;}
+  const meshInstance=new pc.MeshInstance(mesh,g.leafyWind&&animatedLeafyCardMaterial?animatedLeafyCardMaterial:material);
+  if(bounds)meshInstance.setCustomAabb(bounds);
   const entity = new pc.Entity(name);
   entity.addComponent("render", {
-    meshInstances: [new pc.MeshInstance(mesh, material)],
+    meshInstances: [meshInstance],
     layers: coverage ? [coverageTerrainLayer.id] : material === coarseTerrainMaterial ? [coarseTerrainLayer.id] : [pc.LAYERID_WORLD],
     // Close-up props (yard objects, Blender models, furniture) cast shadows too: they only exist at
     // Hero/Close zoom, where the shadow range is fitted tightly around the view (updateCamera).
@@ -1482,9 +1499,12 @@ function tileLayerVisible(name:string):boolean {
     return Boolean(inspection) && graphicsPreferences.quality === "high" && layers.structures && settlementDetailVisible;
   if (name === "fpsDistantCanopy")
     return Boolean(inspection) && graphicsPreferences.quality === "high" && layers.nature && forestBodiesVisible;
+  if (name === "fpsMidNature") return false; // FPS ownership swaps with map trees and close foliage.
   if (name === "fpsNature") return false; // updateFpsForest owns this layer.
   if (name === "nature") return layers.nature && reliefSceneryVisible(forestBodiesVisible, bridgeInspectionAngle);
-  if (name === "streetTrees") return layers.nature && layers.structures && settlementDetailVisible && smallDetailsVisible && reliefSceneryVisible(forestBodiesVisible, bridgeInspectionAngle);
+  if (name === "streetTrees" || name === "fpsRoadsideTrees")
+    return (name === "fpsRoadsideTrees") === Boolean(inspection) && layers.nature && layers.structures &&
+      settlementDetailVisible && smallDetailsVisible && reliefSceneryVisible(forestBodiesVisible, bridgeInspectionAngle);
   if (name === "detail") return layers.structures && layers.nature && settlementDetailVisible && smallDetailsVisible;
   // Physical close-up objects remain present regardless of the lighting tier.
   if (name === "closeDetail")
@@ -1493,12 +1513,24 @@ function tileLayerVisible(name:string):boolean {
     return layers.structures && settlementDetailVisible && smallDetailsVisible && closeLightingVisible && eveningGlow > GLOW_VISIBILITY_EPSILON;
   return layers.structures && settlementDetailVisible && (name === "structures" || layers.nature);
 }
+function syncFpsForestOwner(record:CachedTile) {
+  const mid=record.entity.findByName("fpsMidNature");
+  if(!mid) return;
+  const close=record.fpsForest?.replacement;
+  const visible=tileLayerVisible("nature");
+  if(close) close.enabled=Boolean(inspection)&&visible;
+  mid.enabled=Boolean(inspection)&&visible&&!close?.enabled;
+  const stock=record.entity.findByName("nature");
+  if(stock)stock.enabled=visible&&!mid.enabled&&!close?.enabled;
+}
 function setLayers() {
-  for (const { entity } of tileCache.values())
-    for (const child of entity.children as pc.Entity[]) {
+  for (const record of tileCache.values()) {
+    for (const child of record.entity.children as pc.Entity[]) {
       // Occupancy refresh owns this layer, including when it has no geometry.
       if (child.name !== "nightGlowHomes") child.enabled = tileLayerVisible(child.name);
     }
+    syncFpsForestOwner(record);
+  }
 }
 /**
  * Background prefetch: once everything on screen is loaded, the idle worker keeps generating
@@ -1788,8 +1820,10 @@ function refreshSelection() {
  * one upload per frame; release specialized GPU buffers when leaving the halo. */
 function updateFpsForest(material:pc.StandardMaterial) {
   const point=inspection&&tileLayerVisible("nature")?inspectionViewPoint(inspection.frame,inspection.pose):undefined;
+  const requested=point&&inspectionTile(point.x,point.z);
+  leafyForestHaloCenter=holdLeafyForestHalo(leafyForestHaloCenter,requested,point);
   if (!point && !activeFpsForest.size) return;
-  const near=point&&inspectionTile(point.x,point.z);
+  const near=leafyForestHaloCenter??requested;
   const halo=near?[near,...(inspectionHalo(near)??[]).filter(tile=>tile.key!==near.key)]:[];
   const wanted=new Set(halo.map(tile=>tile.key));
   for (const key of activeFpsForest) {
@@ -1815,7 +1849,7 @@ function updateFpsForest(material:pc.StandardMaterial) {
       const {cpuBytes,gpuBytes}=terrainAdmissionEstimate();
       if(!streamingMemoryReservationFits(cpuBytes,gpuBytes,512*1024,streamingBudget)) continue;
       built=true;
-      const close=buildFpsForestGeometry(record.tile,undefined,true);
+      const close=buildFpsForestGeometry(record.tile,undefined,true,"leafy");
       if(!close){record.noFpsForest=true;continue;}
       uploadGeometry(close.geometry,record.entity,"fpsNature",close.geometry.uvs ? foliageCardMaterial! : material);
       const replacement=record.entity.findByName("fpsNature") as pc.Entity|null;
@@ -1862,7 +1896,7 @@ function processStreaming(material: pc.StandardMaterial) {
     for (const [name, g] of Object.entries(renderData)) {
       if (!isGeometryLayer(g)) continue;
       const mesh = uploadGeometry(g, entity, name, name === "terrain" ?
-        (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : g.forestCoarseTint ? (next.tile.size === 512 ? midForestTerrainMaterial! : forestTerrainMaterial!) : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! : name === "nature" && woodland ? woodlandCardMaterial! : g.leafSway && foliageMaterial ? foliageMaterial : material, next.kind === "coverage");
+        (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : g.forestCoarseTint ? (next.tile.size === 512 ? midForestTerrainMaterial! : forestTerrainMaterial!) : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! : name === "nature" && woodland ? woodlandCardMaterial! : ((name==="fpsDistantCanopy" || name==="fpsMidNature" || name==="fpsRoadsideTrees") && g.uvs) ? foliageCardMaterial! : g.leafSway && foliageMaterial ? foliageMaterial : material, next.kind === "coverage");
       if (mesh){
         meshes.push(mesh);
         if(name==="lampPools"&&next.data.streetlampPools?.length)
@@ -2086,7 +2120,9 @@ function processStreaming(material: pc.StandardMaterial) {
     if (currentCanopyOwners.has(key)) continue;
     const record = tileCache.get(key);
     if (record && record.tile.size <= 8 && record.entity.enabled &&
-        record.entity.findByName("nature")?.enabled) outgoingFineTrees.push(record.tile);
+        (record.entity.findByName("nature")?.enabled ||
+          record.entity.findByName("fpsMidNature")?.enabled || record.fpsForest?.replacement.enabled))
+      outgoingFineTrees.push(record.tile);
   }
   for (const key of enabledFine) {
     const record = tileCache.get(key);
@@ -3349,6 +3385,11 @@ async function start() {
   woodlandCardMaterial = foliageCardMaterial.clone();
   installFoliageSway(woodlandCardMaterial);
   woodlandCardMaterial.update();
+  {
+    animatedLeafyCardMaterial=foliageCardMaterial.clone();
+    installLitSurfaceDetail(animatedLeafyCardMaterial);
+    installFpsLeafyWind(app.graphicsDevice,animatedLeafyCardMaterial);
+  }
   // Same configuration, plus the canopy breeze. Built from the same factory rather
   // than cloned, so every lit shader chunk is certainly present. Not an extra draw
   // pass: each tile still submits exactly the meshes it did before.
@@ -4256,6 +4297,11 @@ async function start() {
     const smokeSeconds=performance.now()/1000,smokePhase=Math.floor(smokeSeconds*15);
     // One shared, continuous breeze phase for every foliage surface (tree canopies
     // and the grass/shrub billboards), so nothing snaps at any clock wrap.
+    if(animatedLeafyCardMaterial){
+      const phase=fpsLeafyPhaseOverride??leafSwayPhaseOverride;
+      fpsLeafyWindClock.set(phase===null?leafyWindClock(smokeSeconds):[phase,phase*1.7]);
+      animatedLeafyCardMaterial.setParameter("fpsLeafyWindClock",fpsLeafyWindClock);
+    }
     if (foliageMaterial) foliageMaterial.setParameter("leafSwayPhase", leafSwayPhaseOverride ?? windPhase(smokeSeconds));
     if (woodlandCardMaterial) woodlandCardMaterial.setParameter("leafSwayPhase", leafSwayPhaseOverride ?? windPhase(smokeSeconds));
     if(ready && projectionTransition<=.001 && tileLayerVisible("detail") && smokeHalfHeightM<=CHIMNEY_SMOKE_LIMITS.halfHeightM){
@@ -5105,7 +5151,13 @@ async function start() {
     };
     updateRouteOverlay(projectOverlay);
     updateContinuityOverlay(projectOverlay, flatToLonLat(view.x, view.z), { pending: inFlight, prepared: uploads.length, active: activeKeys.length, cached: tileCache.size });
-    if (!errorText) {processStreaming(material);updateFpsForest(material);}
+    if (!errorText) {
+      processStreaming(material);updateFpsForest(material);
+      for (const key of new Set([...activeKeys,...(lodTransition?.oldKeys??[])])){
+        const record=tileCache.get(key);
+        if(record?.entity.enabled) syncFpsForestOwner(record);
+      }
+    }
     if (layers.grid && !globeShown)
       for (const key of activeKeys) {
         const t = tileCache.get(key)!.tile;
@@ -5245,6 +5297,37 @@ async function start() {
         bytes:inspectionDetail?.bytes??0, receipts:inspectionCachedSourceBytes,
         motionSeconds:inspection?.motionSeconds??0, movementSeconds:inspection?.movementSeconds??0,
       }),
+      leafyFpsPilotEvidence:leafyFpsDiagnostic?()=>[...tileCache].flatMap(([key,r])=>{
+        if(!r.entity.enabled)return [];
+        return ["fpsNature","fpsMidNature","fpsDistantCanopy","nature"].flatMap(name=>{
+          const child=r.entity.findByName(name) as pc.Entity|null;
+          const instance=child?.render?.meshInstances[0];
+          return child?.enabled&&instance?[{key,name,cutout:instance.material===foliageCardMaterial||instance.material===animatedLeafyCardMaterial,wind:instance.material===animatedLeafyCardMaterial}]:[];
+        });
+      }):undefined,
+      leafyShadowPilot:leafyFpsDiagnostic?(cast?:boolean)=>{
+        const p=camera.getPosition(), result=[];
+        for(const [key,r] of tileCache){
+          if(!r.entity.enabled)continue;
+          for(const name of ["fpsNature","fpsMidNature"]){
+            const child=r.entity.findByName(name) as pc.Entity|null;
+            const mesh=child?.render?.meshInstances[0];
+            if(!child?.enabled||!mesh||mesh.material!==animatedLeafyCardMaterial)continue;
+            if(typeof cast==="boolean")child.render!.castShadows=cast;
+            const a=mesh.aabb,c=a.center;
+            const closest=Math.hypot(Math.max(0,Math.abs(p.x-c.x)-a.halfExtents.x),
+              Math.max(0,Math.abs(p.z-c.z)-a.halfExtents.z))/elevationToRenderY(1);
+            result.push({key,name,cast:child.render!.castShadows,closest,
+              center:[c.x,c.y,c.z],eye:[p.x,p.y,p.z]});
+          }
+        }
+        return {casters:result.sort((a,b)=>a.closest-b.closest),sun:sun.light!.castShadows};
+      }:undefined,
+      pinLeafyWindOnly:leafyFpsDiagnostic?(phase:number)=>{
+        if(!animatedLeafyCardMaterial||!Number.isFinite(phase))return false;
+        fpsLeafyPhaseOverride=phase;
+        return true;
+      }:undefined,
       groundBillboards:()=>groundBillboards?.evidence()??null,
       /** Read-only: is the canopy breeze actually wired into the loaded scene?
        * Counts are taken where the meshes and vertex streams are created, so this
@@ -6022,7 +6105,7 @@ async function start() {
             evaluatedCandidates: simulation.stats.query.evaluatedResidents,
           },
           visibleGeometryTriangles: Object.fromEntries(
-            ["terrain", "structures", "nature", "streetTrees", "detail", "closeDetail", "nightGlow", "lampPools"].map(name => [name,
+            ["terrain", "structures", "nature", "streetTrees", "fpsRoadsideTrees", "detail", "closeDetail", "nightGlow", "lampPools"].map(name => [name,
               [...tileCache.values()].filter(record => record.entity.enabled).reduce((sum,record) =>
                 sum + (record.entity.children as pc.Entity[]).filter(child => child.name === name && child.enabled)
                   .reduce((count,child) => count + (child.render?.meshInstances ?? []).reduce((n,instance) =>
@@ -6030,7 +6113,7 @@ async function start() {
             ]),
           ),
           visibleMeshes: Object.fromEntries(
-            ["terrain", "structures", "nature", "streetTrees", "detail", "closeDetail", "nightGlow", "lampPools"].map((name) => [
+            ["terrain", "structures", "nature", "streetTrees", "fpsRoadsideTrees", "detail", "closeDetail", "nightGlow", "lampPools"].map((name) => [
               name,
               [...tileCache.values()].filter(
                 (r) =>

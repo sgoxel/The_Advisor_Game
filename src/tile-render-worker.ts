@@ -1,3 +1,6 @@
+import { vegetationForTile } from "./vegetation.ts";
+import { forestCoverForTile,fpsForestCoverForTile } from "./forest-cover.ts";
+import { buildFpsForestGeometry, buildFpsLeafyForestPilot } from "./fps-forest-scene.ts";
 import { appendWildernessGeometry } from "./wilderness-geometry.ts";
 import { appendCriticalSiteGeometry } from "./site-geometry.ts";
 import { buildTile } from "./geometry.ts";
@@ -5,7 +8,7 @@ import { isGeometryLayer } from "./geometry-core.ts";
 import { convertTileGeometryToEnu } from "./render-frame.ts";
 import { refineTileSurfacePresentation } from "./surface-refinement.ts";
 import { rebuildNaturalSurface, NATURAL_MESH_LIMITS } from "./natural-surface-mesh.ts";
-import { buildVegetationGeometry, buildFpsDistantCanopy } from "./vegetation-render.ts";
+import { buildVegetationGeometry } from "./vegetation-render.ts";
 import { tileJobKey, type TileJob } from "./streaming-coverage.ts";
 import { continuityTelemetry, registerContinuityPatch } from "./continuity-runtime.ts";
 import { loadAssetMeshes } from "./asset-meshes.ts";
@@ -37,7 +40,7 @@ export async function renderTileJob(job: TileJob, started: number) {
       // registry (or unchanged procedural fallback), never a partial asset set.
       await meshAssetsReady;
       const buildStarted = performance.now();
-      base = buildTile(tile, {skipBaseTerrain:proposed.replaced});
+      base = buildTile(tile, {skipBaseTerrain:proposed.replaced,fpsFoliage:true});
       baseMs = performance.now()-buildStarted;
       if (proposed.replaced) base.terrain = proposed.geometry;
     } else {
@@ -52,9 +55,17 @@ export async function renderTileJob(job: TileJob, started: number) {
     const groundDone = performance.now();
     let vegetation;
     if(job.kind==='detail'){
-      vegetation=buildVegetationGeometry(tile);data.nature=vegetation.geometry;
-      const canopy=buildFpsDistantCanopy(tile);
-      if(canopy)data.fpsDistantCanopy=canopy;
+      // Both visual layers use one exact SEED query. Do not regenerate the same
+      // isolated features or fine-tree patch list to build the FPS presentation.
+      if (tile.size <= 256) {
+        const features=vegetationForTile(tile),forest=forestCoverForTile(tile);
+        vegetation=buildVegetationGeometry(tile,{features,forest:forest.patches});
+        const mid=buildFpsForestGeometry(tile,forest,true,tile.size<=8?"mid":"proxy",undefined,false,features);
+        if (mid) data.fpsMidNature=mid.geometry;
+      } else vegetation=buildVegetationGeometry(tile);
+      data.nature=vegetation.geometry;
+      const patches=fpsForestCoverForTile(tile).patches;
+      if(patches.length)data.fpsDistantCanopy=buildFpsLeafyForestPilot(tile,patches,"proxy");
     }
     if(job.kind==='detail'){ appendCriticalSiteGeometry(tile,data); appendWildernessGeometry(tile,data); }
     const precision = convertTileGeometryToEnu(tile, data), transfer: Transferable[] = [];
@@ -64,6 +75,7 @@ export async function renderTileJob(job: TileJob, started: number) {
       if (g.uvs) transfer.push(g.uvs.buffer);
       if (g.forestCoarseTint) transfer.push(g.forestCoarseTint.buffer);
       if (g.leafSway) transfer.push(g.leafSway.buffer);
+      if (g.leafyWind) transfer.push(g.leafyWind.buffer);
     }
     for (const glow of data.nightGlowByBuilding ?? []) {
       const g = glow.geometry;
