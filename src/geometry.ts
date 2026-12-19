@@ -41,6 +41,13 @@ class Builder {
   n: number[] = [];
   c: number[] = [];
   i: number[] = [];
+  /** Vertex ranges [start, end) of foliage crowns. A builder with any recorded
+   * range emits a per-vertex `leafSway` weight so its leaves can sway while its
+   * trunks and every other rigid vertex stay planted. */
+  crownRanges: [number, number][] = [];
+  markCrown(start: number, end: number) {
+    if (end > start) this.crownRanges.push([start, end]);
+  }
   triangle(a: Point, b: Point, c: Point, tint: RGB) {
     this.triangleGradient(a, b, c, tint, tint, tint);
   }
@@ -89,7 +96,25 @@ class Builder {
       this.p[index + 2] -= z;
     }
   }
-  finish(): Geometry { return { positions: new Float32Array(this.p), normals: new Float32Array(this.n), colors: new Uint8Array(this.c), indices: new Uint32Array(this.i) }; }
+  finish(): Geometry {
+    const geometry: Geometry = { positions: new Float32Array(this.p), normals: new Float32Array(this.n), colors: new Uint8Array(this.c), indices: new Uint32Array(this.i) };
+    if (this.crownRanges.length) {
+      const sway = new Float32Array(this.p.length / 3);
+      for (const [start, end] of this.crownRanges) {
+        let low = Infinity, high = -Infinity;
+        for (let v = start; v < end; v++) {
+          const y = this.p[v * 3 + 1];
+          if (y < low) low = y;
+          if (y > high) high = y;
+        }
+        const span = Math.max(1e-6, high - low);
+        for (let v = start; v < end; v++)
+          sway[v] = Math.max(0, Math.min(1, (this.p[v * 3 + 1] - low) / span));
+      }
+      geometry.leafSway = sway;
+    }
+    return geometry;
+  }
 }
 function mergeGeometry(a: Geometry, b: Geometry): Geometry {
   if (!b.positions.length) return a;
@@ -1650,8 +1675,11 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
   } else if (feature.kind === "roadside-tree") {
     const h = 6.2 + (variant % 5) * .65, radius = 2 + ((variant >>> 3) % 6) * .18;
     layers.streetTrees.boxYaw(x, y - .1, z, .62, h * .58, .62, 0, color(82, 62, 42));
+    // Only the leaf cones sway; the trunk box above stays rigid.
+    const crownStart = layers.streetTrees.p.length / 3;
     layers.streetTrees.cone(x, y + h * .3, z, radius, h * .52, color(72 + (variant % 14), 111 + (variant % 17), 63), 7);
     if (tileSize <= 32) layers.streetTrees.cone(x + radius * .28, y + h * .46, z - radius * .08, radius * .65, h * .3, color(84, 126, 69), 6);
+    layers.streetTrees.markCrown(crownStart, layers.streetTrees.p.length / 3);
   }
 }
 
