@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildVegetationGeometry } from "../src/vegetation-render.ts";
+import { buildTile } from "../src/geometry.ts";
 import { cities } from "../src/geography.ts";
 
 // WP-S007-004-002: tree crowns must be able to sway while trunks stay planted.
@@ -71,4 +72,31 @@ test("WP-S007-004-002 a tile without trees emits no breeze channel at all", () =
     key: "ocean", minX: 0, minZ: -60_000, size: 64, level: 2,
   } as never);
   assert.equal(geometry.leafSway, undefined, "no trees means no canopy weight");
+});
+
+test("WP-S007-004-002 settlement park and garden trees sway their crowns", () => {
+  // Trees in squares and gardens (closeDetail) come from addSeatTree/addTree/
+  // addShadeTree in geometry.ts rather than the forest canopy, so they need the
+  // same leafSway contract to move with the shared breeze.
+  const place = cities[0];
+  let checked = 0;
+  for (const size of [2, 4]) {
+    for (let dx = -8; dx <= 8 && checked < 1; dx++) for (let dz = -8; dz <= 8 && checked < 1; dz++) {
+      const minX = Math.floor((place.x + dx * size) / size) * size,
+        minZ = Math.floor((place.z + dz * size) / size) * size;
+      if (Math.abs(minX) >= 131_072 || Math.abs(minZ) >= 131_072) continue;
+      const tile = { key: "t", minX, minZ, size, level: 0, x: (minX + 131_072) / size, z: (minZ + 131_072) / size } as never;
+      let geometry;
+      try { geometry = buildTile(tile).closeDetail; } catch { continue; }
+      const sway = geometry?.leafSway;
+      if (!sway) continue;
+      const moving = Array.from(sway).filter((v) => v > 0).length;
+      if (!moving) continue;
+      assert.ok(sway instanceof Float32Array, "weights are float32 for the 4-byte WebGPU stride");
+      assert.equal(sway.length, geometry!.positions.length / 3, "one weight per vertex");
+      assert.ok(Math.max(...sway) >= 0.8, "a park-tree crown tip should approach full weight");
+      checked++;
+    }
+  }
+  assert.equal(checked, 1, "expected a real closeDetail tile with swaying park trees");
 });

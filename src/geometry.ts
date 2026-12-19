@@ -442,8 +442,11 @@ function addSack(f: Frame, lx: number, ly: number, lz: number) { coneAt(f, lx, l
 /** Small decorative tree: trunk and two foliage cones; 23 triangles. */
 function addTree(f: Frame, lx: number, lz: number, s: number, leaf = LEAF) {
   cuboid(f, lx, 0, lz, .16 * s, .9 * s, .16 * s, color(88, 64, 44));
+  // Only the crown cones carry breeze weight; the trunk stays rigid.
+  const crownStart = f.b.p.length / 3;
   coneAt(f, lx, .6 * s, lz, .6 * s, 1.5 * s, 7, leaf);
   coneAt(f, lx, 1.4 * s, lz, .38 * s, 1 * s, 6, LEAF_LIGHT);
+  f.b.markCrown(crownStart, f.b.p.length / 3);
 }
 /** Copy a Blender asset (asset-local metres, +Y up, front +Z) into a frame, one flat colour per triangle. */
 function addAssetMesh(f: Frame, mesh: AssetMesh) {
@@ -651,16 +654,20 @@ function addSeatTree(f: Frame, lx: number, lz: number, crown: number) {
   annulus(c, 0, .45, 0, .95, 1.4, 8, WOOD);
   prism(c, 0, 0, 0, 1.4, .45, 8, DARK_WOOD, false);
   prism(c, 0, .45, 0, .95, .45, 8, WOOD, false);
+  const crownStart = c.b.p.length / 3;
   coneAt(c, 0, 1.95, 0, crown, 1.7, 8, LEAF);
   coneAt(c, 0, 2.8, 0, crown * .74, 1.55, 7, LEAF_LIGHT);
   coneAt(c, 0, 3.6, 0, crown * .44, 1.4, 6, LEAF);
+  c.b.markCrown(crownStart, c.b.p.length / 3);
 }
 /** Shade tree: trunk and two foliage cones; crown 1.8 m is the 5 m tree, smaller crowns are a little lower; 23 triangles. */
 function addShadeTree(f: Frame, lx: number, lz: number, crown: number) {
   const h = .6 + .4 * crown / 1.8;
   cuboid(f, lx, 0, lz, .24, 2.1 * h, .24, color(88, 64, 44));
+  const crownStart = f.b.p.length / 3;
   coneAt(f, lx, 1.5 * h, lz, crown, 3.5 * h, 7, LEAF);
   coneAt(f, lx, 3.1 * h, lz, crown * .62, 1.9 * h, 6, LEAF_LIGHT);
+  f.b.markCrown(crownStart, f.b.p.length / 3);
 }
 /** Square lamp post, the street-lamp shape at 1:1 (3.25 m post, arm, brass lantern, cap); no light of its own; 36 triangles. */
 function addLampPost(f: Frame, lx: number, lz: number, dyaw = 0) {
