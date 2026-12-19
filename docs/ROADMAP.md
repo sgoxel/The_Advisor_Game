@@ -191,6 +191,26 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S009-005-003 — Show that the local map is loading after zooming in from the globe ([#897](https://github.com/sgoxel/The_Advisor_Game/issues/897))
 - WP-S009-005-004 — Let the world open when the external font service is blocked ([#1116](https://github.com/sgoxel/The_Advisor_Game/issues/1116))
 
+### Lightweight integration & offline asset optimization
+
+- WP-S009-007-001 — [Nice-to-have] Evaluate lightweight glTF Transform integration — Evaluation required; adoption optional ([#1142](https://github.com/sgoxel/The_Advisor_Game/issues/1142))
+- WP-S009-007-002 — [Nice-to-have] Evaluate lightweight Meshoptimizer integration — Evaluation required; adoption optional ([#1143](https://github.com/sgoxel/The_Advisor_Game/issues/1143))
+- WP-S009-007-003 — [Nice-to-have] Evaluate lightweight Basis Universal integration — Evaluation required; adoption optional ([#1144](https://github.com/sgoxel/The_Advisor_Game/issues/1144))
+- WP-S009-007-004 — [Nice-to-have] Evaluate lightweight Material Maker integration — Evaluation required; adoption optional ([#1145](https://github.com/sgoxel/The_Advisor_Game/issues/1145))
+- WP-S009-007-005 — [Nice-to-have] Evaluate lightweight FastNoiseLite integration — Evaluation required; adoption optional ([#1146](https://github.com/sgoxel/The_Advisor_Game/issues/1146))
+- WP-S009-007-006 — [Nice-to-have] Evaluate lightweight Recast Navigation JS integration — Evaluation required; adoption optional ([#1147](https://github.com/sgoxel/The_Advisor_Game/issues/1147))
+- WP-S009-007-007 — [Nice-to-have] Trial offline texture atlas generation for PlayCanvas assets — Evaluation required; adoption optional ([#1148](https://github.com/sgoxel/The_Advisor_Game/issues/1148))
+- WP-S009-007-008 — [Nice-to-have] Adopt PlayCanvas native particle systems where beneficial — Evaluation required; adoption optional ([#1149](https://github.com/sgoxel/The_Advisor_Game/issues/1149))
+- WP-S009-007-009 — [Nice-to-have] Adopt PlayCanvas hardware instancing where beneficial — Evaluation required; adoption optional ([#1150](https://github.com/sgoxel/The_Advisor_Game/issues/1150))
+- WP-S009-007-010 — [Nice-to-have] Adopt PlayCanvas distance-based LOD where beneficial — Evaluation required; adoption optional ([#1151](https://github.com/sgoxel/The_Advisor_Game/issues/1151))
+- WP-S009-007-011 — [Nice-to-have] Adopt PlayCanvas character animation where beneficial — Evaluation required; adoption optional ([#1152](https://github.com/sgoxel/The_Advisor_Game/issues/1152))
+- WP-S009-007-012 — [Nice-to-have] Adopt PlayCanvas terrain mesh rendering where beneficial — Evaluation required; adoption optional ([#1153](https://github.com/sgoxel/The_Advisor_Game/issues/1153))
+- WP-S009-007-013 — [Nice-to-have] Adopt PlayCanvas collision and physics where beneficial — Evaluation required; adoption optional ([#1154](https://github.com/sgoxel/The_Advisor_Game/issues/1154))
+- WP-S009-007-014 — [Nice-to-have] Adopt PlayCanvas shared materials where beneficial — Evaluation required; adoption optional ([#1155](https://github.com/sgoxel/The_Advisor_Game/issues/1155))
+- WP-S009-007-015 — [Nice-to-have] Adopt PlayCanvas NPC route presentation and local queries where beneficial — Evaluation required; adoption optional ([#1156](https://github.com/sgoxel/The_Advisor_Game/issues/1156))
+- WP-S009-007-016 — [Nice-to-have] Adopt PlayCanvas visibility culling and spatial partitioning where beneficial — Evaluation required; adoption optional ([#1157](https://github.com/sgoxel/The_Advisor_Game/issues/1157))
+- WP-S009-007-017 — [Nice-to-have] Adopt PlayCanvas compressed textures and atlas loading where beneficial — Evaluation required; adoption optional ([#1158](https://github.com/sgoxel/The_Advisor_Game/issues/1158))
+
 ## STAGE S010 — Advisor Gameplay, Interiors & Campaign Persistence
 
 ### Advisor interaction & inventory
