@@ -161,7 +161,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S010-003-011 — Step over low traversable obstacles in FPS ([#1005](https://github.com/sgoxel/The_Advisor_Game/issues/1005))
 - WP-S010-003-012 — Open FPS automatically in phone landscape with touch controls ([#1021](https://github.com/sgoxel/The_Advisor_Game/issues/1021))
 - WP-S010-003-013 — Keep speech bubbles attached while they fade in ([#1050](https://github.com/sgoxel/The_Advisor_Game/issues/1050))
-- WP-S010-003-014 — Default FPS view distance to 500 m; allow 2,000 m in settings ([#1065](https://github.com/sgoxel/The_Advisor_Game/issues/1065))
+- WP-S010-003-014 — Default FPS view distance to 1,000 m and retire 500 m ([#1065](https://github.com/sgoxel/The_Advisor_Game/issues/1065))
 
 - WP-S010-003-015 — Start in first person and retain the world map on zoom-out ([#1068](https://github.com/sgoxel/The_Advisor_Game/issues/1068))
 

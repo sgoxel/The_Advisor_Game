@@ -5,8 +5,10 @@ import { createCampaign } from "../../../src/campaign.ts";
 import { CANONICAL_METRES_PER_SOURCE_UNIT, wrapSourceX } from "../../../src/planet.ts";
 import { LocalRenderFrame } from "../../../src/render-frame.ts";
 
-const [base, out, profile = "desktop"] = process.argv.slice(2);
+const [base, out, profile = "desktop", renderer] = process.argv.slice(2);
 assert.equal(new URL(base).search, "");
+const target = new URL(base);
+if(renderer) target.searchParams.set("renderer",renderer);
 await mkdir(out,{recursive:true});
 const mobile = profile === "phone", portrait = {width:412,height:839}, landscape = {width:839,height:412};
 const browser = await chromium.launch({executablePath:process.env.ADVISOR_CHROMIUM_PATH,
@@ -41,9 +43,11 @@ try {
   const read=()=>page.evaluate(()=>({graphics:advisorWorld.graphicsEvidence(), fps:advisorWorld.inspectionEvidence(),
     pointer:document.pointerLockElement?.id??null, journal:advisorWorld.campaignJournal()}));
   const click=(id)=>mobile?page.locator(id).tap({timeout:12000}):page.locator(id).click({timeout:12000});
-  await page.goto(base,{waitUntil:"domcontentloaded",timeout:90000});
+  await page.goto(target.href,{waitUntil:"domcontentloaded",timeout:90000});
   await boot(); console.log("ready",profile);
   assert.equal(await page.evaluate(()=>advisorWorld.seed),"ADVISOR-0126-KERRAN");
+  proof.renderer=await page.evaluate(()=>advisorWorld.renderer.backend);
+  if(renderer) assert.equal(proof.renderer,renderer);
   await page.evaluate(()=>{
     const rad=2*Math.PI/262144;
     advisorWorld.navigation.setFocus(-30894.50618723351*rad,-14991.21654199756*rad);
@@ -64,22 +68,23 @@ try {
   }
   await until(()=>{const i=advisorWorld.inspectionEvidence();return i.mode==="immersive"&&i.coherent&&advisorWorld.graphicsEvidence().coverageComplete;});
   const entered=await read();
-  assert.equal(entered.fps.farM,500);
+  assert.equal(entered.fps.farM,1000);
   assert.equal(entered.fps.shadowDistanceM,60);
   assert.equal(entered.graphics.preferences.quality,"auto");
   assert.equal(entered.fps.fovDeg,mobile?124:2*Math.atan(9/16)*180/Math.PI);
   assert.equal(entered.pointer,mobile?null:"world");
   proof.entered=entered;
-  proof.default495m=coverageAt(entered,495);
-  console.log("500 m",profile,entered.graphics.coverage.length);
+  proof.default995m=coverageAt(entered,995);
+  console.log("1000 m",profile,entered.graphics.coverage.length);
   const openGraphics=async()=>{
     if(mobile)await click("#graphics-settings-button");
     else await page.keyboard.press("KeyP");
     await until(()=>document.querySelector("#graphics-settings").open&&!document.pointerLockElement);
   };
   await openGraphics();
-  assert.equal(await page.locator("#graphics-distance").inputValue(),"500");
+  assert.equal(await page.locator("#graphics-distance").inputValue(),"1000");
   assert.equal(await page.locator("#graphics-quality").inputValue(),"auto");
+  assert.equal(await page.locator("#graphics-distance option[value='500']").count(),0);
   await page.locator("#graphics-distance").selectOption("90");
   await page.locator("#graphics-quality").selectOption("low");
   await until(()=>advisorWorld.graphicsEvidence().coverageComplete&&advisorWorld.inspectionEvidence().farM===90);
@@ -142,10 +147,15 @@ try {
     await click("#graphics-reset");
     await click("#graphics-done");
     const reset=await read();
-    assert.deepEqual(reset.graphics.preferences,{distanceM:500,quality:"auto"});
+    assert.deepEqual(reset.graphics.preferences,{distanceM:1000,quality:"auto"});
     assert.deepEqual(reset.journal,start.journal);
+    await page.evaluate(()=>localStorage.setItem("advisor.graphics.v1", JSON.stringify({distanceM:500,quality:"medium"})));
+    await page.reload({waitUntil:"domcontentloaded"});
+    await until(()=>window.advisorWorld?.graphicsEvidence, null, 180000);
+    const legacy=await read();
+    assert.deepEqual(legacy.graphics.preferences,{distanceM:1000,quality:"medium"});
     assert.deepEqual(errors,[]);
-    Object.assign(proof,{saved,reset,resumed,passed:true});
+    Object.assign(proof,{saved,reset,resumed,legacy:legacy.graphics.preferences,passed:true});
   } else {
     assert.deepEqual(turned.journal,start.journal);
     assert.deepEqual(errors,[]);
