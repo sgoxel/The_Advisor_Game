@@ -1,3 +1,4 @@
+import { buildFpsLeafyRoadside, roadsideTreeDimensions } from "./fps-forest-scene.ts";
 import type { StreetlampPoolAnchor } from "./streetlamp-local.ts";
 import { attachedServiceShell } from "./settlement-service-entrance.ts";
 import { GATE_JAMB_HALF_M, gateClearHalfWidth, gatePostSpan, type GateWallTerminal } from "./settlement-gate-geometry.ts";
@@ -1673,7 +1674,7 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       structures.quad(last.right.base, last.right.top, last.left.top, last.left.base, gravel);
     }
   } else if (feature.kind === "roadside-tree") {
-    const h = 6.2 + (variant % 5) * .65, radius = 2 + ((variant >>> 3) % 6) * .18;
+    const {height:h,radius} = roadsideTreeDimensions(variant);
     layers.streetTrees.boxYaw(x, y - .1, z, .62, h * .58, .62, 0, color(82, 62, 42));
     // Only the leaf cones sway; the trunk box above stays rigid.
     const crownStart = layers.streetTrees.p.length / 3;
@@ -1697,7 +1698,7 @@ export function buildPropForTest(feature: any, tileSize = 8): Record<keyof Layer
 }
 
 /** S004 detail overlay: semantic settlement identity is owned by world.ts; geometry only visualizes it. */
-export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBaseTerrain?: boolean } = {}): TileGeometry {
+export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBaseTerrain?: boolean; fpsFoliage?:boolean } = {}): TileGeometry {
   if (options.terrainOnly) return buildTerrainOnly(tile);
   const result = coreBuildTile(tile, { skipBaseTerrain: options.skipBaseTerrain }),
     layers: LayerBuilders = { structures: new Builder(), nature: new Builder(), detail: new Builder(), closeDetail: new Builder(), nightGlow: new Builder(), lampPools: new Builder(), streetTrees: new Builder() },
@@ -1710,6 +1711,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     inspectionGroundOverlays:StructureSurfaceRange[]=[],
     windowGlows = new Map<string, { builder: Builder; building: Omit<NightGlowBuilding, "geometry"> }>();
   const fpsDistantHomes = new Builder();
+  const roadside: Parameters<typeof buildFpsLeafyRoadside>[1][number][]=[];
   if (tile.size <= 512) for (const feature of featuresFor(tile, tile.size > 32)) {
     if (feature.fpsSupplement) {
       const width = feature.widthM ?? 8, depth = feature.depthM ?? 8, yaw = feature.yawRad ?? 0,
@@ -1721,6 +1723,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       fpsDistantHomes.boxYaw(0, height - .06, 0, width + .4, .55, depth + .4, yaw, roof);
       continue;
     }
+    if(options.fpsFoliage && feature.kind==="roadside-tree") roadside.push(feature);
     const physical = feature.widthM !== undefined || feature.kind === "roadside-tree";
     for (const builder of all) builder.placeAt(feature.x - originX, elevationToRenderY(feature.y), feature.z - originZ, feature.z, physical);
     let windowGlow: Builder | undefined;
@@ -1762,6 +1765,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     ...(fpsDistantHomes.i.length ? {fpsDistantHomes:fpsDistantHomes.finish()} : {}),
     nature: mergeGeometry(result.nature, layers.nature.finish()),
     streetTrees: layers.streetTrees.finish(),
+    ...(roadside.length?{fpsRoadsideTrees:buildFpsLeafyRoadside(tile,roadside)}:{}),
     ...(inspectionGroundOverlays.length?{inspectionGroundOverlays}:{}),
     detail: mergeGeometry(result.detail, layers.detail.finish()),
     ...(tile.size<=8?{

@@ -901,10 +901,10 @@ test("S009 resident-only worker stays free of eager geometry/asset imports", asy
   assert.ok(bootstrap.indexOf('self.postMessage({ready:true})') >
     bootstrap.indexOf("self.onmessage ="),
     "workers must register their handler before advertising readiness");
-  assert.ok(renderer.indexOf("rebuildNaturalSurface(tile, emptyTerrain)") <
-    renderer.indexOf("await meshAssetsReady") &&
-    renderer.indexOf("await meshAssetsReady") <
-    renderer.indexOf("base = buildTile(tile, {skipBaseTerrain:proposed.replaced})"),
+  const naturalSurface = renderer.search(/rebuildNaturalSurface\(tile,\s*emptyTerrain\)/);
+  const assetsReady = renderer.search(/await meshAssetsReady\s*;/);
+  const detailBuild = renderer.search(/base\s*=\s*buildTile\(tile,\s*\{[^}]*\bskipBaseTerrain:\s*proposed\.replaced(?=\s*[,}])/);
+  assert.ok(naturalSurface >= 0 && naturalSurface < assetsReady && assetsReady < detailBuild,
     "natural terrain may overlap GLB loading but exact detail geometry must await all models");
   for (const requirement of ["buildTile(", "rebuildNaturalSurface(", "refineTileSurfacePresentation(",
     "buildVegetationGeometry(", "convertTileGeometryToEnu(", "await meshAssetsReady"]) {
