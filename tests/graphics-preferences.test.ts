@@ -3,14 +3,21 @@ import test from "node:test";
 import {DEFAULT_GRAPHICS, fixedGraphicsRatio, readGraphicsPreferences,
   storeGraphicsPreferences, validGraphicsPreferences} from "../src/graphics-preferences.ts";
 
-test("new, corrupt, and unavailable browser preferences use 500 m and Auto",()=>{
+test("new, corrupt, and unavailable browser preferences use 1,000 m and Auto",()=>{
   assert.deepEqual(readGraphicsPreferences(()=>null),DEFAULT_GRAPHICS);
   assert.deepEqual(readGraphicsPreferences(()=>"{"),DEFAULT_GRAPHICS);
   assert.deepEqual(readGraphicsPreferences(()=>{throw Error("denied");}), DEFAULT_GRAPHICS);
-  assert.deepEqual(validGraphicsPreferences({distanceM:181,quality:'low'}),{distanceM:500,quality:'low'});
+  assert.deepEqual(validGraphicsPreferences({distanceM:181,quality:'low'}),{distanceM:1000,quality:'low'});
   assert.deepEqual(validGraphicsPreferences({distanceM:90,quality:'unknown'}),{distanceM:90,quality:'auto'});
   assert.deepEqual(validGraphicsPreferences({distanceM:180,quality:'high'}),{distanceM:180,quality:'high'});
   assert.deepEqual(validGraphicsPreferences({distanceM:2001,quality:'auto'}),DEFAULT_GRAPHICS);
+});
+
+test("retired saved 500 m migrates to 1000 m but retains quality; other valid settings survive",()=>{
+  assert.deepEqual(readGraphicsPreferences(()=>JSON.stringify({distanceM:500,quality:"high"})),{distanceM:1000,quality:"high"});
+  for(const distanceM of [60,90,120,150,180,250,750,1000,1500,2000]){
+    assert.deepEqual(readGraphicsPreferences(()=>JSON.stringify({distanceM,quality:"low"})),{distanceM,quality:"low"});
+  }
 });
 
 test("quality and distance save independently, and reset restores the shared defaults",()=>{

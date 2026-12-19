@@ -47,7 +47,7 @@ try{
    const s=await page.evaluate(()=>({fps:advisorWorld.inspectionEvidence(),coverage:advisorWorld.graphicsEvidence().coverage.length,seed:advisorWorld.seed}));
    assert(Math.abs(s.fps.horizontalFovDeg-expectedHorizontal)<.2);
    assert(Math.abs(s.fps.verticalFovDeg-expected)<.12,JSON.stringify({expected,observed:s.fps.verticalFovDeg}));
-   assert.equal(s.fps.farM,500);assert(s.coverage>0&&s.coverage<=16);
+   assert.equal(s.fps.farM,1000);assert(s.coverage>0&&s.coverage<=16);
    if(frames.length){assert.deepEqual(s.fps.pose,frames[0].fps.pose);assert.deepEqual(s.fps.direction,frames[0].fps.direction);}
    frames.push({w,h,opticsMs,...s});console.log(kind,w,h,s.fps.horizontalFovDeg,s.fps.verticalFovDeg);
    if(w<h && process.env.ADVISOR_CAPTURE_LENS !== '0'){
