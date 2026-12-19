@@ -15,7 +15,7 @@ export function buildNearWoodlandMapGeometry(tile:Tile,stock:Geometry) {
   let start=stock.indices.length-trees.reduce((n,tree)=>n+30+crown(tree.family),0);
   if (start<0) return;
   const edits:{start:number;end:number;expectedY:number}[]=[];
-  const positions:number[]=[], colors:number[]=[], slices:FoliageUvSlice[]=[];
+  const positions:number[]=[], colors:number[]=[], slices:FoliageUvSlice[]=[], sways:number[]=[];
   for (const tree of trees) {
     start+=30;
     const end=start+crown(tree.family);
@@ -33,6 +33,9 @@ export function buildNearWoodlandMapGeometry(tile:Tile,stock:Geometry) {
           const [x,h,z]=p[i];
           positions.push(ox+x*metric.x,y+h*metric.z,oz+z*metric.z);
           colors.push(...shades[side%2]);
+          // The leaf card bends from its base (0) to its tip (1) with the shared
+          // breeze, so the cutout foliage sways like the surrounding crowns.
+          sways.push(Math.max(0, Math.min(1, (h-tree.heightM*.4)/(tree.heightM*.53))));
         }
       });
       edits.push({start,end,expectedY});
@@ -42,6 +45,7 @@ export function buildNearWoodlandMapGeometry(tile:Tile,stock:Geometry) {
   if (!edits.length || stock.indices.some((index,i)=>index!==i)) return;
   const patch:Geometry={positions:new Float32Array(positions),normals:new Float32Array(positions.length),
     colors:new Uint8Array(colors),indices:Uint32Array.from({length:positions.length/3},(_,i)=>i)};
+  const patchSway=new Float32Array(sways);
   const empty={positions:new Float32Array(),normals:new Float32Array(),colors:new Uint8Array(),indices:new Uint32Array()};
   convertTileGeometryToEnu(tile,{terrain:empty,structures:empty,nature:patch,detail:empty});
   const count=stock.indices.length-edits.length*33;
@@ -59,5 +63,6 @@ export function buildNearWoodlandMapGeometry(tile:Tile,stock:Geometry) {
     return out;
   };
   return {positions:replace(stock.positions,patch.positions,3),normals:replace(stock.normals,patch.normals,3),
-    colors:replace(stock.colors,patch.colors,4),indices:Uint32Array.from({length:count},(_,i)=>i),uvs:foliageBatchUvs(count,slices)};
+    colors:replace(stock.colors,patch.colors,4),indices:Uint32Array.from({length:count},(_,i)=>i),uvs:foliageBatchUvs(count,slices),
+    leafSway:replace(stock.leafSway ?? new Float32Array(stock.positions.length/3),patchSway,1)};
 }

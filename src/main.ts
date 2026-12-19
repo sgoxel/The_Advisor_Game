@@ -295,6 +295,8 @@ let projectionTransition = 0,
   detailedMaxFloat32ErrorM = 0;
 let worldMaterial: pc.StandardMaterial | undefined;
 let foliageCardMaterial: pc.StandardMaterial | undefined;
+/** Alpha-tested woodland leaf cards that also carry the shared canopy breeze. */
+let woodlandCardMaterial: pc.StandardMaterial | undefined;
 /** Lit material for tree canopies that carry a per-vertex breeze weight. */
 let foliageMaterial: pc.StandardMaterial | undefined;
 /** Evidence-only pinned canopy phase; null follows real time. */
@@ -1857,7 +1859,7 @@ function processStreaming(material: pc.StandardMaterial) {
     for (const [name, g] of Object.entries(renderData)) {
       if (!isGeometryLayer(g)) continue;
       const mesh = uploadGeometry(g, entity, name, name === "terrain" ?
-        (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : g.forestCoarseTint ? (next.tile.size === 512 ? midForestTerrainMaterial! : forestTerrainMaterial!) : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! : name === "nature" && woodland ? foliageCardMaterial! : g.leafSway && foliageMaterial ? foliageMaterial : material, next.kind === "coverage");
+        (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : g.forestCoarseTint ? (next.tile.size === 512 ? midForestTerrainMaterial! : forestTerrainMaterial!) : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! : name === "nature" && woodland ? woodlandCardMaterial! : g.leafSway && foliageMaterial ? foliageMaterial : material, next.kind === "coverage");
       if (mesh){
         meshes.push(mesh);
         if(name==="lampPools"&&next.data.streetlampPools?.length)
@@ -3337,6 +3339,13 @@ async function start() {
   const material = (worldMaterial = makeWorldMaterial());
   material.update();
   foliageCardMaterial = createFoliageCardMaterial(app.graphicsDevice,material);
+  // The near woodland leaf cards on the map carry the same per-vertex breeze
+  // weight as the crowns: clone the alpha-tested card material so the opacity map,
+  // cutoff and chunks are shared, then add the sway vertex chunk. FPS cards keep
+  // the untouched material (their geometry has no sway channel).
+  woodlandCardMaterial = foliageCardMaterial.clone();
+  installFoliageSway(woodlandCardMaterial);
+  woodlandCardMaterial.update();
   // Same configuration, plus the canopy breeze. Built from the same factory rather
   // than cloned, so every lit shader chunk is certainly present. Not an extra draw
   // pass: each tile still submits exactly the meshes it did before.
@@ -4245,6 +4254,7 @@ async function start() {
     // One shared, continuous breeze phase for every foliage surface (tree canopies
     // and the grass/shrub billboards), so nothing snaps at any clock wrap.
     if (foliageMaterial) foliageMaterial.setParameter("leafSwayPhase", leafSwayPhaseOverride ?? windPhase(smokeSeconds));
+    if (woodlandCardMaterial) woodlandCardMaterial.setParameter("leafSwayPhase", leafSwayPhaseOverride ?? windPhase(smokeSeconds));
     if(ready && projectionTransition<=.001 && tileLayerVisible("detail") && smokeHalfHeightM<=CHIMNEY_SMOKE_LIMITS.halfHeightM){
       if(lastSmokeSelection!==smokePhase){
         lastSmokeSelection=smokePhase;
@@ -5238,6 +5248,7 @@ async function start() {
       foliageEvidence:()=>({
         phase: leafSwayPhaseOverride ?? windPhase(performance.now()/1000),
         foliageMaterialBound: !!foliageMaterial,
+        woodlandCardMaterialBound: !!woodlandCardMaterial,
         ...foliageUploadStats,
         mode: leafSwayPhaseOverride === null ? "live" : "pinned",
       }),
@@ -5251,6 +5262,8 @@ async function start() {
         leafSwayPhaseOverride = typeof phase === "number" && Number.isFinite(phase) ? phase : null;
         if (foliageMaterial && leafSwayPhaseOverride !== null)
           foliageMaterial.setParameter("leafSwayPhase", leafSwayPhaseOverride);
+        if (woodlandCardMaterial && leafSwayPhaseOverride !== null)
+          woodlandCardMaterial.setParameter("leafSwayPhase", leafSwayPhaseOverride);
         return groundBillboards?.evidence()??null;
       },
       /** The continuous breeze phase a real-time second count produces. */

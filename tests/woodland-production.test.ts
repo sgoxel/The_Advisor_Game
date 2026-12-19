@@ -37,3 +37,22 @@ test("ordinary close woodland batches replace map and FPS crowns, not stock auth
   assert.equal(texture.byteLength,131072);
   assert.equal(foliageMaskAlpha(texture,...FOLIAGE_SOLID_UV),1);
 });
+
+test("woodland map leaf cards carry the shared canopy breeze weight", async()=>{
+  Object.assign(globalThis,{__ADVISOR_SEED__:"ADVISOR-0126-KERRAN"});
+  const {tileForPosition}=await import("../src/world.ts");
+  const {buildVegetationGeometry}=await import("../src/vegetation-render.ts");
+  const {buildNearWoodlandMapGeometry}=await import("../src/woodland-map-presentation.ts");
+  const tile=tileForPosition(-30926.155102516695,14911.06300522862);
+  const stock=buildVegetationGeometry(tile);
+  const map=buildNearWoodlandMapGeometry(tile,stock.geometry);
+  assert.ok(map?.leafSway,"the woodland card geometry must emit a breeze weight");
+  assert.ok(map.leafSway instanceof Float32Array,"weights are float32 for the 4-byte WebGPU stride");
+  assert.equal(map.leafSway.length,map.positions.length/3,"one weight per vertex");
+  let moving=0,peak=0;
+  for(const weight of map.leafSway){ if(weight>0) moving++; peak=Math.max(peak,weight); }
+  assert.ok(moving>0,"the cutout card tips must sway");
+  assert.ok(peak>=0.8,`a leaf-card tip should approach full weight, saw ${peak}`);
+  // Untouched stock vertices keep their original weights.
+  assert.equal(stock.geometry.leafSway.length,stock.geometry.positions.length/3);
+});
