@@ -83,7 +83,7 @@ export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,fram
      scene.update(desired.flatMap(d=>{
       const roots=drawn.get(d.serial);
       return roots?[{serial:d.serial,rootSprites:roots}]:[];
-     }),camera,now,light,visible,focus);
+     }),camera,now,light,visible,focus,limited);
    },
    evidence(){return {...scene.evidence(),tiles:desired.filter(q=>drawn.has(q.serial)).length,expected:desired.length,candidates,dispatched,reused,outgoing,cached:drawn.size,sector:limited?120:360,pending:pending?.tile.key??null,failed:failed.size,workerFault:fault};},
     /** Evidence only: pass an exact breeze phase through to the scene, or null for real time. */
