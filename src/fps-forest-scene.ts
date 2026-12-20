@@ -8,7 +8,7 @@ import {
 } from "./vegetation-render.ts";
 import {leafyWindSeed,leafyWindWeight} from "./fps-leafy-wind.ts";
 import { vegetationForTile, type VegetationFeature } from "./vegetation.ts";
-import type { Tile } from "./world.ts";
+import { WORLD_SEED, type Tile } from "./world.ts";
 
 type Point = [number, number, number];
 export type VegetationGeometry = {
@@ -17,7 +17,7 @@ export type VegetationGeometry = {
   colors: Uint8Array;
   indices: Uint32Array;
   uvs?: Float32Array;
-  /** [bend weight, stable canonical phase] per vertex; used only by leafy FPS. */
+  /** [bend lever in render units, stable canonical phase] per vertex; used only by leafy FPS. */
   leafyWind?: Float32Array;
 };
 
@@ -51,8 +51,8 @@ class Builder {
   private wind: {phase:number; rigidM:number; tipM:number} | undefined;
   private windPairs?: number[];
   constructor(withWind=false){if(withWind)this.windPairs=[];}
-  setLeafWind(variant:number,bottom:number,top:number) {
-    this.wind={phase:leafyWindSeed(variant),rigidM:bottom*.65,tipM:top};
+  setLeafWind(treeCode:string,bottom:number,top:number) {
+    this.wind={phase:leafyWindSeed(WORLD_SEED,treeCode),rigidM:bottom*.65,tipM:top};
   }
   woodlandCards(angle:number, radius:number, bottom:number, top:number, shades:readonly RGB[]) {
     const wind=this.wind;
@@ -62,7 +62,7 @@ class Builder {
       this.quad([...a],[...b],[...c],[...d],shades[side%2]);
       if (this.windPairs && wind) {
         [a,b,c,a,c,d].forEach((point,i)=>{
-          this.windPairs![(first+i)*2]=leafyWindWeight(point[1],wind.rigidM,wind.tipM);
+          this.windPairs![(first+i)*2]=leafyWindWeight(point[1],wind.rigidM,wind.tipM)*wind.tipM*this.origin.sy;
           this.windPairs![(first+i)*2+1]=wind.phase;
         });
       }
@@ -221,7 +221,7 @@ export function closeForestTreeProfile(patch: Pick<FpsLeafyTree,"variant"|"heigh
 }
 
 function drawFpsLeafyCrown(builder:Builder,patch:ForestCover,p:ReturnType<typeof closeForestTreeProfile>){
-  builder.setLeafWind(patch.variant,p.firstFoliageM,p.heightM);
+  builder.setLeafWind(patch.code,p.firstFoliageM,p.heightM);
   builder.woodlandCards(variantAngle(patch.variant),patch.radiusM,p.firstFoliageM,p.heightM,TREE_COLORS[patch.family]);
 }
 

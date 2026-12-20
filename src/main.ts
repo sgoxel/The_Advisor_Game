@@ -1,6 +1,6 @@
 import { holdLeafyForestHalo } from "./fps-leafy-lod.ts";
 import { installFpsLeafyWind } from "./fps-leafy-wind-material.ts";
-import { LEAFY_SWAY_CULL_PAD,leafyWindClock } from "./fps-leafy-wind.ts";
+import { leafyWindCullPad,leafyWindClock } from "./fps-leafy-wind.ts";
 import { createFoliageCardMaterial } from "./foliage-card-material.ts";
 import { buildNearWoodlandMapGeometry } from "./woodland-map-presentation.ts";
 import { localLampCandidates, unownedPoolIndices, type StreetlampPoolAnchor } from "./streetlamp-local.ts";
@@ -1477,7 +1477,11 @@ function uploadGeometry(
   mesh.setIndices(g.indices);
   mesh.update(pc.PRIMITIVE_TRIANGLES);
   const bounds=g.leafyWind?mesh.aabb.clone():undefined;
-  if(bounds){bounds.halfExtents.x+=LEAFY_SWAY_CULL_PAD;bounds.halfExtents.z+=LEAFY_SWAY_CULL_PAD;}
+  if(bounds&&g.leafyWind){
+    const pad=leafyWindCullPad(g.leafyWind);
+    bounds.halfExtents.x+=pad;
+    bounds.halfExtents.z+=pad;
+  }
   const meshInstance=new pc.MeshInstance(mesh,g.leafyWind&&animatedLeafyCardMaterial?animatedLeafyCardMaterial:material);
   if(bounds)meshInstance.setCustomAabb(bounds);
   const entity = new pc.Entity(name);
