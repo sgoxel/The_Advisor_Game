@@ -8,6 +8,9 @@ import {StableGrassSlots,uploadGrassRanges} from "./grass-preview-slots.ts";
 import {grassHorizontalDistanceFrom,selectDistanceGrass,GRASS_DENSITY_REFRESH_M,GRASS_DISTANCE_KEEP_M,
   GRASS_DISTANCE_WIDTH_FULL_M,GRASS_DISTANCE_WIDTH_GAIN} from "./grass-distance-density.ts";
 
+import {VisibleGrassFill} from "./grass-preview-density.ts";
+import {CANONICAL_METRES_PER_SOURCE_UNIT} from "./planet.ts";
+
 const side=128,columns=4,rows=2;
 function atlas(device:pc.GraphicsDevice){
  const w=side*columns,h=side*rows,canvas=typeof OffscreenCanvas!=="undefined"?new OffscreenCanvas(w,h):document.createElement("canvas");
@@ -241,6 +244,10 @@ export function createGroundBillboards(app:pc.AppBase,parent:pc.Entity,frame:Loc
      indices:new Uint32Array(indexBytes,indexStart,pool.capacity*6)};
  }
  let geometry:ReturnType<typeof allocate>|undefined;
+ const stagedRequested=new URLSearchParams(location.search).get("grassDensity")==="staged";
+ const staged=stagedRequested?new VisibleGrassFill<BillboardRoot>(12/CANONICAL_METRES_PER_SOURCE_UNIT):null;
+ let selected:readonly BillboardRoot[]=[];
+ let stageTargetGrass=0;
  // Evidence-only synthetic phase (radians) so a capture can inspect an exact wind
  // angle; ordinary play always uses the continuous real-time phase.
  let syntheticPhase:number|null=null,currentPhase=0;
@@ -255,8 +262,9 @@ export function createGroundBillboards(app:pc.AppBase,parent:pc.Entity,frame:Loc
     const eye=camera.getPosition();
     grassEye.set([eye.x,eye.y,eye.z]);
     grassRange[2]=distanceLod?GRASS_DISTANCE_WIDTH_GAIN:0;
-    if(now!==key||densityMoved){
-      key=now;batches++;
+    const selectionChanged=now!==key||densityMoved;
+    if(selectionChanged){
+      key=now;
       const slots=parts.flatMap(p=>[...p.rootSprites.roots]);
       if(slots.length>BILLBOARD_BASE_CARD_LIMIT)slots.sort((a,b)=>Math.hypot(a.x-focus.x,a.z-focus.z)-Math.hypot(b.x-focus.x,b.z-focus.z));
       const baseline=selectBillboardCards(slots);
@@ -266,9 +274,21 @@ export function createGroundBillboards(app:pc.AppBase,parent:pc.Entity,frame:Loc
         const {roots:retained,...audit}=selectDistanceGrass(baseline,densityFocus);
         roots=retained;density=audit;
       }else{densityFocus=undefined;density=undefined;}
+      selected=roots;
+      if(distanceLod&&staged){
+        staged.select(selected,time);
+        stageTargetGrass=selected.reduce((n,r)=>n+Number(r.kind==="grass"),0);
+      }else if(staged){
+        staged.select([],time);stageTargetGrass=0;
+      }
+      sampled=parts.reduce((n,p)=>n+p.rootSprites.sampled,0);
+    }
+    const admitted=distanceLod?(staged?.advance(time)??0):0;
+    if(selectionChanged||admitted){
+      batches++;
+      const roots=distanceLod&&staged?staged.roots():selected;
       count=roots.length;shrubCount=roots.filter(r=>r.kind==="shrub").length;
       wideGrassCount=roots.filter(r=>r.wideGrassSafe).length;
-      sampled=parts.reduce((n,p)=>n+p.rootSprites.sampled,0);
       const rebased=lastRebase!==frame.stats.rebases;
       lastRebase=frame.stats.rebases;
       if(!geometry && count)geometry=allocate();
@@ -328,7 +348,7 @@ export function createGroundBillboards(app:pc.AppBase,parent:pc.Entity,frame:Loc
     mat.setParameter("foliagePhase",currentPhase);
   },
   evidence(){return {count:entity.enabled?count:0,shrubCount:entity.enabled?shrubCount:0,grassCount:entity.enabled?count-shrubCount:0,triangles:entity.enabled?(count*2-shrubCount)*2:0,sampled,batches,draws:entity.enabled&&geometry&&pool.count?1:0,wideGrassCount,grassWidthMultiplier:2,grassTiltDegrees:0,grassFixedCross:true,cardCap:BILLBOARD_CARD_CAP,stagingBytes:geometry?geometry.vb.numBytes+geometry.ib.numBytes:0,meshCreates,initializedSlots:pool.initialized,positionUploadBytes,styleUploadBytes,indexUploadBytes,
-    density,grassFarWidthMultiplier:1+grassRange[2],overhead:over,right:[...rightUniform],up:[...upUniform],windPhase:currentPhase};},
+    density,stageMode:staged&&stageTargetGrass>0?"staged":"immediate",stageTargetGrass,stageAdmittedGrass:entity.enabled?count-shrubCount:0,grassFarWidthMultiplier:1+grassRange[2],overhead:over,right:[...rightUniform],up:[...upUniform],windPhase:currentPhase};},
    /** Evidence only: pin the breeze to an exact phase, or null to return to real time. */
    setSyntheticPhase(phase:number|null){syntheticPhase=typeof phase==="number"&&Number.isFinite(phase)?phase:null;}
   };
