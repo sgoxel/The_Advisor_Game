@@ -2241,3 +2241,6 @@ body:has(dialog[open],[aria-modal="true"]:not([hidden])) #inspection-touch { vis
 }
 
 #region-panel .panel-tabs { flex-wrap: wrap; }
+#region-panel .panel-tabs .panel-tab { min-inline-size: 44px; }
+#region-tab-debug-log { flex: 1 0 100%; }
+#debug-log-copy { min-inline-size: 44px; min-block-size: 44px; }
