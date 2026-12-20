@@ -7,7 +7,7 @@ import type {Tile} from "./world.ts";
 import type {LocalRenderFrame} from "./render-frame.ts";
 import {createGroundBillboards} from "./grass-preview-scene.ts";
 import {createGroundBillboards as createMapGrass} from "./ground-billboard-scene.ts";
-import {grassSectorOverlaps} from "./grass-sector-prototype.ts";
+import {grassSectorForCamera,grassSectorOverlaps} from "./grass-sector-prototype.ts";
 import type {BillboardGround} from "./ground-billboard-data.ts";
 import type {GroundBillboardReply,GroundBillboardRequest,GroundBillboardResult} from "./ground-billboard-worker.ts";
 export type BillboardInput=Readonly<{tile:Tile;serial:number;terrain:BillboardGround}>;
@@ -18,7 +18,7 @@ export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,fram
  let worker:Worker|undefined,pending:GroundBillboardRequest|undefined,fault=false,seq=0;
  const drawn=new Map<number,GroundBillboardResult>(),failed=new Set<number>();
  const pool=new Map<number, {x:number;z:number;radius:number}>();
- let rebases=-1, candidates=0, dispatched=0, reused=0, outgoing=0, limited=false;
+ let rebases=-1, candidates=0, dispatched=0, reused=0, outgoing=0, limited=false, sector=360;
  let desired:readonly BillboardInput[]=[],current:readonly BillboardInput[]=[];
  let desiredKey="";
  function start(){
@@ -37,11 +37,12 @@ export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,fram
  return {
    update(visible:boolean,tiles:readonly BillboardInput[],camera:pc.Entity,now:number,light:ArrayLike<number>,focus:{x:number;z:number}){
      candidates=visible?tiles.length:0;
-     const fps=camera.camera?.projection===PROJECTION_PERSPECTIVE;
+     const lens=camera.camera;
+     const fps=lens?.projection===PROJECTION_PERSPECTIVE;
      usesCameraGrass=preview120||fps;
-     // Keep the ordinary lens and its full vegetation footprint. The narrower
-     // camera sector remains exclusive to the original comparison preview.
-     limited=visible&&preview120&&fps;
+     sector=fps&&lens?grassSectorForCamera(lens.fov,lens.aspectRatio,lens.horizontalFov,preview120):360;
+     limited=visible&&fps&&sector<180;
+     const theta=sector*Math.PI/360,cosHalf=Math.cos(theta),sinHalf=Math.sin(theta);
      let scoped=visible?tiles:[];
      if(limited){
        const heading=camera.forward, n=Math.hypot(heading.x,heading.z), eye=camera.getPosition();
@@ -58,7 +59,7 @@ export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,fram
              b={x:p.x,z:p.z,radius};pool.set(r.serial,b);
            }
            const x=b.x-eye.x,z=b.z-eye.z;
-           return grassSectorOverlaps(x,z,fx,fz,b.radius)?[{r,d:Math.hypot(x,z)-b.radius}]:[];
+           return grassSectorOverlaps(x,z,fx,fz,b.radius,cosHalf,sinHalf)?[{r,d:Math.hypot(x,z)-b.radius}]:[];
          }).sort((a,b)=>a.d-b.d||a.r.serial-b.r.serial).map(q=>q.r);
        }
      }
@@ -111,7 +112,7 @@ export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,fram
      const scene=(usesCameraGrass?cameraGrass:mapGrass)?.evidence();
      return {...scene,mode:usesCameraGrass?"fixed-grass":"map-grass",
        tiles:desired.filter(q=>drawn.has(q.serial)).length,expected:desired.length,candidates,dispatched,reused,outgoing,cached:drawn.size,
-       sector:limited?120:360,pending:pending?.tile.key??null,failed:failed.size,workerFault:fault};
+       sector:limited?sector:360,pending:pending?.tile.key??null,failed:failed.size,workerFault:fault};
    },
    /** Evidence only: pass an exact breeze phase through to the scene, or null for real time. */
     setSyntheticPhase(phase:number|null){syntheticPhase=phase;cameraGrass?.setSyntheticPhase(phase);mapGrass?.setSyntheticPhase(phase);}
