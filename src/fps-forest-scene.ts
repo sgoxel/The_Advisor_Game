@@ -1,5 +1,6 @@
 import { emitWoodlandCrownCards, foliageBatchUvs, type FoliageUvSlice } from "./foliage-cards.ts";
-import { forestCoverForTile, type ForestCover } from "./forest-cover.ts";
+import { forestCoverForTile, isFpsSparseForestIdentity, type ForestCover } from "./forest-cover.ts";
+import { FPS_FOREST_PROMOTION_STEPS,forestPromotionBucket } from "./fps-forest-promotion.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import {convertTileGeometryToEnu,elevationToRenderY} from "./render-frame.ts";
 import type { ForestFamily, RGB } from "./climate.ts";
@@ -19,6 +20,8 @@ export type VegetationGeometry = {
   uvs?: Float32Array;
   /** [bend lever in render units, stable canonical phase] per vertex; used only by leafy FPS. */
   leafyWind?: Float32Array;
+  /** Complete index-range prefixes: stable shared trees, then seeded surplus groups. */
+  leafyDensityEnds?: Uint32Array;
 };
 
 const TREE_COLORS: Readonly<Record<ForestFamily, readonly [RGB, RGB]>> = {
@@ -46,6 +49,7 @@ class Builder {
   private normals: number[] = [];
   private colors: number[] = [];
   private indices: number[] = [];
+  get indexCount(){return this.indices.length;}
   private foliage: FoliageUvSlice[] = [];
 
   private wind: {phase:number; rigidM:number; tipM:number} | undefined;
@@ -268,12 +272,12 @@ export function buildCloseForestTrees(tile: Tile, trees: readonly ForestCover[],
  * remaining four triangles on a rooted trunk. Use the two-sided leaf material. */
 export function buildFpsLeafyForestPilot(tile:Tile,trees:readonly FpsLeafyTree[],detail:"leafy"|"mid"|"proxy"){
   const builder=new Builder(true),timber:RGB=[78,59,42];
-  for(const tree of trees){
+  const add=(tree:FpsLeafyTree)=>{
     builder.placeAt(tree.x-tile.minX-tile.size/2,elevationToRenderY(tree.y),
       tree.z-tile.minZ-tile.size/2,tree.z);
     if(detail==="leafy"){
       drawCloseForestTree(builder,tree,timber,true,true);
-      continue;
+      return;
     }
     const p=closeForestTreeProfile(tree);
     builder.crossedTrunk(variantAngle(tree.variant),-.05,
@@ -282,8 +286,19 @@ export function buildFpsLeafyForestPilot(tile:Tile,trees:readonly FpsLeafyTree[]
       for(const b of fpsLeafyBranchLandmarks(tree,p))
         builder.branchSilhouette(b.rootY,b.heading,b.length,b.rise,timber);
     drawFpsLeafyCrown(builder,tree,p);
+  };
+  if(detail==="proxy"||trees.every(tree=>tree.roadside)){
+    trees.forEach(add);
+    return builder.finish();
   }
-  return builder.finish();
+  const groups:Array<FpsLeafyTree[]>=Array.from({length:FPS_FOREST_PROMOTION_STEPS},()=>[]);
+  for(const tree of trees){
+    if(isFpsSparseForestIdentity(tree.code))add(tree);
+    else groups[forestPromotionBucket(leafyWindSeed(WORLD_SEED,tree.code))].push(tree);
+  }
+  const ends=[builder.indexCount];
+  for(const group of groups){group.forEach(add);ends.push(builder.indexCount);}
+  return {...builder.finish(),leafyDensityEnds:Uint32Array.from(ends)};
 }
 
 /** Generate one tile only after the normal FPS camera enters its near halo.
@@ -312,6 +327,7 @@ export function buildFpsForestGeometry(tile: Tile, forest = forestCoverForTile(t
   for (let i=0;i<close.indices.length;i++) indices[prefix+i]=close.indices[i]+prefix;
   const geometry:VegetationGeometry={positions,normals,colors,indices};
   if(close.leafyWind){geometry.leafyWind=new Float32Array(indices.length*2);geometry.leafyWind.set(close.leafyWind,prefix*2);}
+  if(close.leafyDensityEnds)geometry.leafyDensityEnds=close.leafyDensityEnds.map(end=>end+prefix);
   if (close.uvs) {
     geometry.uvs = foliageBatchUvs(indices.length);
     geometry.uvs.set(close.uvs,prefix*2);

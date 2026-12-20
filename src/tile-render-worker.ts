@@ -76,6 +76,7 @@ export async function renderTileJob(job: TileJob, started: number) {
       if (g.forestCoarseTint) transfer.push(g.forestCoarseTint.buffer);
       if (g.leafSway) transfer.push(g.leafSway.buffer);
       if (g.leafyWind) transfer.push(g.leafyWind.buffer);
+      if (g.leafyDensityEnds) transfer.push(g.leafyDensityEnds.buffer);
     }
     for (const glow of data.nightGlowByBuilding ?? []) {
       const g = glow.geometry;

@@ -1,6 +1,7 @@
 import { holdLeafyForestHalo } from "./fps-leafy-lod.ts";
 import { installFpsLeafyWind } from "./fps-leafy-wind-material.ts";
 import { leafyWindCullPad,leafyWindClock } from "./fps-leafy-wind.ts";
+import { FPS_FOREST_PROMOTION_MS,forestPromotionIndexCount } from "./fps-forest-promotion.ts";
 import { createFoliageCardMaterial } from "./foliage-card-material.ts";
 import { buildNearWoodlandMapGeometry } from "./woodland-map-presentation.ts";
 import { localLampCandidates, unownedPoolIndices, type StreetlampPoolAnchor } from "./streetlamp-local.ts";
@@ -410,6 +411,10 @@ type CachedTile = {
 };
 const tileCache = new Map<string, CachedTile>();
 const activeFpsForest = new Set<string>();
+// Each mesh owns one index buffer; moving the primitive count only changes its
+// one submitted draw. Shared coarse trees are an always-drawn prefix.
+const fpsLeafyDensityEnds=new WeakMap<pc.Mesh,Uint32Array>();
+const fpsForestPromotions=new Map<string,number>();
 let leafyForestHaloCenter:Tile|undefined;
 let foliageInspectionSelected=false;
 let dogGameFeed:ReturnType<typeof createDogGameFeed>|undefined;
@@ -1476,6 +1481,7 @@ function uploadGeometry(
   if(g.leafyWind) mesh.setVertexStream(pc.SEMANTIC_ATTR9,g.leafyWind,2,undefined,pc.TYPE_FLOAT32,false);
   mesh.setIndices(g.indices);
   mesh.update(pc.PRIMITIVE_TRIANGLES);
+  if(g.leafyDensityEnds)fpsLeafyDensityEnds.set(mesh,g.leafyDensityEnds);
   const bounds=g.leafyWind?mesh.aabb.clone():undefined;
   if(bounds&&g.leafyWind){
     const pad=leafyWindCullPad(g.leafyWind);
@@ -1516,6 +1522,21 @@ function tileLayerVisible(name:string):boolean {
   if (name === "nightGlow" || name === "lampPools")
     return layers.structures && settlementDetailVisible && smallDetailsVisible && closeLightingVisible && eveningGlow > GLOW_VISIBILITY_EPSILON;
   return layers.structures && settlementDetailVisible && (name === "structures" || layers.nature);
+}
+function updateFpsForestPromotions(now:number){
+  for(const [key,started] of fpsForestPromotions){
+    const record=tileCache.get(key);
+    const finish=!inspection||!record?.entity.enabled||now-started>=FPS_FOREST_PROMOTION_MS;
+    const elapsed=finish?FPS_FOREST_PROMOTION_MS:now-started;
+    for(const name of ["fpsNature","fpsMidNature"]){
+      const instance=(record?.entity.findByName(name) as pc.Entity|null|undefined)?.render?.meshInstances[0];
+      const mesh=instance?.mesh;
+      if(!mesh)continue;
+      const ends=fpsLeafyDensityEnds.get(mesh);
+      if(ends)mesh.primitive[0].count=forestPromotionIndexCount(ends,elapsed);
+    }
+    if(finish)fpsForestPromotions.delete(key);
+  }
 }
 function syncFpsForestOwner(record:CachedTile) {
   const mid=record.entity.findByName("fpsMidNature");
@@ -1991,7 +2012,20 @@ function processStreaming(material: pc.StandardMaterial) {
     };
     const nextKeys = progressiveDetailKeys(wanted.map(tile=>tile.key),cachedKeys,activeKeys,coverageComplete,overlaps,Math.floor(streamingBudget.activePatches/2));
     if(nextKeys.length!==activeKeys.length || nextKeys.some(key=>!activeKeys.includes(key))){
-      if(ready)lodTransition={oldKeys:[...activeKeys],newKeys:nextKeys,started:performance.now()};
+      if(ready){
+        const started=performance.now();
+        lodTransition={oldKeys:[...activeKeys],newKeys:nextKeys,started};
+        if(tileLayerVisible("fpsDistantCanopy")){
+          const old=new Set(activeKeys),next=new Set(nextKeys);
+          const retiring=[...old].filter(key=>!next.has(key)&&
+            tileCache.get(key)?.entity.findByName("fpsDistantCanopy")?.enabled);
+          if(retiring.length)for(const key of nextKeys){
+            const tile=tileCache.get(key)?.tile;
+            if(!old.has(key)&&tile&&tile.size<=8&&retiring.some(parent=>overlaps(parent,key)))
+              fpsForestPromotions.set(key,started);
+          }
+        }
+      }
       activeKeys=nextKeys;
     }
   }
@@ -5156,7 +5190,7 @@ async function start() {
     updateRouteOverlay(projectOverlay);
     updateContinuityOverlay(projectOverlay, flatToLonLat(view.x, view.z), { pending: inFlight, prepared: uploads.length, active: activeKeys.length, cached: tileCache.size });
     if (!errorText) {
-      processStreaming(material);updateFpsForest(material);
+      processStreaming(material);updateFpsForest(material);updateFpsForestPromotions(performance.now());
       for (const key of new Set([...activeKeys,...(lodTransition?.oldKeys??[])])){
         const record=tileCache.get(key);
         if(record?.entity.enabled) syncFpsForestOwner(record);
@@ -5306,7 +5340,13 @@ async function start() {
         return ["fpsNature","fpsMidNature","fpsDistantCanopy","nature"].flatMap(name=>{
           const child=r.entity.findByName(name) as pc.Entity|null;
           const instance=child?.render?.meshInstances[0];
-          return child?.enabled&&instance?[{key,name,cutout:instance.material===foliageCardMaterial||instance.material===animatedLeafyCardMaterial,wind:instance.material===animatedLeafyCardMaterial}]:[];
+          const mesh=instance?.mesh;
+          if(!child?.enabled||!instance||!mesh)return [];
+          const ends=fpsLeafyDensityEnds.get(mesh);
+          return [{key,name,cutout:instance.material===foliageCardMaterial||instance.material===animatedLeafyCardMaterial,
+            wind:instance.material===animatedLeafyCardMaterial, indexCount:mesh.primitive[0].count,
+            fullIndexCount:ends?.[ends.length-1]??mesh.primitive[0].count,
+            promoting:fpsForestPromotions.has(key)}];
         });
       }):undefined,
       leafyShadowPilot:leafyFpsDiagnostic?(cast?:boolean)=>{

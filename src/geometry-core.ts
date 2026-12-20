@@ -40,6 +40,7 @@ export type Geometry = {
    * intermittent dark-green frame). One float per vertex gives a 4-byte stride. */
   leafSway?: Float32Array;
   leafyWind?: Float32Array;
+  leafyDensityEnds?: Uint32Array;
 };
 /** Half-open index-buffer offsets, always on triangle boundaries. */
 export type StructureSurfaceRange = readonly [start:number,end:number];

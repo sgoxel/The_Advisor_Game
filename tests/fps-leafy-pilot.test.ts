@@ -32,8 +32,8 @@ test("former cone families and current leaf cards use one crown silhouette in cl
       assert.ok(proxy.leafyWind.slice(0,-crownVertices*2).every(n=>n===0),"trunk stays rigid");
       assert.ok(proxy.leafyWind.slice(-crownVertices*2).some((n,i)=>i%2===0&&n>0),"foliage tip follows the breeze");
       if(family==="warm-dry-woodland") {
-        const {leafyWind,...rest}=close;
-        assert.deepEqual(rest,buildCloseForestTrees(tile,[patch],true),"approved close woodland remains byte-identical except for new wind stream");
+        const {leafyWind,leafyDensityEnds,...rest}=close;
+        assert.deepEqual(rest,buildCloseForestTrees(tile,[patch],true),"approved close woodland remains byte-identical except for new presentation metadata");
       }
     }
   }
