@@ -1,9 +1,10 @@
 import * as pc from "playcanvas";
 import type {BillboardRoot} from "./ground-billboard-data.ts";
-import {billboardRisingAxis,billboardCardDimensions,BILLBOARD_BASE_CARD_LIMIT,BILLBOARD_CARD_CAP,selectBillboardCards,BILLBOARD_STAGING_BYTES_PER_CARD} from "./ground-billboard-data.ts";
+import {billboardRisingAxis,billboardCardDimensions,BILLBOARD_BASE_CARD_LIMIT,BILLBOARD_CARD_CAP,selectBillboardCards} from "./ground-billboard-data.ts";
 import {elevationToRenderY,type LocalRenderFrame} from "./render-frame.ts";
 import { windPhase } from "./wind.ts";
 import {grassPreviewAngles} from "./grass-preview-angles.ts";
+import {StableGrassSlots,uploadGrassRanges} from "./grass-preview-slots.ts";
 
 const side=128,columns=4,rows=2;
 function atlas(device:pc.GraphicsDevice){
@@ -182,13 +183,50 @@ export function createGroundBillboards(app:pc.AppBase,parent:pc.Entity,frame:Loc
  mat.setParameter("grassNaturalBounds",Float32Array.from([.90,1.25,.20,.35].map(elevationToRenderY)));
  mat.cull=pc.CULLFACE_NONE;mat.depthWrite=true;mat.setParameter("foliageAtlas",tex);mat.update();
  parent.addChild(entity);
- let mesh:pc.Mesh|undefined,key="",count=0,shrubCount=0,wideGrassCount=0,sampled=0,batches=0,over=0,indexBytes=2;
+ const pool=new StableGrassSlots<BillboardRoot>([
+   {key:"shrub",maxRoots:BILLBOARD_BASE_CARD_LIMIT,planes:1},
+   {key:"narrow",maxRoots:BILLBOARD_BASE_CARD_LIMIT,planes:2},
+   {key:"wide",maxRoots:BILLBOARD_CARD_CAP,planes:2},
+ ]);
+ let key="",lastRebase=-1,count=0,shrubCount=0,wideGrassCount=0,sampled=0,batches=0,over=0;
+ let meshCreates=0,positionUploadBytes=0,styleUploadBytes=0,indexUploadBytes=0;
+ function allocate(){
+   const vertexCount=pool.capacity*4;
+   const format=new pc.VertexFormat(app.graphicsDevice,[
+     {semantic:pc.SEMANTIC_POSITION,components:3,type:pc.TYPE_FLOAT32},
+     {semantic:pc.SEMANTIC_NORMAL,components:3,type:pc.TYPE_FLOAT32},
+     {semantic:pc.SEMANTIC_COLOR,components:4,type:pc.TYPE_UINT8,normalize:true},
+     {semantic:pc.SEMANTIC_TEXCOORD0,components:2,type:pc.TYPE_FLOAT32},
+     {semantic:pc.SEMANTIC_TEXCOORD1,components:2,type:pc.TYPE_FLOAT32},
+     {semantic:pc.SEMANTIC_TEXCOORD2,components:2,type:pc.TYPE_FLOAT32},
+   ],vertexCount);
+   const vb=new pc.VertexBuffer(app.graphicsDevice,format,vertexCount,{usage:pc.BUFFER_DYNAMIC});
+   const ib=new pc.IndexBuffer(app.graphicsDevice,pc.INDEXFORMAT_UINT32,pool.capacity*6,pc.BUFFER_DYNAMIC);
+   const storage=vb.lock(),indexStorage=ib.lock();
+   const bytes=ArrayBuffer.isView(storage)?storage.buffer:storage;
+   const start=ArrayBuffer.isView(storage)?storage.byteOffset:0;
+   const indexBytes=ArrayBuffer.isView(indexStorage)?indexStorage.buffer:indexStorage;
+   const indexStart=ArrayBuffer.isView(indexStorage)?indexStorage.byteOffset:0;
+   const offset=(name:string)=>format.elements.find(e=>e.name===name)!.offset;
+   const floats=(name:string,n:number)=>new Float32Array(bytes,start+offset(name),vertexCount*n);
+   const mesh=new pc.Mesh(app.graphicsDevice);
+   mesh.vertexBuffer=vb;mesh.indexBuffer[pc.RENDERSTYLE_SOLID]=ib;
+   mesh.primitive[pc.RENDERSTYLE_SOLID]={type:pc.PRIMITIVE_TRIANGLES,base:0,baseVertex:0,count:0,indexed:true};
+   const instance=new pc.MeshInstance(mesh,mat);instance.cull=false;
+   entity.addComponent("render",{meshInstances:[instance],layers:[pc.LAYERID_WORLD],castShadows:false,receiveShadows:false});
+   meshCreates++;
+   return {mesh,vb,ib,xyz:floats(pc.SEMANTIC_POSITION,3),normal:floats(pc.SEMANTIC_NORMAL,3),
+     color:new Uint8Array(bytes,start+offset(pc.SEMANTIC_COLOR),vertexCount*4),
+     uv:floats(pc.SEMANTIC_TEXCOORD0,2),dims:floats(pc.SEMANTIC_TEXCOORD1,2),axes:floats(pc.SEMANTIC_TEXCOORD2,2),
+     indices:new Uint32Array(indexBytes,indexStart,pool.capacity*6)};
+ }
+ let geometry:ReturnType<typeof allocate>|undefined;
  // Evidence-only synthetic phase (radians) so a capture can inspect an exact wind
  // angle; ordinary play always uses the continuous real-time phase.
  let syntheticPhase:number|null=null,currentPhase=0;
  const rightUniform=new Float32Array(3),upUniform=new Float32Array(3),lightUniform=new Float32Array(3);
  mat.setParameter("foliageRight",rightUniform);mat.setParameter("foliageUp",upUniform);mat.setParameter("foliageLight",lightUniform);
- app.once("destroy",()=>{entity.destroy();mesh?.destroy();mat.destroy();tex.destroy();});
+ app.once("destroy",()=>{entity.destroy();geometry?.mesh.destroy();mat.destroy();tex.destroy();});
  return {
   update(parts:readonly {serial:number;rootSprites:{roots:readonly BillboardRoot[];sampled:number}}[],camera:pc.Entity,time:number,light:ArrayLike<number>,shown:boolean,focus:{x:number;z:number}){
     entity.enabled=shown&&parts.length>0;if(!entity.enabled)return;
@@ -201,40 +239,53 @@ export function createGroundBillboards(app:pc.AppBase,parent:pc.Entity,frame:Loc
       count=roots.length;shrubCount=roots.filter(r=>r.kind==="shrub").length;
       wideGrassCount=roots.filter(r=>r.wideGrassSafe).length;
       sampled=parts.reduce((n,p)=>n+p.rootSprites.sampled,0);
-      const cards=count*2-shrubCount;
-      const p=new Float32Array(cards*12),n=new Float32Array(cards*12),c=new Uint8Array(cards*16),
-        uv=new Float32Array(cards*8),dims=new Float32Array(cards*8),axes=new Float32Array(cards*8),idx=cards*4<=65536?new Uint16Array(cards*6):new Uint32Array(cards*6);
-      indexBytes=idx.BYTES_PER_ELEMENT;
-      let k=0;
-      for(let i=0;i<count;i++){
-        const r=roots[i],root=frame.sourceToRender(r.x,r.z,r.y+.012),
-          row=r.kind==="shrub"?1:0, col=r.variant&3,
-          physical=billboardCardDimensions(r),width=elevationToRenderY(physical.width),height=elevationToRenderY(physical.height),
-          phase=((r.variant>>>6)&255)*.024;
-        const angles=row===0?grassPreviewAngles(r.variant):null;
-        for(let plane=0;plane<(row===0?2:1);plane++,k++){
-        const angle=angles?.[plane]??0, ax=Math.cos(angle),az=Math.sin(angle);
-        for(let j=0;j<4;j++){
-          const xx=j===0||j===3?0:1, yy=j<2?0:1,v=k*4+j;
-          p.set([root.x,root.y,root.z],v*3);n.set([(xx-.5)*(plane===0?1:3),yy,phase],v*3);
-          c.set([...r.rgb,255],v*4);
-          const sx=(r.variant&64)?1-xx:xx;
-          uv.set([(col*side+3+sx*(side-6))/(side*columns),(row*side+3+(1-yy)*(side-6))/(side*rows)],v*2);
-          dims.set([row===0&&!r.wideGrassSafe?-width:width,height],v*2);axes.set([ax,az],v*2);
-        }
-        const v=k*4;idx.set([v,v+1,v+2,v,v+2,v+3],k*6);
-        }
+      const rebased=lastRebase!==frame.stats.rebases;
+      lastRebase=frame.stats.rebases;
+      if(!geometry && count)geometry=allocate();
+      if(geometry){
+        const {vb,ib,xyz,normal,color,uv,dims,axes,indices}=geometry;
+        const styleDirty=new Set<number>(),positionDirty=new Set<number>(),indexDirty=new Set<number>();
+        pool.sync(roots,r=>r.kind==="shrub"?"shrub":r.wideGrassSafe?"wide":"narrow",rebased,{
+          initialize(r,card,plane){
+            const shrub=r.kind==="shrub",row=shrub?1:0,col=r.variant&3;
+            const physical=billboardCardDimensions(r),width=elevationToRenderY(physical.width),height=elevationToRenderY(physical.height);
+            const phase=((r.variant>>>6)&255)*.024;
+            const angle=shrub?0:grassPreviewAngles(r.variant)[plane],ax=Math.cos(angle),az=Math.sin(angle);
+            for(let j=0;j<4;j++){
+              const xx=j===0||j===3?0:1,yy=j<2?0:1,v=card*4+j,sx=(r.variant&64)?1-xx:xx;
+              normal.set([(xx-.5)*(plane===0?1:3),yy,phase],v*3);
+              color.set([r.rgb[0],r.rgb[1],r.rgb[2],255],v*4);
+              uv.set([(col*side+3+sx*(side-6))/(side*columns),(row*side+3+(1-yy)*(side-6))/(side*rows)],v*2);
+              dims.set([!shrub&&!r.wideGrassSafe?-width:width,height],v*2);
+              axes.set([ax,az],v*2);
+            }
+            styleDirty.add(card);
+          },
+          position(r,first,planes){
+            const root=frame.sourceToRender(r.x,r.z,r.y+.012);
+            for(let i=first;i<first+planes;i++){
+              for(let j=0;j<4;j++){
+                const v=(i*4+j)*3;
+                xyz[v]=root.x;xyz[v+1]=root.y;xyz[v+2]=root.z;
+              }
+              positionDirty.add(i);
+            }
+          },
+          draw(drawIndex,card){
+            const v=card*4,k=drawIndex*6;
+            indices[k]=v;indices[k+1]=v+1;indices[k+2]=v+2;indices[k+3]=v;indices[k+4]=v+2;indices[k+5]=v+3;
+            indexDirty.add(drawIndex);
+          },
+        });
+        const offset=(semantic:string)=>vb.format.elements.find(e=>e.name===semantic)!.offset;
+        const flush=(items:ReadonlySet<number>,bytes:number,semantic:string)=>uploadGrassRanges(items,bytes,offset(semantic),(p,n)=>vb.unlock(p,n));
+        positionUploadBytes+=flush(positionDirty,48,pc.SEMANTIC_POSITION);
+        styleUploadBytes+=flush(styleDirty,48,pc.SEMANTIC_NORMAL)+flush(styleDirty,16,pc.SEMANTIC_COLOR)+
+          flush(styleDirty,32,pc.SEMANTIC_TEXCOORD0)+flush(styleDirty,32,pc.SEMANTIC_TEXCOORD1)+flush(styleDirty,32,pc.SEMANTIC_TEXCOORD2);
+        indexUploadBytes+=uploadGrassRanges(indexDirty,24,0,(p,n)=>ib.unlock(p,n));
+        geometry.mesh.primitive[pc.RENDERSTYLE_SOLID].count=pool.count*6;
       }
-      if(entity.render)entity.removeComponent("render");mesh?.destroy();mesh=undefined;
-      if(count){
-        mesh=new pc.Mesh(app.graphicsDevice);
-        mesh.setPositions(p);mesh.setNormals(n);mesh.setColors32(c);mesh.setUvs(0,uv);mesh.setUvs(1,dims);mesh.setUvs(2,axes);mesh.setIndices(idx);
-        mesh.update(pc.PRIMITIVE_TRIANGLES);
-        const extent=elevationToRenderY(2.4);
-        mesh.aabb.halfExtents.addScalar(extent);
-        const instance=new pc.MeshInstance(mesh,mat);instance.cull=false;
-        entity.addComponent("render",{meshInstances:[instance],layers:[pc.LAYERID_WORLD],castShadows:false,receiveShadows:false});
-      }
+      entity.enabled=pool.count>0;
     }
     const right=camera.right,up=camera.up,rise=billboardRisingAxis([up.x,up.y,up.z]);
     rightUniform.set([right.x,right.y,right.z]);upUniform.set(rise);lightUniform.set(light);
@@ -246,7 +297,7 @@ export function createGroundBillboards(app:pc.AppBase,parent:pc.Entity,frame:Loc
     currentPhase=syntheticPhase??windPhase(time);
     mat.setParameter("foliagePhase",currentPhase);
   },
-  evidence(){return {count:entity.enabled?count:0,shrubCount:entity.enabled?shrubCount:0,grassCount:entity.enabled?count-shrubCount:0,triangles:entity.enabled?(count*2-shrubCount)*2:0,sampled,batches,draws:entity.enabled&&mesh?1:0,wideGrassCount,grassWidthMultiplier:2,grassTiltDegrees:0,grassFixedCross:true,cardCap:BILLBOARD_CARD_CAP,stagingBytes:entity.enabled?(count*2-shrubCount)*(BILLBOARD_STAGING_BYTES_PER_CARD+32+(indexBytes-2)*6):0,
+  evidence(){return {count:entity.enabled?count:0,shrubCount:entity.enabled?shrubCount:0,grassCount:entity.enabled?count-shrubCount:0,triangles:entity.enabled?(count*2-shrubCount)*2:0,sampled,batches,draws:entity.enabled&&geometry&&pool.count?1:0,wideGrassCount,grassWidthMultiplier:2,grassTiltDegrees:0,grassFixedCross:true,cardCap:BILLBOARD_CARD_CAP,stagingBytes:geometry?geometry.vb.numBytes+geometry.ib.numBytes:0,meshCreates,initializedSlots:pool.initialized,positionUploadBytes,styleUploadBytes,indexUploadBytes,
     overhead:over,right:[...rightUniform],up:[...upUniform],windPhase:currentPhase};},
    /** Evidence only: pin the breeze to an exact phase, or null to return to real time. */
    setSyntheticPhase(phase:number|null){syntheticPhase=typeof phase==="number"&&Number.isFinite(phase)?phase:null;}
