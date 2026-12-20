@@ -24,7 +24,7 @@ import {inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionNearCandi
 import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
 import {captureInspectionTileSource,createInspectionDetailCache,type InspectionTileSource} from "./inspection-detail-cache.ts";
 import {urgentTerrainTrimPressure} from "./urgent-terrain-pressure.ts";
-import type {createGroundBillboardDriver,BillboardInput} from "./ground-billboard-driver.ts";
+import type {createGroundBillboardDriver,BillboardInput} from "./grass-preview-driver.ts";
 // Opt-in only; an ordinary Pages visit still uses the original grass renderer and lens.
 const grassPreview=new URLSearchParams(location.search).get("grassPrototype")==="120";
 import {windPhase} from "./wind.ts";
@@ -4371,9 +4371,9 @@ async function start() {
     }
     if(spritesVisible&&!groundBillboardRequested){
       groundBillboardRequested=true;
-      const grassDriver=grassPreview?import("./grass-preview-driver.ts"):import("./ground-billboard-driver.ts");
+      const grassDriver=import("./grass-preview-driver.ts");
       void grassDriver.then(({createGroundBillboardDriver})=>{
-        groundBillboards=createGroundBillboardDriver(app,flatRoot,renderFrame);
+        groundBillboards=createGroundBillboardDriver(app,flatRoot,renderFrame,grassPreview);
       }).catch(error=>console.warn("Decorative vegetation could not be displayed",error));
     }
     groundBillboards?.update(spritesVisible,billboardTiles,camera,performance.now()/1000,daylightTintUniform,inspection?inspectionViewPoint(inspection.frame,inspection.pose):{x:view.x,z:view.z});
