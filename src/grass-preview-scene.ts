@@ -244,8 +244,7 @@ export function createGroundBillboards(app:pc.AppBase,parent:pc.Entity,frame:Loc
      indices:new Uint32Array(indexBytes,indexStart,pool.capacity*6)};
  }
  let geometry:ReturnType<typeof allocate>|undefined;
- const stagedRequested=new URLSearchParams(location.search).get("grassDensity")==="staged";
- const staged=stagedRequested?new VisibleGrassFill<BillboardRoot>(12/CANONICAL_METRES_PER_SOURCE_UNIT):null;
+ const staged=new VisibleGrassFill<BillboardRoot>(12/CANONICAL_METRES_PER_SOURCE_UNIT);
  let selected:readonly BillboardRoot[]=[];
  let stageTargetGrass=0;
  // Evidence-only synthetic phase (radians) so a capture can inspect an exact wind
