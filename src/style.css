@@ -2227,3 +2227,17 @@ body:has(dialog[open],[aria-modal="true"]:not([hidden])) #inspection-touch { vis
 #graphics-settings-close { min-width: 44px; }
 #graphics-settings-done { background: #d4bd7d !important; color: #25271d !important; font-weight: 650 !important; }
 #graphics-settings-button:focus-visible, #graphics-settings :focus-visible { outline: 2px solid #fcdf96; outline-offset: 2px; }
+
+#debug-log-output {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: .5rem;
+  max-height: 35vh;
+  resize: vertical;
+  color: inherit;
+  background: rgba(0, 0, 0, .25);
+  font: .75rem/1.35 monospace;
+}
+
+#region-panel .panel-tabs { flex-wrap: wrap; }

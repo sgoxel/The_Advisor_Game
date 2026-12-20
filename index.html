@@ -126,6 +126,7 @@
         <button class="panel-tab" type="button" role="tab" id="region-tab-seed" data-tab="seed" aria-selected="false" aria-controls="region-pane-seed" title="World seed">
           <svg class="ico" aria-hidden="true"><use href="#i-seed"/></svg><span>Seed</span>
         </button>
+        <button class="panel-tab" type="button" role="tab" id="region-tab-debug-log" data-tab="debug-log" aria-selected="false" aria-controls="region-pane-debug-log">Debug Log</button>
       </div>
 
       <div class="panel-pane" id="region-pane-place" data-pane="place" role="tabpanel" aria-labelledby="region-tab-place">
@@ -172,6 +173,11 @@
           <code id="world-seed"></code>
         </div>
         <p class="hint">Every place, person and road is derived from this single fixed seed.</p>
+      </div>
+      <div class="panel-pane" id="region-pane-debug-log" data-pane="debug-log" role="tabpanel" aria-labelledby="region-tab-debug-log" hidden>
+        <button id="debug-log-copy" type="button">Copy log</button>
+        <span id="debug-log-copy-status" role="status"></span>
+        <textarea id="debug-log-output" aria-label="Session diagnostics" readonly rows="7" spellcheck="false"></textarea>
       </div>
     </aside>
 

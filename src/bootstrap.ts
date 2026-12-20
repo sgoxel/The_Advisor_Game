@@ -123,13 +123,19 @@ function handleStartupFailure(raw: unknown): void {
   location.reload();
 }
 
+import { debugLog, mountDebugLog } from "./debug-log.ts";
+
 function watchStartupFailures(): void {
   window.addEventListener("error", (event) => {
     // Resource and cross-origin noise carries no error object; only real throws count.
     if (event.error === undefined || event.error === null) return;
+    debugLog.record("runtime-error");
     handleStartupFailure(event.error);
   });
-  window.addEventListener("unhandledrejection", (event) => handleStartupFailure(event.reason));
+  window.addEventListener("unhandledrejection", (event) => {
+    debugLog.record("promise-error");
+    handleStartupFailure(event.reason);
+  });
   window.addEventListener(WORLD_FAILURE_EVENT, (event) => handleStartupFailure((event as CustomEvent).detail));
 }
 
@@ -164,6 +170,8 @@ function requestOptionalGameFonts(): void {
 
 async function start(): Promise<void> {
   mountBuildBadge();
+  debugLog.record("loading-started");
+  mountDebugLog(document);
   requestOptionalGameFonts();
   watchStartupFailures();
   // A seed that failed on the previous load is reported once, in the dialog below.
@@ -219,4 +227,7 @@ function seedHookSet(): boolean {
   return (globalThis as { __ADVISOR_SEED__?: unknown }).__ADVISOR_SEED__ !== undefined;
 }
 
-start().catch(handleStartupFailure);
+start().catch((error) => {
+  debugLog.record("startup-error");
+  handleStartupFailure(error);
+});
