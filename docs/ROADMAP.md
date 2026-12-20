@@ -128,6 +128,18 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S007-005-005 — Add scene-lit normal maps to large world surfaces ([#1098](https://github.com/sgoxel/The_Advisor_Game/issues/1098))
 - WP-S010-005-005 — Tie home lighting to actual occupancy at fantasy 22:00–05:00; keep twilight cosmetic ([#545](https://github.com/sgoxel/The_Advisor_Game/issues/545))
 
+#### [WP-S007-005-011 — FPS grass: compare fixed crossed quads in the existing shared draw](https://github.com/sgoxel/The_Advisor_Game/issues/1169)
+
+#### [WP-S007-005-012 — Publish an opt-in 120┬░ grass preview with seeded irregular X/+ cards](https://github.com/sgoxel/The_Advisor_Game/issues/1170)
+
+#### [WP-S007-005-013 — Reuse the FPS grass buffer across visible-sector changes](https://github.com/sgoxel/The_Advisor_Game/issues/1173)
+
+#### [WP-S007-005-014 — Fill visible grass in interleaved 25/50/75/100 percent stages](https://github.com/sgoxel/The_Advisor_Game/issues/1174)
+
+#### [WP-S007-005-015 — Keep nearby FPS grass dense and thin the distance by 25% overall](https://github.com/sgoxel/The_Advisor_Game/issues/1177)
+
+#### [WP-S007-005-016 — Enable distance grass on the ordinary game address without preview parameters](https://github.com/sgoxel/The_Advisor_Game/issues/1180)
+
 ### Sky & lighting
 
 - WP-S007-006-001 — Render local-time sky gradients, clouds, stars and a crescent moon ([#1001](https://github.com/sgoxel/The_Advisor_Game/issues/1001))
@@ -136,6 +148,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S007-006-004 — Keep moonless FPS nights dark but readable ([#1091](https://github.com/sgoxel/The_Advisor_Game/issues/1091))
 - WP-S007-006-009 — Fix FPS sky shader compilation on WebGL2 ([#1106](https://github.com/sgoxel/The_Advisor_Game/issues/1106))
 - WP-S007-006-003 — Gently twinkle selected NASA stars in Globe and nighttime FPS ([#1090](https://github.com/sgoxel/The_Advisor_Game/issues/1090))
+
+#### [WP-S007-006-010 — Prevent the brown first FPS sky frame on mobile entry](https://github.com/sgoxel/The_Advisor_Game/issues/1168)
 
 ## STAGE S008 — Map Interface, Camera & Accessibility
 
@@ -211,6 +225,10 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S009-007-015 — [Nice-to-have] Adopt PlayCanvas NPC route presentation and local queries where beneficial — Evaluation required; adoption optional ([#1156](https://github.com/sgoxel/The_Advisor_Game/issues/1156))
 - WP-S009-007-016 — [Nice-to-have] Adopt PlayCanvas visibility culling and spatial partitioning where beneficial — Evaluation required; adoption optional ([#1157](https://github.com/sgoxel/The_Advisor_Game/issues/1157))
 - WP-S009-007-017 — [Nice-to-have] Adopt PlayCanvas compressed textures and atlas loading where beneficial — Evaluation required; adoption optional ([#1158](https://github.com/sgoxel/The_Advisor_Game/issues/1158))
+
+#### [WP-S009-004-003 — Scope exhaustive zoom CI to changes that affect map and LOD](https://github.com/sgoxel/The_Advisor_Game/issues/1172)
+
+#### [WP-S009-004-004 — Keep a local in-game log and add a closed-by-default diagnostics popup](https://github.com/sgoxel/The_Advisor_Game/issues/1182)
 
 ## STAGE S010 — Advisor Gameplay, Interiors & Campaign Persistence
 
