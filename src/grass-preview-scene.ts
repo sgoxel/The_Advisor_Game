@@ -5,6 +5,8 @@ import {elevationToRenderY,type LocalRenderFrame} from "./render-frame.ts";
 import { windPhase } from "./wind.ts";
 import {grassPreviewAngles} from "./grass-preview-angles.ts";
 import {StableGrassSlots,uploadGrassRanges} from "./grass-preview-slots.ts";
+import {grassHorizontalDistanceFrom,selectDistanceGrass,GRASS_DENSITY_REFRESH_M,GRASS_DISTANCE_KEEP_M,
+  GRASS_DISTANCE_WIDTH_FULL_M,GRASS_DISTANCE_WIDTH_GAIN} from "./grass-distance-density.ts";
 
 const side=128,columns=4,rows=2;
 function atlas(device:pc.GraphicsDevice){
@@ -78,6 +80,8 @@ const vs=/* glsl */`
  uniform vec3 foliageUp;
  uniform float foliageOverhead;
  uniform vec4 grassNaturalBounds;
+ uniform vec3 grassRange;
+ uniform vec3 grassEye;
  uniform float foliagePhase;
  varying vec2 spriteUV;
  varying vec3 groundColor;
@@ -95,6 +99,11 @@ const vs=/* glsl */`
   float depth=shrub?vertex_texCoord1.x*1.04:grassW*.78;
   float h=mix(nominalH,depth,foliageOverhead);
   float width=shrub?vertex_texCoord1.x:grassW*(vertex_texCoord1.x>0.?2.:1.);
+  if(!shrub && vertex_texCoord1.x>0. && grassRange.z>0.) {
+   float d=length(vertex_position.xz-grassEye.xz);
+   // Wide-safe roots already reserve the old conservative diagonal; the wider fixed axis fits inside it.
+   width *= 1. + grassRange.z*smoothstep(grassRange.x,grassRange.y,d);
+  }
   float y=vertex_normal.y;
   float gust=sin(foliagePhase+vertex_normal.z)*y*y*nominalH*.105;
   // Shrubs are unchanged. The two grass cards use orthogonal fixed world axes.
@@ -131,6 +140,8 @@ const vwg=/* wgsl */`
  uniform foliageUp: vec3f;
  uniform foliageOverhead: f32;
  uniform grassNaturalBounds: vec4f;
+ uniform grassRange: vec3f;
+ uniform grassEye: vec3f;
  uniform foliagePhase: f32;
  varying spriteUV: vec2f;
  varying groundColor: vec3f;
@@ -148,7 +159,11 @@ const vwg=/* wgsl */`
   let nominalH=select(grassH,i.vertex_texCoord1.y,shrub);
   let depth=select(grassW*.78,i.vertex_texCoord1.x*1.04,shrub);
   let h=mix(nominalH,depth,uniform.foliageOverhead);
-  let width=select(grassW*select(1.0,2.0,i.vertex_texCoord1.x>0.),i.vertex_texCoord1.x,shrub);
+  var width=select(grassW*select(1.0,2.0,i.vertex_texCoord1.x>0.),i.vertex_texCoord1.x,shrub);
+  if(!shrub && i.vertex_texCoord1.x>0. && uniform.grassRange.z>0.) {
+   let d=length(i.vertex_position.xz-uniform.grassEye.xz);
+   width *= 1. + uniform.grassRange.z*smoothstep(uniform.grassRange.x,uniform.grassRange.y,d);
+  }
   let y=i.vertex_normal.y;
   let gust=sin(uniform.foliagePhase+i.vertex_normal.z)*y*y*nominalH*.105;
   let side=sign(i.vertex_normal.x)*.5;
@@ -190,6 +205,11 @@ export function createGroundBillboards(app:pc.AppBase,parent:pc.Entity,frame:Loc
  ]);
  let key="",lastRebase=-1,count=0,shrubCount=0,wideGrassCount=0,sampled=0,batches=0,over=0;
  let meshCreates=0,positionUploadBytes=0,styleUploadBytes=0,indexUploadBytes=0;
+ let densityFocus:ReturnType<typeof grassHorizontalDistanceFrom>|undefined;
+ let density:Omit<ReturnType<typeof selectDistanceGrass>,"roots">|undefined;
+ const grassRange=Float32Array.from([elevationToRenderY(GRASS_DISTANCE_KEEP_M),elevationToRenderY(GRASS_DISTANCE_WIDTH_FULL_M),0]);
+ const grassEye=new Float32Array(3);
+ mat.setParameter("grassRange",grassRange);mat.setParameter("grassEye",grassEye);
  function allocate(){
    const vertexCount=pool.capacity*4;
    const format=new pc.VertexFormat(app.graphicsDevice,[
@@ -228,14 +248,24 @@ export function createGroundBillboards(app:pc.AppBase,parent:pc.Entity,frame:Loc
  mat.setParameter("foliageRight",rightUniform);mat.setParameter("foliageUp",upUniform);mat.setParameter("foliageLight",lightUniform);
  app.once("destroy",()=>{entity.destroy();geometry?.mesh.destroy();mat.destroy();tex.destroy();});
  return {
-  update(parts:readonly {serial:number;rootSprites:{roots:readonly BillboardRoot[];sampled:number}}[],camera:pc.Entity,time:number,light:ArrayLike<number>,shown:boolean,focus:{x:number;z:number}){
+  update(parts:readonly {serial:number;rootSprites:{roots:readonly BillboardRoot[];sampled:number}}[],camera:pc.Entity,time:number,light:ArrayLike<number>,shown:boolean,focus:{x:number;z:number},distanceLod=false){
     entity.enabled=shown&&parts.length>0;if(!entity.enabled)return;
-    const now=frame.stats.rebases+"/"+parts.map(p=>p.serial).sort((a,b)=>a-b).join("/");
-    if(now!==key){
+    const now=frame.stats.rebases+"/"+Number(distanceLod)+"/"+parts.map(p=>p.serial).sort((a,b)=>a-b).join("/");
+    const densityMoved=distanceLod&&(!densityFocus||densityFocus(focus)>=GRASS_DENSITY_REFRESH_M);
+    const eye=camera.getPosition();
+    grassEye.set([eye.x,eye.y,eye.z]);
+    grassRange[2]=distanceLod?GRASS_DISTANCE_WIDTH_GAIN:0;
+    if(now!==key||densityMoved){
       key=now;batches++;
       const slots=parts.flatMap(p=>[...p.rootSprites.roots]);
       if(slots.length>BILLBOARD_BASE_CARD_LIMIT)slots.sort((a,b)=>Math.hypot(a.x-focus.x,a.z-focus.z)-Math.hypot(b.x-focus.x,b.z-focus.z));
-      const roots=selectBillboardCards(slots);
+      const baseline=selectBillboardCards(slots);
+      let roots:readonly BillboardRoot[]=baseline;
+      if(distanceLod){
+        densityFocus=grassHorizontalDistanceFrom(focus);
+        const {roots:retained,...audit}=selectDistanceGrass(baseline,densityFocus);
+        roots=retained;density=audit;
+      }else{densityFocus=undefined;density=undefined;}
       count=roots.length;shrubCount=roots.filter(r=>r.kind==="shrub").length;
       wideGrassCount=roots.filter(r=>r.wideGrassSafe).length;
       sampled=parts.reduce((n,p)=>n+p.rootSprites.sampled,0);
@@ -298,7 +328,7 @@ export function createGroundBillboards(app:pc.AppBase,parent:pc.Entity,frame:Loc
     mat.setParameter("foliagePhase",currentPhase);
   },
   evidence(){return {count:entity.enabled?count:0,shrubCount:entity.enabled?shrubCount:0,grassCount:entity.enabled?count-shrubCount:0,triangles:entity.enabled?(count*2-shrubCount)*2:0,sampled,batches,draws:entity.enabled&&geometry&&pool.count?1:0,wideGrassCount,grassWidthMultiplier:2,grassTiltDegrees:0,grassFixedCross:true,cardCap:BILLBOARD_CARD_CAP,stagingBytes:geometry?geometry.vb.numBytes+geometry.ib.numBytes:0,meshCreates,initializedSlots:pool.initialized,positionUploadBytes,styleUploadBytes,indexUploadBytes,
-    overhead:over,right:[...rightUniform],up:[...upUniform],windPhase:currentPhase};},
+    density,grassFarWidthMultiplier:1+grassRange[2],overhead:over,right:[...rightUniform],up:[...upUniform],windPhase:currentPhase};},
    /** Evidence only: pin the breeze to an exact phase, or null to return to real time. */
    setSyntheticPhase(phase:number|null){syntheticPhase=typeof phase==="number"&&Number.isFinite(phase)?phase:null;}
   };
