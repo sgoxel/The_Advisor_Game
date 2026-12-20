@@ -40,6 +40,7 @@ import { residentFootRingGeometry } from "./resident-foot-ring.ts";
 import { separateVisibleActors } from "./actor-separation.ts";
 import { createAmbientChatter, type ChatterActor } from "./ambient-chatter.ts";
 import { setupUiShell } from "./ui-shell.ts";
+import { debugLog } from "./debug-log.ts";
 import { emptyInventory, itemsHeldBy, parseInventory, seededItems, serializeInventory, type InventoryState } from "./inventory.ts";
 import { performItemTransfer } from "./item-transfer.ts";
 import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, type LitBuilding } from "./night-lighting.ts";
@@ -3174,8 +3175,10 @@ async function start() {
   const clockEyebrow = document.querySelector(".world-clock .eyebrow");
   if (clockEyebrow) clockEyebrow.textContent = "LOCAL TIME · 24×";
   const device = await createRenderer(canvas);
+  debugLog.record(device.deviceType === "webgpu" ? "renderer-webgpu" : "renderer-webgl2");
   canvas = device.canvas as HTMLCanvasElement;
   device.on("devicelost", () => {
+    debugLog.record("renderer-lost");
     rendererLossCount++;
     rendererState.phase = "lost";
     if(inspection?.touch)endTouchInspection(true);
@@ -3191,6 +3194,7 @@ async function start() {
     showRendererActions();
   });
   device.on("devicerestored", () => {
+    debugLog.record("renderer-restored");
     rendererState.phase = "ready";
     rendererState.error = "";
     errorText = "";
@@ -6175,6 +6179,7 @@ async function start() {
   mountAdvisorPanel();
   // Compact shell: icon dock, segmented tabs, shortcuts and the help sheet.
   // Every action forwards to the authoritative controls above.
+  debugLog.record("controls-ready");
   setupUiShell({
     findNearestResident: () => {
       nearestResidentPending = true;
