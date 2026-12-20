@@ -6,12 +6,15 @@ import {workerNameForSeed,WORLD_SEED} from "./config.ts";
 import type {Tile} from "./world.ts";
 import type {LocalRenderFrame} from "./render-frame.ts";
 import {createGroundBillboards} from "./grass-preview-scene.ts";
+import {createGroundBillboards as createMapGrass} from "./ground-billboard-scene.ts";
 import {grassSectorOverlaps} from "./grass-sector-prototype.ts";
 import type {BillboardGround} from "./ground-billboard-data.ts";
 import type {GroundBillboardReply,GroundBillboardRequest,GroundBillboardResult} from "./ground-billboard-worker.ts";
 export type BillboardInput=Readonly<{tile:Tile;serial:number;terrain:BillboardGround}>;
-export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,frame:LocalRenderFrame){
- const scene=createGroundBillboards(app,parent,frame);
+export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,frame:LocalRenderFrame,preview120=false){
+ let cameraGrass:ReturnType<typeof createGroundBillboards>|undefined;
+ let mapGrass:ReturnType<typeof createMapGrass>|undefined;
+ let usesCameraGrass=false,syntheticPhase:number|null=null;
  let worker:Worker|undefined,pending:GroundBillboardRequest|undefined,fault=false,seq=0;
  const drawn=new Map<number,GroundBillboardResult>(),failed=new Set<number>();
  const pool=new Map<number, {x:number;z:number;radius:number}>();
@@ -34,7 +37,11 @@ export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,fram
  return {
    update(visible:boolean,tiles:readonly BillboardInput[],camera:pc.Entity,now:number,light:ArrayLike<number>,focus:{x:number;z:number}){
      candidates=visible?tiles.length:0;
-     limited=visible&&camera.camera?.projection===PROJECTION_PERSPECTIVE;
+     const fps=camera.camera?.projection===PROJECTION_PERSPECTIVE;
+     usesCameraGrass=preview120||fps;
+     // Keep the ordinary lens and its full vegetation footprint. The narrower
+     // camera sector remains exclusive to the original comparison preview.
+     limited=visible&&preview120&&fps;
      let scoped=visible?tiles:[];
      if(limited){
        const heading=camera.forward, n=Math.hypot(heading.x,heading.z), eye=camera.getPosition();
@@ -80,13 +87,33 @@ export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,fram
         dispatched++;worker.postMessage(pending);
        }
      }
-     scene.update(desired.flatMap(d=>{
+     const parts=desired.flatMap(d=>{
       const roots=drawn.get(d.serial);
       return roots?[{serial:d.serial,rootSprites:roots}]:[];
-     }),camera,now,light,visible,focus,limited);
+     });
+     if(usesCameraGrass){
+       mapGrass?.update([],camera,now,light,false,focus);
+       if(!cameraGrass&&visible&&parts.length){
+         cameraGrass=createGroundBillboards(app,parent,frame);
+         cameraGrass.setSyntheticPhase(syntheticPhase);
+       }
+       cameraGrass?.update(parts,camera,now,light,visible,focus,fps);
+     }else{
+       cameraGrass?.update([],camera,now,light,false,focus);
+       if(!mapGrass&&visible&&parts.length){
+         mapGrass=createMapGrass(app,parent,frame);
+         mapGrass.setSyntheticPhase(syntheticPhase);
+       }
+       mapGrass?.update(parts,camera,now,light,visible,focus);
+     }
    },
-   evidence(){return {...scene.evidence(),tiles:desired.filter(q=>drawn.has(q.serial)).length,expected:desired.length,candidates,dispatched,reused,outgoing,cached:drawn.size,sector:limited?120:360,pending:pending?.tile.key??null,failed:failed.size,workerFault:fault};},
-    /** Evidence only: pass an exact breeze phase through to the scene, or null for real time. */
-    setSyntheticPhase(phase:number|null){scene.setSyntheticPhase(phase);}
+   evidence(){
+     const scene=(usesCameraGrass?cameraGrass:mapGrass)?.evidence();
+     return {...scene,mode:usesCameraGrass?"fixed-grass":"map-grass",
+       tiles:desired.filter(q=>drawn.has(q.serial)).length,expected:desired.length,candidates,dispatched,reused,outgoing,cached:drawn.size,
+       sector:limited?120:360,pending:pending?.tile.key??null,failed:failed.size,workerFault:fault};
+   },
+   /** Evidence only: pass an exact breeze phase through to the scene, or null for real time. */
+    setSyntheticPhase(phase:number|null){syntheticPhase=phase;cameraGrass?.setSyntheticPhase(phase);mapGrass?.setSyntheticPhase(phase);}
  };
 }
