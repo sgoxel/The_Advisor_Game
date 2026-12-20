@@ -21,6 +21,8 @@ import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
 import {captureInspectionTileSource,createInspectionDetailCache,type InspectionTileSource} from "./inspection-detail-cache.ts";
 import {urgentTerrainTrimPressure} from "./urgent-terrain-pressure.ts";
 import type {createGroundBillboardDriver,BillboardInput} from "./ground-billboard-driver.ts";
+// Opt-in only; an ordinary Pages visit still uses the original grass renderer and lens.
+const grassPreview=new URLSearchParams(location.search).get("grassPrototype")==="120";
 import {windPhase} from "./wind.ts";
 import type {startCampaignWolves} from "./wolf-game-boot.ts";
 import type {NativeEvidenceLease} from "./wolf-native-evidence-cache.ts";
@@ -1259,7 +1261,8 @@ function applyPresentation() {
       camera.setPosition(eye.x,eye.y,eye.z);
       camera.lookAt(look.x,look.y,look.z);
       lens.projection=pc.PROJECTION_PERSPECTIVE;
-      lens.fov=inspectionVerticalFov(inspection.touch,view.aspect);
+      const verticalFov=inspectionVerticalFov(inspection.touch,view.aspect);
+      lens.fov=grassPreview?Math.min(verticalFov,2*Math.atan(Math.tan(89.9*Math.PI/360)/view.aspect)*180/Math.PI):verticalFov;
       lens.nearClip=elevationToRenderY(INSPECTION_LENS.nearM);
       lens.farClip=elevationToRenderY(graphicsPreferences.distanceM);
       if(sunLight)sunLight.shadowDistance=elevationToRenderY(INSPECTION_LENS.farM);
@@ -4284,7 +4287,8 @@ async function start() {
     }
     if(spritesVisible&&!groundBillboardRequested){
       groundBillboardRequested=true;
-      void import("./ground-billboard-driver.ts").then(({createGroundBillboardDriver})=>{
+      const grassDriver=grassPreview?import("./grass-preview-driver.ts"):import("./ground-billboard-driver.ts");
+      void grassDriver.then(({createGroundBillboardDriver})=>{
         groundBillboards=createGroundBillboardDriver(app,flatRoot,renderFrame);
       }).catch(error=>console.warn("Decorative vegetation could not be displayed",error));
     }
