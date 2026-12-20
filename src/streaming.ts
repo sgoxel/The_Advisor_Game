@@ -88,6 +88,8 @@ export type GeometryBufferSet = Record<
     indices: ArrayBufferView;
     uvs?: ArrayBufferView;
     forestCoarseTint?: ArrayBufferView;
+    leafyWind?: ArrayBufferView;
+    leafyDensityEnds?: ArrayBufferView;
   }
 >;
 
@@ -104,6 +106,8 @@ export function estimateGeometryBytes(data: object): number {
     bytes += geometry.indices?.byteLength ?? 0;
     bytes += geometry.uvs?.byteLength ?? 0;
     bytes += geometry.forestCoarseTint?.byteLength ?? 0;
+    bytes += geometry.leafyWind?.byteLength ?? 0;
+    bytes += geometry.leafyDensityEnds?.byteLength ?? 0;
   }
   return bytes;
 }

@@ -39,6 +39,8 @@ export type Geometry = {
    * WebGPU rejected the whole foliage render pipeline, drawing nothing (the
    * intermittent dark-green frame). One float per vertex gives a 4-byte stride. */
   leafSway?: Float32Array;
+  leafyWind?: Float32Array;
+  leafyDensityEnds?: Uint32Array;
 };
 /** Half-open index-buffer offsets, always on triangle boundaries. */
 export type StructureSurfaceRange = readonly [start:number,end:number];
@@ -54,6 +56,7 @@ export type TileGeometry = {
   fpsDistantHomes?: Geometry;
   /** Sparse canonical forest crowns, visible only in High FPS. */
   fpsDistantCanopy?: Geometry;
+  fpsMidNature?: Geometry;
   /** Shallow rendered street/path ribbons over authoritative dry ground. */
   inspectionGroundOverlays?: readonly StructureSurfaceRange[];
   /** Base fine-mesh tops, excluding interleaved skirts and later water underlay. */
@@ -64,6 +67,7 @@ export type TileGeometry = {
   inspectionRailTreads?: readonly StructureSurfaceRange[];
   nature: Geometry;
   streetTrees?: Geometry;
+  fpsRoadsideTrees?: Geometry;
   detail: Geometry;
   closeDetail?: Geometry;
   nightGlow?: Geometry;

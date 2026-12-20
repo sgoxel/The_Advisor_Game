@@ -21,6 +21,17 @@ export function forestCoverForTile(tile: Tile) {
   return forestCover(tile, false);
 }
 export const FPS_FOREST_CROWN_LIMIT = 192;
+const DISTANT_FOREST_STRIDE=16;
+const distantForestPhase=(row:number)=>coordinateValue(0,row,935)%DISTANT_FOREST_STRIDE;
+/** Conservative shared prefix: every actual coarse tree satisfies this gate.
+ * A capped coarse tile may omit some eligible IDs; keeping them in this very
+ * small prefix is safer than ever fading an old shared crown out at promotion. */
+export function isFpsSparseForestIdentity(code:string):boolean{
+  const address=/\/FOREST\/TREE\/(-?\d+)\/(\d+)$/.exec(code);
+  if(!address)return false;
+  const row=Number(address[1]),column=Number(address[2]);
+  return row%DISTANT_FOREST_STRIDE===0 && column%DISTANT_FOREST_STRIDE===distantForestPhase(row);
+}
 export function fpsForestCoverForTile(tile: Tile) {
   return forestCover(tile, true);
 }
@@ -30,14 +41,14 @@ function forestCover(tile: Tile, distant: boolean) {
   if (distant ? fine || tile.size > 256 : !fine) return { patches, fine };
   // Sparse picks are a subset of the exact fine lattice. The phase belongs to
   // the canonical row, not the render tile, so clipping never rerolls crowns.
-  const stride = distant ? 16 : 1;
+  const stride = distant ? DISTANT_FOREST_STRIDE : 1;
   const clearingsFor = (t: Tile) => nearbyWilderness(t.minX+t.size/2,t.minZ+t.size/2,t.size+8,24)
     .filter(site=>!["forest","lake","waterfall","hill"].includes(site.kind)&&!(site.kind==='cliff'&&site.code.includes('/COUNTRYSIDE/')));
   const nearClearings = distant ? [] : clearingsFor(tile);
   const clearingCache = new Map<string, ReturnType<typeof clearingsFor>>();
   for (let gz = Math.floor(tile.minZ / spacing); gz < Math.ceil((tile.minZ + tile.size) / spacing); gz++) {
     if (distant && ((gz % stride) + stride) % stride !== 0) continue;
-    const phase = distant ? coordinateValue(0, gz, 935) % stride : 0;
+    const phase = distant ? distantForestPhase(gz) : 0;
     const latitude = sourceToLonLat(0, (gz + .5) * spacing).lat,
       columns = Math.max(1, Math.floor(SOURCE_PRESENTATION_WIDTH * Math.max(.15, Math.cos(latitude)) / spacing)),
       stepX = SOURCE_PRESENTATION_WIDTH / columns;
