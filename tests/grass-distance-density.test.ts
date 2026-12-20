@@ -4,10 +4,12 @@ import {grassDistanceWidthMultiplier,selectDistanceGrass} from "../src/grass-dis
 import {billboardCardDimensions,wideGrassGuardRadius} from "../src/ground-billboard-data.ts";
 
 test("distance budget retains all close grass and shrubs, drops an exact quarter, and progressively reduces annuli",()=>{
-  const grass=Array.from({length:4000},(_,i)=>({kind:"grass" as const,variant:i,x:(i%100)*.001,z:[10,45,100,240][i%4]}));
+  const grass=Array.from({length:4000},(_,i)=>({kind:"grass" as const,variant:i,wideGrassSafe:i%2===1,x:(i%100)*.001,z:[10,45,100,240][i%4]}));
   const shrub={kind:"shrub" as const,variant:1,x:3,z:240};
   const input=[...grass,shrub],before=selectDistanceGrass(input,r=>r.z);
   assert.equal(before.removed,1000);
+  assert.equal(before.farthestSafeMetres,240);
+  assert.equal(before.maxAppliedWidth,1.25);
   assert.deepEqual(before.ranges,[1000,1000,1000,1000]);
   assert.equal(before.kept[0],1000);
   for(let i=1;i<4;i++)assert(before.kept[i]<before.kept[i-1]);
@@ -21,7 +23,7 @@ test("no distant roots means no forced thinning; growth is smooth, bounded and i
   assert.equal(selectDistanceGrass([root],()=>25).removed,0);
   assert.equal(grassDistanceWidthMultiplier(25,true),1);
   assert.equal(grassDistanceWidthMultiplier(160,true),1.25);
-  assert(grassDistanceWidthMultiplier(85,true)>1&&grassDistanceWidthMultiplier(85,true)<1.25);
+  assert(grassDistanceWidthMultiplier(55,true)>1&&grassDistanceWidthMultiplier(55,true)<1.25);
   assert.equal(grassDistanceWidthMultiplier(160,false),1);
   for(const radiusM of [.15,.6,1.1,5])for(const heightM of [.1,.48,1.5]){
     const {width,height}=billboardCardDimensions({...root,radiusM,heightM});

@@ -1,13 +1,13 @@
 import {CANONICAL_METRES_PER_SOURCE_UNIT,sourceToLonLat,wrapSourceX} from "./planet.ts";
 
 export const GRASS_DISTANCE_KEEP_M=25;
-export const GRASS_DISTANCE_WIDTH_FULL_M=140;
+export const GRASS_DISTANCE_WIDTH_FULL_M=85;
 export const GRASS_DISTANCE_WIDTH_GAIN=.25;
 export const GRASS_DENSITY_REFRESH_M=3;
 const BUCKETS=256;
 
 type Point=Readonly<{x:number;z:number}>;
-type Root=Point & {kind:"grass"|"shrub";variant:number};
+type Root=Point & {kind:"grass"|"shrub";variant:number;wideGrassSafe?:boolean};
 
 export function grassHorizontalDistanceFrom(eye:Point){
   const xScale=Math.cos(sourceToLonLat(eye.x,eye.z).lat)*CANONICAL_METRES_PER_SOURCE_UNIT;
@@ -28,7 +28,7 @@ function grassSeed(root:Root) {
   return (h^(h>>>16))>>>0;
 }
 
-const band=(m:number)=>m<=GRASS_DISTANCE_KEEP_M?0:m<=65?1:m<=GRASS_DISTANCE_WIDTH_FULL_M?2:3;
+const band=(m:number)=>m<=GRASS_DISTANCE_KEEP_M?0:m<=65?1:m<=140?2:3;
 
 /** Exact quarter removal where permitted. Weighted priorities avoid distance rings
  * and a spatial hash scatters survivors. Counting buckets only sort the tie
@@ -36,13 +36,13 @@ const band=(m:number)=>m<=GRASS_DISTANCE_KEEP_M?0:m<=65?1:m<=GRASS_DISTANCE_WIDT
 export function selectDistanceGrass<T extends Root>(roots:readonly T[],distance:(p:T)=>number){
   const ranges=[0,0,0,0],kept=[0,0,0,0],binCount=new Uint16Array(BUCKETS);
   const bins=new Uint8Array(roots.length),bands=new Int8Array(roots.length).fill(-1);
-  const scores=new Float64Array(roots.length);
+  const scores=new Float64Array(roots.length),distances=new Float32Array(roots.length);
   let total=0,eligible=0;
   for(let i=0;i<roots.length;i++){
     const root=roots[i];
     if(root.kind!=="grass")continue;
     total++;
-    const m=distance(root);
+    const m=distance(root);distances[i]=m;
     const b=band(m);
     bands[i]=b;ranges[b]++;
     // Keep an extra three metre margin between movement-triggered updates.
@@ -63,10 +63,11 @@ export function selectDistanceGrass<T extends Root>(roots:readonly T[],distance:
   if(remaining)for(let i=0;i<roots.length;i++)if(bins[i]===threshold)boundary.push(i);
   boundary.sort((a,b)=>scores[b]-scores[a]||roots[a].x-roots[b].x||roots[a].z-roots[b].z||roots[a].variant-roots[b].variant);
   const cutoff=new Set(boundary.slice(0,remaining));
-  const result=roots.filter((_r,i)=>{
+  let farthestSafeMetres=0;
+  const result=roots.filter((r,i)=>{
     if(remove&&(bins[i]>threshold||cutoff.has(i)))return false;
-    if(bands[i]>=0)kept[bands[i]]++;
+    if(bands[i]>=0){kept[bands[i]]++;if(r.wideGrassSafe)farthestSafeMetres=Math.max(farthestSafeMetres,distances[i]);}
     return true;
   });
-  return {roots:result,baseline:total,removed:remove,ranges,kept};
+  return {roots:result,baseline:total,removed:remove,ranges,kept,farthestSafeMetres,maxAppliedWidth:grassDistanceWidthMultiplier(farthestSafeMetres,true)};
 }
