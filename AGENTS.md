@@ -30,3 +30,7 @@ Every issue must have a finite scope and an explicit `Done when` checklist in it
 - State the smallest reproducible verification that proves the outcome. Specify the applicable reference setup, action, sample size, evidence, measurable threshold when relevant, and what counts as failure. A pass/fail observable condition is sufficient when a number would not clarify the result.
 - Specify any release or integration requirement explicitly, including which dependency is needed for this issue and which work is verified separately. Do not leave completion waiting on an unspecified future feature or an open-ended optimization target.
 - Close as completed only when all listed checks pass and the evidence is linked from the issue. If publication is in scope, also verify the identified live build. Follow the owner-protected review and closure rules above; do not reduce an agreed quality gate to make an issue appear finished.
+
+## Required WP identifiers and ROADMAP titles
+
+Before opening any new GitHub issue, select a unique WP code in its relevant ROADMAP stage and check both existing issues and the ROADMAP for collisions. The actual GitHub issue title must start with the canonical WP code. Put the identical full title in a linked ROADMAP heading in the matching section. Update the title and linked heading together if the scope is renamed. Do not treat an issue without both entries as properly recorded.
