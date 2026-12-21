@@ -11,6 +11,9 @@ export type CaveInteriorPlan = Readonly<{
   entranceId:string; rooms:readonly CaveRoom[]; links:readonly CaveLink[];
 }>;
 
+export const CAVE_FLOOR_GRADE=.18;
+export const caveFloorAtDepth=(inwardM:number)=>-CAVE_FLOOR_GRADE*Math.max(0,inwardM);
+
 const idBits=(s:string)=>{
   let n=2166136261;
   for(let i=0;i<s.length;i++)n=Math.imul(n^s.charCodeAt(i),16777619);
@@ -27,8 +30,9 @@ export function planCaveInterior(seed:string,mouth:CaveMouthFootprint):CaveInter
   const branch=(bits&1)!==0, turn=(bits&2)?-1:1;
   const bend=2.55+((bits>>>2)&7)*.18, hallRadius=3.8+((bits>>>8)&3)*.35;
   const rooms:CaveRoom[]=[],links:CaveLink[]=[];
-  function room(key:string,role:CaveRoom["role"],point:Point,radiusM:number,clearanceM:number){
-     const value={id:base+"/"+key,role,point,radiusM,clearanceM};
+  function room(key:string,role:CaveRoom["role"],point:readonly [number,number],radiusM:number,clearanceM:number){
+     const [x,z]=point;
+     const value:CaveRoom={id:base+"/"+key,role,point:[x,z,z===0?0:caveFloorAtDepth(z)],radiusM,clearanceM};
      rooms.push(value);return value;
   }
   const link=(a:CaveRoom,b:CaveRoom,widthM:number)=>{
@@ -38,18 +42,18 @@ export function planCaveInterior(seed:string,mouth:CaveMouthFootprint):CaveInter
     return true;
   };
   const mouthWidth=Math.min(3,mouth.widthM);
-  const entry=room("MOUTH","threshold",[0,0,0],mouthWidth/2,2.15);
-  const a=room("A","turn",[0,6,-1.2],1.35,2.65);
-  const b=room("B","turn",[turn*bend,12,-2.65],1.55,2.8);
-  const c=room("C",branch?"junction":"turn",[-turn*bend,20,-4.0],2.0,3);
+  const entry=room("MOUTH","threshold",[0,0],mouthWidth/2,2.15);
+  const a=room("A","turn",[0,6],1.35,2.65);
+  const b=room("B","turn",[turn*bend,12],1.55,2.8);
+  const c=room("C",branch?"junction":"turn",[-turn*bend,20],2.0,3);
   if(!link(entry,a,mouthWidth)||!link(a,b,2.65)||!link(b,c,2.6))return;
   if(branch){
-    const hall=room("HALL","hall",[0,29,-5.45],hallRadius,4.3);
-    const pocket=room("POCKET-A","pocket",[turn*(bend+4.6),20,-4.28],1.5,2.6);
-    const branchEnd=room("POCKET-B","pocket",[-turn*(bend+5.9),36,-6.12],1.75,2.9);
+    const hall=room("HALL","hall",[0,29],hallRadius,4.3);
+    const pocket=room("POCKET-A","pocket",[turn*(bend+4.6),20],1.5,2.6);
+    const branchEnd=room("POCKET-B","pocket",[-turn*(bend+5.9),36],1.75,2.9);
     if(!link(c,hall,3.3)||!link(c,pocket,1.8)||!link(hall,branchEnd,1.9))return;
   }else{
-    const end=room("TURN-END","turn",[turn*.7,27,-5.35],2,2.9);
+    const end=room("TURN-END","turn",[turn*.7,27],2,2.9);
     if(!link(c,end,2.4))return;
   }
   return {interiorId:mouth.interiorId,recipeVersion:CAVE_ENTRY_VERSION,shape:branch?"branched-hall":"s-corridor",
