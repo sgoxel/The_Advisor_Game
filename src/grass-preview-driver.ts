@@ -1,3 +1,4 @@
+// CI routing verification only: no game behavior change.
 /** Bounded and non-blocking decorative preparation. The physical world
  * pipeline never awaits this render-only data. */
 import type * as pc from "playcanvas";
