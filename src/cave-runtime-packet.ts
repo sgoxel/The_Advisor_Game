@@ -37,6 +37,7 @@ export function caveMouthFootprint(receipt:CaveMouthReceipt):CaveMouthFootprint 
 export function prepareCaveMouthPacket(
   tile:Tile,data:TileGeometry,originalTopVertices:number,mouth:CaveMouthReceipt,
   plan:CaveInteriorPlan,sessionFrame:LocalRenderFrame,
+  kind:"cave"|"mine"="cave",createSection=buildCaveShell,
 ){
   if(tile.size!==2||tile.key!==mouth.tileKey||plan.interiorId!==mouth.interiorId)return;
   const tileFrame=cavePortalFrame(mouth,new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2)),
@@ -54,7 +55,7 @@ export function prepareCaveMouthPacket(
       {kind:"adaptive-prefix",surfaceVertices:originalTopVertices}:{kind:"tagged",ranges:data.inspectionTerrainTops??[]},
     (x,y,z)=>{const p=tileFrame.local(x*SCALE,z*SCALE);return {x:p.acrossM,inward:p.inwardM,y:y*SCALE-mouth.thresholdHeightM};},
     opening);
-  const opened=withoutCaveLeaf(data,mouth,tile.key);
+  const opened=withoutCaveLeaf(data,mouth,tile.key,kind);
   if(!terrain||!opened)return;
   opened.terrain=terrain.geometry;
   opened.inspectionTerrainTops=terrain.surfaceRanges;
@@ -63,7 +64,7 @@ export function prepareCaveMouthPacket(
   if(!collision)return;
   const initial=nearbyCaveSections(plan,plan.entranceId);
   const section=(ids:readonly string[])=>{
-    const shell=buildCaveShell(plan,ids);
+    const shell=createSection(plan,ids);
     const contact=shell&&buildCaveContact(shell,movement);
     if(!shell||!contact)return;
     const source=shell.geometry;

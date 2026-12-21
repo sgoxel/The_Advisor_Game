@@ -21,7 +21,7 @@ test("the original fine Moss Old Mine leaf is separate from both unchanged emitt
  assert.equal(b-a,30);
  assert.ok(d.structures.indices.length>b,"physical timber posts and beam are retained after the leaf");
  assert.ok((d.inspectionRailTreads?.length??0)===2);
- const open=withoutCaveLeaf({...d,caveMouthReceipts:d.mineMouthReceipts},mine,tile.key);
+ const open=withoutCaveLeaf(d,mine,tile.key,"mine");
  assert.ok(open);
  assert.deepEqual(open.structures.indices,Uint32Array.from([...d.structures.indices.slice(0,a),...d.structures.indices.slice(b)]));
  assert.equal(open.detail,d.detail);
