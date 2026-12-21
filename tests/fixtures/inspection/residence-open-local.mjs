@@ -5,8 +5,8 @@ import {createCampaign} from "../../../src/campaign.ts";
 import {sourceToLonLat} from "../../../src/planet.ts";
 import {sourceUnitsPerMetreAt} from "../../../src/physical-scale.ts";
 const [base,out,mode]=process.argv.slice(2);
-const early=mode==="briar-early",touch=mode==="briar-touch",deny=mode==="briar-denied",briar=mode==="briar"||early||touch||deny;
-const actor="ADVISOR-0126-KERRAN/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/0/VILLAGE/0/RESIDENT/"+(deny?52:briar?27:1);
+const debug=mode==="briar-debug",early=mode==="briar-early",touch=mode==="briar-touch"||debug,deny=mode==="briar-denied",briar=mode==="briar"||early||touch||deny;
+const actor="ADVISOR-0126-KERRAN/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/0/VILLAGE/0/RESIDENT/"+(deny||debug?52:briar?27:1);
 assert(base&&out);
 const u=new URL(base); assert.equal(u.hostname,"127.0.0.1");
 assert.equal(u.search,"","test the ordinary local URL without parameters");
@@ -43,11 +43,12 @@ try{
  assert(["webgl2","webgpu"].includes(report.backend),"native renderer required");
  assert.equal(await page.evaluate(()=>advisorWorld.seed),seed);
  await page.evaluate(p=>{advisorWorld.setEvidenceTick(12);advisorWorld.navigation.setFocus(p.lon,p.lat);advisorWorld.setHalfHeight(.18);},focus);
- await until(()=>{const s=advisorWorld.inspectionEvidence();return s.tiles>=9&&s.indexed===s.tiles;});
  report.stage="grounded-entry";
  if(touch){
+   // Touch only requests local FPS tiles after the ordinary zoom-in action.
    await page.locator("#zoom-in").tap({timeout:16000});
  }else{
+ await until(()=>{const s=advisorWorld.inspectionEvidence();return s.tiles>=9&&s.indexed===s.tiles;});
  const m=await page.evaluate(()=>[[610,380],[610,465],[690,500],[540,520],[780,515]].map(([x,y])=>({x,y})).find(p=>document.elementFromPoint(p.x,p.y)?.id==="world"));
  assert(m,"ordinary canvas must be visible");
  report.stage="grounded-entry";
@@ -72,6 +73,22 @@ try{
  if(briar){
    report.entryDecision=await page.evaluate(()=>advisorWorld.inspectionEvidence());
    assert.equal(report.entryDecision.projection,"perspective","the ordinary entry rejected all tested exterior stances");
+ }
+ const debugPanel=page.locator("#toggle-region-panel"),debugLogTab=page.locator("#region-tab-debug-log");
+ const debugSwitch=page.locator("#debug-mode-switch"),debugOutput=page.locator("#debug-log-output");
+ if(debug){
+   report.stage="debug-off";
+   assert.equal(await page.locator("#residence-door-action").isVisible(),false);
+   assert.equal((await page.evaluate(()=>advisorWorld.residencePrewarmEvidence())).opened,null);
+   await debugPanel.tap();await debugLogTab.tap();
+   assert.equal(await debugSwitch.isChecked(),false);
+   assert.equal(await debugOutput.isVisible(),false);
+   await debugSwitch.tap();
+   assert.equal(await debugSwitch.isChecked(),true);
+   assert.equal(await debugOutput.isVisible(),true);
+   assert.match(await debugOutput.inputValue(),/Loading started/);
+   await page.screenshot({path:out+"/debug-mode-popup.png",timeout:35000});
+   await debugPanel.tap();
  }
  if(deny){
    report.stage="foreign-home-denied";
@@ -123,7 +140,8 @@ try{
  report.opened=await page.evaluate(()=>advisorWorld.residencePrewarmEvidence().opened);
  assert.equal(report.opened.id,report.proof.draw.id);
  const access=await page.evaluate(()=>advisorWorld.residencePrewarmEvidence().cameraAccess);
- assert.equal(access?.scope,"camera-only");assert.equal(access?.actor,actor);
+ if(debug)assert.deepEqual(access,{ok:false,reason:"not-owner"},"debug opening does not grant Simulation ownership");
+ else {assert.equal(access?.scope,"camera-only");assert.equal(access?.actor,actor);}
  report.access=access;
  assert.equal(report.opened.serial,report.proof.draw.serial);
  assert(report.opened.clippedRoadTriangles>0,"real active structure mesh must contain the clipped overlay");
@@ -182,9 +200,20 @@ try{
    await go("return to entrance axis","x",0,.10,"KeyD","KeyA");
    await until(ground=>{const s=advisorWorld.inspectionEvidence();return s.pose?.grounded&&Math.abs(s.pose.feet.y-ground)<.06;},y,3000);
    report.stairPath.push({label:"ground floor after descent",...await sample()});
+   if(debug){
+     await debugPanel.tap();await debugLogTab.tap();await debugSwitch.tap();
+     assert.equal(await debugSwitch.isChecked(),false);
+     assert.equal(await debugOutput.isVisible(),false);
+     await debugPanel.tap();
+     assert((await page.evaluate(()=>advisorWorld.residencePrewarmEvidence())).opened,"egress stays possible");
+   }
    const exit=await go("walk out through actual doorway","z",-1.0,.12,"KeyW","KeyS");
    assert(Math.abs(exit.y-y)<.10&&exit.grounded,"outside on original ground");
-   assert.equal((await page.evaluate(()=>advisorWorld.residencePrewarmEvidence().opened))?.serial,report.opened.serial);
+   if(debug){
+     await until(()=>advisorWorld.residencePrewarmEvidence().opened===null,null,5000);
+     assert.equal(await page.locator("#residence-door-action").isVisible(),false);
+     report.debugRelocked=true;
+   }else assert.equal((await page.evaluate(()=>advisorWorld.residencePrewarmEvidence().opened))?.serial,report.opened.serial);
    if(touch){
      report.touch=await page.evaluate(()=>({attempts:window.__touchLockAttempts??0,locked:Boolean(document.pointerLockElement),
        w:innerWidth,h:innerHeight}));
@@ -192,7 +221,7 @@ try{
      assert.equal(report.touch.locked,false);
      assert(report.touch.h>report.touch.w,"actual portrait viewport");
    }
-   report.stage=touch?"briar-touch-up-down-out":"briar-up-down-out";
+   report.stage=debug?"debug-contact-and-safe-egress":touch?"briar-touch-up-down-out":"briar-up-down-out";
    assert.deepEqual(report.errors,[]);
  }else{
  report.stage="threshold-walk";

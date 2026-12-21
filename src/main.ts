@@ -50,6 +50,7 @@ import { separateVisibleActors } from "./actor-separation.ts";
 import { createAmbientChatter, type ChatterActor } from "./ambient-chatter.ts";
 import { setupUiShell } from "./ui-shell.ts";
 import { debugLog } from "./debug-log.ts";
+import { debugMode, inspectDoorMode, holdTemporaryDoor } from "./debug-mode.ts";
 import { emptyInventory, itemsHeldBy, parseInventory, seededItems, serializeInventory, type InventoryState } from "./inventory.ts";
 import { performItemTransfer } from "./item-transfer.ts";
 import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, type LitBuilding } from "./night-lighting.ts";
@@ -443,7 +444,7 @@ let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:nu
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
 let residenceOpenDraw:{key:string;serial:number;id:string;mesh:pc.Mesh;original:Uint32Array;road?:ResidenceRoadDraw;
-  walk?:ReturnType<typeof buildResidenceWalkContact>;frame:LocalRenderFrame}|undefined;
+  walk?:ReturnType<typeof buildResidenceWalkContact>;frame:LocalRenderFrame;debugOnly:boolean}|undefined;
 const activeFpsForest = new Set<string>();
 // Each mesh owns one index buffer; moving the primitive count only changes its
 // one submitted draw. Shared coarse trees are an always-drawn prefix.
@@ -1508,6 +1509,36 @@ function navigate(x: number, z: number, height = view.halfHeight) {
 }
 function makeGeometryMesh(g:Geometry) {
   if (g.positions.length === 0) return;
+  const candidateMesh = new pc.Mesh(app.graphicsDevice);
+  candidateMesh.setPositions(g.positions);
+  candidateMesh.setNormals(g.normals);
+  candidateMesh.setColors32(g.colors);
+  if (g.uvs) candidateMesh.setUvs(0, g.uvs);
+  if (g.forestCoarseTint) candidateMesh.setVertexStream(pc.SEMANTIC_ATTR8, g.forestCoarseTint, 4, undefined, pc.TYPE_UINT8, true);
+  // Tree-canopy breeze weight; only foliage geometry has it, and only the foliage
+  // material reads it, so no other mesh or material is affected.
+  // Float32 with one component => a 4-byte vertex stride. WebGPU requires the stride
+  // to be a multiple of 4; a 1-byte Uint8 stream made it reject the pipeline.
+  if (g.leafSway) candidateMesh.setVertexStream(pc.SEMANTIC_ATTR8, g.leafSway, 1, undefined, pc.TYPE_FLOAT32, false);
+  if (g.leafSway) {
+    foliageUploadStats.foliageMeshes++;
+    for (let v = 0; v < g.leafSway.length; v++) if (g.leafSway[v] > 0) foliageUploadStats.swayVertices++;
+    for (let v = 0; v < g.leafSway.length; v++) if (g.leafSway[v] > foliageUploadStats.swayPeak) foliageUploadStats.swayPeak = g.leafSway[v];
+  }
+  if(g.leafyWind) candidateMesh.setVertexStream(pc.SEMANTIC_ATTR9,g.leafyWind,2,undefined,pc.TYPE_FLOAT32,false);
+  candidateMesh.setIndices(g.indices);
+  candidateMesh.update(pc.PRIMITIVE_TRIANGLES);
+  if(g.leafyDensityEnds)fpsLeafyDensityEnds.set(candidateMesh,g.leafyDensityEnds);
+  return candidateMesh;
+}
+function uploadGeometry(
+  g: Geometry,
+  parent: pc.Entity,
+  name: string,
+  material: pc.StandardMaterial,
+  coverage = false,
+): pc.Mesh | undefined {
+  if (g.positions.length === 0) return;
   const mesh = new pc.Mesh(app.graphicsDevice);
   mesh.setPositions(g.positions);
   mesh.setNormals(g.normals);
@@ -1528,17 +1559,6 @@ function makeGeometryMesh(g:Geometry) {
   mesh.setIndices(g.indices);
   mesh.update(pc.PRIMITIVE_TRIANGLES);
   if(g.leafyDensityEnds)fpsLeafyDensityEnds.set(mesh,g.leafyDensityEnds);
-  return mesh;
-}
-function uploadGeometry(
-  g: Geometry,
-  parent: pc.Entity,
-  name: string,
-  material: pc.StandardMaterial,
-  coverage = false,
-): pc.Mesh | undefined {
-  const mesh=makeGeometryMesh(g);
-  if(!mesh)return;
   const bounds=g.leafyWind?mesh.aabb.clone():undefined;
   if(bounds&&g.leafyWind){
     const pad=leafyWindCullPad(g.leafyWind);
@@ -2015,6 +2035,9 @@ function residenceCameraAccess(source:ResidenceInteriorSource){
   return result;
 }
 
+function residenceDoorMode(source:ResidenceInteriorSource){
+  return inspectDoorMode(residenceCameraAccess(source).ok,debugMode.enabled,Boolean(source.closedLeafDetailRange));
+}
 function reachableResidenceDoor(view:InspectionSession){
   if(!view.pose.grounded||residenceOpenDraw)return;
   const p=inspectionViewPoint(view.frame,view.pose);
@@ -2026,7 +2049,7 @@ function reachableResidenceDoor(view:InspectionSession){
     for(const source of owner.residenceInteriorSources??[]){
       if(!source.closedLeafDetailRange)continue;
       const d=residenceDoorReach(source,p.x,p.z);
-      if(d===undefined||(nearest&&d>=nearest.distance)||!residenceCameraAccess(source).ok)continue;
+      if(d===undefined||(nearest&&d>=nearest.distance)||residenceDoorMode(source)==="denied")continue;
       // Grounded outside approach must be physically clear to the real frame,
       // without asking the capsule to cross the still-closed leaf.
       const x=wrapX(source.entranceX+.52*source.sinYaw*source.unitsPerMetreX);
@@ -2087,7 +2110,7 @@ function tryResidenceOpen(){
   const original=owner.residenceDoorDetail;
   const sources=owner.residenceInteriorSources;
   const source=sources?.find(s=>s.interiorId===shell.id);
-  if(!original||!mesh||!source||!sources||!residenceCameraAccess(source).ok)return false;
+  if(!original||!mesh||!source||!sources||residenceDoorMode(source)==="denied")return false;
   const p=inspectionViewPoint(view.frame,view.pose);
   if(residenceDoorReach(source,p.x,p.z)===undefined)return false;
   const walk=shell.plan.storeys>1?buildResidenceWalkContact(shell.plan,shell.floorYM,{
@@ -2113,7 +2136,7 @@ function tryResidenceOpen(){
   maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
   if(road)road.instance.mesh=road.replacement;
   shell.road=undefined; // transferred, not another retained copy
-  residenceOpenDraw={key:shell.key,serial:shell.serial,id:shell.id,mesh,original,road,walk,frame:view.frame};
+  residenceOpenDraw={key:shell.key,serial:shell.serial,id:shell.id,mesh,original,road,walk,frame:view.frame,debugOnly:residenceDoorMode(source)==="debug"};
   return true;
 }
 
@@ -2139,7 +2162,8 @@ function holdOpenResidence(current:InspectionSession,point:{x:number;z:number}):
   if(owner?.serial!==open.serial)return false;
   const p=draw.placement.fromWorld({...point,y:current.pose.feet.y});
   const [l,n,r,f]=draw.room;
-  return p.acrossM>=l-.55&&p.acrossM<=r+.55&&p.inwardM>=n-2.55&&p.inwardM<=f+.55;
+  const within=p.acrossM>=l-.55&&p.acrossM<=r+.55&&p.inwardM>=n-2.55&&p.inwardM<=f+.55;
+  return holdTemporaryDoor(open.debugOnly,debugMode.enabled,within,p.inwardM>=n-.60);
 }
 
 function syncResidenceDraw() {
@@ -2154,7 +2178,7 @@ function syncResidenceDraw() {
   if(!witness){clearResidenceDraw();return;}
   const use=inspectionFocusKeys.map(key=>({key,owner:tileCache.get(key)})).flatMap(({key,owner})=>
     owner?.entity.enabled&&owner.workerSeed===WORLD_SEED ? (owner.residenceInteriorSources??[])
-      .filter(source=>source.interiorId===witness.id&&source.closedLeafDetailRange&&residenceCameraAccess(source).ok&&
+      .filter(source=>source.interiorId===witness.id&&residenceDoorMode(source)!=="denied"&&
         residencePrewarmCandidate(source,point.x,point.z).distanceSquaredM<INTERIOR_PREWARM_RADIUS_M**2)
       .map(source=>({key,owner,source})) : [])[0];
   if(!use||!pool.readyPlan(use.source.interiorId,use.source.recipeVersion)){
@@ -2214,7 +2238,7 @@ function probeResidencePrewarm() {
     const row = tileCache.get(key);
     if (!row?.entity.enabled || row.workerSeed !== WORLD_SEED) continue;
     for (const source of row.residenceInteriorSources ?? []) {
-      if ((pendingResidenceDoor&&pendingResidenceDoor.id!==source.interiorId)||nearby.has(source.interiorId)||!residenceCameraAccess(source).ok) continue;
+      if ((pendingResidenceDoor&&pendingResidenceDoor.id!==source.interiorId)||nearby.has(source.interiorId)||residenceDoorMode(source)==="denied") continue;
       const candidate = residencePrewarmCandidate(source, point.x, point.z);
       if (candidate.distanceSquaredM < INTERIOR_PREWARM_RADIUS_M ** 2)
         nearby.set(source.interiorId, { source, candidate });
