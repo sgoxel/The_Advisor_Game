@@ -57,3 +57,15 @@ test("rotated Kerran side and rear reject exactly five metres after source-coord
     assert.equal(actual < 25, m < 5, `${x}, ${z}: ${actual}`);
   }
 });
+
+test("canonical residence carries the authored room program without inventing one", () => {
+  const withRooms = (roomCount: number) => residenceInteriorSource({
+    ...measured, house: {...measured.house, roomCount, storeys: 2}
+  }, 8);
+  assert.equal(withRooms(6)?.authoredRoomCount, 6);
+  assert.equal(withRooms(6)?.authoredStoreys, 2);
+  assert.equal(withRooms(1)?.authoredRoomCount, 1);
+  assert.equal(withRooms(0)?.authoredRoomCount, undefined);
+  assert.equal(withRooms(1.5)?.authoredRoomCount, undefined);
+  assert.equal(residenceInteriorSource(measured, 8)?.authoredRoomCount, undefined);
+});

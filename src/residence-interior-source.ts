@@ -14,7 +14,7 @@ type ResidenceFeature = Readonly<{
   yawRad?: number;
   entranceX?: number;
   entranceZ?: number;
-  house?: { wallHeightM: number; storeys?:number };
+  house?: { wallHeightM: number; storeys?:number; roomCount?:number };
   fpsSupplement?: boolean;
 }>;
 
@@ -34,6 +34,8 @@ export interface ResidenceInteriorSource {
   readonly entranceX: number;
   readonly entranceZ: number;
   readonly authoredStoreys?:number;
+  /** Authored room count; absent when the owning feature did not supply a valid program. */
+  readonly authoredRoomCount?: number;
   readonly authoredWallHeightM?:number;
   readonly openingWidthM: number;
   readonly openingHeightM: number;
@@ -56,12 +58,14 @@ export function residenceInteriorSource(feature: ResidenceFeature, tileSize: num
       entranceX === undefined || entranceZ === undefined || wallHeightM === undefined ||
       ![x, y, z, widthM, depthM, yawRad, entranceX, entranceZ, wallHeightM].every(Number.isFinite) ||
       widthM <= 0 || depthM <= 0 || wallHeightM <= .3) return;
+  const roomCount = feature.house?.roomCount;
   const units = sourceUnitsPerMetreAt(z);
   const source: ResidenceInteriorSource = {
     interiorId: feature.code, ...(feature.ownerId?{ownerId:feature.ownerId}:{}), recipeVersion: "residence-entry-1",
     centreX: x, centreY: y, centreZ: z, halfWidthM: widthM / 2, halfDepthM: depthM / 2,
     unitsPerMetreX: units.x, unitsPerMetreZ: units.z, sinYaw: Math.sin(yawRad), cosYaw: Math.cos(yawRad),
     entranceX, entranceZ, authoredStoreys:feature.house?.storeys??1, authoredWallHeightM:wallHeightM,
+    ...(roomCount !== undefined && Number.isSafeInteger(roomCount) && roomCount > 0 ? {authoredRoomCount:roomCount} : {}),
     // Match geometry.ts' existing close facade. Do not widen an authored opening here.
     openingWidthM: Math.min(1.35, widthM * .3),
     openingHeightM: Math.min(2.2, wallHeightM - .3),
