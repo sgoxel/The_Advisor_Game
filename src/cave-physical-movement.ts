@@ -1,5 +1,6 @@
 import {inspectionCollision} from "./inspection-contact.ts";
-import {INSPECTION_BODY,type InspectionCollision,type InspectionPoint} from "./inspection-locomotion.ts";
+import {INSPECTION_BODY,type InspectionCollision,type InspectionGround,type InspectionPoint} from "./inspection-locomotion.ts";
+import {caveSeamGround} from "./cave-mouth-seam.ts";
 import {caveWalkGround} from "./cave-walk-ground.ts";
 import {selectCaveThresholdSide,type CavePortalReadiness,type CavePortalSide} from "./cave-threshold-handoff.ts";
 import type {CaveMouthFootprint} from "./cave-mouth-approach.ts";
@@ -11,6 +12,8 @@ type Input=Readonly<{
   local(p:InspectionPoint):{acrossM:number;inwardM:number;feetHeightM:number};
   readiness():CavePortalReadiness|undefined;
   contact():Contact|undefined;
+  // Constituent samples use the same loaded, classified native terrain.
+  nativeSurfacePoint?(x:number,z:number):InspectionGround|undefined;
 }>;
 
 /** Locomotion adapter for one already-staged aperture. The ordinary outside
@@ -33,8 +36,28 @@ export function cavePhysicalMovement(outside:InspectionCollision,input:Input){
     const other=outside.clear(a,b,body);
     return other===true&&hasReady() ? caveSolids.clear(a,b,body) : other===false ? false : undefined;
   };
+  function nearSeam(p:InspectionPoint,r:number){
+    const q=local(p);
+    return Number.isFinite(q.acrossM)&&Number.isFinite(q.inwardM)&&Number.isFinite(q.feetHeightM)&&
+      Math.abs(q.inwardM)<=r*Math.SQRT2+.02&&Math.abs(q.acrossM)+r*Math.SQRT2<=mouth.widthM*.5&&
+      Math.abs(q.feetHeightM-mouth.thresholdHeightM)<=INSPECTION_BODY.maxStepM+1e-8;
+  }
+  function seamGround(p:InspectionPoint,r:number,reachYM:number){
+    const outsidePoint=input.nativeSurfacePoint, contact=input.contact();
+    if(!outsidePoint||!contact||!hasReady())return;
+    // Uphill footprint samples can lie above the centre's reachable tread.
+    // Check their real surfaces against the seam limit, then apply the
+    // movement's stricter reach only to the selected centre.
+    const floor=caveSeamGround(p,r,INSPECTION_BODY.maxStepM,mouth.thresholdHeightM,mouth.widthM,local,outsidePoint,
+      (x,z)=>contact.ground(x,z,mouth.interiorId,mouth.thresholdHeightM+INSPECTION_BODY.maxStepM));
+    return floor&&floor.heightM<=reachYM+1e-8?floor:undefined;
+  }
   const world:InspectionCollision={
     ground(x,z,radius,reachYM){
+      if(input.nativeSurfacePoint&&reachYM!==undefined&&hasReady()){
+        const p={x,y:reachYM,z},q=local(p);
+        if((q.inwardM<=0)===(side==="surface")&&nearSeam(p,radius))return seamGround(p,radius,reachYM);
+      }
       return caveWalkGround(side==="surface"?{side}:{side,interiorId:mouth.interiorId},
         x,z,reachYM,()=>outside.ground(x,z,radius,reachYM),hasReady()?input.contact():undefined);
     },
@@ -56,7 +79,8 @@ export function cavePhysicalMovement(outside:InspectionCollision,input:Input){
       const next=selectCaveThresholdSide(mouth,r,side,a,b,body.radiusM*Math.SQRT2,INSPECTION_BODY.maxStepM);
       if(!next||next===side||!hasReady())return null;
       const reachYM=from.y+rise;
-      const ground=next==="surface"?outside.ground(destination.x,destination.z,body.radiusM,reachYM):
+      const ground=input.nativeSurfacePoint?seamGround(destination,body.radiusM,reachYM):
+        next==="surface"?outside.ground(destination.x,destination.z,body.radiusM,reachYM):
         input.contact()?.ground(destination.x,destination.z,mouth.interiorId,reachYM);
       return {ground,clear:internalClear,accept(){side=next;}};
     },

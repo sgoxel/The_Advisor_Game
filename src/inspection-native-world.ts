@@ -27,7 +27,7 @@ type Input=Readonly<{
   } | undefined;
 }>;
 
-export function createInspectionNativeWorld(input:Input):InspectionCollision {
+export function createInspectionNativeWorld(input:Input):InspectionCollision & {portalSurfacePoint(x:number,z:number):InspectionGround|undefined} {
   const transforms=new Map<string,Patch>();
   const at=(tile:Tile)=>{
     const old=transforms.get(tile.key);
@@ -60,8 +60,7 @@ export function createInspectionNativeWorld(input:Input):InspectionCollision {
       new Set(ring.map(tile=>tile.key)).size!==9||ring.some(t=>t.level!==centre.level))return;
     return ring;
   }
-  const collision=inspectionCollision({
-    supports(x,z){
+  function nativeSupport(x:number,z:number):InspectionGround|undefined {
       const p=source(x,z),tile=input.tileAtSource(p);
       if(!tile)return;
       const idx=input.index(tile);
@@ -102,7 +101,9 @@ export function createInspectionNativeWorld(input:Input):InspectionCollision {
           Math.abs(native.heightM-support.heightM)>.10)return;
       }
       return native;
-    },
+  }
+  const collision=inspectionCollision({
+    supports:nativeSupport,
     tread(x,z,r){
       const ring=ringAt(x,z);
       if(!ring)return;
@@ -143,6 +144,9 @@ export function createInspectionNativeWorld(input:Input):InspectionCollision {
   });
   return {
     ...collision,
+    // Only for constituent samples of a certified portal footprint. This
+    // is the same classified native terrain, not a replacement ground API.
+    portalSurfacePoint:nativeSupport,
     ground(x,z,radius,reachYM){
       const room=input.activeResidence?.()?.ground(x,z,radius,reachYM);
       if(!room)return collision.ground(x,z,radius);
