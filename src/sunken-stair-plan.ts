@@ -33,7 +33,7 @@ export function planSunkenStairInterior(seed:string,approach:Pick<Approach,"inte
  const prefix=approach.interiorId+"/SUNKEN";
  const room=(name:string,role:CaveRoom["role"],a:number,b:number,radiusM:number,clearanceM:number):CaveRoom=>
    ({id:prefix+"/"+name,role,point:[a,b,b===0?0:sunkenStairFloor(b)!],radiusM,clearanceM});
- const mouth=room("MOUTH","threshold",0,0,1.55,2.7),landing=room("LANDING","turn",0,6.25,1.55,2.7),
+ const mouth=room("MOUTH","threshold",0,0,1.55,2.7),landing=room("LANDING","turn",0,7.75,1.55,2.7),
    bend1=room("BEND","turn",sign*bend,13,1.55,2.85),junction=room("JUNCTION","junction",-sign*bend,20,1.85,3.1),
    hall=room("CAVERN","hall",0,29,hallRadius,4.9),
    pocketLeft=room("LEFT-POCKET","pocket",sign*(bend+5.2),22,2.0,2.8),

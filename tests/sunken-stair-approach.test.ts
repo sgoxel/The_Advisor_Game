@@ -20,7 +20,7 @@ test("two existing Sunken Stair mouths have a bounded real-owner descent and sta
    assert.equal(p.interiorId,s.code);
    assert.deepEqual(p.anchor,repeated.anchor);
    assert.deepEqual(p.treads,repeated.treads);
-   assert.equal(p.treads.length,10);
+   assert.equal(p.treads.length,13);
    let height=0,end=p.treads[0].startM;
    assert.equal(end,.5);
    for(const step of p.treads){
@@ -32,7 +32,7 @@ test("two existing Sunken Stair mouths have a bounded real-owner descent and sta
    }
    assert.equal(p.landing.startM,end);
    assert.equal(p.landing.heightM,height);
-   assert.ok(Math.abs(p.landing.heightM+1.8)<1e-8);
+   assert.ok(Math.abs(p.landing.heightM+2.6)<1e-8);
    const p0=p.point(0,-2);
    const ground=finalSurfaceAt(p0.x,p0.z);
    assert.ok(ground.walkable&&ground.water.kind==="none");
@@ -71,7 +71,7 @@ test("both real mouths choose independent large, connected profiles with the exi
      if(visited.has(l.to))visited.add(l.from);
    }
    assert.equal(visited.size,p.rooms.length);
-   assert.equal(sunkenStairFloor(5.5),approach.landing.heightM);
+   assert.equal(sunkenStairFloor(7),approach.landing.heightM);
    assert.ok(sunkenStairFloor(29)! < approach.landing.heightM);
    return p;
  };
@@ -101,8 +101,8 @@ test("real local tread triangles and capsule support carry an ordinary walk down
    assert(pose);
    const forward={forward:true,back:false,left:false,right:false};
    const backward={forward:false,back:true,left:false,right:false};
-   for(let i=0;i<600&&pose.feet.z<5.72;i++)pose=stepInspection(pose,forward,1/60,world);
-   assert.ok(pose.feet.z>=5.72&&Math.abs(pose.feet.y+1.8)<1e-5,JSON.stringify(pose));
+   for(let i=0;i<600&&pose.feet.z<7.22;i++)pose=stepInspection(pose,forward,1/60,world);
+   assert.ok(pose.feet.z>=7.22&&Math.abs(pose.feet.y+2.6)<1e-5,JSON.stringify(pose));
    for(let i=0;i<600&&pose.feet.z>.42;i++)pose=stepInspection(pose,backward,1/60,world);
    assert.ok(pose.feet.z<=.42&&Math.abs(pose.feet.y)<1e-5,JSON.stringify(pose));
  }

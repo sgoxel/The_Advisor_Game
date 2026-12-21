@@ -42,9 +42,9 @@ test("both actual Sunken Stair leaves stage a physical stair packet without muta
    assert.ok(data.inspectionStairTreads?.length);
    assert.equal(packet.initial.length,2);
    const below=(a:number,b:number)=>{const q=packet.movement.project(a,b,0);return packet.first.contact.ground(q.x,q.z,caveMouthFootprint(leaf).interiorId,q.y+.3);};
-   const lip=below(0,.22),landing=below(0,5.75);
+   const lip=below(0,.22),landing=below(0,7.22);
    assert(lip&&landing);
-   assert.ok(Math.abs(lip.heightM-landing.heightM-1.8)<1e-7);
+   assert.ok(Math.abs(lip.heightM-landing.heightM-2.6)<1e-7);
    assert.equal(below(0,29),undefined);
  }
 });

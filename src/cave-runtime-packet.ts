@@ -12,6 +12,7 @@ import {buildCaveShell} from "./cave-shell-mesh.ts";
 import {buildCaveContact} from "./cave-shell-contact.ts";
 import {nearbyCaveSections,type CaveInteriorPlan} from "./cave-room-plan.ts";
 import type {CaveMouthReceipt,CaveMouthFootprint} from "./cave-mouth-approach.ts";
+import {SUNKEN_STAIR_APERTURE_DEPTH_M} from "./sunken-stair-approach.ts";
 import type {InspectionPoint} from "./inspection-locomotion.ts";
 
 export function cavePortalFrame(mouth:CaveMouthReceipt,frame:LocalRenderFrame){
@@ -43,7 +44,10 @@ export function prepareCaveMouthPacket(
   const tileFrame=cavePortalFrame(mouth,new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2)),
     movement=cavePortalFrame(mouth,sessionFrame);
   if(!tileFrame||!movement)return;
-  const opening={halfWidth:Math.min(mouth.widthM*.5-.10,1.55),depth:kind==="sunken-stair"?5.9:3.6,clearance:Math.min(mouth.heightM-.35,2.45)};
+  // Only the dedicated stepped shaft extends the local aperture until the
+  // load-bearing tunnel ceiling is below the outside ground.
+  const opening={halfWidth:Math.min(mouth.widthM*.5-.10,1.55),depth:kind==="sunken-stair"?SUNKEN_STAIR_APERTURE_DEPTH_M:3.6,
+    clearance:Math.min(mouth.heightM-.35,2.45),...(kind==="sunken-stair"?{profile:"sunken-stair" as const}:{})};
   // This first installation is atomic for one source owner. Refuse a
   // partial aperture spanning a different patch or a steep/invalid seam.
   for(const x of [-opening.halfWidth,0,opening.halfWidth])

@@ -13,7 +13,7 @@ const key=(i:number,j:number)=>i+"/"+j;
  * continuous local metric shell. The same cells own the rendered floor and
  * its support; a loaded region emits frontier walls, not imaginary ground. */
 export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly string[], stair?:CaveShellStairProfile){
-  if(stair&&(!Number.isFinite(stair.stepsEndM)||stair.stepsEndM<=0||stair.stepsEndM>6||stair.stepsEndM%CAVE_CELL_M!==0))return;
+  if(stair&&(!Number.isFinite(stair.stepsEndM)||stair.stepsEndM<=0||stair.stepsEndM>7||stair.stepsEndM%CAVE_CELL_M!==0))return;
   if(!plan.interiorId||plan.rooms.length<2||plan.rooms.length>9||!activeSectionIds.includes(plan.entranceId))return;
   const rooms=new Map(plan.rooms.map(r=>[r.id,r]));
   const links:Link[]=[];
