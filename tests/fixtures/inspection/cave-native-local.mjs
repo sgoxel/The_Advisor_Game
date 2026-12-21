@@ -4,9 +4,11 @@ import {chromium} from "playwright";
 import {createCampaign} from "../../../src/campaign.ts";
 import {sourceToLonLat} from "../../../src/planet.ts";
 import {sourceUnitsPerMetreAt} from "../../../src/physical-scale.ts";
-const [base,out]=process.argv.slice(2),url=new URL(base);
+import {planCaveInterior} from "../../../src/cave-room-plan.ts";
+const [base,out,route]=process.argv.slice(2),url=new URL(base);
 assert.equal(url.hostname,"127.0.0.1");assert.equal(url.search,"");
-const site={x:-49311.80151002818,z:21600.567586849484,y:24.260395984444234,yaw:.32622346243664074,
+const site=route==="hall"?{x:-49257.71428265436,z:11414.678503885412,y:37.38426843596656,yaw:.27397120610328596,
+  id:"ADVISOR-0126-ALDERWICK/COUNTRYSIDE/-193/44/0/ENTRANCE"}:{x:-49311.80151002818,z:21600.567586849484,y:24.260395984444234,yaw:.32622346243664074,
   id:"ADVISOR-0126-ALDERWICK/COUNTRYSIDE/-193/84/0/ENTRANCE"};
 const {x:mx,z:mz}=sourceUnitsPerMetreAt(site.z),c=Math.cos(site.yaw),s=Math.sin(site.yaw);
 const source=(a,b)=>[site.x+(a*c-b*s)*mx,site.z+(a*s+b*c)*mz];
@@ -92,8 +94,48 @@ try{
  assert(inside.b>=4&&inside.y<site.y-.6&&inside.grounded);
  assert.equal((await status()).side,"underground");
  await screen("03-underground");
- report.stage="same-mouth-return";
- for(let i=0;i<35&&(await read()).b>-.8;i++)await move("KeyS",130);
+ if(route){
+   const plan=planCaveInterior(seed,{kind:"installed-surface-mouth",interiorId:site.id,outsideSurfaceKey:"fixture route only",
+     widthM:3.3,approachDepthM:2,thresholdHeightM:site.y});
+   assert.equal(plan.shape,route==="hall"?"branched-hall":"s-corridor");
+   report.shape=plan.shape;report.visited=[];report.transitions=[];
+   async function go([a,b],name) {
+     report.stage="walk-"+name;
+     for(let i=0;i<85;i++){
+       const q=await read();assert(q);
+       const da=a-q.a,db=b-q.b,len=Math.hypot(da,db);
+       if(len<.28){report.visited.push({room:name,...q,state:await status()});return;}
+       const heading=Math.atan2(da*c-db*s,-(da*s+db*c));
+       await turn(heading);
+       await move("KeyW",Math.max(32,Math.min(180,Math.round(len*270))));
+       const next=await status();
+       if(report.transitions.at(-1)!==next.section)report.transitions.push(next.section);
+     }
+     throw Error("walking route stopped "+JSON.stringify({target:[a,b],last:await read(),cave:await status()}));
+   }
+   const rooms=new Map(plan.rooms.map(room=>[room.id,room]));
+   const seen=new Set([plan.entranceId]);
+   async function tour(id) {
+     for(const edge of plan.links.filter(e=>e.from===id||e.to===id)){
+       const child=edge.from===id?edge.to:edge.from;
+       if(seen.has(child))continue;
+       seen.add(child);
+       const r=rooms.get(child),short=child.split("/").at(-1);
+       await go(r.point,short);
+       if(r.role==="hall")await screen("05-large-hall");
+       await tour(child);
+       const home=rooms.get(id),target=id===plan.entranceId?[0,.56]:home.point;
+       await go(target,id.split("/").at(-1));
+     }
+   }
+   await tour(plan.entranceId);
+   assert.equal(seen.size,plan.rooms.length);
+   assert.ok(report.transitions.filter(Boolean).length>=3,"multiple real section publications should be witnessed");
+   await go([0,-.94],"outside-exit");
+ }else{
+   report.stage="same-mouth-return";
+   for(let i=0;i<35&&(await read()).b>-.8;i++)await move("KeyS",130);
+ }
  const returned=await read();report.samples.push({label:"return",...returned});
  assert(returned.b<=-.8&&Math.abs(returned.y-site.y)<.08&&returned.grounded);
  assert.equal((await status()).side,"surface");
