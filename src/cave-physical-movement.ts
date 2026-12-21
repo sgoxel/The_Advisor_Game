@@ -66,7 +66,14 @@ export function cavePhysicalMovement(outside:InspectionCollision,input:Input){
       const a=local(from),b=local(destination);
       if(![a.acrossM,a.inwardM,a.feetHeightM,b.acrossM,b.inwardM,b.feetHeightM].every(Number.isFinite))
         return side==="surface"?undefined:null;
-      if((a.inwardM<=0)===(b.inwardM<=0))return;
+      const reachYM=from.y+rise;
+      if((a.inwardM<=0)===(b.inwardM<=0)){
+        // The reach ceiling can sit above the true foot position on a
+        // slightly uphill outside lip. Qualify the seam with the actual feet.
+        if(input.nativeSurfacePoint&&hasReady()&&(b.inwardM<=0)===(side==="surface")&&nearSeam(destination,body.radiusM))
+          return {ground:seamGround(destination,body.radiusM,reachYM)};
+        return;
+      }
       if(side==="surface"){
         // The mathematical doorway plane continues beyond the real opening.
         // Never route a walker on the hill or beside the cave into cave logic.
@@ -78,7 +85,6 @@ export function cavePhysicalMovement(outside:InspectionCollision,input:Input){
       const r=input.readiness();
       const next=selectCaveThresholdSide(mouth,r,side,a,b,body.radiusM*Math.SQRT2,INSPECTION_BODY.maxStepM);
       if(!next||next===side||!hasReady())return null;
-      const reachYM=from.y+rise;
       const ground=input.nativeSurfacePoint?seamGround(destination,body.radiusM,reachYM):
         next==="surface"?outside.ground(destination.x,destination.z,body.radiusM,reachYM):
         input.contact()?.ground(destination.x,destination.z,mouth.interiorId,reachYM);
