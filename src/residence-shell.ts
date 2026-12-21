@@ -1,3 +1,4 @@
+import {planResidenceRooms} from "./residence-room-plan.ts";
 import type {ResidenceEntryPlan} from "./residence-entry-plan.ts";
 type Box = readonly [left:number,near:number,right:number,far:number];
 export interface ResidenceFloorSection {
@@ -16,7 +17,7 @@ function panels(width:number,depth:number,hole?:Box):readonly Box[]{
 }
 /** The physical room's load-bearing surfaces only. Door authority belongs to
  * the real facade; this shell never makes, unlocks or moves the exterior leaf. */
-export function planResidenceShell(base:ResidenceEntryPlan, storeys:number, wallHeightM:number){
+export function planResidenceShell(base:ResidenceEntryPlan, storeys:number, wallHeightM:number,roomProgram?:Readonly<{homeId:string;roomCount?:number}>){
  if(!Number.isInteger(storeys)||storeys<1||storeys>3||!Number.isFinite(wallHeightM))return;
  const height=wallHeightM/storeys, {halfWidthM:w,depthM:d}=base.floor;
  if(height-SLAB<1.95||w<=0||d<=0)return;
@@ -42,5 +43,6 @@ export function planResidenceShell(base:ResidenceEntryPlan, storeys:number, wall
  }
  return {portalKey:base.portalKey,storeys,clearHeightM:height-SLAB,
    slabThicknessM:SLAB,floors:floorSections,ceiling:{yM:wallHeightM-SLAB,panels:panels(w,d)},
-   walls:base.wallRuns,opening:base.opening,stairs};
+   walls:base.wallRuns,opening:base.opening,stairs,
+   roomPlan:roomProgram?planResidenceRooms(roomProgram.homeId,storeys,roomProgram.roomCount,w,d,height-SLAB):undefined};
 }

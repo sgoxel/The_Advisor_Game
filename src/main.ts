@@ -440,6 +440,7 @@ type ResidenceDoorIntent={key:string;id:string;serial:number;frame:LocalRenderFr
 let pendingResidenceDoor:ResidenceDoorIntent|undefined;
 type ResidencePacket = NonNullable<ReturnType<typeof buildResidenceTileShell>>;
 let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:number;
+  mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];originalIndices:Uint32Array;openedRooms:Set<string>;
   placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
@@ -2065,7 +2066,62 @@ function reachableResidenceDoor(view:InspectionSession){
 function sameResidenceIntent(a:ResidenceDoorIntent|undefined,b:ResidenceDoorIntent|undefined){
   return Boolean(a&&b&&a.key===b.key&&a.id===b.id&&a.serial===b.serial&&a.frame===b.frame);
 }
-function offerResidenceDoor(){
+/** The interior leaf belongs to the active residence. A swept approach on
+ * the same side of the leaf prevents offers through solid partitions. */
+function reachableInteriorDoor(view:InspectionSession,aimed=false){
+  const draw=residenceDraw,open=residenceOpenDraw;
+  if(!view.pose.grounded||!draw?.plan.roomPlan||!open||open.frame!==view.frame||
+     open.id!==draw.id||open.serial!==draw.serial||!draw.entity.enabled||
+     tileCache.get(draw.key)?.serial!==draw.serial)return;
+  const point=inspectionViewPoint(view.frame,view.pose),p=draw.placement.fromWorld({...point,y:view.pose.feet.y});
+  const [left,near,right,far]=draw.room;
+  if(Math.abs(p.aboveFloorM)>.10||p.acrossM<=left||p.acrossM>=right||
+     p.inwardM<=near||p.inwardM>=far)return;
+  const ahead=aimed?draw.placement.fromWorld({...inspectionViewPoint(view.frame,view.pose,1),y:view.pose.feet.y}):undefined;
+  let result:{doorKey:string;distance:number}|undefined;
+  for(const portal of draw.plan.roomPlan.partitions){
+    if(draw.openedRooms.has(portal.doorKey))continue;
+    const side=p.inwardM<portal.z?-1:1,distance=Math.hypot(p.acrossM,p.inwardM-portal.z);
+    if(distance>1.6||Math.abs(p.acrossM)>.63||(result&&distance>=result.distance))continue;
+    if(ahead){
+      const direction=ahead.inwardM-p.inwardM;
+      if(Math.abs(direction)<.05||Math.abs(view.pose.pitch)>.80)continue;
+      const t=(portal.z-p.inwardM)/direction,cross=p.acrossM+(ahead.acrossM-p.acrossM)*t;
+      if(t<=0||t>1.75||cross<portal.opening.left||cross>portal.opening.right)continue;
+    }
+    const target=draw.placement.toWorld(0,portal.z+side*.52,p.aboveFloorM);
+    const local=view.frame.sourceToRender(target.x,target.z,target.y),m=CANONICAL_METRES_PER_SOURCE_UNIT;
+    if(view.world.clear(view.pose.feet,{x:local.x*m,z:local.z*m,y:target.y},INSPECTION_BODY)!==true)continue;
+    result={doorKey:portal.doorKey,distance};
+  }
+  return result;
+}
+
+function offerResidenceDoor(aimedInteriorOnly=false){
+  const roomTarget=inspection&&reachableInteriorDoor(inspection,aimedInteriorOnly),draw=residenceDraw;
+  if(roomTarget&&draw){
+    // Render and collision change together, only after the existing budget
+    // admits one update to the already-loaded house mesh.
+    if(uploadsThisFrame>=streamingBudget.maxUploadsPerFrame)return false;
+    const ranges=draw.roomLeaves.filter(r=>r.doorKey===roomTarget.doorKey||draw.openedRooms.has(r.doorKey));
+    if(!ranges.some(r=>r.doorKey===roomTarget.doorKey))return false;
+    const remaining=draw.originalIndices.length-ranges.reduce((n,r)=>n+r.end-r.start,0);
+    if(remaining<=0)return false;
+    const indices=new Uint32Array(remaining);
+    let from=0,to=0;
+    for(const range of ranges){
+      const span=draw.originalIndices.subarray(from,range.start);
+      indices.set(span,to);to+=span.length;from=range.end;
+    }
+    indices.set(draw.originalIndices.subarray(from),to);
+    draw.mesh.setIndices(indices);
+    draw.mesh.update(pc.PRIMITIVE_TRIANGLES,false);
+    draw.openedRooms.add(roomTarget.doorKey);
+    uploadsThisFrame++;
+    maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
+    return true;
+  }
+  if(aimedInteriorOnly)return false;
   if(pendingResidenceDoor&&inspection?.frame===pendingResidenceDoor.frame)return true;
   const target=inspection&&reachableResidenceDoor(inspection);
   if(!target)return false;
@@ -2079,6 +2135,14 @@ function syncResidenceDoorAction(){
   if(!view){pendingResidenceDoor=undefined;button.hidden=true;return;}
   if(now<nextResidenceDoorActionCheck)return;
   nextResidenceDoorActionCheck=now+120;
+  const inside=reachableInteriorDoor(view);
+  if(inside){
+    button.hidden=false;
+    button.disabled=false;
+    const label=view.touch?"Open door":"Open door (E)";
+    if(button.textContent!==label)button.textContent=label;
+    return;
+  }
   const target=reachableResidenceDoor(view);
   if(pendingResidenceDoor&&!sameResidenceIntent(pendingResidenceDoor,target))pendingResidenceDoor=undefined;
   const shell=residenceDraw,owner=target&&tileCache.get(target.key);
@@ -2113,7 +2177,8 @@ function tryResidenceOpen(){
   if(!original||!mesh||!source||!sources||residenceDoorMode(source)==="denied")return false;
   const p=inspectionViewPoint(view.frame,view.pose);
   if(residenceDoorReach(source,p.x,p.z)===undefined)return false;
-  const walk=shell.plan.storeys>1?buildResidenceWalkContact(shell.plan,shell.floorYM,{
+  const needsWalk=shell.plan.storeys>1||Boolean(shell.plan.roomPlan);
+  const walk=needsWalk?buildResidenceWalkContact(shell.plan,shell.floorYM,{
     project(x,z,y){
       const p=shell.placement.toWorld(x,z,y), r=view.frame.sourceToRender(p.x,p.z,p.y);
       return {x:r.x*CANONICAL_METRES_PER_SOURCE_UNIT,z:r.z*CANONICAL_METRES_PER_SOURCE_UNIT,y:p.y};
@@ -2122,8 +2187,8 @@ function tryResidenceOpen(){
       const point=view.frame.renderToSource(x/CANONICAL_METRES_PER_SOURCE_UNIT,z/CANONICAL_METRES_PER_SOURCE_UNIT);
       return shell.placement.fromWorld({...point,y:0});
     },
-  }):undefined;
-  if(shell.plan.storeys>1&&!walk)return false;
+  },doorKey=>shell.openedRooms.has(doorKey)):undefined;
+  if(needsWalk&&!walk)return false;
   const leaves=sources.flatMap(s=>s.closedLeafDetailRange?[[...s.closedLeafDetailRange,s.interiorId] as const]:[])
     .sort((a,b)=>a[0]-b[0]);
   const split=splitResidenceDetailLeaf(original,leaves,source.interiorId);
@@ -2218,6 +2283,7 @@ function syncResidenceDraw() {
   uploadsThisFrame++;
   maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
   residenceDraw={key,serial:owner.serial,id:source.interiorId,entity,bytes,
+    mesh,roomLeaves:packet.mesh.roomLeaves,originalIndices:packet.mesh.geometry.indices,openedRooms:new Set(),
     placement:packet.placement,room:packet.shell.floors[0].panels[0],plan:packet.shell,floorYM:packet.floor.floorY};
 }
 
@@ -3232,6 +3298,10 @@ function setupControls() {
     } else panScreen(previous.x, previous.y, event.clientX, event.clientY);
   }));
   canvas.addEventListener("pointerup", measureInput<PointerEvent>((event) => {
+    if(event.button===0&&event.pointerType==="mouse"&&inspection&&!inspection.touch&&
+       document.pointerLockElement===canvas&&document.activeElement===canvas&&offerResidenceDoor(true)){
+      event.preventDefault();endPointer(event.pointerId);return;
+    }
     if(inspection||inspectionLock?.phase==="requesting"){endPointer(event.pointerId);return;}
     if (!moved && pointers.size === 1 && projectionTransition <= 0.001) {
       // A click on a villager opens its character popup; anywhere else inspects the ground.

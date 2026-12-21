@@ -4,16 +4,18 @@ import type {ResidenceEntryWorldPoint} from "./residence-entry-placement.ts";
 
 type Shell=NonNullable<ReturnType<typeof planResidenceShell>>;
 type Point=readonly [x:number,y:number,z:number];
+export type RoomLeafRange = Readonly<{doorKey:string;start:number;end:number}>;
+const LEAF=[108,72,49,255];
 const FLOOR=[153,120,83,255], WALL=[178,172,149,255], CEILING=[153,148,130,255], STAIR=[124,90,61,255];
 export function buildResidenceShellMesh(
  shell:Shell, project:(x:number,z:number,y:number)=>ResidenceEntryWorldPoint,
  groundFloorRenderLiftM=0,
-):{geometry:Geometry; supports:readonly StructureSurfaceRange[]}|undefined{
+):{geometry:Geometry; supports:readonly StructureSurfaceRange[];roomLeaves:readonly RoomLeafRange[]}|undefined{
  const a0=project(0,0,0),px=project(1,0,0),pz=project(0,1,0);
  const orientation=(px.x-a0.x)*(pz.z-a0.z)-(px.z-a0.z)*(pz.x-a0.x);
  if(!Number.isFinite(orientation)||orientation===0)return;
  const reflected=orientation<0;
- const positions:number[]=[],normals:number[]=[],colors:number[]=[],indices:number[]=[],supports:StructureSurfaceRange[]=[];
+ const positions:number[]=[],normals:number[]=[],colors:number[]=[],indices:number[]=[],supports:StructureSurfaceRange[]=[],roomLeaves:RoomLeafRange[]=[];
  const quad=(points:readonly Point[],rgb:readonly number[],support=false)=>{
     const [a,b,c,d]=points.map(([x,y,z])=>project(x,z,y));
     const u=[b.x-a.x,b.y-a.y,b.z-a.z],v=[c.x-a.x,c.y-a.y,c.z-a.z];
@@ -58,7 +60,17 @@ export function buildResidenceShellMesh(
      if(z===z0){z0-=.04;z+=.04}
      box(x0,0,z0,x,shell.ceiling.yM,z,WALL);
    }
+   const w=shell.floors[0].panels[0][2];
+   for(const partition of shell.roomPlan?.partitions??[]){
+     const {z,opening:{left,right,height}}=partition,y=shell.ceiling.yM;
+     box(-w,0,z-.06,left,y,z+.06,WALL);
+     box(right,0,z-.06,w,y,z+.06,WALL);
+     box(left,height,z-.06,right,y,z+.06,WALL);
+     const start=indices.length;
+     box(left,0,z-.04,right,height,z+.04,LEAF);
+     roomLeaves.push({doorKey:partition.doorKey,start,end:indices.length});
+   }
  } catch(error){if(error instanceof RangeError)return undefined;throw error;}
  return {geometry:{positions:Float32Array.from(positions),indices:Uint32Array.from(indices),
-   colors:Uint8Array.from(colors),normals:Float32Array.from(normals)},supports};
+   colors:Uint8Array.from(colors),normals:Float32Array.from(normals)},supports,roomLeaves};
 }

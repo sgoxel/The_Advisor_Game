@@ -15,15 +15,16 @@ const overlaps=(a:InspectionBounds,b:InspectionBounds)=>
 
 /** One exact, open, authoritative house. Unlifted collision triangles come from
  * the same authored envelope as the renderer. The game supplies ownership. */
-export function buildResidenceWalkContact(shell:Shell,floorYM:number,transform:Transform){
-  if(shell.storeys<2||!Number.isFinite(floorYM))return;
+export function buildResidenceWalkContact(shell:Shell,floorYM:number,transform:Transform,roomDoorOpen?:(doorKey:string)=>boolean){
+  if((shell.storeys<2&&!shell.roomPlan)||!Number.isFinite(floorYM))return;
   const mesh=buildResidenceShellMesh(shell,transform.project);
   if(!mesh)return;
-  const {geometry:g}=mesh,solids:InspectionSolid[]=[];
+  const {geometry:g}=mesh,solids:Array<InspectionSolid & {roomDoorKey?:string}>=[];
   const v=(i:number)=>({x:g.positions[i*3],y:g.positions[i*3+1],z:g.positions[i*3+2]});
   for(let i=0;i<g.indices.length;i+=3){
     const [a,b,c]=[v(g.indices[i]),v(g.indices[i+1]),v(g.indices[i+2])];
-    solids.push({triangle:[a,b,c],
+    const roomDoorKey=mesh.roomLeaves.find(leaf=>i>=leaf.start&&i<leaf.end)?.doorKey;
+    solids.push({triangle:[a,b,c],roomDoorKey,
       minX:Math.min(a.x,b.x,c.x),maxX:Math.max(a.x,b.x,c.x),
       minY:Math.min(a.y,b.y,c.y),maxY:Math.max(a.y,b.y,c.y),
       minZ:Math.min(a.z,b.z,c.z),maxZ:Math.max(a.z,b.z,c.z)});
@@ -52,6 +53,6 @@ export function buildResidenceWalkContact(shell:Shell,floorYM:number,transform:T
       }
       return {owned:true,hit:best===undefined?undefined:flat(floorYM+best)};
     },
-    solids:(bounds:InspectionBounds)=>solids.filter(s=>overlaps(s,bounds)),
+    solids:(bounds:InspectionBounds)=>solids.filter(s=>!(s.roomDoorKey&&roomDoorOpen?.(s.roomDoorKey))&&overlaps(s,bounds)),
   };
 }

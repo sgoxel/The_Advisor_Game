@@ -23,7 +23,7 @@ export function buildResidenceTileShell(
   if(!floor)return;
   const placement=placeResidenceEntry(campaignSeed,source,plan,floor.floorY);
   if(!placement)return;
-  const shell=planResidenceShell(plan,source.authoredStoreys??1,source.authoredWallHeightM??2.8);
+  const shell=planResidenceShell(plan,source.authoredStoreys??1,source.authoredWallHeightM??2.8,{homeId:source.interiorId,roomCount:source.authoredRoomCount});
   if(!shell)return;
   const mesh=buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM);
   if(!mesh)return;
