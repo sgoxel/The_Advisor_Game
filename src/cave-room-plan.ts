@@ -27,7 +27,11 @@ export function planCaveInterior(seed:string,mouth:CaveMouthFootprint):CaveInter
   if(!seed||mouth.kind!=="installed-surface-mouth"||!mouth.interiorId||!mouth.outsideSurfaceKey
      ||!Number.isFinite(mouth.widthM)||mouth.widthM<1.65)return;
   const base=mouth.interiorId+"/INTERIOR", bits=idBits(JSON.stringify([seed,mouth.interiorId,CAVE_ENTRY_VERSION]));
-  const branch=(bits&1)!==0, turn=(bits&2)?-1:1;
+  // Canonical terrain entrance identifiers have structured coordinate
+  // parity. The least significant FNV bit preserved that parity and gave
+  // every audited Alderwick cave the same branch choice. Use an upper bit
+  // mixed across the whole recipe identity; the same SEED remains repeatable.
+  const branch=((bits>>>25)&1)!==0, turn=(bits&2)?-1:1;
   const bend=2.55+((bits>>>2)&7)*.18, hallRadius=3.8+((bits>>>8)&3)*.35;
   const rooms:CaveRoom[]=[],links:CaveLink[]=[];
   function room(key:string,role:CaveRoom["role"],point:readonly [number,number],radiusM:number,clearanceM:number){

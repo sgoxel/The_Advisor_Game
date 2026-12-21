@@ -41,3 +41,14 @@ test("only entry and adjacent sections are selected, with the exit retained from
   assert.ok(far.length<plan.rooms.length);
   assert.deepEqual(nearbyCaveSections(plan,"another cave"),[]);
 });
+
+test("fixed canonical Alderwick entrance identities do not collapse to one cave topology",()=>{
+  const seed="ADVISOR-0126-ALDERWICK";
+  const floor=(coord:string)=>planCaveInterior(seed,{...mouth,interiorId:seed+"/COUNTRYSIDE/"+coord+"/0/ENTRANCE"})!;
+  const s=floor("-193/84"),hall=floor("-193/44");
+  assert.equal(s.shape,"s-corridor");
+  assert.equal(hall.shape,"branched-hall");
+  assert.ok(hall.rooms.some(r=>r.role==="hall"&&r.radiusM>=3.8));
+  assert.equal(hall.rooms.filter(r=>r.role==="pocket").length,2);
+  assert.deepEqual(floor("-193/44"),hall);
+});
