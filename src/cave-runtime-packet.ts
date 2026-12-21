@@ -1,0 +1,87 @@
+import type {TileGeometry} from "./geometry-core.ts";
+import type {Tile} from "./world.ts";
+import {LocalRenderFrame} from "./render-frame.ts";
+import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE,wrapSourceX} from "./planet.ts";
+import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
+import {inspectionTile} from "./inspection-view.ts";
+import {captureInspectionTileSource} from "./inspection-detail-cache.ts";
+import {buildInspectionNativeIndex} from "./inspection-native-index.ts";
+import {buildCaveTerrainVariant} from "./cave-terrain-variant.ts";
+import {withoutCaveLeaf} from "./cave-open-packet.ts";
+import {buildCaveShell} from "./cave-shell-mesh.ts";
+import {buildCaveContact} from "./cave-shell-contact.ts";
+import {nearbyCaveSections,type CaveInteriorPlan} from "./cave-room-plan.ts";
+import type {CaveMouthReceipt,CaveMouthFootprint} from "./cave-mouth-approach.ts";
+import type {InspectionPoint} from "./inspection-locomotion.ts";
+
+export function cavePortalFrame(mouth:CaveMouthReceipt,frame:LocalRenderFrame){
+  const {sourceX,sourceZ,yawRad,thresholdHeightM}=mouth;
+  const {x:mx,z:mz}=sourceUnitsPerMetreAt(sourceZ),c=Math.cos(yawRad),s=Math.sin(yawRad);
+  const toSource=(x:number,z:number)=>({x:wrapSourceX(sourceX+(x*c-z*s)*mx),z:sourceZ+(x*s+z*c)*mz});
+  const metric=(x:number,z:number)=>{const s=toSource(x,z),p=frame.sourceToRender(s.x,s.z);return {x:p.x*SCALE,z:p.z*SCALE};};
+  const o=metric(0,0),u=metric(1,0),v=metric(0,1);
+  const ax=u.x-o.x,az=u.z-o.z,bx=v.x-o.x,bz=v.z-o.z,det=ax*bz-az*bx;
+  if(!Number.isFinite(det)||det<.9||det>1.1)return;
+  return {
+    toSource,
+    project:(a:number,b:number,y:number)=>({x:o.x+a*ax+b*bx,z:o.z+a*az+b*bz,y:thresholdHeightM+y}),
+    local:(x:number,z:number)=>{const dx=x-o.x,dz=z-o.z;return {acrossM:(dx*bz-dz*bx)/det,inwardM:(ax*dz-az*dx)/det};},
+  };
+}
+
+export function caveMouthFootprint(receipt:CaveMouthReceipt):CaveMouthFootprint {
+  return {kind:"installed-surface-mouth",interiorId:receipt.interiorId,outsideSurfaceKey:receipt.tileKey,
+    widthM:receipt.widthM,approachDepthM:2,thresholdHeightM:receipt.thresholdHeightM};
+}
+
+export function prepareCaveMouthPacket(
+  tile:Tile,data:TileGeometry,originalTopVertices:number,mouth:CaveMouthReceipt,
+  plan:CaveInteriorPlan,sessionFrame:LocalRenderFrame,
+){
+  if(tile.size!==2||tile.key!==mouth.tileKey||plan.interiorId!==mouth.interiorId)return;
+  const tileFrame=cavePortalFrame(mouth,new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2)),
+    movement=cavePortalFrame(mouth,sessionFrame);
+  if(!tileFrame||!movement)return;
+  const opening={halfWidth:Math.min(mouth.widthM*.5-.10,1.55),depth:3.6,clearance:Math.min(mouth.heightM-.35,2.45)};
+  // This first installation is atomic for one source owner. Refuse a
+  // partial aperture spanning a different patch or a steep/invalid seam.
+  for(const x of [-opening.halfWidth,0,opening.halfWidth])
+    for(const z of [0,opening.depth*.5,opening.depth]){
+      const q=tileFrame.toSource(x,z);
+      if(inspectionTile(q.x,q.z)?.key!==tile.key)return;
+    }
+  const terrain=buildCaveTerrainVariant(data.terrain,originalTopVertices?
+      {kind:"adaptive-prefix",surfaceVertices:originalTopVertices}:{kind:"tagged",ranges:data.inspectionTerrainTops??[]},
+    (x,y,z)=>{const p=tileFrame.local(x*SCALE,z*SCALE);return {x:p.acrossM,inward:p.inwardM,y:y*SCALE-mouth.thresholdHeightM};},
+    opening);
+  const opened=withoutCaveLeaf(data,mouth,tile.key);
+  if(!terrain||!opened)return;
+  opened.terrain=terrain.geometry;
+  opened.inspectionTerrainTops=terrain.surfaceRanges;
+  const collisionSource=captureInspectionTileSource(terrain.topVertexCount,opened);
+  const collision=collisionSource&&buildInspectionNativeIndex(...collisionSource.layerArgs);
+  if(!collision)return;
+  const initial=nearbyCaveSections(plan,plan.entranceId);
+  const section=(ids:readonly string[])=>{
+    const shell=buildCaveShell(plan,ids);
+    const contact=shell&&buildCaveContact(shell,movement);
+    if(!shell||!contact)return;
+    const source=shell.geometry;
+    const pos=new Float32Array(source.positions.length),norm=new Float32Array(source.normals.length);
+    for(let i=0;i<pos.length;i+=3){
+      const p=tileFrame.project(source.positions[i],source.positions[i+2],source.positions[i+1]);
+      const q=tileFrame.project(source.positions[i]+source.normals[i],source.positions[i+2]+source.normals[i+2],
+        source.positions[i+1]+source.normals[i+1]);
+      const d=[q.x-p.x,q.y-p.y,q.z-p.z],len=Math.hypot(...d);
+      if(!len)return;
+      pos.set([p.x/SCALE,p.y/SCALE,p.z/SCALE],i);
+      norm.set(d.map(q=>q/len),i);
+    }
+    return {contact,geometry:{...source,positions:pos,normals:norm}};
+  };
+  const first=section(initial);
+  if(!first)return;
+  const local=(p:InspectionPoint)=>({...movement.local(p.x,p.z),feetHeightM:p.y});
+  return {collision,terrain:opened.terrain,structures:opened.structures,first,section,local,movement,initial,
+    indexBytes:collision.estimatedBytes};
+}

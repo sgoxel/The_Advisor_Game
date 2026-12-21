@@ -6,11 +6,9 @@ import {rebuildNaturalSurface} from "../src/natural-surface-mesh.ts";
 import {refineTileSurfacePresentation} from "../src/surface-refinement.ts";
 import {appendWildernessGeometry} from "../src/wilderness-geometry.ts";
 import {withoutCaveLeaf} from "../src/cave-open-packet.ts";
-import {buildCaveTerrainVariant} from "../src/cave-terrain-variant.ts";
+import {prepareCaveMouthPacket} from "../src/cave-runtime-packet.ts";
 import type {CaveMouthFootprint} from "../src/cave-mouth-approach.ts";
-import {buildCaveContact} from "../src/cave-shell-contact.ts";
-import {buildCaveShell} from "../src/cave-shell-mesh.ts";
-import {planCaveInterior,nearbyCaveSections} from "../src/cave-room-plan.ts";
+import {planCaveInterior} from "../src/cave-room-plan.ts";
 import {cavePhysicalMovement} from "../src/cave-physical-movement.ts";
 import {createInspectionNativeWorld} from "../src/inspection-native-world.ts";
 import {buildInspectionNativeIndex} from "../src/inspection-native-index.ts";
@@ -54,7 +52,11 @@ test("actual closed Alderwick leaf and exact opened native geometry govern one c
     const p=source(a,b),tile=inspectionTile(p.x,p.z)!;
     for(const tx of inspectionHalo(tile)!)tiles.set(tx.key,tx);
   }
-  const old=new Map<string,Index>(),now=new Map<string,Index>();let changedTiles=0;
+  const mouth:CaveMouthFootprint={kind:"installed-surface-mouth",interiorId:site.id,
+    outsideSurfaceKey:owner.key,widthM:3.3,approachDepthM:2,thresholdHeightM:site.y};
+  const plan=planCaveInterior("ADVISOR-0126-ALDERWICK",mouth)!;
+  const old=new Map<string,Index>(),now=new Map<string,Index>();
+  let installed:ReturnType<typeof prepareCaveMouthPacket>;
   for(const tile of tiles.values()){
     const natural=rebuildNaturalSurface(tile,empty());
     let data=buildTile(tile,{skipBaseTerrain:natural.replaced});
@@ -64,43 +66,25 @@ test("actual closed Alderwick leaf and exact opened native geometry govern one c
     convertTileGeometryToEnu(tile,data);
     const count=natural.replaced?natural.surfaceVertices:0;
     old.set(tile.key,indexed(count,data));
-    let opened=data;
-    if(tile.key===owner.key){
-      const leaf=data.caveMouthReceipts?.find(r=>r.interiorId===site.id);
-      assert.ok(leaf);
-      assert.equal(withoutCaveLeaf(data,{...leaf},tile.key),undefined);
-      assert.equal(withoutCaveLeaf(data,leaf,tile.key+"wrong"),undefined);
-      opened=withoutCaveLeaf(data,leaf,tile.key)!;
-      assert.ok(opened);
-      const [a,b]=leaf.closedStructureRange;
-      assert.deepEqual(opened.structures.indices,Uint32Array.from([...data.structures.indices.slice(0,a),...data.structures.indices.slice(b)]));
-    }
-    const tr=frame.patchTransform(tile),rot=tr.yawDegrees*Math.PI/180,cr=Math.cos(rot),sr=Math.sin(rot);
-    const cut=buildCaveTerrainVariant(data.terrain,count?{kind:"adaptive-prefix",surfaceVertices:count}:
-      {kind:"tagged",ranges:data.inspectionTerrainTops??[]},
-      (x,y,z)=>{
-        const p=local(SCALE*(tr.x+cr*x+sr*z),SCALE*(tr.z-sr*x+cr*z));
-        return {x:p.acrossM,inward:p.inwardM,y:y*SCALE-site.y};
-      },{halfWidth:1.55,depth:4.25,clearance:2.45});
-    if(cut){
-      changedTiles++;
-      opened={...opened,terrain:cut.geometry,inspectionTerrainTops:cut.surfaceRanges};
-    }
-    now.set(tile.key,opened===data?old.get(tile.key)!:indexed(cut?cut.topVertexCount:count,opened));
+    if(tile.key!==owner.key){now.set(tile.key,old.get(tile.key)!);continue;}
+    const leaf=data.caveMouthReceipts?.find(r=>r.interiorId===site.id);
+    assert.ok(leaf);
+    assert.equal(withoutCaveLeaf(data,{...leaf},tile.key),undefined);
+    assert.equal(withoutCaveLeaf(data,leaf,tile.key+"wrong"),undefined);
+    installed=prepareCaveMouthPacket(tile,data,count,leaf,plan,frame);
+    assert.ok(installed,"single exact owner must stage real terrain, leaf and collision together");
+    const [a,b]=leaf.closedStructureRange;
+    assert.deepEqual(installed.structures.indices,Uint32Array.from([...data.structures.indices.slice(0,a),...data.structures.indices.slice(b)]));
+    now.set(tile.key,installed.collision);
   }
-  assert.ok(changedTiles>0);
-  const mouth:CaveMouthFootprint={kind:"installed-surface-mouth",interiorId:site.id,
-    outsideSurfaceKey:owner.key,widthM:3.3,approachDepthM:2,thresholdHeightM:site.y};
-  const plan=planCaveInterior("ADVISOR-0126-ALDERWICK",mouth)!;
-  const shell=buildCaveShell(plan,nearbyCaveSections(plan,plan.entranceId))!;
-  const contact=buildCaveContact(shell,{local,project});
-  assert.ok(contact);
+  assert.ok(installed);
+  const contact=installed.first.contact;
   let opened=false;
   const outdoor=createInspectionNativeWorld({frame,index:tile=>(opened?now:old).get(tile.key),tileAtSource:p=>inspectionTile(p.x,p.z),
     neighbourhood:inspectionHalo,
     isDryWalkable:p=>{const q=finalSurfaceAt(p.x,p.z);return q.walkable&&q.water.kind==="none"&&q.deckHeight===null;},
   });
-  const motion=cavePhysicalMovement(outdoor,{mouth,local:(p:InspectionPoint)=>({...local(p.x,p.z),feetHeightM:p.y}),
+  const motion=cavePhysicalMovement(outdoor,{mouth,local:installed.local,
     readiness:()=>({interiorId:site.id,readyEntryAndExit:opened,leafOpen:opened,ownerSerial:8,displaySerial:8,collisionSerial:8,
       outsideSupportKey:owner.key}),nativeSurfacePoint:outdoor.portalSurfacePoint,contact:()=>opened?contact:undefined});
   const start=metric(0,-1.4),end=metric(0,.3),heading=Math.atan2(end.x-start.x,start.z-end.z);
@@ -119,7 +103,7 @@ test("actual closed Alderwick leaf and exact opened native geometry govern one c
   opened=true;
   walk(47);
   const inside=local(p.feet.x,p.feet.z);
-  t.diagnostic(JSON.stringify({changedTiles,closed,inside,feet:p.feet,side:motion.currentSide()}));
+  t.diagnostic(JSON.stringify({closed,inside,feet:p.feet,side:motion.currentSide()}));
   assert.ok(inside.inwardM>3&&motion.currentSide()==="underground"&&p.feet.y<site.y-.45,"must reach beneath outdoor terrain");
   const above=source(inside.acrossM,inside.inwardM);
   assert.ok(finalSurfaceAt(above.x,above.z).groundHeight>p.feet.y+3,"physical walk is under existing outdoor ground");

@@ -3,6 +3,10 @@ import { installFpsLeafyWind } from "./fps-leafy-wind-material.ts";
 import { leafyWindCullPad,leafyWindClock } from "./fps-leafy-wind.ts";
 import { FPS_FOREST_PROMOTION_MS,forestPromotionIndexCount } from "./fps-forest-promotion.ts";
 import { INTERIOR_PREWARM_RADIUS_M, InteriorPrewarmResidency } from "./interior-prewarm.ts";
+import { caveSurfaceApproach,type CaveMouthReceipt } from "./cave-mouth-approach.ts";
+import { planCaveInterior,nearbyCaveSections,type CaveInteriorPlan } from "./cave-room-plan.ts";
+import { caveMouthFootprint,cavePortalFrame,prepareCaveMouthPacket } from "./cave-runtime-packet.ts";
+import { cavePhysicalMovement } from "./cave-physical-movement.ts";
 import { splitResidenceDetailLeaf } from './residence-detail-leaf.ts';
 import { residenceDoorReach, residencePrewarmCandidate, type ResidenceInteriorSource } from "./residence-interior-source.ts";
 import { buildResidenceEntryPlan, type ResidenceEntryPlan } from "./residence-entry-plan.ts";
@@ -408,6 +412,7 @@ type CachedTile = {
   fpsForest?: {treeCount:number; replacement:pc.Entity; replacementBytes:number};
   noFpsForest?:boolean;
   inspectionSource?:InspectionTileSource;
+  caveSource?:{data:TileGeometry;topVertices:number;bytes:number};
   kind: TileJobKind;
   tile: Tile;
   entity: pc.Entity;
@@ -432,7 +437,17 @@ const residenceLocalEvidence = location.hostname === "localhost" || location.hos
 // passage for a resident remains separate from presentation.
 let residenceCameraGrant: {source:ResidenceInteriorSource;actor:string|undefined;
   result:ReturnType<LazySimulation["residenceCameraAccess"]>}|undefined;
-const residencePrewarm = new InteriorPrewarmResidency<ResidenceEntryPlan>();
+const residencePrewarm = new InteriorPrewarmResidency<ResidenceEntryPlan|{cave:CaveInteriorPlan}>();
+type CaveTarget={key:string;serial:number;frame:LocalRenderFrame;receipt:CaveMouthReceipt};
+type CavePacket=NonNullable<ReturnType<typeof prepareCaveMouthPacket>>;
+type CaveDraw={
+  target:CaveTarget;plan:CaveInteriorPlan;packet:CavePacket; bytes:number;open:boolean;
+  terrain:pc.MeshInstance;original:pc.Mesh;structure:pc.Mesh;
+  terrainCut?:pc.Mesh;shell?:pc.Entity;mesh?:pc.Mesh;contact:CavePacket["first"]["contact"];
+  motion?:ReturnType<typeof cavePhysicalMovement>;currentSection:string;sectionSignature:string;sectionBytes:number;
+};
+let pendingCaveDoor:CaveTarget|undefined, caveDraw:CaveDraw|undefined, caveFailure:CaveTarget|undefined;
+let nextCaveSectionCheck=0,nextCavePacketAttempt=0;
 let nextResidencePrewarmProbe = 0, residencePrewarmCompleted = 0;
 let lastResidencePrewarm: { id: string; distanceSquaredM: number; storeys:number; stairs:number } | undefined;
 let nextResidenceDrawAttempt=0, residenceDoorAction:HTMLButtonElement|undefined;
@@ -731,7 +746,7 @@ function touchInspectionPermitted(){
 let inspectionCachedSourceBytes=0;
 const inspectionBytes=()=>inspectionCachedSourceBytes+(inspectionDetail?.indexedBytes??0);
 const inspectionProtectedTiles = new Set<string>();
-type InspectionSession={touch?:boolean;frame:LocalRenderFrame;world:InspectionCollision;pose:InspectionPose;motionSeconds:number;movementSeconds:number};
+type InspectionSession={touch?:boolean;frame:LocalRenderFrame;native:ReturnType<typeof createInspectionNativeWorld>;world:InspectionCollision;pose:InspectionPose;motionSeconds:number;movementSeconds:number};
 let inspection:InspectionSession|undefined, inspectionPending:InspectionSession|undefined;
 let inspectionPlanAnchor:InspectionPose|undefined, inspectionArmed=false, inspectionLookSamples=0;
 let inspectionLock:ReturnType<typeof createInspectionLock>|undefined;
@@ -773,10 +788,12 @@ function offerInspection(touch=false, startup=false){
   }
   const frame=new LocalRenderFrame(view.x,view.z);
   let entered = false;
-  const world=createInspectionNativeWorld({
+  const native=createInspectionNativeWorld({
     frame, tileAtSource:p=>inspectionTile(p.x,p.z), neighbourhood:inspectionHalo,
     index(tile){
       const r=tileCache.get(tile.key);
+      if(caveDraw?.open&&caveDraw.target.key===tile.key&&currentCaveDraw(frame)===caveDraw)
+        return caveDraw.packet.collision;
       return r?.entity.enabled&&r.kind==="detail"&&r.tile.size===2&&r.workerSeed===WORLD_SEED
         ? inspectionDetail.get(tile.key,r.serial):undefined;
     },
@@ -810,6 +827,12 @@ function offerInspection(touch=false, startup=false){
           dryLanding:dry&&s.groundMaterial==="Road"&&Math.abs(s.groundHeight-s.deckHeight)<=.15};
     },
   });
+  const active=()=>currentCaveDraw(frame)?.open?(currentCaveDraw(frame)?.motion?.world??native):native;
+  const world:InspectionCollision={
+    ground:(x,z,r,y)=>active().ground(x,z,r,y),
+    clear:(a,b,body)=>active().clear(a,b,body),
+    prepareStep:(a,b,body,h)=>active().prepareStep?.(a,b,body,h),
+  };
   if(residenceLocalEvidence)residenceEntryReceipts=[];
   const pose=plan.kind==="door"?beginDoorInspection(plan,frame,world,
     residenceLocalEvidence?r=>residenceEntryReceipts?.push(r):undefined):
@@ -822,7 +845,7 @@ function offerInspection(touch=false, startup=false){
   if(touch||startup){
     startupInspectionPending=false;
     inspectionArmed=false;
-    inspection={touch,frame,world,pose,motionSeconds:0,movementSeconds:0};
+    inspection={touch,frame,native,world,pose,motionSeconds:0,movementSeconds:0};
     if(touch)touchInspectionFov=camera.camera!.fov;
     else desktopInspectionFov=camera.camera!.fov;
     residentPickGeneration++;pressed.clear();inspectionInput.clear();
@@ -832,7 +855,7 @@ function offerInspection(touch=false, startup=false){
     updateCamera();return;
   }
   if(!inspectionLock)return;
-  inspectionPending={frame,world,pose,motionSeconds:0,movementSeconds:0};
+  inspectionPending={frame,native,world,pose,motionSeconds:0,movementSeconds:0};
   pressed.clear();
   canvas.focus({preventScroll:true});
   showInspectionHint("Entering first-person inspection…");
@@ -1834,6 +1857,9 @@ function refreshSelection() {
       const activeRoomHalo=owner&&owner.serial===open?.serial&&open.frame===inspection?.frame
         ? inspectionHalo(owner.tile):undefined;
       if(activeRoomHalo)for(const tile of activeRoomHalo)preferred.set(tile.key,tile);
+      const cave=currentCaveDraw(inspection?.frame);
+      const caveOwner=cave?.open?tileCache.get(cave.target.key):undefined;
+      if(caveOwner)for(const tile of inspectionHalo(caveOwner.tile)??[])preferred.set(tile.key,tile);
       if(plan?.kind==="door")for(const tile of plan.tiles)preferred.set(tile.key,tile);
       for(const tile of ring)preferred.set(tile.key,tile);
       if(inspection){
@@ -2121,10 +2147,11 @@ function offerResidenceDoor(aimedInteriorOnly=false){
     maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
     return true;
   }
-  if(aimedInteriorOnly)return false;
+  if(caveDraw?.open)return false;
+  if(aimedInteriorOnly)return offerCaveDoor(true);
   if(pendingResidenceDoor&&inspection?.frame===pendingResidenceDoor.frame)return true;
   const target=inspection&&reachableResidenceDoor(inspection);
-  if(!target)return false;
+  if(!target)return offerCaveDoor(false);
   pendingResidenceDoor=target;
   return true;
 }
@@ -2144,6 +2171,12 @@ function syncResidenceDoorAction(){
     return;
   }
   const target=reachableResidenceDoor(view);
+  if(!target&&(pendingCaveDoor||(!residenceOpenDraw&&!caveDraw?.open&&reachableCaveDoor(view,false)))){
+    button.hidden=Boolean(caveDraw?.open);button.disabled=Boolean(pendingCaveDoor);
+    const label=pendingCaveDoor?"Preparing cave.":view.touch?"Open cave":"Open cave (E)";
+    if(button.textContent!==label)button.textContent=label;
+    return;
+  }
   if(pendingResidenceDoor&&!sameResidenceIntent(pendingResidenceDoor,target))pendingResidenceDoor=undefined;
   const shell=residenceDraw,owner=target&&tileCache.get(target.key);
   if(pendingResidenceDoor&&target&&shell&&owner&&
@@ -2233,7 +2266,7 @@ function holdOpenResidence(current:InspectionSession,point:{x:number;z:number}):
 
 function syncResidenceDraw() {
   const pool=residencePrewarm,current=inspection,witness=lastResidencePrewarm,material=residenceInteriorMaterial;
-  if(!current||!material||!inspectionAtLimit()){
+  if(!current||!material||!inspectionAtLimit()||caveDraw?.open||pendingCaveDoor){
     clearResidenceDraw();
     return;
   }
@@ -2287,11 +2320,219 @@ function syncResidenceDraw() {
     placement:packet.placement,room:packet.shell.floors[0].panels[0],plan:packet.shell,floorYM:packet.floor.floorY};
 }
 
+function sameCaveTarget(a:CaveTarget|undefined,b:CaveTarget|undefined){
+  return Boolean(a&&b&&a.key===b.key&&a.serial===b.serial&&a.frame===b.frame&&a.receipt===b.receipt);
+}
+function currentCaveDraw(frame:LocalRenderFrame|undefined) {
+  const d=caveDraw,owner=d&&tileCache.get(d.target.key);
+  if(!d||!frame||!owner?.entity.enabled||d.target.frame!==frame||owner.serial!==d.target.serial||owner.workerSeed!==WORLD_SEED)return;
+  if(d.open&&(!d.shell?.enabled||!d.terrainCut||d.terrain.mesh!==d.terrainCut))return;
+  return d;
+}
+function caveApproaches(session:InspectionSession) {
+  const result:Array<{target:CaveTarget;candidate:NonNullable<ReturnType<typeof caveSurfaceApproach>>}>=[];
+  if(!session.pose.grounded||!inspectionDetail)return result;
+  const feet=session.pose.feet;
+  const support=session.native.ground(feet.x,feet.z,.22);
+  if(!support?.walkable||Math.abs(feet.y-support.heightM)>.08)return result;
+  for(const key of inspectionFocusKeys){
+    const owner=tileCache.get(key);
+    if(!owner?.entity.enabled||!owner.caveSource||owner.workerSeed!==WORLD_SEED||
+      !inspectionDetail.get(key,owner.serial))continue;
+    for(const receipt of owner.caveSource.data.caveMouthReceipts??[]){
+      const target={key,serial:owner.serial,frame:session.frame,receipt};
+      if(sameCaveTarget(target,caveFailure))continue;
+      const f=cavePortalFrame(receipt,session.frame);
+      if(!f)continue;
+      const p=f.local(feet.x,feet.z),dry=f.project(0,-.55,0);
+      const outside=session.native.portalSurfacePoint(dry.x,dry.z);
+      if(!outside?.walkable||Math.abs(outside.heightM-dry.y)>.12)continue;
+      const candidate=caveSurfaceApproach(caveMouthFootprint(receipt),
+        {...p,feetHeightM:feet.y,grounded:true,surfaceKey:key});
+      if(candidate&&candidate.distanceSquaredM<INTERIOR_PREWARM_RADIUS_M**2)result.push({target,candidate});
+    }
+  }
+  return result;
+}
+function reachableCaveDoor(session:InspectionSession,aimed:boolean){
+  if(!session.pose.grounded||residenceOpenDraw||caveDraw?.open)return;
+  const feet=session.pose.feet;
+  let nearest:{distance:number;target:CaveTarget}|undefined;
+  for(const {target} of caveApproaches(session)){
+    const f=cavePortalFrame(target.receipt,session.frame);
+    if(!f)continue;
+    const p=f.local(feet.x,feet.z),distance=Math.hypot(p.acrossM,p.inwardM);
+    if(p.inwardM>-.24||distance>1.9||Math.abs(p.acrossM)>target.receipt.widthM*.45||
+      Math.abs(feet.y-target.receipt.thresholdHeightM)>.25||(nearest&&distance>=nearest.distance))continue;
+    if(aimed){
+      const ahead=f.local(feet.x+Math.sin(session.pose.yaw),feet.z-Math.cos(session.pose.yaw));
+      const forward=ahead.inwardM-p.inwardM,t=forward>0?-p.inwardM/forward:Infinity;
+      if(t>2.1||Math.abs(p.acrossM+t*(ahead.acrossM-p.acrossM))>target.receipt.widthM*.5||
+        Math.abs(session.pose.pitch)>.80)continue;
+    }
+    const safe=f.project(0,-.56,feet.y-target.receipt.thresholdHeightM);
+    if(session.native.clear(feet,safe,INSPECTION_BODY)!==true)continue;
+    nearest={distance,target};
+  }
+  return nearest?.target;
+}
+function offerCaveDoor(aimed:boolean){
+  const session=inspection;
+  if(!session||residenceOpenDraw||pendingResidenceDoor||caveDraw?.open)return false;
+  if(pendingCaveDoor?.frame===session.frame)return true;
+  const target=reachableCaveDoor(session,aimed);
+  if(!target)return false;
+  pendingCaveDoor=target;
+  return true;
+}
+function clearCaveDraw(){
+  const d=caveDraw;
+  caveDraw=undefined;
+  pendingCaveDoor=undefined;
+  if(!d)return;
+  const owner=tileCache.get(d.target.key),current=owner?.serial===d.target.serial;
+  if(d.open&&current){
+    if(d.terrain.mesh===d.terrainCut)d.terrain.mesh=d.original;
+    const original=owner?.caveSource?.data.structures.indices;
+    if(original){d.structure.setIndices(original);d.structure.update(pc.PRIMITIVE_TRIANGLES,false);}
+  }
+  if(d.open){
+    d.original.decRefCount();
+    if(!current&&d.original.refCount===0)d.original.destroy();
+  }
+  d.shell?.destroy();
+  if(d.terrainCut?.refCount===0)d.terrainCut.destroy();
+  if(current&&owner){
+    owner.bytes=Math.max(0,owner.bytes-d.bytes);
+    cachedGeometryBytes=Math.max(0,cachedGeometryBytes-d.bytes);
+  }
+  selectionDirty=true;
+}
+function caveUploadBudget(bytes:number){
+  const m=terrainAdmissionEstimate();
+  return !document.hidden&&uploadsThisFrame<streamingBudget.maxUploadsPerFrame&&
+    streamingMemoryReservationFits(m.cpuBytes,m.gpuBytes,bytes,streamingBudget);
+}
+function caveDidUpload(){
+  uploadsThisFrame++;
+  maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
+}
+function syncCaveDoor(){
+  const view=inspection,existing=caveDraw,pending=pendingCaveDoor,material=residenceInteriorMaterial;
+  if(!view||!material||!inspectionAtLimit()){
+    if(existing||pending)clearCaveDraw();
+    return;
+  }
+  if(existing?.open){
+    const d=currentCaveDraw(view.frame);
+    if(!d){clearCaveDraw();return;}
+    const p=d.packet.local(view.pose.feet);
+    if(d.motion?.currentSide()!=="underground"){
+      if(p.inwardM < -2.15 || Math.abs(p.acrossM)>d.target.receipt.widthM*.5+.45)clearCaveDraw();
+      return;
+    }
+    if(performance.now()<nextCaveSectionCheck)return;
+    nextCaveSectionCheck=performance.now()+180;
+    const neighbours=new Set(nearbyCaveSections(d.plan,d.currentSection));
+    const order=d.plan.rooms.filter(r=>neighbours.has(r.id)).map(r=>({id:r.id,dist:Math.hypot(p.acrossM-r.point[0],p.inwardM-r.point[1])}))
+      .sort((a,b)=>a.dist-b.dist||compareText(a.id,b.id));
+    const nearest=order[0],current=order.find(x=>x.id===d.currentSection);
+    if(!nearest||!current||nearest.id===d.currentSection||nearest.dist+.60>=current.dist)return;
+    const selected=nearbyCaveSections(d.plan,nearest.id),signature=[...selected].sort().join("|");
+    if(signature===d.sectionSignature){d.currentSection=nearest.id;return;}
+    const next=d.packet.section(selected);
+    if(!next?.contact.ground(view.pose.feet.x,view.pose.feet.z,d.target.receipt.interiorId,view.pose.feet.y+.03))return;
+    const instance=d.shell?.render?.meshInstances[0],owner=tileCache.get(d.target.key),old=d.mesh;
+    if(!instance||!owner||!old)return;
+    const bytes=estimateGeometryBytes({mesh:next.geometry});
+    if(!caveUploadBudget(bytes))return;
+    const replacement=makeGeometryMesh(next.geometry);
+    if(!replacement)return;
+    const delta=bytes-d.sectionBytes;
+    d.bytes+=delta;owner.bytes+=delta;cachedGeometryBytes+=delta;
+    d.sectionBytes=bytes;d.mesh=replacement;d.contact=next.contact;
+    d.currentSection=nearest.id;d.sectionSignature=signature;
+    instance.mesh=replacement;
+    if(old.refCount===0)old.destroy();
+    caveDidUpload();
+    return;
+  }
+  if(!pending)return;
+  if(!sameCaveTarget(pending,reachableCaveDoor(view,false))){
+    if(existing)clearCaveDraw();else pendingCaveDoor=undefined;
+    return;
+  }
+  const owner=tileCache.get(pending.key),source=owner?.caveSource;
+  if(!owner||!source||owner.serial!==pending.serial||!owner.entity.enabled)return;
+  const fail=()=>{
+    caveFailure=pending;
+    clearCaveDraw();
+    showInspectionHint("This cave does not have a clear entrance.");
+  };
+  let d=existing;
+  if(!d){
+    if(performance.now()<nextCavePacketAttempt)return;
+    nextCavePacketAttempt=performance.now()+150;
+    const foot=caveMouthFootprint(pending.receipt),prewarm=planCaveInterior(WORLD_SEED,foot);
+    const readyPlan=prewarm&&residencePrewarm.readyPlan(foot.interiorId,prewarm.recipeVersion);
+    if(!readyPlan||!("cave" in readyPlan)||!roomForResidencePrewarmProbe())return;
+    if(!caveUploadBudget(source.bytes*2))return;
+    const packet=prepareCaveMouthPacket(owner.tile,source.data,source.topVertices,pending.receipt,readyPlan.cave,view.frame);
+    const terrain=(owner.entity.findByName("terrain") as pc.Entity|null)?.render?.meshInstances[0],
+      structure=(owner.entity.findByName("structures") as pc.Entity|null)?.render?.meshInstances[0]?.mesh;
+    if(!packet||!terrain?.mesh||!structure){fail();return;}
+    if(!caveUploadBudget(packet.indexBytes))return;
+    d=caveDraw={target:pending,plan:readyPlan.cave,packet,terrain,original:terrain.mesh,structure,open:false,
+      bytes:packet.indexBytes,contact:packet.first.contact,sectionBytes:0,currentSection:readyPlan.cave.entranceId,
+      sectionSignature:[...packet.initial].sort().join("|")};
+    owner.bytes+=d.bytes;cachedGeometryBytes+=d.bytes;
+  }
+  if(!d.terrainCut){
+    const bytes=estimateGeometryBytes({terrain:d.packet.terrain});
+    if(!caveUploadBudget(bytes))return;
+    const cut=makeGeometryMesh(d.packet.terrain);
+    if(!cut){fail();return;}
+    d.terrainCut=cut;d.bytes+=bytes;owner.bytes+=bytes;cachedGeometryBytes+=bytes;
+    caveDidUpload();return;
+  }
+  if(!d.shell){
+    const bytes=estimateGeometryBytes({mesh:d.packet.first.geometry});
+    if(!caveUploadBudget(bytes))return;
+    const mesh=uploadGeometry(d.packet.first.geometry,owner.entity,"caveInterior",material);
+    const shell=owner.entity.findByName("caveInterior") as pc.Entity|null;
+    if(!mesh||!shell?.render){if(shell)shell.destroy();fail();return;}
+    shell.enabled=false;shell.render.castShadows=false;
+    d.shell=shell;d.mesh=mesh;d.sectionBytes=bytes;d.bytes+=bytes;owner.bytes+=bytes;cachedGeometryBytes+=bytes;
+    caveDidUpload();return;
+  }
+  if(!caveUploadBudget(0)||d.terrain.mesh!==d.original||
+    !inspectionDetail?.get(pending.key,pending.serial))return;
+  const staged=d;
+  d.motion=cavePhysicalMovement(view.native,{
+    mouth:caveMouthFootprint(pending.receipt),local:d.packet.local,
+    readiness:()=>{
+      if(currentCaveDraw(view.frame)!==staged||!staged.open)return;
+      return {interiorId:pending.receipt.interiorId,leafOpen:true,ownerSerial:pending.serial,displaySerial:pending.serial,
+        collisionSerial:pending.serial,outsideSupportKey:pending.key,readyEntryAndExit:true};
+    },
+    nativeSurfacePoint:view.native.portalSurfacePoint,contact:()=>currentCaveDraw(view.frame)===staged?staged.contact:undefined,
+  });
+  d.original.incRefCount();
+  d.terrain.mesh=d.terrainCut;
+  d.structure.setIndices(d.packet.structures.indices);
+  d.structure.update(pc.PRIMITIVE_TRIANGLES,false);
+  d.shell.enabled=true;
+  d.open=true;
+  pendingCaveDoor=undefined;
+  selectionDirty=true;
+  caveDidUpload();
+}
+
 function probeResidencePrewarm() {
   const pool = residencePrewarm, current = inspection;
   if (!current || !inspectionAtLimit() || !current.pose.grounded) return;
   const point = inspectionViewPoint(current.frame,current.pose);
-  if(holdOpenResidence(current,point))return;
+  if(holdOpenResidence(current,point)||caveDraw?.open)return;
   if (!roomForResidencePrewarmProbe()) return;
   const now = performance.now();
   if (now < nextResidencePrewarmProbe) return;
@@ -2310,12 +2551,21 @@ function probeResidencePrewarm() {
         nearby.set(source.interiorId, { source, candidate });
     }
   }
-  if (!nearby.size) return;
+  const caves=caveApproaches(current);
+  if(!nearby.size&&!caves.length)return;
+  const candidates=[...nearby.values()].map(record=>record.candidate).filter(()=>!pendingCaveDoor);
+  const caveCandidates=caves.filter(x=>!pendingResidenceDoor&&(!pendingCaveDoor||sameCaveTarget(x.target,pendingCaveDoor)));
   pool.setCampaign(WORLD_SEED);
-  void pool.request("ground-fps", [...nearby.values()].map(record => record.candidate),
+  void pool.request("ground-fps",[...candidates,...caveCandidates.map(x=>x.candidate)],
     roomForResidencePrewarmProbe,
-    identity => {
-      const record = nearby.get(identity.interiorId);
+    identity=>{
+      const cave=caveCandidates.find(x=>x.candidate.interiorId===identity.interiorId);
+      if(cave){
+        const plan=planCaveInterior(identity.campaignSeed,caveMouthFootprint(cave.target.receipt));
+        if(!plan)throw new Error("Invalid cave interior plan");
+        return {cave:plan};
+      }
+      const record=nearby.get(identity.interiorId);
       const plan = record && buildResidenceEntryPlan(identity.campaignSeed, record.source);
       if (!record || !plan) throw new Error("No compatible residence entry plan");
       const shell=planResidenceShell(plan,record.source.authoredStoreys??1,record.source.authoredWallHeightM??2.8);
@@ -2395,7 +2645,12 @@ function processStreaming(material: pc.StandardMaterial) {
     const inspectionSource=inspectionDetail&&next.kind==="detail"&&next.tile.size===2&&next.workerSeed===WORLD_SEED
       ? captureInspectionTileSource(next.natural?.replaced===true?(next.natural.surfaceVertices??0):0,next.data)
       : undefined;
-    inspectionCachedSourceBytes+=(inspectionSource?.charge??0)-(tileCache.get(next.jobKey)?.inspectionSource?.charge??0);
+    const caveSource=inspectionSource&&next.data.caveMouthReceipts?.length?
+      {data:next.data,topVertices:next.natural?.replaced===true?(next.natural.surfaceVertices??0):0,
+        bytes:estimateGeometryBytes(next.data)}:undefined;
+    const previousTile=tileCache.get(next.jobKey);
+    inspectionCachedSourceBytes+=(inspectionSource?.charge??0)+(caveSource?.bytes??0)-
+      (previousTile?.inspectionSource?.charge??0)-(previousTile?.caveSource?.bytes??0);
     tileCache.set(next.jobKey, {
       kind: next.kind,
       tile: next.tile,
@@ -2404,7 +2659,7 @@ function processStreaming(material: pc.StandardMaterial) {
       used: revision,
       bytes,
       serial: uploadSerial,
-      billboardInput,inspectionSource,
+      billboardInput,inspectionSource,caveSource,
       chimneyMouths: next.data.chimneyMouths,streetlampPools,
       fieldCropFields: next.data.fieldCropFields,
       ...(next.workerSeed === WORLD_SEED && next.kind === "detail" && next.tile.size === 2
@@ -2565,11 +2820,12 @@ function processStreaming(material: pc.StandardMaterial) {
         // MeshInstance destruction releases its mesh reference and GPU buffers.
         if(residenceDraw?.key===key&&residenceDraw.serial===record.serial)clearResidenceDraw();
         else if(residenceOpenDraw?.key===key&&residenceOpenDraw.serial===record.serial)closeResidenceDoor();
+        if(caveDraw?.target.key===key&&caveDraw.target.serial===record.serial)clearCaveDraw();
         record.entity.destroy();
         activeFpsForest.delete(key);
         tileCache.delete(key);
         inspectionDetail?.drop(key);
-        inspectionCachedSourceBytes-=(record.inspectionSource?.charge??0);
+        inspectionCachedSourceBytes-=(record.inspectionSource?.charge??0)+(record.caveSource?.bytes??0);
         buildingGlowTiles.delete(key);
         cachedGeometryBytes = Math.max(0, cachedGeometryBytes - record.bytes);
         evictions++;
@@ -5672,6 +5928,7 @@ async function start() {
       }
       probeResidencePrewarm();
       if(inspection||residenceDraw)syncResidenceDraw();
+      syncCaveDoor();
       syncResidenceDoorAction();
     }
     if (layers.grid && !globeShown)
@@ -5789,6 +6046,14 @@ async function start() {
         draw:residenceDraw?{id:residenceDraw.id,key:residenceDraw.key,
           serial:residenceDraw.serial,bytes:residenceDraw.bytes}:null,
       }) } : {}),
+      ...(residenceLocalEvidence ? {caveEntranceEvidence:()=>{
+        const frame=inspection?.frame,d=currentCaveDraw(frame);
+        return {opened:d?.open??false,section:d?.currentSection??null,side:d?.motion?.currentSide()??"surface",
+          mouth:d?.target.receipt.interiorId??pendingCaveDoor?.receipt.interiorId??null,
+          geometryPrepared:Boolean(d?.terrainCut&&d?.shell),serial:d?.target.serial??null,
+          pending:Boolean(pendingCaveDoor),failure:caveFailure?.receipt.interiorId??null,
+          candidates:inspection?caveApproaches(inspection).map(x=>({id:x.target.receipt.interiorId,d:x.candidate.distanceSquaredM})):[]};
+      }} : {}),
       globeStarEvidence:()=>globe?.starEvidence(),
       nightStarEvidence:nightStars.evidence,
       fpsSunGlareEvidence:sunGlare.evidence,
