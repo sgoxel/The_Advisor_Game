@@ -232,6 +232,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 #### [WP-S009-004-004 — Keep a local in-game log and add a closed-by-default diagnostics popup](https://github.com/sgoxel/The_Advisor_Game/issues/1182)
 
+#### [WP-S009-004-005 — Toggle Debug Mode and test locked doors from Info](https://github.com/sgoxel/The_Advisor_Game/issues/1190)
+
 ## STAGE S010 — Advisor Gameplay, Interiors & Campaign Persistence
 
 ### Advisor interaction & inventory

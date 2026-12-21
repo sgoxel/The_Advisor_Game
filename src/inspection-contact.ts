@@ -3,7 +3,7 @@ import type {InspectionCollision, InspectionGround, InspectionPoint} from "./ins
 export type InspectionBounds=Readonly<{
   minX:number; maxX:number; minY:number; maxY:number; minZ:number; maxZ:number;
 }>;
-export type InspectionSolid=InspectionBounds & {triangle?:readonly [InspectionPoint,InspectionPoint,InspectionPoint]};
+export type InspectionSolid=InspectionBounds & {triangle?:readonly [InspectionPoint,InspectionPoint,InspectionPoint]; residenceLeafId?:string};
 export type InspectionSweep = Readonly<{
   // Unknown support at any overlapped tile seam must reject the whole sweep.
   supports(x:number,z:number): InspectionGround | undefined;

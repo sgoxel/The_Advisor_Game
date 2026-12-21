@@ -6,7 +6,7 @@ import { climateSampleAt } from "./climate.ts";
 import { countries, places, type Place } from "./geography.ts";
 import { characterForRole, type CharacterAge, type CharacterSex } from "./characters.ts";
 import { politicalSettlementSiteById } from "./political-settlement-access.ts";
-import { digest, finalSurfaceAt, resolvedSettlementHomeDoorFor } from "./world.ts";
+import { digest, finalSurfaceAt, GENERATOR_VERSION, resolvedSettlementHomeDoorFor } from "./world.ts";
 import { drainageSegmentsInBounds, RIVER_BANK_HALF_WIDTH_SOURCE } from "./hydrology.ts";
 import type { FinalSurface } from "./final-surface.ts";
 import { settlementExteriorFor, settlementHomeAnchorFor, GUARD_POST_BUILDING_WIDTH_M } from "./settlement-exterior.ts";
@@ -3163,6 +3163,26 @@ export class LazySimulation {
     const place = places.find((entry) => entry.code === match[1]), index = Number(match[2]);
     if (!place || !Number.isInteger(index) || index < 0 || index >= populationOf(place)) return undefined;
     return residentFoundationAt(place, index);
+  }
+
+  /** The selected resident's canonical home may be inspected as a camera view.
+   * This does not open a persistent door, place anyone indoors, move a
+   * character, or grant a guest permission. Missing ownership fails closed. */
+  residenceCameraAccess(actor:string|undefined, target:Readonly<{
+    interiorId:string;ownerId?:string;entranceX:number;entranceZ:number;
+  }>) {
+    if(!actor||actor!==target.ownerId)return {ok:false,reason:"not-owner"} as const;
+    const identity=this.residentIdentityByCode(actor);
+    if(!identity||identity.code!==actor||identity.homeOwner!==actor||
+      identity.homeEntrance!==identity.homeBuilding+"/ENTRANCE")return {ok:false,reason:"unknown-owner"} as const;
+    const place=places.find(p=>p.id===identity.settlement);
+    if(!place||target.interiorId!==WORLD_SEED+"/"+GENERATOR_VERSION+"/F/"+place.id+"/"+identity.homeBuilding)
+      return {ok:false,reason:"wrong-home"} as const;
+    const door=resolvedSettlementHomeDoorFor(place,identity.index);
+    if(!door||![target.entranceX,target.entranceZ].every(Number.isFinite)||
+       Math.abs(wrapSourceX(door.x-target.entranceX))>1e-6||Math.abs(door.z-target.entranceZ)>1e-6)
+      return {ok:false,reason:"wrong-portal"} as const;
+    return {ok:true,scope:"camera-only",actor,home:identity.homeBuilding,portal:identity.homeEntrance} as const;
   }
 
   private routineResidentIdentity(code: string) {

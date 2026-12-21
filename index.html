@@ -175,9 +175,13 @@
         <p class="hint">Every place, person and road is derived from this single fixed seed.</p>
       </div>
       <div class="panel-pane" id="region-pane-debug-log" data-pane="debug-log" role="tabpanel" aria-labelledby="region-tab-debug-log" hidden>
-        <button id="debug-log-copy" type="button">Copy log</button>
-        <span id="debug-log-copy-status" role="status"></span>
-        <textarea id="debug-log-output" aria-label="Session diagnostics" readonly rows="7" spellcheck="false"></textarea>
+        <label><input id="debug-mode-switch" type="checkbox" aria-describedby="debug-mode-status" /> Debug Mode</label>
+        <p id="debug-mode-status" class="hint" role="status">Off. Normal door permissions apply.</p>
+        <div id="debug-log-content" hidden>
+          <button id="debug-log-copy" type="button">Copy log</button>
+          <span id="debug-log-copy-status" role="status"></span>
+          <textarea id="debug-log-output" aria-label="Session diagnostics" readonly rows="7" spellcheck="false"></textarea>
+        </div>
       </div>
     </aside>
 

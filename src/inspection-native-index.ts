@@ -2,7 +2,8 @@ import type {InspectionBounds,InspectionSolid} from "./inspection-contact.ts";
 import type {OwnedBridgeTopRange,StructureSurfaceRange} from "./geometry-core.ts";
 import type {InspectionGround} from "./inspection-locomotion.ts";
 
-type Layer = Readonly<{positions:Float32Array; indices:Uint32Array; groundOverlays?:readonly StructureSurfaceRange[]; stairTreads?:readonly StructureSurfaceRange[]; surfaceRanges?:readonly StructureSurfaceRange[]; bridgeTops?:readonly OwnedBridgeTopRange[]}>;
+type TaggedLeafRange=readonly [start:number,end:number,interiorId:string];
+type Layer = Readonly<{positions:Float32Array; indices:Uint32Array; groundOverlays?:readonly StructureSurfaceRange[]; stairTreads?:readonly StructureSurfaceRange[]; surfaceRanges?:readonly StructureSurfaceRange[]; bridgeTops?:readonly OwnedBridgeTopRange[];residenceLeaves?:readonly TaggedLeafRange[]}>;
 type Face = InspectionBounds & {
   x:number; y:number; z:number; ux:number; uz:number; vx:number; vz:number;
   det:number; gx:number; gz:number; slope:number;
@@ -32,7 +33,7 @@ function clippedTread(f:Face,q:Footprint){
   const p=[{x:f.x,z:f.z},{x:f.x+f.ux,z:f.z+f.uz},{x:f.x+f.vx,z:f.z+f.vz}];
   return clip(clip(clip(clip(p,a=>a.x-q.minX),a=>q.maxX-a.x),a=>a.z-q.minZ),a=>q.maxZ-a.z);
 }
-function validRanges(ranges:readonly (StructureSurfaceRange|OwnedBridgeTopRange)[],length:number){
+function validRanges(ranges:readonly (StructureSurfaceRange|OwnedBridgeTopRange|TaggedLeafRange)[],length:number){
   let last=0;
   for(const [a,b] of ranges){
     if(![a,b].every(n=>Number.isInteger(n)&&n%3===0)||a<last||b<=a||b>length)return false;
@@ -65,11 +66,12 @@ export function buildInspectionNativeIndex(
     return true;
   }
   function ingest(layer:Layer,top:boolean) {
-    const {positions:p,indices,groundOverlays:overlay=[],stairTreads:stairs=[],surfaceRanges:tops=[],bridgeTops:spans=[]}=layer;
+    const {positions:p,indices,groundOverlays:overlay=[],stairTreads:stairs=[],surfaceRanges:tops=[],bridgeTops:spans=[],residenceLeaves:leaves=[]}=layer;
     if(p.length%3||indices.length%3||(faces+=indices.length/3)>MAX_FACES||
        !validRanges(overlay,indices.length)||!validRanges(stairs,indices.length)||!validRanges(tops,indices.length)||
-       !validRanges(spans,indices.length)||spans.some(([, ,owner])=>!owner))return false;
-    let range=0,step=0,currentTop=0,span=0;
+       !validRanges(spans,indices.length)||spans.some(([, ,owner])=>!owner)||
+       !validRanges(leaves,indices.length)||leaves.some(([, ,id])=>!id)||(top&&leaves.length))return false;
+    let range=0,step=0,currentTop=0,span=0,leaf=0;
     const v=(i:number)=>p[i]*metresPerUnit;
     for(let i=0;i<indices.length;i+=3){
       const a=indices[i]*3,b=indices[i+1]*3,c=indices[i+2]*3;
@@ -79,9 +81,11 @@ export function buildInspectionNativeIndex(
       const tagged=!top&&step<stairs.length&&i>=stairs[step][0];
       while(span<spans.length&&i>=spans[span][1])span++;
       const bridge=!top&&span<spans.length&&i>=spans[span][0]?spans[span][2]:undefined;
-      if(bridge&&tagged)return false;
+      while(leaf<leaves.length&&i>=leaves[leaf][1])leaf++;
+      const residenceLeafId=leaf<leaves.length&&i>=leaves[leaf][0]?leaves[leaf][2]:undefined;
+      if((bridge&&tagged)||(residenceLeafId&&(bridge||tagged)))return false;
       if(!top&&range<overlay.length&&i>=overlay[range][0]){
-        if(tagged||bridge)return false;
+        if(tagged||bridge||residenceLeafId)return false;
         continue;
       }
       if(top){
@@ -96,7 +100,7 @@ export function buildInspectionNativeIndex(
       const box={minX:Math.min(x,bx,cx),maxX:Math.max(x,bx,cx),minY:Math.min(y,by,cy),maxY:Math.max(y,by,cy),minZ:Math.min(z,bz,cz),maxZ:Math.max(z,bz,cz)};
       if(!top&&!bridge){
         const triangle=[{x,y,z},{x:bx,y:by,z:bz},{x:cx,y:cy,z:cz}] as const;
-        if(!append(obstacles,{...box,triangle}))return false;
+        if(!append(obstacles,{...box,triangle,...(residenceLeafId?{residenceLeafId}:{})}))return false;
         solidFaces++;
       }
       if(!top&&!tagged&&!bridge)continue;

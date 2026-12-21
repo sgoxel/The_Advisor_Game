@@ -1,4 +1,5 @@
 import { readBuildInfo } from "./build-info.ts";
+import { debugMode } from "./debug-mode.ts";
 
 const LABELS = {
   "loading-started": ["INFO", "Loading started"],
@@ -55,12 +56,26 @@ export function mountDebugLog(doc: Document): void {
   const output = doc.getElementById("debug-log-output") as HTMLTextAreaElement | null;
   const copy = doc.getElementById("debug-log-copy");
   const status = doc.getElementById("debug-log-copy-status");
-  if (!panel || !pane || !output || !copy || !status) return;
-  const visible = () => !pane.hidden && !panel.classList.contains("minimized");
+  const toggle = doc.getElementById("debug-mode-switch") as HTMLInputElement | null;
+  const modeStatus = doc.getElementById("debug-mode-status");
+  const content = doc.getElementById("debug-log-content");
+  if (!panel || !pane || !output || !copy || !status || !toggle || !modeStatus || !content) return;
+  const visible = () => debugMode.enabled && !pane.hidden && !panel.classList.contains("minimized");
   const render = () => {
     if (!visible()) return;
     output.value = formatDebugLog(debugLog.snapshot());
   };
+  const syncMode=()=>{
+    toggle.checked=debugMode.enabled;
+    content.hidden=!debugMode.enabled;
+    modeStatus.textContent=debugMode.enabled?"On for this session. Locked game doors can be opened for testing.":
+      "Off. Normal door permissions apply.";
+    if(!debugMode.enabled){output.value="";status.textContent="";}
+    render();
+  };
+  toggle.addEventListener("change",()=>debugMode.setEnabled(toggle.checked));
+  debugMode.subscribe(syncMode);
+  syncMode();
   const observer = new MutationObserver(render);
   observer.observe(panel, { attributes: true, attributeFilter: ["class"] });
   observer.observe(pane, { attributes: true, attributeFilter: ["hidden"] });
@@ -72,7 +87,7 @@ export function mountDebugLog(doc: Document): void {
       const clipboard = doc.defaultView?.navigator.clipboard;
       if (!clipboard) throw new Error('Clipboard unavailable');
       await clipboard.writeText(output.value);
-      status.textContent = "Copied.";
+      if(visible())status.textContent = "Copied.";
     } catch {
       if (!visible()) return;
       output.focus();

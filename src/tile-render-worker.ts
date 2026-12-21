@@ -40,7 +40,11 @@ export async function renderTileJob(job: TileJob, started: number) {
       // registry (or unchanged procedural fallback), never a partial asset set.
       await meshAssetsReady;
       const buildStarted = performance.now();
-      base = buildTile(tile, {skipBaseTerrain:proposed.replaced,fpsFoliage:true});
+      base = buildTile(tile, {
+        skipBaseTerrain: proposed.replaced,
+        fpsFoliage:true,
+        includeResidenceInteriorSources: job.includeResidenceInteriorSources,
+      });
       baseMs = performance.now()-buildStarted;
       if (proposed.replaced) base.terrain = proposed.geometry;
     } else {

@@ -1,0 +1,57 @@
+import type { InspectionBounds, InspectionSolid } from "./inspection-contact.ts";
+import type { InspectionGround, InspectionPoint } from "./inspection-locomotion.ts";
+import { residenceFootSupport } from "./residence-foot-support.ts";
+import { buildResidenceShellMesh } from "./residence-shell-mesh.ts";
+import type { planResidenceShell } from "./residence-shell.ts";
+
+type Shell=NonNullable<ReturnType<typeof planResidenceShell>>;
+type Transform=Readonly<{
+  project(x:number,z:number,y:number):InspectionPoint;
+  local(x:number,z:number):{acrossM:number;inwardM:number};
+}>;
+const flat=(heightM:number):InspectionGround=>({heightM,walkable:true,slope:0});
+const overlaps=(a:InspectionBounds,b:InspectionBounds)=>
+  a.minX<=b.maxX&&a.maxX>=b.minX&&a.minY<=b.maxY&&a.maxY>=b.minY&&a.minZ<=b.maxZ&&a.maxZ>=b.minZ;
+
+/** One exact, open, authoritative house. Unlifted collision triangles come from
+ * the same authored envelope as the renderer. The game supplies ownership. */
+export function buildResidenceWalkContact(shell:Shell,floorYM:number,transform:Transform){
+  if(shell.storeys<2||!Number.isFinite(floorYM))return;
+  const mesh=buildResidenceShellMesh(shell,transform.project);
+  if(!mesh)return;
+  const {geometry:g}=mesh,solids:InspectionSolid[]=[];
+  const v=(i:number)=>({x:g.positions[i*3],y:g.positions[i*3+1],z:g.positions[i*3+2]});
+  for(let i=0;i<g.indices.length;i+=3){
+    const [a,b,c]=[v(g.indices[i]),v(g.indices[i+1]),v(g.indices[i+2])];
+    solids.push({triangle:[a,b,c],
+      minX:Math.min(a.x,b.x,c.x),maxX:Math.max(a.x,b.x,c.x),
+      minY:Math.min(a.y,b.y,c.y),maxY:Math.max(a.y,b.y,c.y),
+      minZ:Math.min(a.z,b.z,c.z),maxZ:Math.max(a.z,b.z,c.z)});
+  }
+  const [left,near,right,far]=shell.floors[0].panels[0];
+  return {
+    ground(x:number,z:number,radiusM:number,maxHeightM:number|undefined):{owned:true;hit?:InspectionGround}|undefined{
+      if(!Number.isFinite(maxHeightM)||radiusM<=0||!Number.isFinite(radiusM))return;
+      const {acrossM:a,inwardM:b}=transform.local(x,z);
+      if(![a,b].every(Number.isFinite)||a<left||a>right||b<=near+.012||b>far)return;
+      const maxYM=maxHeightM!-floorYM;
+      let best=residenceFootSupport(shell,a,b,{minYM:0,maxYM});
+      for(const stair of shell.stairs){
+        if(a<stair.opening[0]||a>stair.opening[2])continue;
+        // A square capsule swept at arbitrary yaw protrudes at most sqrt(2)
+        // radii. Catch the next reachable tread before touching its riser.
+        const lead=radiusM*Math.SQRT2+.017;
+        for(const step of stair.steps){
+          if(step.yM>maxYM||step.yM<=(best??-Infinity))continue;
+          if(b+lead>=step.tread[1]&&b<=step.tread[3])best=step.yM;
+        }
+        // The upper landing's nosing is a step too. Only admit it from the
+        // end of its own run and within the caller's reachable height.
+        const floor=shell.floors[stair.toLevel].yM;
+        if(b<stair.endZM&&b+lead>=stair.endZM&&floor<=maxYM&&floor>(best??-Infinity))best=floor;
+      }
+      return {owned:true,hit:best===undefined?undefined:flat(floorYM+best)};
+    },
+    solids:(bounds:InspectionBounds)=>solids.filter(s=>overlaps(s,bounds)),
+  };
+}

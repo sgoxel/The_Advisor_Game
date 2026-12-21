@@ -1,0 +1,31 @@
+import { LocalRenderFrame } from "./render-frame.ts";
+import { buildResidenceEntryFloor } from "./residence-entry-floor.ts";
+import { buildResidenceEntryPlan } from "./residence-entry-plan.ts";
+import { placeResidenceEntry } from "./residence-entry-placement.ts";
+import type { ResidenceInteriorSource } from "./residence-interior-source.ts";
+import { planResidenceShell } from "./residence-shell.ts";
+import { buildResidenceShellMesh } from "./residence-shell-mesh.ts";
+import type { Tile } from "./world.ts";
+
+/** Renderer packet is relative to the owning exterior tile, not the moving
+ * camera frame. Its caller must prove the live tile, seam and entry authority. */
+export function buildResidenceTileShell(
+  tile:Tile, campaignSeed:string, source:ResidenceInteriorSource,
+  seam:Readonly<{outsideY:number;insideY:number}>,
+  options:Readonly<{groundFloorRenderLiftM?:number}>={},
+) {
+  if(![tile.minX,tile.minZ,tile.size].every(Number.isFinite)||tile.size<=0||tile.size>8)return;
+  const plan=buildResidenceEntryPlan(campaignSeed,source);
+  if(!plan)return;
+  const frame=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2);
+  const project=({x,y,z}:{x:number;y:number;z:number})=>frame.sourceToRender(x,z,y);
+  const floor=buildResidenceEntryFloor(campaignSeed,source,seam,project);
+  if(!floor)return;
+  const placement=placeResidenceEntry(campaignSeed,source,plan,floor.floorY);
+  if(!placement)return;
+  const shell=planResidenceShell(plan,source.authoredStoreys??1,source.authoredWallHeightM??2.8);
+  if(!shell)return;
+  const mesh=buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM);
+  if(!mesh)return;
+  return {portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor};
+}
