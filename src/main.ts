@@ -331,6 +331,7 @@ let leafSwayPhaseOverride: number | null = null;
 /** Counts taken at upload time: what the GPU was actually given for canopy sway. */
 const foliageUploadStats = { foliageMeshes: 0, swayVertices: 0, swayPeak: 0 };
 let nightGlowMaterial: pc.StandardMaterial | undefined, lampPoolMaterial: pc.StandardMaterial | undefined;
+let residenceGlassMaterial:pc.StandardMaterial|undefined;
 const GLOW_VISIBILITY_EPSILON = 1e-4;
 let eveningGlow = 0;
 let displayedDaylight:Daylight|undefined, targetDaylight:Daylight|undefined;
@@ -1597,7 +1598,7 @@ function uploadGeometry(
     layers: coverage ? [coverageTerrainLayer.id] : material === coarseTerrainMaterial ? [coarseTerrainLayer.id] : [pc.LAYERID_WORLD],
     // Close-up props (yard objects, Blender models, furniture) cast shadows too: they only exist at
     // Hero/Close zoom, where the shadow range is fitted tightly around the view (updateCamera).
-    castShadows: name !== "terrain" && !["nightGlow", "lampPools", "fpsDistantHomes", "fpsDistantCanopy"].includes(name),
+    castShadows: name !== "terrain" && !["nightGlow", "lampPools", "residenceGlass", "fpsDistantHomes", "fpsDistantCanopy"].includes(name),
     receiveShadows: true,
   });
   parent.addChild(entity);
@@ -1618,6 +1619,7 @@ function tileLayerVisible(name:string):boolean {
       settlementDetailVisible && smallDetailsVisible && reliefSceneryVisible(forestBodiesVisible, bridgeInspectionAngle);
   if (name === "detail") return layers.structures && layers.nature && settlementDetailVisible && smallDetailsVisible;
   // Physical close-up objects remain present regardless of the lighting tier.
+  if (name === "residenceGlass") return layers.structures&&settlementDetailVisible;
   if (name === "closeDetail")
     return layers.structures && settlementDetailVisible && smallDetailsVisible;
   if (name === "nightGlow" || name === "lampPools")
@@ -2220,7 +2222,7 @@ function tryResidenceOpen(){
       const point=view.frame.renderToSource(x/CANONICAL_METRES_PER_SOURCE_UNIT,z/CANONICAL_METRES_PER_SOURCE_UNIT);
       return shell.placement.fromWorld({...point,y:0});
     },
-  },doorKey=>shell.openedRooms.has(doorKey)):undefined;
+  },doorKey=>shell.openedRooms.has(doorKey),source.hasWindowOpenings===true):undefined;
   if(needsWalk&&!walk)return false;
   const leaves=sources.flatMap(s=>s.closedLeafDetailRange?[[...s.closedLeafDetailRange,s.interiorId] as const]:[])
     .sort((a,b)=>a[0]-b[0]);
@@ -2310,7 +2312,8 @@ function syncResidenceDraw() {
   const mesh=uploadGeometry(packet.mesh.geometry,owner.entity,name,material);
   const entity=owner.entity.findByName(name) as pc.Entity|null;
   if(!mesh||!entity?.render)return;
-  entity.render.castShadows=false;
+  // Use the existing sun/shadow pass; glass itself never casts an opaque shadow.
+  entity.render.castShadows=source.hasWindowOpenings===true;
   owner.bytes+=bytes;
   cachedGeometryBytes+=bytes;
   uploadsThisFrame++;
@@ -2611,7 +2614,7 @@ function processStreaming(material: pc.StandardMaterial) {
     for (const [name, g] of Object.entries(renderData)) {
       if (!isGeometryLayer(g)) continue;
       const mesh = uploadGeometry(g, entity, name, name === "terrain" ?
-        (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : g.forestCoarseTint ? (next.tile.size === 512 ? midForestTerrainMaterial! : forestTerrainMaterial!) : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! : name === "nature" && woodland ? woodlandCardMaterial! : ((name==="fpsDistantCanopy" || name==="fpsMidNature" || name==="fpsRoadsideTrees") && g.uvs) ? foliageCardMaterial! : g.leafSway && foliageMaterial ? foliageMaterial : material, next.kind === "coverage");
+        (next.kind === "coverage" || next.tile.level === 0 ? coarseTerrainMaterial! : g.forestCoarseTint ? (next.tile.size === 512 ? midForestTerrainMaterial! : forestTerrainMaterial!) : terrainMaterial!) : name === "nightGlow" ? nightGlowMaterial! : name === "lampPools" ? lampPoolMaterial! : name === "residenceGlass" ? residenceGlassMaterial! : name === "nature" && woodland ? woodlandCardMaterial! : ((name==="fpsDistantCanopy" || name==="fpsMidNature" || name==="fpsRoadsideTrees") && g.uvs) ? foliageCardMaterial! : g.leafSway && foliageMaterial ? foliageMaterial : material, next.kind === "coverage");
       if (mesh){
         meshes.push(mesh);
         if(name==="lampPools"&&next.data.streetlampPools?.length)
@@ -4179,6 +4182,13 @@ async function start() {
   };
   nightGlowMaterial = makeGlowMaterial(false);
   lampPoolMaterial = makeGlowMaterial(true);
+  residenceGlassMaterial=new pc.StandardMaterial();
+  residenceGlassMaterial.diffuse.set(.67,.83,.89);
+  residenceGlassMaterial.opacity=.18;
+  residenceGlassMaterial.blendType=pc.BLEND_NORMAL;
+  residenceGlassMaterial.depthWrite=false;
+  residenceGlassMaterial.cull=pc.CULLFACE_NONE;
+  residenceGlassMaterial.update();
   terrainMaterial = createTerrainMaterial(globe.surface);
   forestTerrainMaterial = createTerrainMaterial(globe.surface, true);
   midForestTerrainMaterial = createTerrainMaterial(globe.surface, true);

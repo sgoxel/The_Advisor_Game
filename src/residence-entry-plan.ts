@@ -1,3 +1,4 @@
+import {RESIDENCE_OUTER_THICKNESS_M} from "./residence-dimensions.ts";
 import type { ResidenceInteriorSource } from "./residence-interior-source.ts";
 
 /** First room only. All dimensions are metres relative to the exterior threshold:
@@ -11,7 +12,6 @@ export interface ResidenceEntryPlan {
 }
 
 type WallRun = readonly [fromX: number, fromZ: number, toX: number, toZ: number];
-const WALL_THICKNESS_M = .22; // Existing close residence exterior in geometry.ts.
 const MIN_CLEAR_OPENING_M = .75;
 const MAX_ENTRY_DEPTH_M = 9;
 
@@ -27,8 +27,8 @@ export function buildResidenceEntryPlan(campaignSeed: string, source: ResidenceI
   if (!campaignSeed || !interiorId || recipeVersion !== "residence-entry-1" ||
       ![halfWidthM, halfDepthM, openingWidthM, openingHeightM].every(Number.isFinite) ||
       openingWidthM < MIN_CLEAR_OPENING_M || openingHeightM < 1.9) return;
-  const halfWidth = halfWidthM - WALL_THICKNESS_M;
-  const depth = Math.min(MAX_ENTRY_DEPTH_M, 2 * halfDepthM - WALL_THICKNESS_M);
+  const halfWidth = halfWidthM - RESIDENCE_OUTER_THICKNESS_M;
+  const depth = Math.min(MAX_ENTRY_DEPTH_M, 2 * halfDepthM - RESIDENCE_OUTER_THICKNESS_M);
   const opening = openingWidthM / 2;
   if (halfWidth - opening < .15 || depth < 1.6) return;
   const key = JSON.stringify([campaignSeed, interiorId, recipeVersion]), variety = seedBits(key);
