@@ -1,3 +1,4 @@
+import {buildWindowWallFaces,residenceWindowPlan} from "./residence-window-plan.ts";
 import { INTERIOR_PREWARM_RADIUS_M, rectangularInteriorDistanceSquaredM, type InteriorPrewarmSource } from "./interior-prewarm.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { wrapSourceX } from "./planet.ts";
@@ -16,6 +17,8 @@ type ResidenceFeature = Readonly<{
   entranceZ?: number;
   house?: { wallHeightM: number; storeys?:number; roomCount?:number };
   fpsSupplement?: boolean;
+  service?: string;
+  shop?: string;
 }>;
 
 export interface ResidenceInteriorSource {
@@ -37,6 +40,7 @@ export interface ResidenceInteriorSource {
   /** Authored room count; absent when the owning feature did not supply a valid program. */
   readonly authoredRoomCount?: number;
   readonly authoredWallHeightM?:number;
+  readonly hasWindowOpenings?:true;
   readonly openingWidthM: number;
   readonly openingHeightM: number;
   /** Half-open offsets in the exact emitted detail index buffer. Not an open-door flag. */
@@ -72,7 +76,13 @@ export function residenceInteriorSource(feature: ResidenceFeature, tileSize: num
   };
   const [lx, lz] = localOffset(source, entranceX, entranceZ);
   if (!(Math.abs(lx) <= .03 && Math.abs(lz - source.halfDepthM) <= .03)) return;
-  return source;
+  // For the first supported shell, all four generated walls enclose exactly
+  // the authored room. Deep rooms with a capped back wall and shops retain their old shell.
+  const windows=(feature.house?.storeys??1)===1&&depthM<=9.3&&wallHeightM>=2.2&&
+    !feature.shop&&!["farmstead","blacksmith","market","merchant"].includes(feature.service??"")
+      ? residenceWindowPlan(widthM,depthM,wallHeightM,1,source.openingWidthM,source.openingHeightM) : undefined;
+  return windows&&buildWindowWallFaces(windows,source.openingWidthM,source.openingHeightM)
+    ? {...source,hasWindowOpenings:true} : source;
 }
 
 /** Preparation eligibility is separate from permission to enter. */

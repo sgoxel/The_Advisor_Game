@@ -10,6 +10,7 @@ const FLOOR=[153,120,83,255], WALL=[178,172,149,255], CEILING=[153,148,130,255],
 export function buildResidenceShellMesh(
  shell:Shell, project:(x:number,z:number,y:number)=>ResidenceEntryWorldPoint,
  groundFloorRenderLiftM=0,
+ outerWallsFromFacade=false,
 ):{geometry:Geometry; supports:readonly StructureSurfaceRange[];roomLeaves:readonly RoomLeafRange[]}|undefined{
  const a0=project(0,0,0),px=project(1,0,0),pz=project(0,1,0);
  const orientation=(px.x-a0.x)*(pz.z-a0.z)-(px.z-a0.z)*(pz.x-a0.x);
@@ -54,7 +55,7 @@ export function buildResidenceShellMesh(
    }
    for(const [x1,z1,x2,z2] of shell.ceiling.panels)
      box(x1,shell.ceiling.yM,z1,x2,shell.ceiling.yM+shell.slabThicknessM,z2,CEILING);
-   for(const [x1,z1,x2,z2] of shell.walls){
+   for(const [x1,z1,x2,z2] of outerWallsFromFacade?[]:shell.walls){
      let x0=Math.min(x1,x2),x=Math.max(x1,x2),z0=Math.min(z1,z2),z=Math.max(z1,z2);
      if(x===x0){x0-=.04;x+=.04}
      if(z===z0){z0-=.04;z+=.04}

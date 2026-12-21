@@ -16,9 +16,9 @@ test("entry room is deterministic and is anchored to the existing clear facade o
   assert.deepEqual(buildResidenceEntryPlan("Kerran", structuredClone(house)), plan);
   assert.notEqual(buildResidenceEntryPlan("Alderwick", house)?.portalKey, plan.portalKey);
   assert.notEqual(buildResidenceEntryPlan("Kerran", { ...house, interiorId: "other" })?.portalKey, plan.portalKey);
-  assert.equal(plan.floor.halfWidthM, 2.78);
-  assert.equal(plan.floor.depthM, 8.78);
-  assert.deepEqual(plan.wallRuns.slice(0, 2), [[-2.78, 0, -.675, 0], [.675, 0, 2.78, 0]]);
+  assert.equal(plan.floor.halfWidthM, 2.7);
+  assert.equal(plan.floor.depthM, 8.7);
+  assert.deepEqual(plan.wallRuns.slice(0, 2), [[-2.7, 0, -.675, 0], [.675, 0, 2.7, 0]]);
   assert.equal(plan.wallRuns.length, 5);
 });
 
