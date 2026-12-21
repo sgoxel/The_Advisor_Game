@@ -5,6 +5,8 @@ import { FPS_FOREST_PROMOTION_MS,forestPromotionIndexCount } from "./fps-forest-
 import { INTERIOR_PREWARM_RADIUS_M, InteriorPrewarmResidency } from "./interior-prewarm.ts";
 import { caveSurfaceApproach,type CaveMouthReceipt } from "./cave-mouth-approach.ts";
 import { planCaveInterior,nearbyCaveSections,type CaveInteriorPlan } from "./cave-room-plan.ts";
+import { MINE_ENTRY_VERSION,planMineInterior,type MinePlan } from "./mine-route-plan.ts";
+import { buildMineShell } from "./mine-shell-geometry.ts";
 import { caveMouthFootprint,cavePortalFrame,prepareCaveMouthPacket } from "./cave-runtime-packet.ts";
 import { cavePhysicalMovement } from "./cave-physical-movement.ts";
 import { splitResidenceDetailLeaf } from './residence-detail-leaf.ts';
@@ -438,8 +440,8 @@ const residenceLocalEvidence = location.hostname === "localhost" || location.hos
 // passage for a resident remains separate from presentation.
 let residenceCameraGrant: {source:ResidenceInteriorSource;actor:string|undefined;
   result:ReturnType<LazySimulation["residenceCameraAccess"]>}|undefined;
-const residencePrewarm = new InteriorPrewarmResidency<ResidenceEntryPlan|{cave:CaveInteriorPlan}>();
-type CaveTarget={key:string;serial:number;frame:LocalRenderFrame;receipt:CaveMouthReceipt};
+const residencePrewarm = new InteriorPrewarmResidency<ResidenceEntryPlan|{cave:CaveInteriorPlan}|{mine:MinePlan}>();
+type CaveTarget={kind:"cave"|"mine";key:string;serial:number;frame:LocalRenderFrame;receipt:CaveMouthReceipt};
 type CavePacket=NonNullable<ReturnType<typeof prepareCaveMouthPacket>>;
 type CaveDraw={
   target:CaveTarget;plan:CaveInteriorPlan;packet:CavePacket; bytes:number;open:boolean;
@@ -2173,9 +2175,10 @@ function syncResidenceDoorAction(){
     return;
   }
   const target=reachableResidenceDoor(view);
-  if(!target&&(pendingCaveDoor||(!residenceOpenDraw&&!caveDraw?.open&&reachableCaveDoor(view,false)))){
+  const undergroundTarget=!target?(pendingCaveDoor??(!residenceOpenDraw&&!caveDraw?.open?reachableCaveDoor(view,false):undefined)):undefined;
+  if(undergroundTarget){
     button.hidden=Boolean(caveDraw?.open);button.disabled=Boolean(pendingCaveDoor);
-    const label=pendingCaveDoor?"Preparing cave.":view.touch?"Open cave":"Open cave (E)";
+    const label=pendingCaveDoor?`Preparing ${undergroundTarget.kind}.`:view.touch?`Open ${undergroundTarget.kind}`:`Open ${undergroundTarget.kind} (E)`;
     if(button.textContent!==label)button.textContent=label;
     return;
   }
@@ -2324,7 +2327,7 @@ function syncResidenceDraw() {
 }
 
 function sameCaveTarget(a:CaveTarget|undefined,b:CaveTarget|undefined){
-  return Boolean(a&&b&&a.key===b.key&&a.serial===b.serial&&a.frame===b.frame&&a.receipt===b.receipt);
+  return Boolean(a&&b&&a.kind===b.kind&&a.key===b.key&&a.serial===b.serial&&a.frame===b.frame&&a.receipt===b.receipt);
 }
 function currentCaveDraw(frame:LocalRenderFrame|undefined) {
   const d=caveDraw,owner=d&&tileCache.get(d.target.key);
@@ -2342,8 +2345,10 @@ function caveApproaches(session:InspectionSession) {
     const owner=tileCache.get(key);
     if(!owner?.entity.enabled||!owner.caveSource||owner.workerSeed!==WORLD_SEED||
       !inspectionDetail.get(key,owner.serial))continue;
-    for(const receipt of owner.caveSource.data.caveMouthReceipts??[]){
-      const target={key,serial:owner.serial,frame:session.frame,receipt};
+    const {data}=owner.caveSource;
+    const mouths=[["cave",data.caveMouthReceipts],["mine",data.mineMouthReceipts]] as const;
+    for(const [kind,receipts] of mouths)for(const receipt of receipts??[]){
+      const target={kind,key,serial:owner.serial,frame:session.frame,receipt};
       if(sameCaveTarget(target,caveFailure))continue;
       const f=cavePortalFrame(receipt,session.frame);
       if(!f)continue;
@@ -2352,7 +2357,8 @@ function caveApproaches(session:InspectionSession) {
       if(!outside?.walkable||Math.abs(outside.heightM-dry.y)>.12)continue;
       const candidate=caveSurfaceApproach(caveMouthFootprint(receipt),
         {...p,feetHeightM:feet.y,grounded:true,surfaceKey:key});
-      if(candidate&&candidate.distanceSquaredM<INTERIOR_PREWARM_RADIUS_M**2)result.push({target,candidate});
+      if(candidate&&candidate.distanceSquaredM<INTERIOR_PREWARM_RADIUS_M**2)
+        result.push({target,candidate:kind==="mine"?{...candidate,recipeVersion:MINE_ENTRY_VERSION}:candidate});
     }
   }
   return result;
@@ -2470,23 +2476,28 @@ function syncCaveDoor(){
   const fail=()=>{
     caveFailure=pending;
     clearCaveDraw();
-    showInspectionHint("This cave does not have a clear entrance.");
+    showInspectionHint(`This ${pending.kind} does not have a clear entrance.`);
   };
   let d=existing;
   if(!d){
     if(performance.now()<nextCavePacketAttempt)return;
     nextCavePacketAttempt=performance.now()+150;
-    const foot=caveMouthFootprint(pending.receipt),prewarm=planCaveInterior(WORLD_SEED,foot);
-    const readyPlan=prewarm&&residencePrewarm.readyPlan(foot.interiorId,prewarm.recipeVersion);
-    if(!readyPlan||!("cave" in readyPlan)||!roomForResidencePrewarmProbe())return;
+    const foot=caveMouthFootprint(pending.receipt);
+    const recipe=pending.kind==="mine"?MINE_ENTRY_VERSION:planCaveInterior(WORLD_SEED,foot)?.recipeVersion;
+    const readyPlan=recipe&&residencePrewarm.readyPlan(foot.interiorId,recipe);
+    if(!readyPlan||!roomForResidencePrewarmProbe())return;
+    const mine= pending.kind==="mine"&&"mine" in readyPlan?readyPlan.mine:undefined;
+    const plan=mine?.shell??(pending.kind==="cave"&&"cave" in readyPlan?readyPlan.cave:undefined);
+    if(!plan)return;
     if(!caveUploadBudget(source.bytes*2))return;
-    const packet=prepareCaveMouthPacket(owner.tile,source.data,source.topVertices,pending.receipt,readyPlan.cave,view.frame);
+    const packet=prepareCaveMouthPacket(owner.tile,source.data,source.topVertices,pending.receipt,plan,view.frame,
+      pending.kind,mine?(_plan,ids)=>buildMineShell(mine,ids):undefined);
     const terrain=(owner.entity.findByName("terrain") as pc.Entity|null)?.render?.meshInstances[0],
       structure=(owner.entity.findByName("structures") as pc.Entity|null)?.render?.meshInstances[0]?.mesh;
     if(!packet||!terrain?.mesh||!structure){fail();return;}
     if(!caveUploadBudget(packet.indexBytes))return;
-    d=caveDraw={target:pending,plan:readyPlan.cave,packet,terrain,original:terrain.mesh,structure,open:false,
-      bytes:packet.indexBytes,contact:packet.first.contact,sectionBytes:0,currentSection:readyPlan.cave.entranceId,
+    d=caveDraw={target:pending,plan,packet,terrain,original:terrain.mesh,structure,open:false,
+      bytes:packet.indexBytes,contact:packet.first.contact,sectionBytes:0,currentSection:plan.entranceId,
       sectionSignature:[...packet.initial].sort().join("|")};
     owner.bytes+=d.bytes;cachedGeometryBytes+=d.bytes;
   }
@@ -2564,7 +2575,13 @@ function probeResidencePrewarm() {
     identity=>{
       const cave=caveCandidates.find(x=>x.candidate.interiorId===identity.interiorId);
       if(cave){
-        const plan=planCaveInterior(identity.campaignSeed,caveMouthFootprint(cave.target.receipt));
+        const mouth=caveMouthFootprint(cave.target.receipt);
+        if(cave.target.kind==="mine"){
+          const mine=planMineInterior(identity.campaignSeed,mouth);
+          if(!mine)throw new Error("Invalid mine interior plan");
+          return {mine};
+        }
+        const plan=planCaveInterior(identity.campaignSeed,mouth);
         if(!plan)throw new Error("Invalid cave interior plan");
         return {cave:plan};
       }
@@ -2648,7 +2665,7 @@ function processStreaming(material: pc.StandardMaterial) {
     const inspectionSource=inspectionDetail&&next.kind==="detail"&&next.tile.size===2&&next.workerSeed===WORLD_SEED
       ? captureInspectionTileSource(next.natural?.replaced===true?(next.natural.surfaceVertices??0):0,next.data)
       : undefined;
-    const caveSource=inspectionSource&&next.data.caveMouthReceipts?.length?
+    const caveSource=inspectionSource&&(next.data.caveMouthReceipts?.length||next.data.mineMouthReceipts?.length)?
       {data:next.data,topVertices:next.natural?.replaced===true?(next.natural.surfaceVertices??0):0,
         bytes:estimateGeometryBytes(next.data)}:undefined;
     const previousTile=tileCache.get(next.jobKey);
