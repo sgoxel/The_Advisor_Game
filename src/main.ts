@@ -8,6 +8,7 @@ import { planCaveInterior,nearbyCaveSections,type CaveInteriorPlan } from "./cav
 import { MINE_ENTRY_VERSION,planMineInterior,type MinePlan } from "./mine-route-plan.ts";
 import { buildMineShell } from "./mine-shell-geometry.ts";
 import { SUNKEN_STAIR_VERSION } from "./sunken-stair-approach.ts";
+import { sunkenSkirtUniforms } from "./sunken-stair-skirts.ts";
 import { buildSunkenStairShell,planSunkenStairInterior } from "./sunken-stair-plan.ts";
 import type { UndergroundMouthKind } from "./cave-open-packet.ts";
 import { caveMouthFootprint,cavePortalFrame,prepareCaveMouthPacket } from "./cave-runtime-packet.ts";
@@ -454,6 +455,8 @@ type CaveDraw={
 };
 let pendingCaveDoor:CaveTarget|undefined, caveDraw:CaveDraw|undefined, caveFailure:CaveTarget|undefined;
 let nextCaveSectionCheck=0,nextCavePacketAttempt=0;
+let stairSkirtDraw:CaveDraw|undefined, stairSkirtRebase=-1;
+const inactiveStairSkirt=new Float32Array(4);
 let nextResidencePrewarmProbe = 0, residencePrewarmCompleted = 0;
 let lastResidencePrewarm: { id: string; distanceSquaredM: number; storeys:number; stairs:number } | undefined;
 let nextResidenceDrawAttempt=0, residenceDoorAction:HTMLButtonElement|undefined;
@@ -2429,6 +2432,19 @@ function caveUploadBudget(bytes:number){
 function caveDidUpload(){
   uploadsThisFrame++;
   maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
+}
+function syncSunkenSkirtPresentation(){
+  const current=currentCaveDraw(inspection?.frame);
+  const active=current?.target.kind==="sunken-stair"&&current.open&&current.motion?.currentSide()==="underground"?current:undefined;
+  const revision=renderFrame.stats.rebases;
+  if(active===stairSkirtDraw&&(!active||revision===stairSkirtRebase))return;
+  stairSkirtDraw=active;stairSkirtRebase=revision;
+  const u=active&&sunkenSkirtUniforms(active.target.receipt,active.plan,renderFrame);
+  for(const material of [terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]){
+    if(!material)continue;
+    material.setParameter("stairSkirtOrigin",u?.origin??inactiveStairSkirt);
+    if(u){material.setParameter("stairSkirtInverse",u.inverse);material.setParameter("stairSkirtBounds",u.box);}
+  }
 }
 function syncCaveDoor(){
   const view=inspection,existing=caveDraw,pending=pendingCaveDoor,material=residenceInteriorMaterial;
@@ -5969,6 +5985,7 @@ async function start() {
       probeResidencePrewarm();
       if(inspection||residenceDraw)syncResidenceDraw();
       syncCaveDoor();
+      syncSunkenSkirtPresentation();
       syncResidenceDoorAction();
     }
     if (layers.grid && !globeShown)

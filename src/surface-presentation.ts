@@ -268,6 +268,9 @@ export function createTerrainMaterial(surface: pc.Texture, forestBlend = false):
       dEmission = dEmission * pow(uniform.surfaceDaylightTint, vec3f(2.2)) + sdMoonSparkle;
     }
   `);
+  material.setParameter("stairSkirtOrigin",[0,0,0,0]);
+  material.setParameter("stairSkirtInverse",[1,0,0,1]);
+  material.setParameter("stairSkirtBounds",[0,0,0,0]);
   installLodCoverage(material, "terrain");
   material.update();
   return material;

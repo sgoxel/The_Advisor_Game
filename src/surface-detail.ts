@@ -1,4 +1,5 @@
 import { CANONICAL_METRES_PER_SOURCE_UNIT, CANONICAL_PLANET_CIRCUMFERENCE } from "./planet.ts";
+import { STAIR_SKIRT_VERTICAL_NORMAL_Y, STAIR_SKIRT_GROUND_GAP_M } from "./sunken-skirt-rules.ts";
 
 /**
  * Procedural surface detail (presentation only, no textures).
@@ -298,6 +299,12 @@ const glslMainStart = (mode: SurfaceDetailMode) => `
   vec3 sdN = cross(sdDx, sdDy); sdN = sdN / max(length(sdN), 1e-12);
   ${mode === "terrain" ? "if (sdN.y < 0.0) { sdN = -sdN; }" : ""}
   float sdNy = abs(sdN.y);
+  ${mode === "terrain" ? `
+  if (stairSkirtOrigin.w > 0.5 && sdNy < ${STAIR_SKIRT_VERTICAL_NORMAL_Y} && sdP.y < stairSkirtOrigin.y - ${STAIR_SKIRT_GROUND_GAP_M}) {
+    vec2 stairDelta = sdP.xz - stairSkirtOrigin.xz;
+    vec2 stairLocal = vec2(dot(stairSkirtInverse.xy, stairDelta), dot(stairSkirtInverse.zw, stairDelta));
+    if (stairLocal.x > stairSkirtBounds.x && stairLocal.x < stairSkirtBounds.y && stairLocal.y > stairSkirtBounds.z && stairLocal.y < stairSkirtBounds.w) discard;
+  }` : ""}
   vec2 sdT = vec2(-sdN.z, sdN.x); sdT = sdT / max(length(sdT), 1e-6);
   // Terrain keeps stable XZ texture for nonrock ground; rock alone receives
   // world-metre 3D noise, so neighboring cliff triangles cannot rotate its UV.
@@ -610,6 +617,12 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
   var sdN = cross(sdDx, sdDy); sdN = sdN / max(length(sdN), 1e-12);
   ${mode === "terrain" ? "if (sdN.y < 0.0) { sdN = -sdN; }" : ""}
   let sdNy = abs(sdN.y);
+  ${mode === "terrain" ? `
+  if (uniform.stairSkirtOrigin.w > 0.5 && sdNy < ${STAIR_SKIRT_VERTICAL_NORMAL_Y} && sdP.y < uniform.stairSkirtOrigin.y - ${STAIR_SKIRT_GROUND_GAP_M}) {
+    let stairDelta = sdP.xz - uniform.stairSkirtOrigin.xz;
+    let stairLocal = vec2f(dot(uniform.stairSkirtInverse.xy, stairDelta), dot(uniform.stairSkirtInverse.zw, stairDelta));
+    if (stairLocal.x > uniform.stairSkirtBounds.x && stairLocal.x < uniform.stairSkirtBounds.y && stairLocal.y > uniform.stairSkirtBounds.z && stairLocal.y < uniform.stairSkirtBounds.w) { discard; }
+  }` : ""}
   var sdT = vec2f(-sdN.z, sdN.x); sdT = sdT / max(length(sdT), 1e-6);
   let sdWallV = select(sdP.y, sdP.y / max(length(sdN.xz), 0.2), sdNy > 0.2);
   // Physical rock pattern uses continuous 3D position; other terrain retains
@@ -714,7 +727,12 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
 
 /** Shader pieces for one material; installLodCoverage composes them with its own coverage code. */
 export function surfaceDetailChunks(mode: SurfaceDetailMode) {
-  return { glslDeclaration: GLSL_DECLARATION, glslMainStart: glslMainStart(mode), wgslDeclaration: WGSL_DECLARATION, wgslMainStart: wgslMainStart(mode) };
+  return {
+    glslDeclaration: GLSL_DECLARATION + (mode==="terrain"?"uniform vec4 stairSkirtOrigin; uniform vec4 stairSkirtInverse; uniform vec4 stairSkirtBounds;":""),
+    glslMainStart: glslMainStart(mode),
+    wgslDeclaration: WGSL_DECLARATION + (mode==="terrain"?"uniform stairSkirtOrigin: vec4f; uniform stairSkirtInverse: vec4f; uniform stairSkirtBounds: vec4f;":""),
+    wgslMainStart: wgslMainStart(mode),
+  };
 }
 
 /** Lit material: detail tints the albedo and bends the normal so the real lights see the relief. */

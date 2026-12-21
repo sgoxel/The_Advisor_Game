@@ -1,0 +1,2 @@
+export const STAIR_SKIRT_VERTICAL_NORMAL_Y=.015;
+export const STAIR_SKIRT_GROUND_GAP_M=.035;

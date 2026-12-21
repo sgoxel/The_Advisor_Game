@@ -1,4 +1,5 @@
 import test from "node:test";
+import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE} from "../src/planet.ts";
 import assert from "node:assert/strict";
 import type {Geometry} from "../src/geometry-core.ts";
 import {buildTile} from "../src/geometry-core.ts";
@@ -46,5 +47,26 @@ test("both actual Sunken Stair leaves stage a physical stair packet without muta
    assert(lip&&landing);
    assert.ok(Math.abs(lip.heightM-landing.heightM-2.6)<1e-7);
    assert.equal(below(0,29),undefined);
+ }
+});
+import {guardSunkenSkirt,sunkenSkirtUniforms} from "../src/sunken-stair-skirts.ts";
+test("only below-grade vertical seam fragments inside each Sunken Stair envelope can be masked",()=>{
+ for(const [gx,id,zSkirt] of [[828,1,11.138],[830,2,7.494]]){
+   const site=wildernessCell(gx,31).find(s=>s.code.endsWith("/"+id))!,approach=sunkenStairApproach(site)!;
+   const tile=inspectionTile(approach.anchor.x,approach.anchor.z)!;
+   const frame=new LocalRenderFrame(approach.anchor.x-20,approach.anchor.z+3);
+   const ground=site.canonicalPosition.elevation;
+   const leaf={interiorId:site.code,tileKey:tile.key,sourceX:approach.anchor.x,sourceZ:approach.anchor.z,
+     yawRad:site.yaw,thresholdHeightM:ground,widthM:3.6,heightM:3.4,closedStructureRange:[0,30] as const};
+   const plan=planSunkenStairInterior(seed,approach)!;
+   const uniforms=sunkenSkirtUniforms(leaf,plan,frame);assert(uniforms);
+   const p=(a:number,b:number,y:number)=>{const source=approach.point(a,b);const r=frame.sourceToRender(source.x,source.z,ground+y);
+     return {x:r.x*SCALE,y:r.y*SCALE,z:r.z*SCALE};};
+   assert.equal(guardSunkenSkirt(uniforms,p(0,zSkirt,-.35),0),true);
+   assert.equal(guardSunkenSkirt(uniforms,p(0,zSkirt,-.35),1),false,"preserve solid top surfaces");
+   assert.equal(guardSunkenSkirt(uniforms,p(0,zSkirt,.15),0),false,"preserve walls above outside ground");
+   assert.equal(guardSunkenSkirt(uniforms,p(0,-1,-.35),0),false,"preserve exterior approach");
+   assert.equal(guardSunkenSkirt(uniforms,p(19,zSkirt,-.35),0),false,"preserve unrelated seams");
+   assert.equal(guardSunkenSkirt({...uniforms,origin:new Float32Array(4)},p(0,zSkirt,-.35),0),false,"ordinary map/exit has no mask");
  }
 });
