@@ -139,7 +139,7 @@ export function appendWaterfall(site:WildernessSite,x:number,z:number,originX:nu
 export function appendWildernessGeometry(tile: Tile, data: TileGeometry) {
   if (tile.size > 128) return;
   const originX=tile.minX+tile.size/2,originZ=tile.minZ+tile.size/2,body=new SiteBuilder(),detail=new SiteBuilder();
-  const stairTreads:StructureSurfaceRange[]=[], railTreads:StructureSurfaceRange[]=[], caveMouths:CaveMouthReceipt[]=[];
+  const stairTreads:StructureSurfaceRange[]=[], railTreads:StructureSurfaceRange[]=[], caveMouths:CaveMouthReceipt[]=[], mineMouths:CaveMouthReceipt[]=[];
   for(const site of nearbyWilderness(originX,originZ,tile.size+4,18)) {
     const x=originX+wrapSourceX(site.x-originX),z=site.z;
     if(x<tile.minX||x>=tile.minX+tile.size||z<tile.minZ||z>=tile.minZ+tile.size)continue;
@@ -178,8 +178,9 @@ export function appendWildernessGeometry(tile: Tile, data: TileGeometry) {
       else {rock(-3,1,0,3.4,5,4.8);rock(3.1,1.4,0,3.5,5.2,5.4);rock(0,2.6,3.1,5.8,5,2.8);
         const widthM=3.3,heightM=3.1,start=body.indexCount;
         box(body,0,0,.1,widthM,heightM,.18,dark);
-        if(tile.size===2&&site.kind==="cave"&&body.indexCount>start){
-          caveMouths.push({interiorId:site.code,tileKey:tile.key,sourceX:site.x,sourceZ:site.z,
+        if(tile.size===2&&body.indexCount>start){
+          const target=site.kind==="cave"?caveMouths:mineMouths;
+          target.push({interiorId:site.code,tileKey:tile.key,sourceX:site.x,sourceZ:site.z,
             yawRad:site.yaw,thresholdHeightM:site.canonicalPosition.elevation,
             widthM,heightM,closedStructureRange:[data.structures.indices.length+start,data.structures.indices.length+body.indexCount]});
         }
@@ -202,6 +203,7 @@ export function appendWildernessGeometry(tile: Tile, data: TileGeometry) {
     // Forest/hill/lake/waterfall markers describe existing natural surfaces, not substitute fake terrain.
   }
   if(caveMouths.length)data.caveMouthReceipts=caveMouths;
+  if(mineMouths.length)data.mineMouthReceipts=mineMouths;
   if(stairTreads.length)data.inspectionStairTreads=stairTreads;
   if(railTreads.length)data.inspectionRailTreads=railTreads;
   data.structures=mergeGeometry(data.structures,body.finish());data.detail=mergeGeometry(data.detail,detail.finish());

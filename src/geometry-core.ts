@@ -56,6 +56,8 @@ export type TileGeometry = {
   residenceInteriorSources?: readonly import("./residence-interior-source.ts").ResidenceInteriorSource[];
   /** Actual authored wilderness leaves from the finest facade packet only. */
   caveMouthReceipts?: readonly import("./cave-mouth-approach.ts").CaveMouthReceipt[];
+  /** Exact door index spans only; mine rail tops remain separate detail. */
+  mineMouthReceipts?: readonly import("./cave-mouth-approach.ts").CaveMouthReceipt[];
   /** Extra canonical homes drawn only at High in first person. */
   fpsDistantHomes?: Geometry;
   /** Sparse canonical forest crowns, visible only in High FPS. */
