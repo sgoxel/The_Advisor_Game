@@ -128,6 +128,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S007-005-005 — Add scene-lit normal maps to large world surfaces ([#1098](https://github.com/sgoxel/The_Advisor_Game/issues/1098))
 - WP-S010-005-005 — Tie home lighting to actual occupancy at fantasy 22:00–05:00; keep twilight cosmetic ([#545](https://github.com/sgoxel/The_Advisor_Game/issues/545))
 
+#### [WP-S007-005-009 — Match nearby grass and grassy terrain at night in FPS](https://github.com/sgoxel/The_Advisor_Game/issues/1138)
+
 #### [WP-S007-005-011 — FPS grass: compare fixed crossed quads in the existing shared draw](https://github.com/sgoxel/The_Advisor_Game/issues/1169)
 
 #### [WP-S007-005-012 — Publish an opt-in 120┬░ grass preview with seeded irregular X/+ cards](https://github.com/sgoxel/The_Advisor_Game/issues/1170)
