@@ -34,7 +34,7 @@ const turn=async(yaw)=>{
    const d=Math.atan2(Math.sin(yaw-p.yaw),Math.cos(yaw-p.yaw));
    if(Math.abs(d)<.008)return;
    const dx=Math.round(Math.min(94,Math.max(-94,d/.0022)));
-   await page.evaluate(dx=>window.dispatchEvent(new MouseEvent("mousemove",{movementX:dx,movementY:0,bubbles:true})),dx);
+   await page.evaluate(dx=>document.querySelector("#world").dispatchEvent(new MouseEvent("mousemove",{movementX:dx,movementY:0,bubbles:true})),dx);
    await page.waitForTimeout(30);
  }
  throw Error("ordinary pointer-lock look did not respond "+JSON.stringify(await read()));
