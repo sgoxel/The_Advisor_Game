@@ -41,6 +41,20 @@ const turn=async(yaw)=>{
  }
  throw Error("ordinary pointer-lock look did not respond "+JSON.stringify(await read()));
 };
+async function goReopen(){
+ report.stage="leave-then-reopen";
+ await turn(Math.atan2(s,c));
+ for(let i=0;i<15&&(await read()).b>-2.35;i++)await move("KeyW",110);
+ await until(()=>advisorWorld.caveEntranceEvidence().opened===false,null,7000);
+ await turn(Math.atan2(-s,-c));
+ for(let i=0;i<16&&(await read()).b< -1.28;i++)await move("KeyW",105);
+ const button=page.locator("#residence-door-action");
+ await button.waitFor({state:"visible",timeout:12000});
+ await page.keyboard.press("KeyE");
+ await until(id=>{const p=advisorWorld.caveEntranceEvidence();return p.opened&&p.mouth===id&&p.section.endsWith("/MOUTH");},site.id,17000);
+ report.reopened=await status();
+ assert.equal(report.reopened.mouth,report.opened.mouth);
+}
 try{
  page.on("pageerror",e=>report.errors.push(e.message));
  page.on("console",e=>{if(["warning","error"].includes(e.type())&&report.console.length<24)report.console.push(e.text().slice(0,500));});
@@ -63,7 +77,15 @@ try{
  if(entry.projection!=="perspective"){
    await page.mouse.move(pt.x,pt.y);await page.mouse.wheel(0,-94);
    await until(()=>{const n=advisorWorld.inspectionEvidence();return n.projection==="perspective"||n.armed;},null,24000);
-   if((await native()).projection!=="perspective")await page.mouse.click(pt.x,pt.y);
+   if((await native()).projection!=="perspective"){
+     await until(()=>{const n=advisorWorld.inspectionEvidence();return n.coherent&&n.tiles>=9&&n.indexed===n.tiles&&
+        n.entryCheck?.total>0&&n.entryCheck.missing===0;},null,35000);
+     await page.mouse.click(pt.x,pt.y);
+     // The ordinary click can arrive before the frame offering entry. Try
+     // once more only when still on the map and the final owner ring exists.
+     await page.waitForTimeout(450);
+     if((await native()).projection!=="perspective")await page.mouse.click(pt.x,pt.y);
+   }
  }
  await until(()=>{const n=advisorWorld.inspectionEvidence();return n.projection==="perspective"&&n.pose?.grounded;},null,55000);
  if(!(await page.evaluate(()=>document.pointerLockElement?.id==="world")))await page.mouse.click(pt.x,pt.y);
@@ -141,6 +163,9 @@ try{
  assert.equal((await status()).side,"surface");
  assert.deepEqual(report.errors,[]);
  await screen("04-return");
+ if(route==="s-long"){
+   await goReopen();
+ }
  report.stage="passed";
 }catch(e){
  report.error=String(e);try{report.last=await native();report.lastCave=await status();report.position=await read();}catch{}
