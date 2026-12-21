@@ -1,3 +1,4 @@
+import { mossRockTone, mossRoofRelief, isMossVisualPilot } from "./moss-cave-visual.ts";
 import type {Geometry,StructureSurfaceRange} from "./geometry-core.ts";
 import {caveFloorAtDepth as floor,CAVE_FLOOR_GRADE,type CaveInteriorPlan,type CaveRoom,type CaveLink} from "./cave-room-plan.ts";
 
@@ -27,6 +28,7 @@ export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly s
   if(!plan.rooms.every(r=>r.radiusM>0&&r.clearanceM>=2.1&&[...r.point,r.radiusM,r.clearanceM].every(Number.isFinite)))return;
   const entrance=rooms.get(plan.entranceId);
   if(!entrance||entrance.point[0]!==0||entrance.point[1]!==0)return;
+  const visualPilot=isMossVisualPilot(plan.interiorId,!!stair);
   const S=CAVE_CELL_M;
   const i0=Math.floor(Math.min(...plan.rooms.map(r=>r.point[0]-r.radiusM))/S),
         i1=Math.ceil(Math.max(...plan.rooms.map(r=>r.point[0]+r.radiusM))/S),
@@ -60,7 +62,13 @@ export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly s
     const n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],len=Math.hypot(...n);
     if(len<=1e-8)return;
     const offset=positions.length/3,start=indices.length;
-    for(const p of [a,b,c,d]){positions.push(...p);normals.push(...n.map(q=>q/len));colors.push(...color);}
+    for(const p of [a,b,c,d]){
+      positions.push(...p);normals.push(...n.map(q=>q/len));
+      if(!visualPilot){colors.push(...color);continue;}
+      const distance=p[1]-(stair?.heightM(p[2])??floor(p[2]));
+      const tone=mossRockTone(p[0],p[1],p[2],distance,color===floorColor?"floor":color===roofColor?"roof":"wall");
+      colors.push(...color.slice(0,3).map(c=>Math.max(0,Math.min(255,c+tone))),255);
+    }
     indices.push(offset,offset+1,offset+2,offset,offset+2,offset+3);
     if(support)supports.push([start,indices.length]);
   };
@@ -68,7 +76,7 @@ export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly s
   const ceiling=(x:number,z:number,base:number)=>base+2.45+halls.reduce((best,r)=>{
     const d=Math.hypot(x-r.point[0],z-r.point[1]);
     return Math.max(best,Math.max(0,1-d/(r.radiusM+1))*(r.clearanceM-2.45));
-  },0);
+  },0)+(visualPilot?mossRoofRelief(x,z):0);
   let frontierFaces=0;
   for(const {i,j} of loaded.values()){
     const x=i*S,z=j*S,X=x+S,Z=z+S;
