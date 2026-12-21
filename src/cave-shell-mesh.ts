@@ -1,0 +1,97 @@
+import type {Geometry,StructureSurfaceRange} from "./geometry-core.ts";
+import {caveFloorAtDepth as floor,CAVE_FLOOR_GRADE,type CaveInteriorPlan,type CaveRoom,type CaveLink} from "./cave-room-plan.ts";
+
+export const CAVE_CELL_M=.5;
+const MAX_CELLS=24_000;
+type Point=readonly [x:number,y:number,z:number];
+type Cell=Readonly<{i:number;j:number;owner:string}>;
+type Link=Readonly<{plan:CaveLink;a:CaveRoom;b:CaveRoom;length2:number}>;
+const key=(i:number,j:number)=>i+"/"+j;
+
+/** Rasterise the bounded union of chamber and connector footprints into one
+ * continuous local metric shell. The same cells own the rendered floor and
+ * its support; a loaded region emits frontier walls, not imaginary ground. */
+export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly string[]){
+  if(!plan.interiorId||plan.rooms.length<2||plan.rooms.length>9||!activeSectionIds.includes(plan.entranceId))return;
+  const rooms=new Map(plan.rooms.map(r=>[r.id,r]));
+  const links:Link[]=[];
+  for(const link of plan.links){
+    const a=rooms.get(link.from),b=rooms.get(link.to);
+    if(!a||!b||!Number.isFinite(link.widthM)||link.widthM<=0)return;
+    const length2=(b.point[0]-a.point[0])**2+(b.point[1]-a.point[1])**2;
+    if(length2<=0)return;
+    links.push({plan:link,a,b,length2});
+  }
+  if(!plan.rooms.every(r=>r.radiusM>0&&r.clearanceM>=2.1&&[...r.point,r.radiusM,r.clearanceM].every(Number.isFinite)))return;
+  const entrance=rooms.get(plan.entranceId);
+  if(!entrance||entrance.point[0]!==0||entrance.point[1]!==0)return;
+  const S=CAVE_CELL_M;
+  const i0=Math.floor(Math.min(...plan.rooms.map(r=>r.point[0]-r.radiusM))/S),
+        i1=Math.ceil(Math.max(...plan.rooms.map(r=>r.point[0]+r.radiusM))/S),
+        j1=Math.ceil(Math.max(...plan.rooms.map(r=>r.point[1]+r.radiusM))/S);
+  if(i1<=i0||j1<=0||(i1-i0)*j1>MAX_CELLS)return;
+  const active=new Set(activeSectionIds),loaded=new Map<string,Cell>();
+  function nearestOwner(x:number,z:number){
+    let best=Infinity,owner:string|undefined;
+    const consider=(distance:number,id:string)=>{
+      if(distance<best){best=distance;owner=id;}
+    };
+    for(const r of plan.rooms)consider(Math.hypot(x-r.point[0],z-r.point[1])-r.radiusM,r.id);
+    for(const {plan:edge,a,b,length2} of links){
+      const dx=b.point[0]-a.point[0], dz=b.point[1]-a.point[1],
+        t=Math.max(0,Math.min(1,((x-a.point[0])*dx+(z-a.point[1])*dz)/length2));
+      consider(Math.hypot(x-(a.point[0]+t*dx),z-(a.point[1]+t*dz))-edge.widthM/2,t<.5?a.id:b.id);
+    }
+    return best<=0?owner:undefined;
+  }
+  for(let j=0;j<j1;j++)for(let i=i0;i<i1;i++){
+    const owner=nearestOwner((i+.5)*S,(j+.5)*S);
+    if(owner&&active.has(owner))loaded.set(key(i,j),{i,j,owner});
+  }
+  if(!loaded.size)return;
+  const positions:number[]=[],normals:number[]=[],indices:number[]=[],colors:number[]=[],supports:StructureSurfaceRange[]=[];
+  const floorColor=[102,88,73,255],rockColor=[91,86,76,255],roofColor=[68,65,57,255];
+  const quad=(a:Point,b:Point,c:Point,d:Point,color:readonly number[],support=false)=>{
+    const u=b.map((v,i)=>v-a[i]),v=c.map((v,i)=>v-a[i]);
+    const n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],len=Math.hypot(...n);
+    if(len<=1e-8)return;
+    const offset=positions.length/3,start=indices.length;
+    for(const p of [a,b,c,d]){positions.push(...p);normals.push(...n.map(q=>q/len));colors.push(...color);}
+    indices.push(offset,offset+1,offset+2,offset,offset+2,offset+3);
+    if(support)supports.push([start,indices.length]);
+  };
+  const halls=plan.rooms.filter(r=>r.role==="hall");
+  const ceiling=(x:number,z:number)=>floor(z)+2.45+halls.reduce((best,r)=>{
+    const d=Math.hypot(x-r.point[0],z-r.point[1]);
+    return Math.max(best,Math.max(0,1-d/(r.radiusM+1))*(r.clearanceM-2.45));
+  },0);
+  let frontierFaces=0;
+  for(const {i,j} of loaded.values()){
+    const x=i*S,z=j*S,X=x+S,Z=z+S;
+    const a:Point=[x,floor(z),z],b:Point=[X,floor(z),z],c:Point=[X,floor(Z),Z],d:Point=[x,floor(Z),Z],
+      e:Point=[x,ceiling(x,z),z],f:Point=[X,ceiling(X,z),z],g:Point=[X,ceiling(X,Z),Z],h:Point=[x,ceiling(x,Z),Z];
+    quad(a,d,c,b,floorColor,true);quad(e,f,g,h,roofColor);
+    const wall=(di:number,dj:number,points:readonly [Point,Point,Point,Point])=>{
+      if(!loaded.has(key(i+di,j+dj))){
+        if(j+dj>=0&&nearestOwner((i+di+.5)*S,(j+dj+.5)*S))frontierFaces++;
+        quad(...points,rockColor);
+      }
+    };
+    wall(-1,0,[a,e,h,d]);wall(1,0,[b,c,g,f]);wall(0,1,[d,h,g,c]);
+    if(j!==0||Math.abs((i+.5)*S)>entrance.radiusM)wall(0,-1,[a,b,f,e]);
+  }
+  const geometry:Geometry={positions:Float32Array.from(positions),normals:Float32Array.from(normals),
+    colors:Uint8Array.from(colors),indices:Uint32Array.from(indices)};
+
+  return {
+    interiorId:plan.interiorId,geometry,supports,frontierFaces,cellCount:loaded.size,
+    /** Caller supplies explicit entered cave identity; outdoor terrain, fog,
+     * or a close map-marker projection cannot select this floor by height. */
+    ground(x:number,z:number,enteredCaveId:string|undefined){
+      if(enteredCaveId!==plan.interiorId||![x,z].every(Number.isFinite)||z<0)return;
+      const cell=loaded.get(key(Math.floor(x/S),Math.floor(z/S)));
+      if(!cell)return;
+      return {owner:cell.owner,heightM:floor(z),slope:CAVE_FLOOR_GRADE};
+    },
+  };
+}

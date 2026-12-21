@@ -35,7 +35,17 @@ export type InspectionKeys = Readonly<{ forward: boolean; back: boolean; left: b
   jumpPressed?: boolean;
 }>;
 export type InspectionGround = Readonly<{ heightM: number; slope: number; walkable: boolean }>;
+export type InspectionStepContact = Readonly<{
+  ground: InspectionGround | undefined;
+  clear?: (from:InspectionPoint,to:InspectionPoint,body:InspectionBodyShape)=>boolean|undefined;
+  accept?: (landed:InspectionPoint)=>void;
+}>;
+
 export type InspectionCollision = {
+  // Optional support transition at an authored doorway. The decision is
+  // speculative until the complete sweep accepts the movement.
+  // undefined: use ordinary support; null: refuse the attempted movement.
+  prepareStep?(from:InspectionPoint,destination:InspectionPoint,body:InspectionBodyShape,reachableRiseM:number):InspectionStepContact|null|undefined;
   // Unknown tiles and holes MUST produce undefined. Return the surface under
   // this capsule, not an occluding roof picked from the camera.
   // Optional height ceiling for authored stacked support only; stock terrain
@@ -112,7 +122,10 @@ export function stepInspection(pose: InspectionPose, keys: InspectionKeys, rawSe
     const move = (dx: number, dz: number): boolean => {
       if (dx === 0 && dz === 0) return false;
       const x = feet.x + dx, z = feet.z + dz;
-      const ground = world.ground(x, z, INSPECTION_BODY.radiusM,feet.y+(grounded?INSPECTION_BODY.maxStepM:SEAM_TOLERANCE_M));
+      const reachableRiseM=grounded?INSPECTION_BODY.maxStepM:SEAM_TOLERANCE_M;
+      const prepared=world.prepareStep?.(feet,{x,z,y:feet.y},body,reachableRiseM);
+      if(prepared===null)return false;
+      const ground=prepared?prepared.ground:world.ground(x,z,INSPECTION_BODY.radiusM,feet.y+reachableRiseM);
       if (!acceptable(ground)) return false;
       const rise = ground.heightM - feet.y;
       if (rise > (grounded ? INSPECTION_BODY.maxStepM : SEAM_TOLERANCE_M)) return false;
@@ -121,14 +134,17 @@ export function stepInspection(pose: InspectionPose, keys: InspectionKeys, rawSe
         // addition to checking the swept horizontal passage. No head tunnelling.
         const raised = {...feet, y: ground.heightM};
         const landed = {x, z, y: raised.y};
-        if (world.clear(feet, raised, body) !== true ||
-            world.clear(raised, landed, body) !== true) return false;
+        const clear=prepared?.clear;
+        if ((clear?clear(feet,raised,body):world.clear(feet,raised,body))!==true ||
+            (clear?clear(raised,landed,body):world.clear(raised,landed,body))!==true)return false;
         feet = landed;
       } else {
         const target = {x, z, y: Math.max(feet.y, ground.heightM)};
-        if (world.clear(feet, target, body) !== true) return false;
+        const clear=prepared?.clear;
+        if ((clear?clear(feet,target,body):world.clear(feet,target,body))!==true)return false;
         feet = target;
       }
+      prepared?.accept?.(feet);
       return true;
     };
     if (!move(vx * dt, vz * dt) && vx !== 0 && vz !== 0) {
