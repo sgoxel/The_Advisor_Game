@@ -5,13 +5,15 @@ export const CAVE_CELL_M=.5;
 const MAX_CELLS=24_000;
 type Point=readonly [x:number,y:number,z:number];
 type Cell=Readonly<{i:number;j:number;owner:string}>;
+export type CaveShellStairProfile=Readonly<{stepsEndM:number; heightM(inwardM:number):number; slope(inwardM:number):number}>;
 type Link=Readonly<{plan:CaveLink;a:CaveRoom;b:CaveRoom;length2:number}>;
 const key=(i:number,j:number)=>i+"/"+j;
 
 /** Rasterise the bounded union of chamber and connector footprints into one
  * continuous local metric shell. The same cells own the rendered floor and
  * its support; a loaded region emits frontier walls, not imaginary ground. */
-export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly string[]){
+export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly string[], stair?:CaveShellStairProfile){
+  if(stair&&(!Number.isFinite(stair.stepsEndM)||stair.stepsEndM<=0||stair.stepsEndM>6||stair.stepsEndM%CAVE_CELL_M!==0))return;
   if(!plan.interiorId||plan.rooms.length<2||plan.rooms.length>9||!activeSectionIds.includes(plan.entranceId))return;
   const rooms=new Map(plan.rooms.map(r=>[r.id,r]));
   const links:Link[]=[];
@@ -50,6 +52,8 @@ export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly s
   }
   if(!loaded.size)return;
   const positions:number[]=[],normals:number[]=[],indices:number[]=[],colors:number[]=[],supports:StructureSurfaceRange[]=[];
+  const stepRisers:StructureSurfaceRange[]=[];
+  const rowFloor=(row:number,inwardM:number)=>stair?stair.heightM(row*S<stair.stepsEndM?(row+.5)*S:inwardM):floor(inwardM);
   const floorColor=[102,88,73,255],rockColor=[91,86,76,255],roofColor=[68,65,57,255];
   const quad=(a:Point,b:Point,c:Point,d:Point,color:readonly number[],support=false)=>{
     const u=b.map((v,i)=>v-a[i]),v=c.map((v,i)=>v-a[i]);
@@ -61,16 +65,27 @@ export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly s
     if(support)supports.push([start,indices.length]);
   };
   const halls=plan.rooms.filter(r=>r.role==="hall");
-  const ceiling=(x:number,z:number)=>floor(z)+2.45+halls.reduce((best,r)=>{
+  const ceiling=(x:number,z:number,base:number)=>base+2.45+halls.reduce((best,r)=>{
     const d=Math.hypot(x-r.point[0],z-r.point[1]);
     return Math.max(best,Math.max(0,1-d/(r.radiusM+1))*(r.clearanceM-2.45));
   },0);
   let frontierFaces=0;
   for(const {i,j} of loaded.values()){
     const x=i*S,z=j*S,X=x+S,Z=z+S;
-    const a:Point=[x,floor(z),z],b:Point=[X,floor(z),z],c:Point=[X,floor(Z),Z],d:Point=[x,floor(Z),Z],
-      e:Point=[x,ceiling(x,z),z],f:Point=[X,ceiling(X,z),z],g:Point=[X,ceiling(X,Z),Z],h:Point=[x,ceiling(x,Z),Z];
+    const low=rowFloor(j,z),high=rowFloor(j,Z);
+    if(!Number.isFinite(low)||!Number.isFinite(high))return;
+    const a:Point=[x,low,z],b:Point=[X,low,z],c:Point=[X,high,Z],d:Point=[x,high,Z],
+      e:Point=[x,ceiling(x,z,low),z],f:Point=[X,ceiling(X,z,low),z],g:Point=[X,ceiling(X,Z,high),Z],h:Point=[x,ceiling(x,Z,high),Z];
     quad(a,d,c,b,floorColor,true);quad(e,f,g,h,roofColor);
+    if(stair&&loaded.has(key(i,j-1))){
+      const above=rowFloor(j-1,z);
+      if(above>low+1e-8){
+        const start=indices.length;
+        quad(a,b,[X,above,z],[x,above,z],rockColor);
+        if(indices.length>start)stepRisers.push([start,indices.length]);
+        quad(e,[x,ceiling(x,z,above),z],[X,ceiling(X,z,above),z],f,roofColor);
+      }
+    }
     const wall=(di:number,dj:number,points:readonly [Point,Point,Point,Point])=>{
       if(!loaded.has(key(i+di,j+dj))){
         if(j+dj>=0&&nearestOwner((i+di+.5)*S,(j+dj+.5)*S))frontierFaces++;
@@ -84,14 +99,14 @@ export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly s
     colors:Uint8Array.from(colors),indices:Uint32Array.from(indices)};
 
   return {
-    interiorId:plan.interiorId,geometry,supports,frontierFaces,cellCount:loaded.size,
+    interiorId:plan.interiorId,geometry,supports,stepRisers,frontierFaces,cellCount:loaded.size,
     /** Caller supplies explicit entered cave identity; outdoor terrain, fog,
      * or a close map-marker projection cannot select this floor by height. */
     ground(x:number,z:number,enteredCaveId:string|undefined){
       if(enteredCaveId!==plan.interiorId||![x,z].every(Number.isFinite)||z<0)return;
       const cell=loaded.get(key(Math.floor(x/S),Math.floor(z/S)));
       if(!cell)return;
-      return {owner:cell.owner,heightM:floor(z),slope:CAVE_FLOOR_GRADE};
+      return {owner:cell.owner,heightM:stair?stair.heightM(z):floor(z),slope:stair?stair.slope(z):CAVE_FLOOR_GRADE};
     },
   };
 }

@@ -8,7 +8,8 @@ export const SUNKEN_STAIR_LEAF_OFFSET_M=-5.28;
 export const SUNKEN_STAIR_TREAD_M=.5, SUNKEN_STAIR_RISE_M=.18;
 const WIDTH_M=3.6, TREAD_M=SUNKEN_STAIR_TREAD_M, RISE_M=SUNKEN_STAIR_RISE_M, STEPS=10, LANDING_M=1.5;
 export const SUNKEN_STAIR_DROP_M=RISE_M*STEPS;
-export const SUNKEN_STAIR_LANDING_START_M=TREAD_M*STEPS;
+export const SUNKEN_STAIR_FLAT_LIP_M=TREAD_M;
+export const SUNKEN_STAIR_LANDING_START_M=SUNKEN_STAIR_FLAT_LIP_M+TREAD_M*STEPS;
 export const SUNKEN_STAIR_LANDING_END_M=SUNKEN_STAIR_LANDING_START_M+LANDING_M;
 type Site = Pick<WildernessSite,"code"|"kind"|"variant"|"x"|"z"|"yaw"|"canonicalPosition">;
 
@@ -36,7 +37,7 @@ export function sunkenStairApproach(site:Site){
     if(inspectionTile(p.x,p.z)?.key!==owner.key)return;
   }
   const treads=Array.from({length:STEPS},(_,i)=>({
-    section:site.code+"/STAIR/"+(i+1),startM:i*TREAD_M,endM:(i+1)*TREAD_M,heightM:-(i+1)*RISE_M,
+    section:site.code+"/STAIR/"+(i+1),startM:SUNKEN_STAIR_FLAT_LIP_M+i*TREAD_M,endM:SUNKEN_STAIR_FLAT_LIP_M+(i+1)*TREAD_M,heightM:-(i+1)*RISE_M,
   }));
   return {interiorId:site.code,recipeVersion:SUNKEN_STAIR_VERSION,ownerKey:owner.key,anchor,point,widthM:WIDTH_M,treads,
     landing:{id:site.code+"/LANDING",startM:SUNKEN_STAIR_LANDING_START_M,endM:SUNKEN_STAIR_LANDING_END_M,heightM:-SUNKEN_STAIR_DROP_M}};

@@ -1,0 +1,50 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import type {Geometry} from "../src/geometry-core.ts";
+import {buildTile} from "../src/geometry-core.ts";
+import {rebuildNaturalSurface} from "../src/natural-surface-mesh.ts";
+import {refineTileSurfacePresentation} from "../src/surface-refinement.ts";
+import {appendWildernessGeometry} from "../src/wilderness-geometry.ts";
+import {wildernessCell} from "../src/wilderness.ts";
+import {inspectionTile} from "../src/inspection-view.ts";
+import {convertTileGeometryToEnu,LocalRenderFrame} from "../src/render-frame.ts";
+import {caveMouthFootprint,prepareCaveMouthPacket} from "../src/cave-runtime-packet.ts";
+import {withoutCaveLeaf} from "../src/cave-open-packet.ts";
+import {sunkenStairApproach} from "../src/sunken-stair-approach.ts";
+import {buildSunkenStairShell,planSunkenStairInterior} from "../src/sunken-stair-plan.ts";
+
+const makeEmpty=():Geometry=>({positions:new Float32Array(),normals:new Float32Array(),colors:new Uint8Array(),indices:new Uint32Array()});
+const seed="ADVISOR-0126-ALDERWICK";
+test("both actual Sunken Stair leaves stage a physical stair packet without mutating old exterior treads",()=>{
+ for(const [gx,gz,id] of [[828,31,1],[830,31,2]]){
+   const site=wildernessCell(gx,gz).find(s=>s.code.endsWith("/"+id))!;
+   const approach=sunkenStairApproach(site)!;
+   const tile=inspectionTile(approach.anchor.x,approach.anchor.z)!;
+   const frame=new LocalRenderFrame(approach.anchor.x,approach.anchor.z);
+   const natural=rebuildNaturalSurface(tile,makeEmpty());
+   let data=buildTile(tile,{skipBaseTerrain:natural.replaced});
+   if(natural.replaced)data.terrain=natural.geometry;
+   data=refineTileSurfacePresentation(tile,data,natural.replaced,natural.waterBoundary4);
+   appendWildernessGeometry(tile,data);
+   convertTileGeometryToEnu(tile,data);
+   const leaf=data.sunkenStairMouthReceipts?.find(r=>r.interiorId===site.code);
+   assert(leaf,"use the actual fine worker leaf receipt");
+   assert.equal(leaf.sourceX,approach.anchor.x);
+   assert.equal(leaf.sourceZ,approach.anchor.z);
+   assert.equal(withoutCaveLeaf(data,leaf,tile.key,"mine"),undefined);
+   assert.equal(withoutCaveLeaf(data,{...leaf},tile.key,"sunken-stair"),undefined);
+   const raw=data.structures.indices.slice();
+   const plan=planSunkenStairInterior(seed,approach)!;
+   const packet=prepareCaveMouthPacket(tile,data,natural.replaced?natural.surfaceVertices:0,leaf,plan,frame,"sunken-stair",buildSunkenStairShell);
+   assert(packet,"require both clipped terrain and built contact");
+   assert.equal(packet.structures.indices.length,data.structures.indices.length-30);
+   assert.deepEqual(data.structures.indices,raw);
+   assert.ok(data.inspectionStairTreads?.length);
+   assert.equal(packet.initial.length,2);
+   const below=(a:number,b:number)=>{const q=packet.movement.project(a,b,0);return packet.first.contact.ground(q.x,q.z,caveMouthFootprint(leaf).interiorId,q.y+.3);};
+   const lip=below(0,.22),landing=below(0,5.75);
+   assert(lip&&landing);
+   assert.ok(Math.abs(lip.heightM-landing.heightM-1.8)<1e-7);
+   assert.equal(below(0,29),undefined);
+ }
+});

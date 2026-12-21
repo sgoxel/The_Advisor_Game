@@ -21,7 +21,8 @@ test("two existing Sunken Stair mouths have a bounded real-owner descent and sta
    assert.deepEqual(p.anchor,repeated.anchor);
    assert.deepEqual(p.treads,repeated.treads);
    assert.equal(p.treads.length,10);
-   let height=0,end=0;
+   let height=0,end=p.treads[0].startM;
+   assert.equal(end,.5);
    for(const step of p.treads){
      assert.equal(step.startM,end);
      assert.ok(step.endM>step.startM&&height>step.heightM);
@@ -70,10 +71,39 @@ test("both real mouths choose independent large, connected profiles with the exi
      if(visited.has(l.to))visited.add(l.from);
    }
    assert.equal(visited.size,p.rooms.length);
-   assert.equal(sunkenStairFloor(5),approach.landing.heightM);
+   assert.equal(sunkenStairFloor(5.5),approach.landing.heightM);
    assert.ok(sunkenStairFloor(29)! < approach.landing.heightM);
    return p;
  };
  const a=build(fixture(828,31,1)),b=build(fixture(830,31,2));
  assert.notDeepEqual(a.rooms.map(r=>r.point),b.rooms.map(r=>r.point));
+});
+import {buildSunkenStairShell} from "../src/sunken-stair-plan.ts";
+import {buildCaveContact} from "../src/cave-shell-contact.ts";
+import {inspectionCollision} from "../src/inspection-contact.ts";
+import {beginInspection,stepInspection} from "../src/inspection-locomotion.ts";
+test("real local tread triangles and capsule support carry an ordinary walk down and up the same stair",()=>{
+ for(const site of [fixture(828,31,1),fixture(830,31,2)]){
+   const approach=sunkenStairApproach(site)!;
+   const plan=planSunkenStairInterior("ADVISOR-0126-ALDERWICK",approach)!;
+   const shell=buildSunkenStairShell(plan,nearbyCaveSections(plan,plan.entranceId));
+   assert(shell&&shell.stepRisers.length>=10);
+   const frame={project:(x:number,z:number,y:number)=>({x,y,z}),local:(x:number,z:number)=>({acrossM:x,inwardM:z})};
+   const c=buildCaveContact(shell,frame)!;
+   const world=inspectionCollision({supports:(x,z,roof)=>c.ground(x,z,plan.interiorId,roof??1),
+     solids:bounds=>c.solids(bounds,plan.interiorId)});
+   assert.equal(c.ground(0,3,"unrelated",1),undefined);
+   for(const step of approach.treads){
+     const z=(step.startM+step.endM)*.5;
+     assert.ok(Math.abs(c.ground(0,z,plan.interiorId,1)!.heightM-step.heightM)<1e-6);
+   }
+   let pose=beginInspection(0,.42,Math.PI,world)!;
+   assert(pose);
+   const forward={forward:true,back:false,left:false,right:false};
+   const backward={forward:false,back:true,left:false,right:false};
+   for(let i=0;i<600&&pose.feet.z<5.72;i++)pose=stepInspection(pose,forward,1/60,world);
+   assert.ok(pose.feet.z>=5.72&&Math.abs(pose.feet.y+1.8)<1e-5,JSON.stringify(pose));
+   for(let i=0;i<600&&pose.feet.z>.42;i++)pose=stepInspection(pose,backward,1/60,world);
+   assert.ok(pose.feet.z<=.42&&Math.abs(pose.feet.y)<1e-5,JSON.stringify(pose));
+ }
 });

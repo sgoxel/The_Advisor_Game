@@ -8,6 +8,7 @@ import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { elevationToRenderY } from "./render-frame.ts";
 import type { Tile } from "./world.ts";
 import type { WildernessSite } from "./wilderness.ts";
+import { sunkenStairApproach } from "./sunken-stair-approach.ts";
 import type { CaveMouthReceipt } from "./cave-mouth-approach.ts";
 
 type P3=readonly[number,number,number];
@@ -139,7 +140,7 @@ export function appendWaterfall(site:WildernessSite,x:number,z:number,originX:nu
 export function appendWildernessGeometry(tile: Tile, data: TileGeometry) {
   if (tile.size > 128) return;
   const originX=tile.minX+tile.size/2,originZ=tile.minZ+tile.size/2,body=new SiteBuilder(),detail=new SiteBuilder();
-  const stairTreads:StructureSurfaceRange[]=[], railTreads:StructureSurfaceRange[]=[], caveMouths:CaveMouthReceipt[]=[], mineMouths:CaveMouthReceipt[]=[];
+  const stairTreads:StructureSurfaceRange[]=[], railTreads:StructureSurfaceRange[]=[], caveMouths:CaveMouthReceipt[]=[], mineMouths:CaveMouthReceipt[]=[], sunkenStairMouths:CaveMouthReceipt[]=[];
   for(const site of nearbyWilderness(originX,originZ,tile.size+4,18)) {
     const x=originX+wrapSourceX(site.x-originX),z=site.z;
     if(x<tile.minX||x>=tile.minX+tile.size||z<tile.minZ||z>=tile.minZ+tile.size)continue;
@@ -161,7 +162,17 @@ export function appendWildernessGeometry(tile: Tile, data: TileGeometry) {
       box(body,7,6,0,2.1,5.4,2.1,stone);
       if(site.kind==="dungeon") {
         box(body,-2.4,-4,0,1.2,4.1,2.5,stone);box(body,2.4,-4,0,1.2,4.1,2.5,stone);
-        box(body,0,-4,3.5,5.9,.8,2.5,stone);box(body,0,-5.28,.08,3.6,3.4,.14,dark);
+        box(body,0,-4,3.5,5.9,.8,2.5,stone);
+        const leafStart=body.indexCount;
+        box(body,0,-5.28,.08,3.6,3.4,.14,dark);
+        const stair=tile.size===2?sunkenStairApproach(site):undefined;
+        if(stair?.ownerKey===tile.key&&body.indexCount-leafStart===30){
+          const {x:sourceX,z:sourceZ}=stair.anchor;
+          const height=finalSurfaceAt(sourceX,sourceZ);
+          if(height.walkable&&height.water.kind==="none")sunkenStairMouths.push({interiorId:site.code,tileKey:tile.key,sourceX,sourceZ,
+            yawRad:site.yaw,thresholdHeightM:height.groundHeight,widthM:3.6,heightM:3.4,
+            closedStructureRange:[data.structures.indices.length+leafStart,data.structures.indices.length+body.indexCount]});
+        }
         for(let i=0;i<4;i++){
           const start=body.indexCount;
           box(body,0,-7-i*.6,0,4.2,.1+i*.12,.55,stone);
@@ -204,6 +215,7 @@ export function appendWildernessGeometry(tile: Tile, data: TileGeometry) {
   }
   if(caveMouths.length)data.caveMouthReceipts=caveMouths;
   if(mineMouths.length)data.mineMouthReceipts=mineMouths;
+  if(sunkenStairMouths.length)data.sunkenStairMouthReceipts=sunkenStairMouths;
   if(stairTreads.length)data.inspectionStairTreads=stairTreads;
   if(railTreads.length)data.inspectionRailTreads=railTreads;
   data.structures=mergeGeometry(data.structures,body.finish());data.detail=mergeGeometry(data.detail,detail.finish());

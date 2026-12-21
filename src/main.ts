@@ -7,6 +7,9 @@ import { caveSurfaceApproach,type CaveMouthReceipt } from "./cave-mouth-approach
 import { planCaveInterior,nearbyCaveSections,type CaveInteriorPlan } from "./cave-room-plan.ts";
 import { MINE_ENTRY_VERSION,planMineInterior,type MinePlan } from "./mine-route-plan.ts";
 import { buildMineShell } from "./mine-shell-geometry.ts";
+import { SUNKEN_STAIR_VERSION } from "./sunken-stair-approach.ts";
+import { buildSunkenStairShell,planSunkenStairInterior } from "./sunken-stair-plan.ts";
+import type { UndergroundMouthKind } from "./cave-open-packet.ts";
 import { caveMouthFootprint,cavePortalFrame,prepareCaveMouthPacket } from "./cave-runtime-packet.ts";
 import { cavePhysicalMovement } from "./cave-physical-movement.ts";
 import { splitResidenceDetailLeaf } from './residence-detail-leaf.ts';
@@ -440,8 +443,8 @@ const residenceLocalEvidence = location.hostname === "localhost" || location.hos
 // passage for a resident remains separate from presentation.
 let residenceCameraGrant: {source:ResidenceInteriorSource;actor:string|undefined;
   result:ReturnType<LazySimulation["residenceCameraAccess"]>}|undefined;
-const residencePrewarm = new InteriorPrewarmResidency<ResidenceEntryPlan|{cave:CaveInteriorPlan}|{mine:MinePlan}>();
-type CaveTarget={kind:"cave"|"mine";key:string;serial:number;frame:LocalRenderFrame;receipt:CaveMouthReceipt};
+const residencePrewarm = new InteriorPrewarmResidency<ResidenceEntryPlan|{cave:CaveInteriorPlan}|{mine:MinePlan}|{stair:CaveInteriorPlan}>();
+type CaveTarget={kind:UndergroundMouthKind;key:string;serial:number;frame:LocalRenderFrame;receipt:CaveMouthReceipt};
 type CavePacket=NonNullable<ReturnType<typeof prepareCaveMouthPacket>>;
 type CaveDraw={
   target:CaveTarget;plan:CaveInteriorPlan;packet:CavePacket; bytes:number;open:boolean;
@@ -2178,7 +2181,8 @@ function syncResidenceDoorAction(){
   const undergroundTarget=!target?(pendingCaveDoor??(!residenceOpenDraw&&!caveDraw?.open?reachableCaveDoor(view,false):undefined)):undefined;
   if(undergroundTarget){
     button.hidden=Boolean(caveDraw?.open);button.disabled=Boolean(pendingCaveDoor);
-    const label=pendingCaveDoor?`Preparing ${undergroundTarget.kind}.`:view.touch?`Open ${undergroundTarget.kind}`:`Open ${undergroundTarget.kind} (E)`;
+    const doorway=undergroundTarget.kind==="sunken-stair"?"stairway":undergroundTarget.kind;
+    const label=pendingCaveDoor?`Preparing ${doorway}.`:view.touch?`Open ${doorway}`:`Open ${doorway} (E)`;
     if(button.textContent!==label)button.textContent=label;
     return;
   }
@@ -2346,7 +2350,7 @@ function caveApproaches(session:InspectionSession) {
     if(!owner?.entity.enabled||!owner.caveSource||owner.workerSeed!==WORLD_SEED||
       !inspectionDetail.get(key,owner.serial))continue;
     const {data}=owner.caveSource;
-    const mouths=[["cave",data.caveMouthReceipts],["mine",data.mineMouthReceipts]] as const;
+    const mouths=[["cave",data.caveMouthReceipts],["mine",data.mineMouthReceipts],["sunken-stair",data.sunkenStairMouthReceipts]] as const;
     for(const [kind,receipts] of mouths)for(const receipt of receipts??[]){
       const target={kind,key,serial:owner.serial,frame:session.frame,receipt};
       if(sameCaveTarget(target,caveFailure))continue;
@@ -2358,7 +2362,7 @@ function caveApproaches(session:InspectionSession) {
       const candidate=caveSurfaceApproach(caveMouthFootprint(receipt),
         {...p,feetHeightM:feet.y,grounded:true,surfaceKey:key});
       if(candidate&&candidate.distanceSquaredM<INTERIOR_PREWARM_RADIUS_M**2)
-        result.push({target,candidate:kind==="mine"?{...candidate,recipeVersion:MINE_ENTRY_VERSION}:candidate});
+        result.push({target,candidate:kind==="cave"?candidate:{...candidate,recipeVersion:kind==="mine"?MINE_ENTRY_VERSION:SUNKEN_STAIR_VERSION}});
     }
   }
   return result;
@@ -2476,22 +2480,25 @@ function syncCaveDoor(){
   const fail=()=>{
     caveFailure=pending;
     clearCaveDraw();
-    showInspectionHint(`This ${pending.kind} does not have a clear entrance.`);
+    const doorway=pending.kind==="sunken-stair"?"stairway":pending.kind;
+    showInspectionHint(`This ${doorway} does not have a clear entrance.`);
   };
   let d=existing;
   if(!d){
     if(performance.now()<nextCavePacketAttempt)return;
     nextCavePacketAttempt=performance.now()+150;
     const foot=caveMouthFootprint(pending.receipt);
-    const recipe=pending.kind==="mine"?MINE_ENTRY_VERSION:planCaveInterior(WORLD_SEED,foot)?.recipeVersion;
+    const recipe=pending.kind==="mine"?MINE_ENTRY_VERSION:
+      pending.kind==="sunken-stair"?SUNKEN_STAIR_VERSION:planCaveInterior(WORLD_SEED,foot)?.recipeVersion;
     const readyPlan=recipe&&residencePrewarm.readyPlan(foot.interiorId,recipe);
     if(!readyPlan||!roomForResidencePrewarmProbe())return;
     const mine= pending.kind==="mine"&&"mine" in readyPlan?readyPlan.mine:undefined;
-    const plan=mine?.shell??(pending.kind==="cave"&&"cave" in readyPlan?readyPlan.cave:undefined);
+    const stair=pending.kind==="sunken-stair"&&"stair" in readyPlan?readyPlan.stair:undefined;
+    const plan=mine?.shell??stair??(pending.kind==="cave"&&"cave" in readyPlan?readyPlan.cave:undefined);
     if(!plan)return;
     if(!caveUploadBudget(source.bytes*2))return;
     const packet=prepareCaveMouthPacket(owner.tile,source.data,source.topVertices,pending.receipt,plan,view.frame,
-      pending.kind,mine?(_plan,ids)=>buildMineShell(mine,ids):undefined);
+      pending.kind,mine?(_plan,ids)=>buildMineShell(mine,ids):stair?buildSunkenStairShell:undefined);
     const terrain=(owner.entity.findByName("terrain") as pc.Entity|null)?.render?.meshInstances[0],
       structure=(owner.entity.findByName("structures") as pc.Entity|null)?.render?.meshInstances[0]?.mesh;
     if(!packet||!terrain?.mesh||!structure){fail();return;}
@@ -2581,6 +2588,12 @@ function probeResidencePrewarm() {
           if(!mine)throw new Error("Invalid mine interior plan");
           return {mine};
         }
+        if(cave.target.kind==="sunken-stair"){
+          const stair=planSunkenStairInterior(identity.campaignSeed,{interiorId:mouth.interiorId,ownerKey:mouth.outsideSurfaceKey,
+            recipeVersion:SUNKEN_STAIR_VERSION});
+          if(!stair)throw new Error("Invalid Sunken Stair interior plan");
+          return {stair};
+        }
         const plan=planCaveInterior(identity.campaignSeed,mouth);
         if(!plan)throw new Error("Invalid cave interior plan");
         return {cave:plan};
@@ -2665,7 +2678,7 @@ function processStreaming(material: pc.StandardMaterial) {
     const inspectionSource=inspectionDetail&&next.kind==="detail"&&next.tile.size===2&&next.workerSeed===WORLD_SEED
       ? captureInspectionTileSource(next.natural?.replaced===true?(next.natural.surfaceVertices??0):0,next.data)
       : undefined;
-    const caveSource=inspectionSource&&(next.data.caveMouthReceipts?.length||next.data.mineMouthReceipts?.length)?
+    const caveSource=inspectionSource&&(next.data.caveMouthReceipts?.length||next.data.mineMouthReceipts?.length||next.data.sunkenStairMouthReceipts?.length)?
       {data:next.data,topVertices:next.natural?.replaced===true?(next.natural.surfaceVertices??0):0,
         bytes:estimateGeometryBytes(next.data)}:undefined;
     const previousTile=tileCache.get(next.jobKey);

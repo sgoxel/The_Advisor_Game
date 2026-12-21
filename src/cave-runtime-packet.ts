@@ -7,7 +7,7 @@ import {inspectionTile} from "./inspection-view.ts";
 import {captureInspectionTileSource} from "./inspection-detail-cache.ts";
 import {buildInspectionNativeIndex} from "./inspection-native-index.ts";
 import {buildCaveTerrainVariant} from "./cave-terrain-variant.ts";
-import {withoutCaveLeaf} from "./cave-open-packet.ts";
+import {withoutCaveLeaf,type UndergroundMouthKind} from "./cave-open-packet.ts";
 import {buildCaveShell} from "./cave-shell-mesh.ts";
 import {buildCaveContact} from "./cave-shell-contact.ts";
 import {nearbyCaveSections,type CaveInteriorPlan} from "./cave-room-plan.ts";
@@ -37,13 +37,13 @@ export function caveMouthFootprint(receipt:CaveMouthReceipt):CaveMouthFootprint 
 export function prepareCaveMouthPacket(
   tile:Tile,data:TileGeometry,originalTopVertices:number,mouth:CaveMouthReceipt,
   plan:CaveInteriorPlan,sessionFrame:LocalRenderFrame,
-  kind:"cave"|"mine"="cave",createSection=buildCaveShell,
+  kind:UndergroundMouthKind="cave",createSection=buildCaveShell,
 ){
   if(tile.size!==2||tile.key!==mouth.tileKey||plan.interiorId!==mouth.interiorId)return;
   const tileFrame=cavePortalFrame(mouth,new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2)),
     movement=cavePortalFrame(mouth,sessionFrame);
   if(!tileFrame||!movement)return;
-  const opening={halfWidth:Math.min(mouth.widthM*.5-.10,1.55),depth:3.6,clearance:Math.min(mouth.heightM-.35,2.45)};
+  const opening={halfWidth:Math.min(mouth.widthM*.5-.10,1.55),depth:kind==="sunken-stair"?5.9:3.6,clearance:Math.min(mouth.heightM-.35,2.45)};
   // This first installation is atomic for one source owner. Refuse a
   // partial aperture spanning a different patch or a steep/invalid seam.
   for(const x of [-opening.halfWidth,0,opening.halfWidth])
