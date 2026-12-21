@@ -1,4 +1,4 @@
-import { mossRockTone, mossRoofRelief, isMossVisualPilot } from "./moss-cave-visual.ts";
+import { mossRockTone, mossRoofRelief, isMossVisualPilot, mossTorchEnergy, MOSS_TORCH } from "./moss-cave-visual.ts";
 import type {Geometry,StructureSurfaceRange} from "./geometry-core.ts";
 import {caveFloorAtDepth as floor,CAVE_FLOOR_GRADE,type CaveInteriorPlan,type CaveRoom,type CaveLink} from "./cave-room-plan.ts";
 
@@ -29,6 +29,7 @@ export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly s
   const entrance=rooms.get(plan.entranceId);
   if(!entrance||entrance.point[0]!==0||entrance.point[1]!==0)return;
   const visualPilot=isMossVisualPilot(plan.interiorId,!!stair);
+  const torchY=visualPilot?(stair?.heightM(MOSS_TORCH.z)??floor(MOSS_TORCH.z))+MOSS_TORCH.aboveFloor:0;
   const S=CAVE_CELL_M;
   const i0=Math.floor(Math.min(...plan.rooms.map(r=>r.point[0]-r.radiusM))/S),
         i1=Math.ceil(Math.max(...plan.rooms.map(r=>r.point[0]+r.radiusM))/S),
@@ -67,7 +68,9 @@ export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly s
       if(!visualPilot){colors.push(...color);continue;}
       const distance=p[1]-(stair?.heightM(p[2])??floor(p[2]));
       const tone=mossRockTone(p[0],p[1],p[2],distance,color===floorColor?"floor":color===roofColor?"roof":"wall");
-      colors.push(...color.slice(0,3).map(c=>Math.max(0,Math.min(255,c+tone))),255);
+      const glow=mossTorchEnergy(...p,n[0]/len,n[1]/len,n[2]/len,torchY);
+      const warmth=[130,91,52];
+      colors.push(...color.slice(0,3).map((c,i)=>Math.max(0,Math.min(255,Math.round(c+tone+glow*warmth[i])))),255);
     }
     indices.push(offset,offset+1,offset+2,offset,offset+2,offset+3);
     if(support)supports.push([start,indices.length]);

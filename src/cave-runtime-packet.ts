@@ -9,6 +9,7 @@ import {buildInspectionNativeIndex} from "./inspection-native-index.ts";
 import {buildCaveTerrainVariant} from "./cave-terrain-variant.ts";
 import {withoutCaveLeaf,type UndergroundMouthKind} from "./cave-open-packet.ts";
 import {buildCaveShell} from "./cave-shell-mesh.ts";
+import {isMossVisualPilot,MOSS_TORCH,mossTorchDecoration} from "./moss-cave-visual.ts";
 import {buildCaveContact} from "./cave-shell-contact.ts";
 import {nearbyCaveSections,type CaveInteriorPlan} from "./cave-room-plan.ts";
 import type {CaveMouthReceipt,CaveMouthFootprint} from "./cave-mouth-approach.ts";
@@ -71,7 +72,9 @@ export function prepareCaveMouthPacket(
     const shell=createSection(plan,ids);
     const contact=shell&&buildCaveContact(shell,movement);
     if(!shell||!contact)return;
-    const source=shell.geometry;
+    const torchGround=isMossVisualPilot(plan.interiorId,kind==="sunken-stair")?
+      shell.ground(MOSS_TORCH.x,MOSS_TORCH.z,plan.interiorId):undefined;
+    const source=torchGround?mossTorchDecoration(shell.geometry,torchGround.heightM+MOSS_TORCH.aboveFloor):shell.geometry;
     const pos=new Float32Array(source.positions.length),norm=new Float32Array(source.normals.length);
     for(let i=0;i<pos.length;i+=3){
       const p=tileFrame.project(source.positions[i],source.positions[i+2],source.positions[i+1]);

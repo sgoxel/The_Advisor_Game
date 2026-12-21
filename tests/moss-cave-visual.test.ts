@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {buildSunkenStairShell,planSunkenStairInterior} from "../src/sunken-stair-plan.ts";
 import {SUNKEN_STAIR_VERSION} from "../src/sunken-stair-approach.ts";
 
+import {MOSS_TORCH,mossTorchDecoration,mossTorchEnergy} from "../src/moss-cave-visual.ts";
+
 const moss="ADVISOR-0126-ALDERWICK/WILDERNESS/830/31/2";
 test("Moss visual pilot changes only deep upper rock geometry, with identical floor triangles and triangle count",()=>{
   const plan=planSunkenStairInterior("ADVISOR-0126-ALDERWICK",{interiorId:moss,
@@ -29,4 +31,24 @@ test("Moss visual pilot changes only deep upper rock geometry, with identical fl
   assert.ok(changed>50);
   assert.notDeepEqual(actual.geometry.colors,control.geometry.colors);
   assert.deepEqual(buildSunkenStairShell(plan,all)?.geometry,actual.geometry);
+});
+
+
+test("Moss landing torch uses an existing wall edge, leaves the walkable mesh intact, and fades before the entrance",()=>{
+  const plan=planSunkenStairInterior("ADVISOR-0126-ALDERWICK",{interiorId:moss,
+    ownerKey:"fixture",recipeVersion:SUNKEN_STAIR_VERSION});
+  assert.ok(plan);
+  const onlyFirst=plan.rooms.slice(0,2).map(r=>r.id),shell=buildSunkenStairShell(plan,onlyFirst);
+  assert.ok(shell);
+  const {x,z,aboveFloor}=MOSS_TORCH;
+  const inside=shell.ground(x,z,moss);
+  assert.ok(inside);
+  assert.equal(shell.ground(1.51,z,moss),undefined,"the bracket abuts the authored right shaft wall");
+  const h=inside.heightM+aboveFloor,lit=shell.geometry,decorated=mossTorchDecoration(lit,h);
+  assert.deepEqual(decorated.indices.slice(0,lit.indices.length),lit.indices);
+  assert.deepEqual(decorated.positions.slice(0,lit.positions.length),lit.positions);
+  assert.equal((decorated.indices.length-lit.indices.length)/3,30);
+  assert.ok(mossTorchEnergy(0,h-1,z,0,1,0,h)>.2);
+  assert.equal(mossTorchEnergy(0,h,2.4,0,0,1,h),0);
+  assert.equal(mossTorchEnergy(0,h,13,0,0,-1,h),0);
 });
