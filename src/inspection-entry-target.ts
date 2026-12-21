@@ -94,11 +94,21 @@ export function inspectionEntryPlanAt(focus:SourcePoint):EntryPlan {
   return planInspectionEntry(focus,[...found.values()]);
 }
 
-export function beginDoorInspection(plan:HousePlan,frame:LocalRenderFrame,world:InspectionCollision) {
+export type InspectionDoorCandidateReceipt = Readonly<{point:SourcePoint;footing:ReturnType<InspectionCollision["ground"]>|null;
+  clearance:ReturnType<InspectionCollision["clear"]>|null;accepted:boolean}>;
+
+export function beginDoorInspection(plan:HousePlan,frame:LocalRenderFrame,world:InspectionCollision,
+  record?:(r:InspectionDoorCandidateReceipt)=>void) {
   const door=frame.sourceToRender(plan.door.x,plan.door.z);
   for(const p of plan.candidates){
     const stance=frame.sourceToRender(p.x,p.z),dx=(door.x-stance.x)*SCALE,dz=(door.z-stance.z)*SCALE;
-    const pose=beginInspection(stance.x*SCALE,stance.z*SCALE,Math.atan2(dx,-dz),world);
+    let footing:InspectionDoorCandidateReceipt["footing"]=null,clearance:InspectionDoorCandidateReceipt["clearance"]=null;
+    const observed:InspectionCollision=record?{
+      ground(...args){return footing=world.ground(...args);},
+      clear(...args){return clearance=world.clear(...args);},
+    }:world;
+    const pose=beginInspection(stance.x*SCALE,stance.z*SCALE,Math.atan2(dx,-dz),observed);
+    record?.({point:p,footing,clearance,accepted:Boolean(pose)});
     if(pose)return {...pose,pitch:Math.atan2(plan.doorMidM-pose.feet.y-INSPECTION_BODY.eyeHeightM,Math.hypot(dx,dz))};
   }
 }

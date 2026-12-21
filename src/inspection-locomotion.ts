@@ -38,7 +38,9 @@ export type InspectionGround = Readonly<{ heightM: number; slope: number; walkab
 export type InspectionCollision = {
   // Unknown tiles and holes MUST produce undefined. Return the surface under
   // this capsule, not an occluding roof picked from the camera.
-  ground(x: number, z: number, radiusM: number): InspectionGround | undefined;
+  // Optional height ceiling for authored stacked support only; stock terrain
+  // keeps its own single-ground query, including normal external stairs.
+  ground(x: number, z: number, radiusM: number, reachYM?:number): InspectionGround | undefined;
   // Conservative swept capsule/column. Undefined means unverified geometry.
   clear(from: InspectionPoint, to: InspectionPoint, body: InspectionBodyShape): boolean | undefined;
 };
@@ -91,7 +93,7 @@ export function stepInspection(pose: InspectionPose, keys: InspectionKeys, rawSe
   let {feet, verticalMps, grounded, crouched = false} = pose;
 
   for (let i = 0; i < steps; i++) {
-    const groundHere = world.ground(feet.x, feet.z, INSPECTION_BODY.radiusM);
+    const groundHere = world.ground(feet.x, feet.z, INSPECTION_BODY.radiusM,feet.y+SEAM_TOLERANCE_M);
     // Losing coverage does not become fall-through, penetration or a respawn.
     if (!acceptable(groundHere)) return {...pose, feet, verticalMps: 0, grounded, crouched};
     // A held crouch reduces the standing profile; release is a new full-
@@ -110,7 +112,7 @@ export function stepInspection(pose: InspectionPose, keys: InspectionKeys, rawSe
     const move = (dx: number, dz: number): boolean => {
       if (dx === 0 && dz === 0) return false;
       const x = feet.x + dx, z = feet.z + dz;
-      const ground = world.ground(x, z, INSPECTION_BODY.radiusM);
+      const ground = world.ground(x, z, INSPECTION_BODY.radiusM,feet.y+(grounded?INSPECTION_BODY.maxStepM:SEAM_TOLERANCE_M));
       if (!acceptable(ground)) return false;
       const rise = ground.heightM - feet.y;
       if (rise > (grounded ? INSPECTION_BODY.maxStepM : SEAM_TOLERANCE_M)) return false;
@@ -136,7 +138,7 @@ export function stepInspection(pose: InspectionPose, keys: InspectionKeys, rawSe
       } else if (!move(0, vz * dt)) move(vx * dt, 0);
     }
 
-    const ground = world.ground(feet.x, feet.z, INSPECTION_BODY.radiusM);
+    const ground = world.ground(feet.x, feet.z, INSPECTION_BODY.radiusM,feet.y+SEAM_TOLERANCE_M);
     if (!acceptable(ground)) return {...pose, feet, verticalMps: 0, grounded, crouched};
     if (feet.y <= ground.heightM + SEAM_TOLERANCE_M && verticalMps <= 0) {
       const settled = {...feet, y: ground.heightM};

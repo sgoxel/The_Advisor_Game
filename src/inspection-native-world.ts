@@ -4,6 +4,7 @@ import type {buildInspectionNativeIndex} from "./inspection-native-index.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE} from "./planet.ts";
 import {LocalRenderFrame,type PatchTransform} from "./render-frame.ts";
 import type {Tile} from "./world.ts";
+import type {buildResidenceWalkContact} from "./residence-walk-contact.ts";
 
 type TileIndex=NonNullable<ReturnType<typeof buildInspectionNativeIndex>>;
 type SourcePoint=Readonly<{x:number;z:number}>;
@@ -17,6 +18,9 @@ type Input=Readonly<{
   // Includes the centre and every potential neighbouring emitter. No centre
   // or incomplete supply shall mean "ordinary, no nearby walls".
   neighbourhood(tile:Tile):readonly Tile[]|undefined;
+  // Authority must prove the same live rendered tile/upload and exact visible leaf.
+  openResidenceLeaf?(tile:Tile,interiorId:string):boolean;
+  activeResidence?():ReturnType<typeof buildResidenceWalkContact>;
   isDryWalkable?(p:SourcePoint):boolean;
   classifySupport?(p:SourcePoint): {kind:"dry"} | {kind:"dryBridgeLanding";heightM:number} | {
     kind:"bridge";heightM:number;owners:readonly string[];dryLanding:boolean;
@@ -56,7 +60,7 @@ export function createInspectionNativeWorld(input:Input):InspectionCollision {
       new Set(ring.map(tile=>tile.key)).size!==9||ring.some(t=>t.level!==centre.level))return;
     return ring;
   }
-  return inspectionCollision({
+  const collision=inspectionCollision({
     supports(x,z){
       const p=source(x,z),tile=input.tileAtSource(p);
       if(!tile)return;
@@ -124,6 +128,7 @@ export function createInspectionNativeWorld(input:Input):InspectionCollision {
         const tr=at(tile),box=reshape(a,(x,z)=>local(tr,x,z)), detected=idx.obstacles(box);
         if(!detected)return;
         for(const blocker of detected){
+          if(blocker.residenceLeafId&&input.openResidenceLeaf?.(tile,blocker.residenceLeafId))continue;
           const b=reshape(blocker,(x,z)=>global(tr,x,z)), t=blocker.triangle;
           if(t){
             const point=(v:typeof t[number])=>({...global(tr,v.x,v.z),y:v.y});
@@ -131,7 +136,19 @@ export function createInspectionNativeWorld(input:Input):InspectionCollision {
           }else solid.push(b);
         }
       }
+      const room=input.activeResidence?.();
+      if(room)solid.push(...room.solids(a));
       return solid;
     },
   });
+  return {
+    ...collision,
+    ground(x,z,radius,reachYM){
+      const room=input.activeResidence?.()?.ground(x,z,radius,reachYM);
+      if(!room)return collision.ground(x,z,radius);
+      const ring=ringAt(x,z);
+      if(!ring||ring.some(tile=>!input.index(tile)))return;
+      return room.hit;
+    }
+  };
 }

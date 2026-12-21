@@ -52,6 +52,8 @@ export type TileGeometry = {
   inspectionBridgeShell?: readonly StructureSurfaceRange[];
   terrain: Geometry;
   structures: Geometry;
+  /** Opt-in CPU metadata for already emitted owned residences; not a geometry layer. */
+  residenceInteriorSources?: readonly import("./residence-interior-source.ts").ResidenceInteriorSource[];
   /** Extra canonical homes drawn only at High in first person. */
   fpsDistantHomes?: Geometry;
   /** Sparse canonical forest crowns, visible only in High FPS. */
