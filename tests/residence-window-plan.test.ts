@@ -47,6 +47,9 @@ test("emitted masonry has a real sightline and keeps the 30 cm reveal and pane c
  const solid=buildInspectionNativeIndex(terrain,4,[g.structures,g.closeDetail,g.residenceGlass],1)!;
  const zone={minX:x-.007,maxX:x+.007,minY:y-.005,maxY:y+.005,minZ:outer-.42,maxZ:outer+.15};
  assert.equal(wall.obstacles(zone)?.length,0,"opaque wall cannot cut the eye line");
+ const glow=buildInspectionNativeIndex(terrain,4,[g.nightGlow],1)!;
+ assert.ok(g.nightGlow.indices.length>0,"occupied exterior still retains a lit rim");
+ assert.equal(glow.obstacles(zone)?.length,0,"occupancy glow must not fill the view through the new pane");
  assert.ok(solid.obstacles(zone)?.length,"actual closed pane is in the solid layer");
  const under={...zone,minY:.55,maxY:.56};
  const wallFaces=wall.obstacles(under)!;
