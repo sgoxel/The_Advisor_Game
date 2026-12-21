@@ -35,7 +35,7 @@ export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,fram
  }
  app.once("destroy",()=>{worker?.terminate();drawn.clear();failed.clear();});
  return {
-   update(visible:boolean,tiles:readonly BillboardInput[],camera:pc.Entity,now:number,light:ArrayLike<number>,focus:{x:number;z:number}){
+   update(visible:boolean,tiles:readonly BillboardInput[],camera:pc.Entity,now:number,light:ArrayLike<number>,focus:{x:number;z:number},moon?:readonly [number,number,number]){
      candidates=visible?tiles.length:0;
      const lens=camera.camera;
      const fps=lens?.projection===PROJECTION_PERSPECTIVE;
@@ -98,7 +98,7 @@ export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,fram
          cameraGrass=createGroundBillboards(app,parent,frame);
          cameraGrass.setSyntheticPhase(syntheticPhase);
        }
-       cameraGrass?.update(parts,camera,now,light,visible,focus,fps);
+       cameraGrass?.update(parts,camera,now,light,visible,focus,fps,moon);
      }else{
        cameraGrass?.update([],camera,now,light,false,focus);
        if(!mapGrass&&visible&&parts.length){

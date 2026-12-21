@@ -71,25 +71,7 @@ function atlas(device:pc.GraphicsDevice){
    addressU:pc.ADDRESS_CLAMP_TO_EDGE,addressV:pc.ADDRESS_CLAMP_TO_EDGE});
  (tex.lock() as Uint8Array).set(ctx.getImageData(0,0,w,h).data);tex.unlock();return tex;
 }
-const vs=/* glsl */`
- attribute vec3 vertex_position;
- attribute vec3 vertex_normal;
- attribute vec4 vertex_color;
- attribute vec2 vertex_texCoord0;
- attribute vec2 vertex_texCoord1;
- attribute vec2 vertex_texCoord2;
- uniform mat4 matrix_viewProjection;
- uniform vec3 foliageRight;
- uniform vec3 foliageUp;
- uniform float foliageOverhead;
- uniform vec4 grassNaturalBounds;
- uniform vec3 grassRange;
- uniform vec3 grassEye;
- uniform float foliagePhase;
- varying vec2 spriteUV;
- varying vec3 groundColor;
- varying float bladeV;
- void main(){
+const grassModelGLSL=/* glsl */`
   bool shrub=vertex_texCoord0.y>.5;
   float grassScale=shrub?1.:.62;
   float grassW=abs(vertex_texCoord1.x)*grassScale;
@@ -112,9 +94,54 @@ const vs=/* glsl */`
   // Shrubs are unchanged. The two grass cards use orthogonal fixed world axes.
   float side=sign(vertex_normal.x)*.5;
   vec3 axis=vec3(vertex_texCoord2.x,0.,vertex_texCoord2.y);
-  vec3 p=shrub?vertex_position+foliageRight*(side*width+gust)+foliageUp*(y*h):
-    vertex_position+axis*(side*width)+vec3(gust,y*nominalH,0.);
-  gl_Position=matrix_viewProjection*vec4(p,1.0);
+  vec3 p=shrub?grassRoot+foliageRight*(side*width+gust)+foliageUp*(y*h):
+    grassRoot+axis*(side*width)+vec3(gust,y*nominalH,0.);
+`;
+const grassModelWGSL=/* wgsl */`
+  let shrub=i.vertex_texCoord0.y>.5;
+  let grassScale=select(.62,1.0,shrub);
+  var grassW=abs(i.vertex_texCoord1.x)*grassScale;
+  var grassH=i.vertex_texCoord1.y*grassScale;
+  if(!shrub){
+   grassW=clamp(grassW,uniform.grassNaturalBounds.x,uniform.grassNaturalBounds.y);
+   grassH=clamp(i.vertex_texCoord1.y*.5,uniform.grassNaturalBounds.z,uniform.grassNaturalBounds.w);
+  }
+  let nominalH=select(grassH,i.vertex_texCoord1.y,shrub);
+  let depth=select(grassW*.78,i.vertex_texCoord1.x*1.04,shrub);
+  let h=mix(nominalH,depth,uniform.foliageOverhead);
+  var width=select(grassW*select(1.0,2.0,i.vertex_texCoord1.x>0.),i.vertex_texCoord1.x,shrub);
+  if(!shrub && i.vertex_texCoord1.x>0. && uniform.grassRange.z>0.) {
+   let d=length(i.vertex_position.xz-uniform.grassEye.xz);
+   width *= 1. + uniform.grassRange.z*smoothstep(uniform.grassRange.x,uniform.grassRange.y,d);
+  }
+  let y=i.vertex_normal.y;
+  let gust=sin(uniform.foliagePhase+i.vertex_normal.z)*y*y*nominalH*.105;
+  let side=sign(i.vertex_normal.x)*.5;
+  let axis=vec3f(i.vertex_texCoord2.x,0.,i.vertex_texCoord2.y);
+  let p=select(grassRoot+axis*(side*width)+vec3f(gust,y*nominalH,0.),
+    grassRoot+uniform.foliageRight*(side*width+gust)+uniform.foliageUp*(y*h),shrub);
+`;
+const vs=/* glsl */`
+ attribute vec3 vertex_position;
+ attribute vec3 vertex_normal;
+ attribute vec4 vertex_color;
+ attribute vec2 vertex_texCoord0;
+ attribute vec2 vertex_texCoord1;
+ attribute vec2 vertex_texCoord2;
+ uniform mat4 matrix_viewProjection;
+ uniform vec3 foliageRight;
+ uniform vec3 foliageUp;
+ uniform float foliageOverhead;
+ uniform vec4 grassNaturalBounds;
+ uniform vec3 grassRange;
+ uniform vec3 grassEye;
+ uniform float foliagePhase;
+ varying vec2 spriteUV;
+ varying vec3 groundColor;
+ varying float bladeV;
+ void main(){
+  vec3 grassRoot=vertex_position;
+${grassModelGLSL}  gl_Position=matrix_viewProjection*vec4(p,1.0);
   spriteUV=vertex_texCoord0;groundColor=vertex_color.rgb;bladeV=y;
  }`;
 const ps=/* glsl */`
@@ -151,29 +178,8 @@ const vwg=/* wgsl */`
  varying bladeV: f32;
  @vertex fn vertexMain(i:VertexInput)->VertexOutput{
   var o:VertexOutput;
-  let shrub=i.vertex_texCoord0.y>.5;
-  let grassScale=select(.62,1.0,shrub);
-  var grassW=abs(i.vertex_texCoord1.x)*grassScale;
-  var grassH=i.vertex_texCoord1.y*grassScale;
-  if(!shrub){
-   grassW=clamp(grassW,uniform.grassNaturalBounds.x,uniform.grassNaturalBounds.y);
-   grassH=clamp(i.vertex_texCoord1.y*.5,uniform.grassNaturalBounds.z,uniform.grassNaturalBounds.w);
-  }
-  let nominalH=select(grassH,i.vertex_texCoord1.y,shrub);
-  let depth=select(grassW*.78,i.vertex_texCoord1.x*1.04,shrub);
-  let h=mix(nominalH,depth,uniform.foliageOverhead);
-  var width=select(grassW*select(1.0,2.0,i.vertex_texCoord1.x>0.),i.vertex_texCoord1.x,shrub);
-  if(!shrub && i.vertex_texCoord1.x>0. && uniform.grassRange.z>0.) {
-   let d=length(i.vertex_position.xz-uniform.grassEye.xz);
-   width *= 1. + uniform.grassRange.z*smoothstep(uniform.grassRange.x,uniform.grassRange.y,d);
-  }
-  let y=i.vertex_normal.y;
-  let gust=sin(uniform.foliagePhase+i.vertex_normal.z)*y*y*nominalH*.105;
-  let side=sign(i.vertex_normal.x)*.5;
-  let axis=vec3f(i.vertex_texCoord2.x,0.,i.vertex_texCoord2.y);
-  let p=select(i.vertex_position+axis*(side*width)+vec3f(gust,y*nominalH,0.),
-    i.vertex_position+uniform.foliageRight*(side*width+gust)+uniform.foliageUp*(y*h),shrub);
-  o.position=uniform.matrix_viewProjection*vec4f(p,1.0);o.spriteUV=i.vertex_texCoord0;
+  let grassRoot=i.vertex_position;
+${grassModelWGSL}  o.position=uniform.matrix_viewProjection*vec4f(p,1.0);o.spriteUV=i.vertex_texCoord0;
   o.groundColor=i.vertex_color.rgb;o.bladeV=y;return o;
  }`;
 const pwg=/* wgsl */`
@@ -193,12 +199,138 @@ const pwg=/* wgsl */`
   o.color=vec4f(shaded,1.0);
   return o;
  }`;
+// Match the terrain's directional shadow receiver without adding a draw or
+// sampling a private shadow texture. Sample each blade across its horizontal
+// footprint at ground height so its root cannot light the whole card across a shadow edge.
+function createMoonGrassMaterial(){
+ const mat=new pc.StandardMaterial();
+ mat.name="FPS grass: existing moon shadow receiver";
+ mat.useLighting=true;mat.shadowCatcher=true;
+ mat.useFog=false;mat.useTonemap=false;mat.useSkybox=false;
+ mat.cull=pc.CULLFACE_NONE;mat.depthWrite=true;
+ const g=mat.getShaderChunks(pc.SHADERLANGUAGE_GLSL);
+ const w=mat.getShaderChunks(pc.SHADERLANGUAGE_WGSL);
+ g.set("litUserDeclarationVS",`
+  #ifndef VERTEX_COLOR
+    attribute vec4 vertex_color;
+  #endif
+  #ifndef UV0
+    attribute vec2 vertex_texCoord0;
+  #endif
+  #ifndef UV1
+    attribute vec2 vertex_texCoord1;
+  #endif
+  #ifndef UV2
+    attribute vec2 vertex_texCoord2;
+  #endif
+  uniform vec3 foliageRight;
+  uniform vec3 foliageUp;
+  uniform vec3 grassRange;
+  uniform vec3 grassEye;
+  uniform vec4 grassNaturalBounds;
+  uniform float foliageOverhead;
+  uniform float foliagePhase;
+  varying vec2 grassSprite;
+  varying vec4 grassTintAndRise;
+ `);
+ w.set("litUserDeclarationVS",`
+  #ifndef VERTEX_COLOR
+    attribute vertex_color: vec4f;
+  #endif
+  #ifndef UV0
+    attribute vertex_texCoord0: vec2f;
+  #endif
+  #ifndef UV1
+    attribute vertex_texCoord1: vec2f;
+  #endif
+  #ifndef UV2
+    attribute vertex_texCoord2: vec2f;
+  #endif
+  uniform foliageRight: vec3f;
+  uniform foliageUp: vec3f;
+  uniform grassRange: vec3f;
+  uniform grassEye: vec3f;
+  uniform grassNaturalBounds: vec4f;
+  uniform foliageOverhead: f32;
+  uniform foliagePhase: f32;
+  varying grassSprite: vec2f;
+  varying grassTintAndRise: vec4f;
+ `);
+ g.set("litUserMainEndVS",`
+  vec3 grassRoot=vertex_position.xyz;
+  ${grassModelGLSL}
+  gl_Position=matrix_viewProjection*vec4(p,1.0);
+  grassSprite=vertex_texCoord0;
+  grassTintAndRise=vec4(vertex_color.rgb,y);
+  vPositionW=vec3(p.x,grassRoot.y,p.z);
+  #ifdef NORMALS
+    vNormalW=vec3(0.0,1.0,0.0);
+  #endif
+ `);
+ w.set("litUserMainEndVS",`
+  let grassRoot=input.vertex_position.xyz;
+  ${grassModelWGSL.replaceAll("i.","input.")}
+  output.position=uniform.matrix_viewProjection*vec4f(p,1.0);
+  output.grassSprite=input.vertex_texCoord0;
+  output.grassTintAndRise=vec4f(input.vertex_color.rgb,y);
+  output.vPositionW=vec3f(p.x,grassRoot.y,p.z);
+  #ifdef NORMALS
+    output.vNormalW=vec3f(0.0,1.0,0.0);
+  #endif
+ `);
+ g.set("litUserDeclarationPS",`
+  uniform sampler2D foliageAtlas;
+  uniform vec3 foliageLight;
+  uniform vec3 foliageMoon;
+  varying vec2 grassSprite;
+  varying vec4 grassTintAndRise;
+ `);
+ w.set("litUserDeclarationPS",`
+  var foliageAtlas: texture_2d<f32>;
+  var foliageAtlasSampler: sampler;
+  uniform foliageLight: vec3f;
+  uniform foliageMoon: vec3f;
+  varying grassSprite: vec2f;
+  varying grassTintAndRise: vec4f;
+  var<private> receiverSprite: vec2f;
+  var<private> receiverTintAndRise: vec4f;
+ `);
+ w.set("litUserMainStartPS",`
+  receiverSprite=input.grassSprite;
+  receiverTintAndRise=input.grassTintAndRise;
+ `);
+ g.set("outlineOutputPS",`
+  vec4 texel=texture2D(foliageAtlas,grassSprite);
+  if(texel.a<.5)discard;
+  float rise=smoothstep(.18,.86,grassTintAndRise.a);
+  vec3 color=grassTintAndRise.rgb*foliageLight*mix(1.0,mix(.70,1.23,texel.g),rise);
+  #ifdef LIT_SHADOW_CATCHER
+    if(grassSprite.y<=.5)color*=1.0+foliageMoon*clamp(gl_FragColor.r,0.0,1.0);
+  #endif
+  gl_FragColor=vec4(clamp(color,0.0,1.0),1.0);
+ `);
+ w.set("outlineOutputPS",`
+  let texel=textureSample(foliageAtlas,foliageAtlasSampler,receiverSprite);
+  if(texel.a<.5){discard;}
+  let rise=smoothstep(.18,.86,receiverTintAndRise.a);
+  var color=receiverTintAndRise.rgb*uniform.foliageLight*mix(1.0,mix(.70,1.23,texel.g),rise);
+  #ifdef LIT_SHADOW_CATCHER
+    if(receiverSprite.y<=.5){color*=vec3f(1.0)+uniform.foliageMoon*clamp(output.color.r,0.0,1.0);}
+  #endif
+  output.color=vec4f(clamp(color,vec3f(0.0),vec3f(1.0)),1.0);
+ `);
+ mat.update();
+ return mat;
+}
 export function createGroundBillboards(app:pc.AppBase,parent:pc.Entity,frame:LocalRenderFrame){
  const tex=atlas(app.graphicsDevice), entity=new pc.Entity("ground-billboards");
  const mat=new pc.ShaderMaterial({uniqueName:"GroundBillboardsFixedXPrototype",vertexGLSL:vs,fragmentGLSL:ps,
   vertexWGSL:vwg,fragmentWGSL:pwg,attributes:{vertex_position:pc.SEMANTIC_POSITION,vertex_normal:pc.SEMANTIC_NORMAL,
   vertex_color:pc.SEMANTIC_COLOR,vertex_texCoord0:pc.SEMANTIC_TEXCOORD0,vertex_texCoord1:pc.SEMANTIC_TEXCOORD1,vertex_texCoord2:pc.SEMANTIC_TEXCOORD2}});
- mat.setParameter("grassNaturalBounds",Float32Array.from([.90,1.25,.20,.35].map(elevationToRenderY)));
+ const naturalBounds=Float32Array.from([.90,1.25,.20,.35].map(elevationToRenderY));
+ mat.setParameter("grassNaturalBounds",naturalBounds);
+ let moonMat:pc.StandardMaterial|undefined;
+ const moonUniform=new Float32Array(3);
  mat.cull=pc.CULLFACE_NONE;mat.depthWrite=true;mat.setParameter("foliageAtlas",tex);mat.update();
  parent.addChild(entity);
  const pool=new StableGrassSlots<BillboardRoot>([
@@ -238,7 +370,7 @@ export function createGroundBillboards(app:pc.AppBase,parent:pc.Entity,frame:Loc
    const instance=new pc.MeshInstance(mesh,mat);instance.cull=false;
    entity.addComponent("render",{meshInstances:[instance],layers:[pc.LAYERID_WORLD],castShadows:false,receiveShadows:false});
    meshCreates++;
-   return {mesh,vb,ib,xyz:floats(pc.SEMANTIC_POSITION,3),normal:floats(pc.SEMANTIC_NORMAL,3),
+   return {mesh,instance,vb,ib,xyz:floats(pc.SEMANTIC_POSITION,3),normal:floats(pc.SEMANTIC_NORMAL,3),
      color:new Uint8Array(bytes,start+offset(pc.SEMANTIC_COLOR),vertexCount*4),
      uv:floats(pc.SEMANTIC_TEXCOORD0,2),dims:floats(pc.SEMANTIC_TEXCOORD1,2),axes:floats(pc.SEMANTIC_TEXCOORD2,2),
      indices:new Uint32Array(indexBytes,indexStart,pool.capacity*6)};
@@ -252,9 +384,9 @@ export function createGroundBillboards(app:pc.AppBase,parent:pc.Entity,frame:Loc
  let syntheticPhase:number|null=null,currentPhase=0;
  const rightUniform=new Float32Array(3),upUniform=new Float32Array(3),lightUniform=new Float32Array(3);
  mat.setParameter("foliageRight",rightUniform);mat.setParameter("foliageUp",upUniform);mat.setParameter("foliageLight",lightUniform);
- app.once("destroy",()=>{entity.destroy();geometry?.mesh.destroy();mat.destroy();tex.destroy();});
+ app.once("destroy",()=>{entity.destroy();geometry?.mesh.destroy();mat.destroy();moonMat?.destroy();tex.destroy();});
  return {
-  update(parts:readonly {serial:number;rootSprites:{roots:readonly BillboardRoot[];sampled:number}}[],camera:pc.Entity,time:number,light:ArrayLike<number>,shown:boolean,focus:{x:number;z:number},distanceLod=false){
+  update(parts:readonly {serial:number;rootSprites:{roots:readonly BillboardRoot[];sampled:number}}[],camera:pc.Entity,time:number,light:ArrayLike<number>,shown:boolean,focus:{x:number;z:number},distanceLod=false,moon?:readonly [number,number,number]){
     entity.enabled=shown&&parts.length>0;if(!entity.enabled)return;
     const now=frame.stats.rebases+"/"+Number(distanceLod)+"/"+parts.map(p=>p.serial).sort((a,b)=>a-b).join("/");
     const densityMoved=distanceLod&&(!densityFocus||densityFocus(focus)>=GRASS_DENSITY_REFRESH_M);
@@ -345,8 +477,27 @@ export function createGroundBillboards(app:pc.AppBase,parent:pc.Entity,frame:Loc
     // 744 mod 2pi = 2.58 rad, i.e. every blade jumped ~148 degrees in one frame).
     currentPhase=syntheticPhase??windPhase(time);
     mat.setParameter("foliagePhase",currentPhase);
+    const receivesMoon=distanceLod&&moon&&moon[2]>0;
+    let active:pc.Material=mat;
+    if(receivesMoon){
+      if(!moonMat){
+        moonMat=createMoonGrassMaterial();
+        moonMat.setParameter("grassNaturalBounds",naturalBounds);
+        moonMat.setParameter("grassRange",grassRange);moonMat.setParameter("grassEye",grassEye);
+        moonMat.setParameter("foliageAtlas",tex);moonMat.setParameter("foliageRight",rightUniform);
+        moonMat.setParameter("foliageUp",upUniform);moonMat.setParameter("foliageLight",lightUniform);
+        moonMat.setParameter("foliageMoon",moonUniform);
+      }
+      moonUniform.set(moon);
+      moonMat.setParameter("foliageOverhead",over);moonMat.setParameter("foliagePhase",currentPhase);
+      active=moonMat;
+    }
+    if(geometry&&geometry.instance.material!==active){
+      geometry.instance.receiveShadow=Boolean(receivesMoon);
+      geometry.instance.material=active;
+    }
   },
-  evidence(){return {count:entity.enabled?count:0,shrubCount:entity.enabled?shrubCount:0,grassCount:entity.enabled?count-shrubCount:0,triangles:entity.enabled?(count*2-shrubCount)*2:0,sampled,batches,draws:entity.enabled&&geometry&&pool.count?1:0,wideGrassCount,grassWidthMultiplier:2,grassTiltDegrees:0,grassFixedCross:true,cardCap:BILLBOARD_CARD_CAP,stagingBytes:geometry?geometry.vb.numBytes+geometry.ib.numBytes:0,meshCreates,initializedSlots:pool.initialized,positionUploadBytes,styleUploadBytes,indexUploadBytes,
+  evidence(){return {moonReceiver:Boolean(entity.enabled&&moonMat&&geometry?.instance.material===moonMat),count:entity.enabled?count:0,shrubCount:entity.enabled?shrubCount:0,grassCount:entity.enabled?count-shrubCount:0,triangles:entity.enabled?(count*2-shrubCount)*2:0,sampled,batches,draws:entity.enabled&&geometry&&pool.count?1:0,wideGrassCount,grassWidthMultiplier:2,grassTiltDegrees:0,grassFixedCross:true,cardCap:BILLBOARD_CARD_CAP,stagingBytes:geometry?geometry.vb.numBytes+geometry.ib.numBytes:0,meshCreates,initializedSlots:pool.initialized,positionUploadBytes,styleUploadBytes,indexUploadBytes,
     density,stageMode:staged&&stageTargetGrass>0?"staged":"immediate",stageTargetGrass,stageAdmittedGrass:entity.enabled?count-shrubCount:0,grassFarWidthMultiplier:1+grassRange[2],overhead:over,right:[...rightUniform],up:[...upUniform],windPhase:currentPhase};},
    /** Evidence only: pin the breeze to an exact phase, or null to return to real time. */
    setSyntheticPhase(phase:number|null){syntheticPhase=typeof phase==="number"&&Number.isFinite(phase)?phase:null;}

@@ -3347,6 +3347,7 @@ async function start() {
   let lastDaylightLabel = "", lastLocalDateLabel = "";
   const celestialSeed=nearSkySeedPhase(WORLD_SEED);
   let fpsCaster=nearSkyCelestial(0,celestialSeed);
+  let grassMoon:readonly [number,number,number]=[0,0,0];
   const applyDaylight = (tick:number,dt:number) => {
     const focusLon=flatToLonLat(view.x,view.z).lon,second=localSecondOfDay(tick,focusLon),
       phase=daylightAt(second).phase,label=`GMT+${timeZoneOffsetHours(focusLon)} · ${phase}`,
@@ -3384,6 +3385,7 @@ async function start() {
     // A directional light shines along its -Y axis, so its +Y axis points at the sun.
     const towardsSun=sun.up;sunDirUniform[0]=towardsSun.x;sunDirUniform[1]=towardsSun.y;sunDirUniform[2]=towardsSun.z;
     const exposure = fpsNightExposure(Boolean(fpsFocus), light.daylight, fpsCaster, sun.light!.intensity);
+    grassMoon=exposure.moon;
     const roadNormalWeight = roadNormalDirectWeight(Boolean(fpsFocus), sun.light!.intensity);
     const rockNormalWeight = rockNormalDirectWeight(Boolean(fpsFocus), sun.light!.intensity);
     for(const material of [terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) {
@@ -4380,7 +4382,7 @@ async function start() {
         groundBillboards=createGroundBillboardDriver(app,flatRoot,renderFrame,grassPreview);
       }).catch(error=>console.warn("Decorative vegetation could not be displayed",error));
     }
-    groundBillboards?.update(spritesVisible,billboardTiles,camera,performance.now()/1000,daylightTintUniform,inspection?inspectionViewPoint(inspection.frame,inspection.pose):{x:view.x,z:view.z});
+    groundBillboards?.update(spritesVisible,billboardTiles,camera,performance.now()/1000,daylightTintUniform,inspection?inspectionViewPoint(inspection.frame,inspection.pose):{x:view.x,z:view.z},grassMoon);
     const cropsVisible=ready&&projectionTransition<=.001&&!bridgeInspectionAngle&&
       tileLayerVisible("detail")&&rabbitHalfHeightM<=FIELD_CROP_CLOSE_M;
     const cropTileKey=cropsVisible?activeKeys.map(k=>{const t=tileCache.get(k);return t?.entity.enabled&&t.fieldCropFields?t.serial:0;})
