@@ -1,4 +1,4 @@
-import { mossRockTone, mossRoofRelief, isMossVisualPilot, mossTorchEnergy, MOSS_TORCH } from "./moss-cave-visual.ts";
+import { mossRockTone, mossRoofRelief, isMossVisualPilot, mossTorchEnergy, MOSS_TORCH, mossWallCrownOffset } from "./moss-cave-visual.ts";
 import type {Geometry,StructureSurfaceRange} from "./geometry-core.ts";
 import {caveFloorAtDepth as floor,CAVE_FLOOR_GRADE,type CaveInteriorPlan,type CaveRoom,type CaveLink} from "./cave-room-plan.ts";
 
@@ -36,7 +36,9 @@ export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly s
         j1=Math.ceil(Math.max(...plan.rooms.map(r=>r.point[1]+r.radiusM))/S);
   if(i1<=i0||j1<=0||(i1-i0)*j1>MAX_CELLS)return;
   const active=new Set(activeSectionIds),loaded=new Map<string,Cell>();
-  function nearestOwner(x:number,z:number){
+  function nearestBoundary(x:number,z:number,distanceOnly:true):number;
+  function nearestBoundary(x:number,z:number,distanceOnly:false):string|undefined;
+  function nearestBoundary(x:number,z:number,distanceOnly:boolean){
     let best=Infinity,owner:string|undefined;
     const consider=(distance:number,id:string)=>{
       if(distance<best){best=distance;owner=id;}
@@ -47,8 +49,9 @@ export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly s
         t=Math.max(0,Math.min(1,((x-a.point[0])*dx+(z-a.point[1])*dz)/length2));
       consider(Math.hypot(x-(a.point[0]+t*dx),z-(a.point[1]+t*dz))-edge.widthM/2,t<.5?a.id:b.id);
     }
-    return best<=0?owner:undefined;
+    return distanceOnly?best:best<=0?owner:undefined;
   }
+  const nearestOwner=(x:number,z:number)=>nearestBoundary(x,z,false);
   for(let j=0;j<j1;j++)for(let i=i0;i<i1;i++){
     const owner=nearestOwner((i+.5)*S,(j+.5)*S);
     if(owner&&active.has(owner))loaded.set(key(i,j),{i,j,owner});
@@ -80,13 +83,30 @@ export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly s
     const d=Math.hypot(x-r.point[0],z-r.point[1]);
     return Math.max(best,Math.max(0,1-d/(r.radiusM+1))*(r.clearanceM-2.45));
   },0)+(visualPilot?mossRoofRelief(x,z):0);
+  // The crown uses the canonical full footprint, not streamed ownership.
+  // A wall and ceiling sharing a corner therefore never split when a room loads.
+  const crownOffsets=new Map<string,readonly [number,number]>();
+  const crown=(x:number,z:number,base:number):Point=>{
+    const h=ceiling(x,z,base);
+    if(!visualPilot||z<=18)return [x,h,z];
+    const k=key(x,z);
+    let d=crownOffsets.get(k);
+    if(!d){
+      const between=[[-1,-1],[-1,1],[1,-1],[1,1]].map(([a,b])=>!!nearestOwner(x+a*S*.5,z+b*S*.5));
+      const outer=between.some(Boolean)&&between.some(s=>!s);
+      const probe=(p:number,q:number)=>nearestBoundary(p,q,true);
+      d=outer?mossWallCrownOffset(x,z,probe):[0,0];
+      crownOffsets.set(k,d);
+    }
+    return [x+d[0],h,z+d[1]];
+  };
   let frontierFaces=0;
   for(const {i,j} of loaded.values()){
     const x=i*S,z=j*S,X=x+S,Z=z+S;
     const low=rowFloor(j,z),high=rowFloor(j,Z);
     if(!Number.isFinite(low)||!Number.isFinite(high))return;
     const a:Point=[x,low,z],b:Point=[X,low,z],c:Point=[X,high,Z],d:Point=[x,high,Z],
-      e:Point=[x,ceiling(x,z,low),z],f:Point=[X,ceiling(X,z,low),z],g:Point=[X,ceiling(X,Z,high),Z],h:Point=[x,ceiling(x,Z,high),Z];
+      e=crown(x,z,low),f=crown(X,z,low),g=crown(X,Z,high),h=crown(x,Z,high);
     quad(a,d,c,b,floorColor,true);quad(e,f,g,h,roofColor);
     if(stair&&loaded.has(key(i,j-1))){
       const above=rowFloor(j-1,z);

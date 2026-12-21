@@ -1,3 +1,5 @@
+import {installMossCaveMaterial} from "./moss-cave-material.ts";
+import {isMossVisualPilot} from "./moss-cave-visual.ts";
 import { holdLeafyForestHalo } from "./fps-leafy-lod.ts";
 import { installFpsLeafyWind } from "./fps-leafy-wind-material.ts";
 import { leafyWindCullPad,leafyWindClock } from "./fps-leafy-wind.ts";
@@ -321,6 +323,8 @@ let projectionTransition = 0,
   detailedMaxHorizontalM = 0,
   detailedMaxFloat32ErrorM = 0;
 let residenceInteriorMaterial:pc.StandardMaterial|undefined;
+let mossCaveMaterial:pc.StandardMaterial|undefined;
+const mossStoneOrigin=new Float32Array(3);
 let worldMaterial: pc.StandardMaterial | undefined;
 let foliageCardMaterial: pc.StandardMaterial | undefined;
 /** Alpha-tested woodland leaf cards that also carry the shared canopy breeze. */
@@ -2435,6 +2439,13 @@ function caveDidUpload(){
 }
 function syncSunkenSkirtPresentation(){
   const current=currentCaveDraw(inspection?.frame);
+  if(current?.shell?.parent&&mossCaveMaterial&&isMossVisualPilot(current.plan.interiorId,current.target.kind==="sunken-stair")){
+    const p=current.shell.getPosition();
+    if(mossStoneOrigin[0]!==Math.fround(p.x)||mossStoneOrigin[1]!==Math.fround(p.y)||mossStoneOrigin[2]!==Math.fround(p.z)){
+      mossStoneOrigin.set([p.x,p.y,p.z]);
+      mossCaveMaterial.setParameter("mossStoneOrigin",mossStoneOrigin);
+    }
+  }
   const active=current?.target.kind==="sunken-stair"&&current.open&&current.motion?.currentSide()==="underground"?current:undefined;
   const revision=renderFrame.stats.rebases;
   if(active===stairSkirtDraw&&(!active||revision===stairSkirtRebase))return;
@@ -2535,7 +2546,8 @@ function syncCaveDoor(){
   if(!d.shell){
     const bytes=estimateGeometryBytes({mesh:d.packet.first.geometry});
     if(!caveUploadBudget(bytes))return;
-    const mesh=uploadGeometry(d.packet.first.geometry,owner.entity,"caveInterior",material);
+    const caveMaterial=pending.kind==="sunken-stair"&&isMossVisualPilot(d.plan.interiorId,true)?mossCaveMaterial??material:material;
+    const mesh=uploadGeometry(d.packet.first.geometry,owner.entity,"caveInterior",caveMaterial);
     const shell=owner.entity.findByName("caveInterior") as pc.Entity|null;
     if(!mesh||!shell?.render){if(shell)shell.destroy();fail();return;}
     shell.enabled=false;shell.render.castShadows=false;
@@ -4194,6 +4206,9 @@ async function start() {
   if(inspectionDetail){
     residenceInteriorMaterial=makeWorldMaterial(false);
     residenceInteriorMaterial.update();
+    mossCaveMaterial=makeWorldMaterial(false);
+    installMossCaveMaterial(mossCaveMaterial);
+    mossCaveMaterial.update();
   }
   foliageCardMaterial = createFoliageCardMaterial(app.graphicsDevice,material);
   // The near woodland leaf cards on the map carry the same per-vertex breeze

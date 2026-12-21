@@ -48,7 +48,7 @@ export function mossTorchDecoration(base:Geometry,headY:number):Geometry{
     const ny=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],m=Math.hypot(...ny);
     if(!m)return;
     const offset=base.positions.length/3+p.length/3;
-    for(const point of [a,b,d]){p.push(...point);n.push(...ny.map(t=>t/m));c.push(...color,255);}
+    for(const point of [a,b,d]){p.push(...point);n.push(...ny.map(t=>t/m));c.push(...color,64);}
     idx.push(offset,offset+1,offset+2);
   }
   function cone(low:Point,high:Point,lowRadius:number,highRadius:number,color:readonly number[]){
@@ -71,4 +71,16 @@ export function mossTorchDecoration(base:Geometry,headY:number):Geometry{
   colors.set(base.colors);colors.set(c,base.colors.length);
   indices.set(base.indices);indices.set(idx,base.indices.length);
   return {...base,positions,normals,colors,indices};
+}
+
+/** Pull high rock corners gently toward the smooth room contour while the
+ * canonical floor and the first 18 m stay pinned. A second, slowly varying
+ * displacement keeps opposite sides from looking machined. */
+export function mossWallCrownOffset(x:number,z:number,distance:(x:number,z:number)=>number):readonly [number,number]{
+  const edge=distance(x,z),eps=.11;
+  const dx=distance(x+eps,z)-distance(x-eps,z),dz=distance(x,z+eps)-distance(x,z-eps),len=Math.hypot(dx,dz);
+  if(!Number.isFinite(edge)||!(len>.008))return [0,0];
+  const rough=.09*Math.sin(z*.87+x*.47)+.045*Math.sin(z*1.69-x*.91);
+  const amount=Math.max(-.23,Math.min(.23,-edge*.56+rough))*smooth((z-18)/4);
+  return [dx/len*amount,dz/len*amount];
 }
