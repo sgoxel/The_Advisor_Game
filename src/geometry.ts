@@ -1398,7 +1398,17 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
         closeDetail.boxYaw(glass.x,window.y,glass.z,window.width,window.height,.025,angle,color(51,68,75));
       }
       const q=(xx:number,yy:number):Point=>{const p=offsetLocal(lit.x,lit.z,angle,xx,0);return[p.x,yy,p.z];};
-      (windowGlow ?? nightGlow).quad(q(-window.width/2,window.y),q(window.width/2,window.y),q(window.width/2,window.y+window.height),q(-window.width/2,window.y+window.height),color(255,186,82));
+      const glow=windowGlow ?? nightGlow,tint=color(255,186,82);
+      const edge=(left:number,bottom:number,right:number,top:number)=>
+        glow.quad(q(left,bottom),q(right,bottom),q(right,top),q(left,top),tint);
+      const half=window.width/2, bottom=window.y, top=window.y+window.height;
+      // Keep an occupied room recognizable outside without painting an
+      // additive amber sheet over the actual view through the new glazing.
+      if(open){
+        const rim=.026;
+        edge(-half,bottom,half,bottom+rim);edge(-half,top-rim,half,top);
+        edge(-half,bottom+rim,-half+rim,top-rim);edge(half-rim,bottom+rim,half,top-rim);
+      }else edge(-half,bottom,half,top);
     }
   }
   if(feature.kind==='street-lamp'){
