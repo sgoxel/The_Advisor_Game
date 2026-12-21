@@ -1459,7 +1459,7 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
               rect(closeDetail,xx,r.bottom,pane,frame,h,.05,wood);
             for(const yy of [r.bottom,r.top-frame])
               rect(closeDetail,centre,yy,pane,w,frame,.05,wood);
-            rect(closeDetail,centre,r.bottom-.035,surface.outer-thickness*.5,w+.07,.035,thickness+.015,wood);
+            rect(closeDetail,centre,r.bottom-.030,surface.outer-thickness*.5,w+.07,.035,thickness+.015,wood);
           }
         }
       }else{
