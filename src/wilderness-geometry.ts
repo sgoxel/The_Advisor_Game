@@ -8,6 +8,7 @@ import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { elevationToRenderY } from "./render-frame.ts";
 import type { Tile } from "./world.ts";
 import type { WildernessSite } from "./wilderness.ts";
+import type { CaveMouthReceipt } from "./cave-mouth-approach.ts";
 
 type P3=readonly[number,number,number];
 type Tint=readonly[number,number,number];
@@ -138,7 +139,7 @@ export function appendWaterfall(site:WildernessSite,x:number,z:number,originX:nu
 export function appendWildernessGeometry(tile: Tile, data: TileGeometry) {
   if (tile.size > 128) return;
   const originX=tile.minX+tile.size/2,originZ=tile.minZ+tile.size/2,body=new SiteBuilder(),detail=new SiteBuilder();
-  const stairTreads:StructureSurfaceRange[]=[], railTreads:StructureSurfaceRange[]=[];
+  const stairTreads:StructureSurfaceRange[]=[], railTreads:StructureSurfaceRange[]=[], caveMouths:CaveMouthReceipt[]=[];
   for(const site of nearbyWilderness(originX,originZ,tile.size+4,18)) {
     const x=originX+wrapSourceX(site.x-originX),z=site.z;
     if(x<tile.minX||x>=tile.minX+tile.size||z<tile.minZ||z>=tile.minZ+tile.size)continue;
@@ -175,7 +176,13 @@ export function appendWildernessGeometry(tile: Tile, data: TileGeometry) {
       if(site.kind==='cliff'&&site.code.includes('/COUNTRYSIDE/'))continue;
       if(site.kind==="cliff")for(let i=0;i<5;i++)rock((i-2)*3,3+(i%2),0,4,5,4+(site.variant>>>i)%5);
       else {rock(-3,1,0,3.4,5,4.8);rock(3.1,1.4,0,3.5,5.2,5.4);rock(0,2.6,3.1,5.8,5,2.8);
-        box(body,0,0,.1,3.3,3.1,.18,dark);
+        const widthM=3.3,heightM=3.1,start=body.indexCount;
+        box(body,0,0,.1,widthM,heightM,.18,dark);
+        if(tile.size===2&&site.kind==="cave"&&body.indexCount>start){
+          caveMouths.push({interiorId:site.code,tileKey:tile.key,sourceX:site.x,sourceZ:site.z,
+            yawRad:site.yaw,thresholdHeightM:site.canonicalPosition.elevation,
+            widthM,heightM,closedStructureRange:[data.structures.indices.length+start,data.structures.indices.length+body.indexCount]});
+        }
         if(site.kind==="mine"){box(body,-2,-.5,0,.55,3.8,.65,timber);box(body,2,-.5,0,.55,3.8,.65,timber);box(body,0,-.5,3.4,4.8,.55,.7,timber);
           if(tile.size<=16)for(const a of [-.6,.6]){
             const start=detail.indexCount;
@@ -194,6 +201,7 @@ export function appendWildernessGeometry(tile: Tile, data: TileGeometry) {
     }
     // Forest/hill/lake/waterfall markers describe existing natural surfaces, not substitute fake terrain.
   }
+  if(caveMouths.length)data.caveMouthReceipts=caveMouths;
   if(stairTreads.length)data.inspectionStairTreads=stairTreads;
   if(railTreads.length)data.inspectionRailTreads=railTreads;
   data.structures=mergeGeometry(data.structures,body.finish());data.detail=mergeGeometry(data.detail,detail.finish());

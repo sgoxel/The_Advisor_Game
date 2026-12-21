@@ -1,5 +1,20 @@
 import {rectangularInteriorDistanceSquaredM} from "./interior-prewarm.ts";
 
+/** Immutable evidence from the exact close-detail facade emitter. This is
+ * not an installed approach or a grant; the current renderer upload and
+ * native support must be checked before producing a CaveMouthFootprint. */
+export interface CaveMouthReceipt {
+  readonly interiorId: string;
+  readonly tileKey: string;
+  readonly sourceX: number;
+  readonly sourceZ: number;
+  readonly yawRad: number;
+  readonly thresholdHeightM: number;
+  readonly widthM: number;
+  readonly heightM: number;
+  readonly closedStructureRange: readonly [start:number,end:number];
+}
+
 export interface CaveMouthFootprint {
   readonly kind: "installed-surface-mouth";
   readonly interiorId: string;
