@@ -248,6 +248,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 #### [WP-S010-005-010 — Open generated room doors with E or a touch button](https://github.com/sgoxel/The_Advisor_Game/issues/994)
 
+#### [WP-S010-005-006 — Generate a seeded walkable cave interior and enter through its door](https://github.com/sgoxel/The_Advisor_Game/issues/1006)
+
 - WP-S010-005-001 — Walk into and back out of a home without teleporting ([#358](https://github.com/sgoxel/The_Advisor_Game/issues/358))
 - WP-S010-005-002 — Let residents enter a public service and reach its workstation ([#359](https://github.com/sgoxel/The_Advisor_Game/issues/359))
 - WP-S010-005-003 — Keep the same NPC when crossing between outdoors and indoors ([#360](https://github.com/sgoxel/The_Advisor_Game/issues/360))
