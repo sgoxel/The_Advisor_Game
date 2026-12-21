@@ -7,6 +7,14 @@ on:
       - 'src/continuity*.ts'
       - 'src/final-surface.ts'
       - 'src/globe*.ts'
+      - 'src/grass-preview-driver.ts'
+      - 'src/ground-billboard-driver.ts'
+      - 'tests/grass-*.test.ts'
+      - 'tests/ground-billboard.test.ts'
+      - 'tests/billboard-edge-guard.test.ts'
+      - 'tests/fixtures/grass-release/browser.mjs'
+      - 'tools/classify-zoom-scope.mjs'
+      - 'tests/zoom-scope-routing.test.mjs'
       - 'src/geometry*.ts'
       - 'src/handoff.ts'
       - 'src/main.ts'
@@ -34,6 +42,40 @@ concurrency:
   group: zoom-validation-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'closed' && 'closed' || 'active' }}
   cancel-in-progress: true
 jobs:
+  verification-scope:
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Route exact PR changes, default to full verification
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          node tools/classify-zoom-scope.mjs
+          node --test tests/zoom-scope-routing.test.mjs
+  grass-focused:
+    needs: verification-scope
+    if: needs.verification-scope.outputs.scope == 'grass'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node --experimental-strip-types --test tests/grass-default-sector.test.ts tests/grass-distance-density.test.ts tests/grass-preview-angles.test.ts tests/grass-preview-density.test.ts tests/grass-preview-slots.test.ts tests/ground-billboard.test.ts tests/billboard-edge-guard.test.ts
   full-unit-diagnostics:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -47,7 +89,8 @@ jobs:
       - run: npm ci
       - run: timeout --signal=TERM --kill-after=30s 45m npm test
   zoom:
-    if: github.event.action != 'closed'
+    needs: verification-scope
+    if: always() && !cancelled() && github.event.action != 'closed' && (needs.verification-scope.result != 'success' || (needs.verification-scope.outputs.scope != 'grass' && needs.verification-scope.outputs.scope != 'policy'))
     strategy:
       fail-fast: false
       matrix:
@@ -85,7 +128,8 @@ jobs:
   country-captures:
     # Both exact orientations remain mandatory for both renderers. Isolate
     # cold starts and compositor readback in independent bounded runner jobs.
-    if: github.event.action != 'closed'
+    needs: verification-scope
+    if: always() && !cancelled() && github.event.action != 'closed' && (needs.verification-scope.result != 'success' || (needs.verification-scope.outputs.scope != 'grass' && needs.verification-scope.outputs.scope != 'policy'))
     strategy:
       fail-fast: false
       matrix:
