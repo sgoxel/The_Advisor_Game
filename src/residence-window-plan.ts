@@ -1,9 +1,9 @@
 import {facadeWindows} from "./street-lighting.ts";
+import {RESIDENCE_OUTER_THICKNESS_M} from "./residence-dimensions.ts";
 
 export type ResidenceWallSide=0|1|2|3;
 export type WallRect=Readonly<{left:number;right:number;bottom:number;top:number}>;
 export type ResidenceWindow=WallRect & Readonly<{id:string;side:ResidenceWallSide}>;
-export const RESIDENCE_OUTER_THICKNESS_M=.30;
 const EPS=1e-8;
 
 export function residenceWindowPlan(width:number,depth:number,height:number,storeys:number,doorWidth:number,doorHeight:number) {
@@ -57,3 +57,19 @@ export function residenceWallBands(wall:WallRect,openings:readonly WallRect[]):r
  return runs;
 }
 
+
+export type ResidenceWindowPlan=NonNullable<ReturnType<typeof residenceWindowPlan>>;
+export function buildWindowWallFaces(plan:ResidenceWindowPlan,doorWidth:number,doorHeight:number){
+ const faces=[];
+ for(const side of [0,1,2,3] as const){
+  const perpendicular=side%2?plan.width:plan.depth;
+  const span=(side%2?plan.depth:plan.width)*.5-(side%2?plan.thickness:0);
+  const windows=plan.windows.filter(w=>w.side===side);
+  const door={left:-doorWidth*.5,right:doorWidth*.5,bottom:-.05,top:doorHeight};
+  const bands=residenceWallBands({left:-span,right:span,bottom:-.05,top:plan.height},
+    side===0?[...windows,door]:windows);
+  if(!bands)return;
+  faces.push({side,yaw:side*Math.PI/2,outer:perpendicular*.5,bands,windows});
+ }
+ return faces;
+}

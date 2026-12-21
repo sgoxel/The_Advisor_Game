@@ -1,3 +1,4 @@
+import {RESIDENCE_OUTER_THICKNESS_M} from "./residence-dimensions.ts";
 import { buildFpsLeafyRoadside, roadsideTreeDimensions } from "./fps-forest-scene.ts";
 import type { StreetlampPoolAnchor } from "./streetlamp-local.ts";
 import { attachedServiceShell } from "./settlement-service-entrance.ts";
@@ -5,6 +6,7 @@ import { GATE_JAMB_HALF_M, gateClearHalfWidth, gatePostSpan, type GateWallTermin
 import {FIELD_CROP_ROW_TOP_M,FIELD_CROP_STRIDE,FIELD_CROP_TILE_LIMIT,fieldCropReceipt,fieldCropRowCount} from "./field-crop-cards.ts";
 import {BUTCHER_ROOF,INN_ROOF} from "./inn-roof-layout.ts";
 import {residentialChimney,residentialChimneyMouth,type ChimneyMouth} from "./chimney-smoke.ts";
+import { buildWindowWallFaces, residenceWindowPlan } from "./residence-window-plan.ts";
 import { facadeWindows } from "./street-lighting.ts";
 import { residenceInteriorSource, type ResidenceInteriorSource } from "./residence-interior-source.ts";
 export * from "./geometry-core.ts";
@@ -1364,20 +1366,25 @@ function addOpenGateLeaves(f: Frame, width: number, inward: -1 | 1, swing: numbe
   }
 }
 
-type LayerBuilders = { structures: Builder; nature: Builder; detail: Builder; closeDetail: Builder; nightGlow: Builder; lampPools: Builder; streetTrees: Builder };
+type LayerBuilders = { structures: Builder; nature: Builder; detail: Builder; closeDetail: Builder; nightGlow: Builder; lampPools: Builder; streetTrees: Builder; residenceGlass: Builder };
 
 /** Draws one feature into the builders (already placed at the feature origin). */
-function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void, closedResidenceLeaf?: (range: StructureSurfaceRange) => void) {
+function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void, closedResidenceLeaf?: (range: StructureSurfaceRange) => void, residence?: ResidenceInteriorSource) {
   const { structures, nature, detail, closeDetail, nightGlow, lampPools } = layers, close = tileSize <= 8;
   const x = 0, z = 0, y = 0, yaw = feature.yawRad || 0,
     width = feature.widthM ?? feature.footprintWidth ?? 8, depth = feature.depthM ?? feature.footprintDepth ?? 8, variant = feature.variant || 0;
+  const windowPlan=residence?.hasWindowOpenings
+    ? residenceWindowPlan(width,depth,residence.authoredWallHeightM!,1,residence.openingWidthM,residence.openingHeightM) : undefined,
+    windowWalls=windowPlan&&residence
+      ? buildWindowWallFaces(windowPlan,residence.openingWidthM,residence.openingHeightM) : undefined;
+  const windowIds=windowWalls&&new Set(windowWalls.flatMap(w=>w.windows.map(p=>p.id)));
   if(close&&["residence","service","keep","guard-post"].includes(feature.kind)&&!["market","merchant"].includes(feature.service)){
     const storeys=feature.house?.storeys??(feature.kind==='keep'?3:feature.kind==='guard-post'?1:1),
-      height=feature.house?.wallHeightM??(feature.kind==='keep'?10:feature.kind==='guard-post'?3.8:4);
+      height=feature.house?.wallHeightM??(feature.kind==='keep'?10:feature.kind==='guard-post'?3.8:feature.kind==='residence'?2.8:4);
     const entrance = feature.serviceEntrance ?? (feature.kind === "residence"
       ? { x: 0, z: depth / 2, wallYaw: 0, width: Math.min(1.35, width * .3), height: Math.min(2.2, height - .3) }
       : undefined);
-    for(const window of facadeWindows(width,depth,height,storeys)){
+    for(const [index,window] of facadeWindows(width,depth,height,storeys).entries()){
       if (entrance && window.y < entrance.height + .14 &&
           Math.abs(Math.sin((window.yaw - entrance.wallYaw) / 2)) < 1e-6 &&
           Math.abs((window.x - entrance.x) * Math.cos(entrance.wallYaw) -
@@ -1385,8 +1392,11 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       if(window.yaw===0&&["farmstead","blacksmith"].includes(feature.service))continue;
       const p=offsetLocal(0,0,yaw,window.x,window.z),angle=yaw+window.yaw,
         glass=offsetLocal(p.x,p.z,angle,0,.055),lit=offsetLocal(p.x,p.z,angle,0,.082);
-      closeDetail.boxYaw(p.x,window.y-.08,p.z,window.width+.16,window.height+.16,.08,angle,color(69,49,32));
-      closeDetail.boxYaw(glass.x,window.y,glass.z,window.width,window.height,.025,angle,color(51,68,75));
+      const open=windowIds?.has("window/"+Math.round(window.yaw/(Math.PI*.5))+"/"+index);
+      if(!open){
+        closeDetail.boxYaw(p.x,window.y-.08,p.z,window.width+.16,window.height+.16,.08,angle,color(69,49,32));
+        closeDetail.boxYaw(glass.x,window.y,glass.z,window.width,window.height,.025,angle,color(51,68,75));
+      }
       const q=(xx:number,yy:number):Point=>{const p=offsetLocal(lit.x,lit.z,angle,xx,0);return[p.x,yy,p.z];};
       (windowGlow ?? nightGlow).quad(q(-window.width/2,window.y),q(window.width/2,window.y),q(window.width/2,window.y+window.height),q(-window.width/2,window.y+window.height),color(255,186,82));
     }
@@ -1416,18 +1426,41 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       // final door station. Cut a real, human-sized opening at close LOD;
       // preserve the wall/roof silhouette, owned position and Simulation.
       const gap = Math.min(1.35, width * .3), height = Math.min(2.2, bodyHeight - .3),
-        thickness = .22, sideWidth = (width - gap) / 2;
+        thickness = RESIDENCE_OUTER_THICKNESS_M, sideWidth = (width - gap) / 2;
       const shell = (lx: number, lz: number, w: number, h: number, d: number, bottom = y - .05) => {
         const p = offsetLocal(x, z, yaw, lx, lz);
         structures.boxYaw(p.x, bottom, p.z, w, h, d, yaw, wall);
       };
-      shell(0, -depth / 2 + thickness / 2, width, bodyHeight, thickness);
-      for (const side of [-1, 1]) {
-        shell(side * (width / 2 - thickness / 2), 0, thickness, bodyHeight, depth);
-        shell(side * (gap / 2 + sideWidth / 2), depth / 2 - thickness / 2,
-          sideWidth, bodyHeight, thickness);
+      if(windowWalls){
+        const wood=color(98,71,52);
+        for(const surface of windowWalls){
+          const angle=yaw+surface.yaw;
+          const rect=(target:Builder,span:number,bottom:number,normal:number,w:number,h:number,d:number,tint:RGB)=>{
+            const p=offsetLocal(x,z,angle,span,normal);
+            target.boxYaw(p.x,y+bottom,p.z,w,h,d,angle,tint);
+          };
+          for(const r of surface.bands)
+            rect(structures,(r.left+r.right)*.5,r.bottom,surface.outer-thickness*.5,r.right-r.left,r.top-r.bottom,thickness,wall);
+          for(const r of surface.windows){
+            const centre=(r.left+r.right)*.5,w=r.right-r.left,h=r.top-r.bottom,frame=.045;
+            const pane=surface.outer-thickness*.58;
+            rect(layers.residenceGlass,centre,r.bottom,pane,w,h,.014,color(171,212,226));
+            for(const xx of [r.left+frame*.5,r.right-frame*.5])
+              rect(closeDetail,xx,r.bottom,pane,frame,h,.05,wood);
+            for(const yy of [r.bottom,r.top-frame])
+              rect(closeDetail,centre,yy,pane,w,frame,.05,wood);
+            rect(closeDetail,centre,r.bottom-.035,surface.outer-thickness*.5,w+.07,.035,thickness+.015,wood);
+          }
+        }
+      }else{
+        shell(0, -depth / 2 + thickness / 2, width, bodyHeight, thickness);
+        for (const side of [-1, 1]) {
+          shell(side * (width / 2 - thickness / 2), 0, thickness, bodyHeight, depth);
+          shell(side * (gap / 2 + sideWidth / 2), depth / 2 - thickness / 2,
+            sideWidth, bodyHeight, thickness);
+        }
+        shell(0, depth / 2 - thickness / 2, gap, bodyHeight - height, thickness, y + height);
       }
-      shell(0, depth / 2 - thickness / 2, gap, bodyHeight - height, thickness, y + height);
       // Keep the leaf recessed so the front-wall resident station remains
       // visible. Fit the closed leaf to the reveal (rather than undersizing
       // it), and connect the original wall thickness to its back plane.
@@ -1699,11 +1732,11 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
  * come back in local metres (x/z centred on the feature, y = 0 at its ground).
  */
 export function buildPropForTest(feature: any, tileSize = 8): Record<keyof LayerBuilders, Geometry> {
-  const layers: LayerBuilders = { structures: new Builder(), nature: new Builder(), detail: new Builder(), closeDetail: new Builder(), nightGlow: new Builder(), lampPools: new Builder(), streetTrees: new Builder() };
-  drawFeature(feature, tileSize, layers);
+  const layers: LayerBuilders = { structures: new Builder(), nature: new Builder(), detail: new Builder(), closeDetail: new Builder(), nightGlow: new Builder(), lampPools: new Builder(), streetTrees: new Builder(), residenceGlass: new Builder() };
+  drawFeature(feature, tileSize, layers, undefined, undefined, undefined, residenceInteriorSource(feature,tileSize));
   return {
     structures: layers.structures.finish(), nature: layers.nature.finish(), detail: layers.detail.finish(),
-    closeDetail: layers.closeDetail.finish(), nightGlow: layers.nightGlow.finish(), lampPools: layers.lampPools.finish(), streetTrees: layers.streetTrees.finish(),
+    closeDetail: layers.closeDetail.finish(), nightGlow: layers.nightGlow.finish(), lampPools: layers.lampPools.finish(), streetTrees: layers.streetTrees.finish(), residenceGlass: layers.residenceGlass.finish(),
   };
 }
 
@@ -1711,7 +1744,7 @@ export function buildPropForTest(feature: any, tileSize = 8): Record<keyof Layer
 export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBaseTerrain?: boolean; fpsFoliage?:boolean; includeResidenceInteriorSources?:boolean } = {}): TileGeometry {
   if (options.terrainOnly) return buildTerrainOnly(tile);
   const result = coreBuildTile(tile, { skipBaseTerrain: options.skipBaseTerrain }),
-    layers: LayerBuilders = { structures: new Builder(), nature: new Builder(), detail: new Builder(), closeDetail: new Builder(), nightGlow: new Builder(), lampPools: new Builder(), streetTrees: new Builder() },
+    layers: LayerBuilders = { structures: new Builder(), nature: new Builder(), detail: new Builder(), closeDetail: new Builder(), nightGlow: new Builder(), lampPools: new Builder(), streetTrees: new Builder(), residenceGlass: new Builder() },
     all = Object.values(layers), originX = tile.minX + tile.size / 2, originZ = tile.minZ + tile.size / 2,
     // Close LOD glows each building's windows separately so Simulation-backed
     // occupancy can gate them; street lamps keep the shared tile-level glow.
@@ -1763,12 +1796,12 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       inspectionGroundOverlays.push([base + start, base + end]);
     };
     const poolStart=layers.lampPools.i.length;
-    const source = interiorSources ? residenceInteriorSource(feature, tile.size) : undefined;
+    const source = feature.kind==="residence" ? residenceInteriorSource(feature, tile.size) : undefined;
     drawFeature(feature, tile.size, layers, windowGlow, addGroundOverlay,
-      source ? ([start, end]) => {
+      source&&interiorSources ? ([start, end]) => {
         const base = result.detail.indices.length;
         interiorSources?.push({ ...source, closedLeafDetailRange: [base + start, base + end] });
-      } : undefined);
+      } : undefined, source);
     if(feature.kind==="street-lamp"&&layers.lampPools.i.length>poolStart)
       streetlampPools.push({code:feature.code,x:feature.x,z:feature.z,y:feature.y,yaw:feature.yawRad,start:poolStart,end:layers.lampPools.i.length});
     if (tile.size <= 8 && layers.structures.i.length > start &&
@@ -1788,6 +1821,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     detail: mergeGeometry(result.detail, layers.detail.finish()),
     ...(tile.size<=8?{
       closeDetail:layers.closeDetail.finish(),
+      ...(layers.residenceGlass.i.length?{residenceGlass:layers.residenceGlass.finish()}:{}),
       nightGlow:layers.nightGlow.finish(),
       lampPools:layers.lampPools.finish(),
       ...(streetlampPools.length?{streetlampPools}:{}),

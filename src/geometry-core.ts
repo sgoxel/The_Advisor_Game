@@ -72,6 +72,8 @@ export type TileGeometry = {
   fpsRoadsideTrees?: Geometry;
   detail: Geometry;
   closeDetail?: Geometry;
+  /** Translucent for visibility, retained by the native walking collision. */
+  residenceGlass?: Geometry;
   nightGlow?: Geometry;
   lampPools?: Geometry;
   streetlampPools?: StreetlampPoolAnchor[];

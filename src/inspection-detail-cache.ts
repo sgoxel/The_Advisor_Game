@@ -20,6 +20,7 @@ export function captureInspectionTileSource(topVertices:number,data:TileGeometry
     [[...s.closedLeafDetailRange,s.interiorId] as const] : []).sort((a,b)=>a[0]-b[0]);
   const solid:Layers[2][number][]=[{...data.structures,groundOverlays:renderOnly,
     stairTreads:data.inspectionStairTreads,bridgeTops:data.inspectionBridgeTops},{...data.detail,stairTreads:data.inspectionRailTreads,residenceLeaves}];
+  if(data.residenceGlass)solid.push(data.residenceGlass);
   if(data.closeDetail)solid.push({...data.closeDetail,groundOverlays:undefined});
   // Keep only position/index buffers and provenance, not normals, UVs or entity instances.
   const select=({positions,indices,groundOverlays,stairTreads,bridgeTops,residenceLeaves}:Layers[2][number])=>({positions,indices,groundOverlays,stairTreads,bridgeTops,residenceLeaves});

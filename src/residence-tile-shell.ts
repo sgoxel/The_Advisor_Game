@@ -25,7 +25,7 @@ export function buildResidenceTileShell(
   if(!placement)return;
   const shell=planResidenceShell(plan,source.authoredStoreys??1,source.authoredWallHeightM??2.8,{homeId:source.interiorId,roomCount:source.authoredRoomCount});
   if(!shell)return;
-  const mesh=buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM);
+  const mesh=buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,source.hasWindowOpenings===true);
   if(!mesh)return;
   return {portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor};
 }
