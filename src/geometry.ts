@@ -1855,7 +1855,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
   const streetDressing=nativeStreetDressingForTile(tile),city=closeCivicScope(tile);
   const stockFeatures=tile.size<=512?featuresFor(tile,tile.size>32):[];
   const civicDressing:TownSquareProp[]=city?[...closedSquareVergeForTile(tile,stockFeatures)]:[];
-  const frontageDressing=city?closedHomeFrontageForTile(tile):[];
+  const frontageDressing=closedHomeFrontageForTile(tile);
   for(const feature of stockFeatures){
     if (feature.fpsSupplement) {
       const width = feature.widthM ?? 8, depth = feature.depthM ?? 8, yaw = feature.yawRad ?? 0,
