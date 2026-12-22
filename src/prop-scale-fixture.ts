@@ -1,8 +1,8 @@
 import { PROP_PHYSICS_PROFILES as profiles, type PropVec3 } from "./prop-physics-profile.ts";
 
-export const PROP_SCALE_PROFILES=["crate","loadedCrate","barrel","vase"] as const;
-export type PropScaleProfile=typeof PROP_SCALE_PROFILES[number];
-export type PropScaleInstance=Readonly<{id:string;profile:PropScaleProfile;centreM:PropVec3;yawRad:number}>;
+export const PROP_SCALE_PROFILES=["crate","loadedCrate","barrel","vase","bowl","plate","table","chair"] as const;
+export type PropScaleProfile=typeof PROP_SCALE_PROFILES[number]|"stool";
+export type PropScaleInstance=Readonly<{id:string;profile:PropScaleProfile;centreM:PropVec3;yawRad:number;variant:number}>;
 export const PROP_SCALE_ROWS=16, PROP_SCALE_COLUMNS=20;
 export const PROP_SCALE_VISIBLE=PROP_SCALE_ROWS*PROP_SCALE_COLUMNS;
 const CELL=2;
@@ -20,11 +20,13 @@ export function planPropScaleFixture(seed:string):readonly PropScaleInstance[]{
  const next=noise(seed);
  return Array.from({length:PROP_SCALE_VISIBLE},(_,i)=>{
   const row=Math.floor(i/PROP_SCALE_COLUMNS),col=i%PROP_SCALE_COLUMNS;
-  const profile=PROP_SCALE_PROFILES[(row+col)%PROP_SCALE_PROFILES.length];
+  const base=PROP_SCALE_PROFILES[(row+col)%PROP_SCALE_PROFILES.length];
+  const variant=(row+Math.floor(col/4))%2;
+  const profile=base==="chair"&&variant===1?"stool":base;
   return {id:JSON.stringify([seed,"prop-scale-1",row,col]),profile,
    centreM:[(col-9.5)*1.05+(next()-.5)*.12,profiles[profile].sizeM[1]/2,
     row*1.05+Math.floor(row/4)*1.1+(next()-.5)*.12],
-   yawRad:(next()-.5)*.36};
+   yawRad:(next()-.5)*.36,variant:base==="chair"?0:variant};
  });
 }
 

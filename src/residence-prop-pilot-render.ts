@@ -4,9 +4,11 @@ import {type PropVec3,type PropDamageState,propDamageFromImpact,PROP_PHYSICS_PRO
 import {type ResidencePhysicsProp} from "./prop-physics-pilot.ts";
 import {createPropSolver,type PropAmmoBackend} from "./prop-physics-solver.ts";
 
+import {createMedievalPropMesh,createMedievalPropSurface,type MedievalPropKind} from "./medieval-prop-art.ts";
+
 type Factory=(config:{locateFile:(name:string)=>string})=>Promise<PropAmmoBackend>;
 let backend:Promise<PropAmmoBackend>|undefined;
-function loadOfficialPilotAmmo(){
+export function loadOfficialPilotAmmo(){
  if(backend)return backend;
  backend=new Promise<PropAmmoBackend>((resolve,reject)=>{
    const script=document.createElement("script");
@@ -14,12 +16,12 @@ function loadOfficialPilotAmmo(){
    script.onload=()=>{
      try{
        const ammo=(window as typeof window & {Ammo?:Factory}).Ammo;
-       if(typeof ammo!=="function"){reject(new Error("Lab Ammo initializer unavailable"));return;}
+       if(typeof ammo!=="function"){reject(new Error("Ammo initializer unavailable"));return;}
        ammo({locateFile:()=>new URL("./advisor-physics/ammo.wasm",document.baseURI).href}).then(resolve,reject);
      }catch(e){reject(e);}
      finally{script.remove();}
    };
-   script.onerror=()=>{script.remove();reject(new Error("Local physics pilot assets unavailable"));};
+   script.onerror=()=>{script.remove();reject(new Error("Object physics assets unavailable"));};
    document.head.append(script);
  }).catch(e=>{backend=undefined;throw e;});
  return backend;
@@ -34,25 +36,27 @@ const SHARD_PLACEMENTS=[[-.115,-.045,.033,26],[.072,.085,.039,-31],[.091,-.093,.
 const PILOT_DAMAGE_SCALE=2.2;
 const colours={crate:"#b17a44",loadedCrate:"#795133",barrel:"#91634d",vase:"#6ba095"} as const;
 type PropsInput=Readonly<{
- parent:pc.Entity; specs:readonly ResidencePhysicsProp[];
+ parent:pc.Entity; device:pc.GraphicsDevice; specs:readonly ResidencePhysicsProp[];
  project(a:number,z:number,y:number):Point;halfWidthM:number;nearM:number;farM:number;
  table:readonly[number,number,number,number,number];
  savedFracture(id:string):PilotFracture|undefined;
  saveFracture(id:string,value:PilotFracture):void;
 }>;
 
-/** Internal preview only: one prepared room, no boot dependency or public
+/** Bounded field pilot: one prepared room, no boot dependency or unrestricted
  * gameplay entry. Physics uses the existing PlayCanvas-compatible backend,
  * author-space metres, and one short-lived sector. */
 export function mountResidencePropPilot(input:PropsInput){
- const visual=new Map<string,Visual>(),materials=new Map<string,pc.StandardMaterial>(),shards:pc.Entity[]=[];
+ const visual=new Map<string,Visual>(),meshes=new Map<string,pc.Mesh>(),shards:pc.Entity[]=[];
+ const surface=createMedievalPropSurface(input.device);
  const base=input.project(0,0,0),axis=input.project(1,0,0);
  const baseRotation=new pc.Quat().setFromEulerAngles(0,Math.atan2(base.z-axis.z,axis.x-base.x)*180/Math.PI,0),localRotation=new pc.Quat(),outRotation=new pc.Quat();
  let alive=true,error:string|undefined,pending=false,solver:ReturnType<typeof createPropSolver>|undefined,pushes=0,tosses=0,lastPushed:string|undefined,lastTossed:string|undefined;
  let maxTossContact=0,breakEvents=0,restoredBreaks=0;
  function addBrokenVisual(v:Visual,value:PilotFracture){
-  const m=materials.get(v.spec.profile);
-  if(!m||!Number.isInteger(value.pieces)||value.pieces<2||value.pieces>4||shards.length+value.pieces>4)return false;
+  const fragmentMesh=meshes.get("fragment")??createMedievalPropMesh(input.device,"plate");
+  meshes.set("fragment",fragmentMesh);
+  if(!Number.isInteger(value.pieces)||value.pieces<2||value.pieces>4||shards.length+value.pieces>4)return false;
   const {halfWidthM:w,nearM:n,farM:f,table}=input;
   const [l,N,r,F,h]=table;
   const [x,y,z]=value.centreM;
@@ -64,8 +68,8 @@ export function mountResidencePropPilot(input:PropsInput){
    const b=clip(z+dz,support?N+.08:n+.08,support?F-.08:f-.08);
    const q=input.project(a,b,(support?h:0)+pad*.45);
    const shard=new pc.Entity("Ceramic shard");
-   shard.addComponent("render",{type:"box",castShadows:false,receiveShadows:true});
-   shard.render!.meshInstances[0].material=m;
+   shard.addComponent("render",{meshInstances:[new pc.MeshInstance(fragmentMesh,surface.material)],castShadows:false,receiveShadows:true});
+
    input.parent.addChild(shard);
    shard.setLocalScale((.10-i*.011)/SCALE,pad/SCALE,(.08+i*.007)/SCALE);
    shard.setLocalPosition(q.x,q.y,q.z);
@@ -79,10 +83,9 @@ export function mountResidencePropPilot(input:PropsInput){
  for(const spec of input.specs){
   if(!(spec.profile in colours))continue;
   const p=profiles[spec.profile],entity=new pc.Entity("Physics "+spec.slot);
-  let m=materials.get(spec.profile);
-  if(!m){m=new pc.StandardMaterial();m.diffuse.fromString(colours[spec.profile as keyof typeof colours]);m.update();materials.set(spec.profile,m);}
-  entity.addComponent("render",{type:p.shape,castShadows:false,receiveShadows:true});
-  entity.render!.meshInstances[0].material=m;
+  const mesh=meshes.get(spec.profile)??createMedievalPropMesh(input.device,spec.profile as MedievalPropKind,0);
+  meshes.set(spec.profile,mesh);
+  entity.addComponent("render",{meshInstances:[new pc.MeshInstance(mesh,surface.material)],castShadows:false,receiveShadows:true});
   const [w,h,d]=p.sizeM;entity.setLocalScale(w/SCALE,h/SCALE,d/SCALE);input.parent.addChild(entity);
   const at=input.project(spec.centreM[0],spec.centreM[2],spec.centreM[1]);
   entity.setLocalPosition(at.x,at.y,at.z);entity.setLocalRotation(baseRotation);
@@ -164,8 +167,8 @@ export function mountResidencePropPilot(input:PropsInput){
  function dispose(){
   if(!alive)return;alive=false;solver?.dispose();solver=undefined;
   for(const v of visual.values())v.entity.destroy();for(const shard of shards)shard.destroy();shards.length=0;
-  for(const m of materials.values())m.destroy();
-  visual.clear();materials.clear();born.clear();
+  for(const mesh of meshes.values())mesh.destroy();surface.dispose();
+  visual.clear();meshes.clear();born.clear();
  }
  return {visual,interact,advance,dispose,report:()=>({ready:Boolean(solver),pending,error,pushes,lastPushed,tosses,lastTossed,maxTossContact,
   halfWidthM:input.halfWidthM,breakEvents,restoredBreaks,fragmentCount:shards.length,
