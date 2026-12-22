@@ -23,7 +23,7 @@ import { buildResidenceTileShell } from "./residence-tile-shell.ts";
 import { clipResidenceRoadGeometry } from "./residence-road-overlay-geometry.ts";
 import { buildResidenceWalkContact } from "./residence-walk-contact.ts";
 import type {InspectionSolid,InspectionBounds} from "./inspection-contact.ts";
-import type {PilotFracture} from "./residence-prop-pilot-render.ts";
+import type {PilotFracture,PilotSaveScope} from "./residence-prop-save.ts";
 type PropsPilot = ReturnType<typeof import("./residence-prop-pilot-render.ts").mountResidencePropPilot>;
 import type {StructureSurfaceRange} from "./geometry-core.ts";
 import { createFoliageCardMaterial } from "./foliage-card-material.ts";
@@ -449,9 +449,9 @@ const tileCache = new Map<string, CachedTile>();
 const residenceLocalEvidence = location.hostname === "localhost" || location.hostname === "127.0.0.1";
 const residencePropPilotEvidence=residenceLocalEvidence&&new URLSearchParams(location.search).get("props-pilot")==="1";
 let activePropsPilot:{id:string;serial:number;pilot:PropsPilot}|undefined;
-// Private Millwell proof only: survives closing/reopening a room this session,
-// not page reload or saved games. A campaign change starts with a clean room.
-let pilotFractureSession:{campaign:string;values:Map<string,PilotFracture>}|undefined;
+// Private Millwell proof: a bounded cache for this campaign and room only.
+// The save file holds state, not the event or the three rendered fragments.
+let pilotFractureSession:{campaign:string;interior:string;values:Map<string,PilotFracture>}|undefined;
 let lastPilotPushProbe:unknown;
 // Only read-only camera inspection is exposed here. Authoritative
 // passage for a resident remains separate from presentation.
@@ -2265,17 +2265,25 @@ function tryResidenceOpen(){
   residenceOpenDraw={key:shell.key,serial:shell.serial,id:shell.id,mesh,original,road,walk,frame:view.frame,debugOnly:residenceDoorMode(source)==="debug"};
   if(residencePropPilotEvidence&&shell.physicsProps?.length&&shell.livedIn) {
     const ownerOpen=residenceOpenDraw,specs=shell.physicsProps,furniture=shell.livedIn;
-    void import("./residence-prop-pilot-render.ts").then(({mountResidencePropPilot})=>{
+    void import("./residence-prop-pilot-render.ts").then(({mountResidencePropPilot,readPilotFractures,writePilotFractures})=>{
       if(residenceOpenDraw!==ownerOpen||residenceDraw!==shell||tileCache.get(shell.key)?.serial!==shell.serial)return;
       const tile=owner.tile,frame=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2);
       const campaign=campaignIdentity?.id;
-      if(campaign&&pilotFractureSession?.campaign!==campaign)pilotFractureSession={campaign,values:new Map()};
-      const fractures=campaign?pilotFractureSession?.values:undefined;
+      const scope:PilotSaveScope|undefined=campaign?{campaign,seed:WORLD_SEED,interior:shell.id,specs,
+        halfWidthM:furniture.halfWidthM,nearM:furniture.nearM,farM:furniture.farM}:undefined;
+      let storage:Storage|undefined;
+      try { storage=window.localStorage; }catch { /* The room still works without persistence. */ }
+      if(scope&&(pilotFractureSession?.campaign!==campaign||pilotFractureSession?.interior!==shell.id))
+        pilotFractureSession={campaign:scope.campaign,interior:shell.id,values:readPilotFractures(storage,scope)};
+      const fractures=scope?pilotFractureSession?.values:undefined;
       const pilot=mountResidencePropPilot({parent:shell.entity,specs,table:furniture.table,
         savedFracture:id=>fractures?.get(id),
         saveFracture(id,value){
           if(residenceOpenDraw===ownerOpen&&residenceDraw===shell&&campaignIdentity?.id===campaign&&
-             fractures&&fractures.size<4&&!fractures.has(id))fractures.set(id,value);
+             scope&&fractures&&fractures.size<4&&!fractures.has(id)){
+            fractures.set(id,value);
+            writePilotFractures(storage,scope,fractures);
+          }
         },
         halfWidthM:furniture.halfWidthM,nearM:furniture.nearM,farM:furniture.farM,
         project(a,b,y){const v=shell.placement.toWorld(a,b,y);return frame.sourceToRender(v.x,v.z,v.y);}});

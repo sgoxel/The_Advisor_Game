@@ -26,7 +26,8 @@ function loadOfficialPilotAmmo(){
 }
 type Point=Readonly<{x:number;y:number;z:number}>;
 type Visual={spec:ResidencePhysicsProp;entity:pc.Entity;centreM:PropVec3;radiusM:number;damage:PropDamageState};
-export type PilotFracture=Readonly<{centreM:PropVec3;pieces:number}>;
+import type {PilotFracture} from "./residence-prop-save.ts";
+export {readPilotFractures,writePilotFractures} from "./residence-prop-save.ts";
 const SHARD_PLACEMENTS=[[-.115,-.045,.033,26],[.072,.085,.039,-31],[.091,-.093,.025,71],[-.075,.109,.022,-55]] as const;
 // The profile uses game severity, not a literal solver impulse. Calibrated
 // on the unchanged Millwell tabletop: soft .30, hard 5.72 in this solver.
