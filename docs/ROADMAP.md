@@ -268,6 +268,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-014 — Make Millwell House feel inhabited with local material and a usable room corner](https://github.com/sgoxel/The_Advisor_Game/issues/1201)
 
+#### [WP-S010-005-016 — Suspend surface dynamics only in deep underground interiors](https://github.com/sgoxel/The_Advisor_Game/issues/1205)
+
 - WP-S010-005-001 — Walk into and back out of a home without teleporting ([#358](https://github.com/sgoxel/The_Advisor_Game/issues/358))
 - WP-S010-005-002 — Let residents enter a public service and reach its workstation ([#359](https://github.com/sgoxel/The_Advisor_Game/issues/359))
 - WP-S010-005-003 — Keep the same NPC when crossing between outdoors and indoors ([#360](https://github.com/sgoxel/The_Advisor_Game/issues/360))
@@ -296,9 +298,13 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-022 — Apply a lightweight rock texture to natural caves](https://github.com/sgoxel/The_Advisor_Game/issues/1216)
 
+#### [WP-S010-005-023 — Keep hinged doors visible, animated and pushable](https://github.com/sgoxel/The_Advisor_Game/issues/1219)
+
 #### [WP-S010-005-024 — Pilot shared object physics for moving and breakable props](https://github.com/sgoxel/The_Advisor_Game/issues/1220)
 
 #### [WP-S010-005-025 — Stream SEED-driven props by location theme](https://github.com/sgoxel/The_Advisor_Game/issues/1224)
+
+#### [WP-S010-005-026 — Make the existing market platform aisle walkable](https://github.com/sgoxel/The_Advisor_Game/issues/1227)
 
 ## STAGE S011 — Living Fauna
 

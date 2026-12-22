@@ -640,7 +640,7 @@ export function refineTileSurfacePresentation(
   const bridgeShell: StructureSurfaceRange[] = [];
   addRoadAndBridgeRibbons(tile, ground, prepared, matches, bridgeTops, bridgeShell);
   data.terrain = mergeGeometry(data.terrain, ground);
-  const removed:number[]|undefined=data.inspectionGroundOverlays?[]:undefined;
+  const removed:number[]|undefined=data.inspectionGroundOverlays||data.inspectionStairTreads?[]:undefined;
   const baseStructures = stripLegacyBridgeDeck(data.structures, removed?offset=>removed.push(offset):undefined);
   data.structures = mergeGeometry(baseStructures, prepared);
   if (bridgeTops.length) {
@@ -650,14 +650,20 @@ export function refineTileSurfacePresentation(
   }
   // Bridge stripping preserves order but compacts offsets. Later layer merges
   // append geometry, so remap the existing exact ranges here and only here.
-  if(removed?.length&&data.inspectionGroundOverlays){
-    let i=0;
-    const remap=(offset:number)=>{
-      while(i<removed.length&&removed[i]<offset)i++;
-      return offset-i*3;
+  if(removed?.length){
+    const compact=(ranges:readonly StructureSurfaceRange[]|undefined,exact:boolean)=>{
+      let i=0;
+      const remap=(offset:number)=>{
+        while(i<removed.length&&removed[i]<offset)i++;
+        return offset-i*3;
+      };
+      return ranges?.flatMap(([a,b])=>{
+        const start=remap(a),end=remap(b);
+        return end>start&&(!exact||end-start===b-a)?[[start,end] as const]:[];
+      });
     };
-    data.inspectionGroundOverlays=data.inspectionGroundOverlays.map(([a,b])=>
-      [remap(a),remap(b)] as const).filter(([a,b])=>b>a);
+    if(data.inspectionGroundOverlays)data.inspectionGroundOverlays=compact(data.inspectionGroundOverlays,false);
+    if(data.inspectionStairTreads)data.inspectionStairTreads=compact(data.inspectionStairTreads,true);
   }
   return data;
 }
