@@ -296,6 +296,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-022 — Apply a lightweight rock texture to natural caves](https://github.com/sgoxel/The_Advisor_Game/issues/1216)
 
+#### [WP-S010-005-024 — Pilot shared object physics for moving and breakable props](https://github.com/sgoxel/The_Advisor_Game/issues/1220)
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior
