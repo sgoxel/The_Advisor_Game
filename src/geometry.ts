@@ -1409,16 +1409,17 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
         };
         // Brightest inside of the aperture, zero at its edges, plus a
         // short diffused wedge. Never draw an emissive perimeter.
-        const dark:RGB=[0,0,0],warm:RGB=[142,83,30],ray:RGB=[82,42,14];
+        const dark:RGB=[0,0,0],warm:RGB=[114,63,22],ray:RGB=[45,24,8];
         const xx=Math.max(.04,half-.045),y0=bottom+.045,y1=top-.045;
         const center=point(0,(y0+y1)*.5,-.10);
         const ring=[point(-xx,y0,-.10),point(xx,y0,-.10),point(xx,y1,-.10),point(-xx,y1,-.10)];
         for(let i=0;i<4;i++)windowSpill.triangleGradient(center,ring[i]!,ring[(i+1)%4]!,warm,dark,dark);
-        const inner=point(0,bottom+.16,-.10),end=point(0,Math.max(.11,bottom-.46),1.05);
-        for(const side of [-1,1]){
-          const from=point(side*xx*.91,bottom+.13,-.10),far=point(side*xx*1.22,Math.max(.11,bottom-.46),1.05);
-          windowSpill.quadGradient(inner,from,far,end,ray,dark,dark,dark);
-        }
+        const spillCentre=point(0,bottom-.04,.37);
+        const spillEdge=(i:number):Point=>{
+          const theta=i*Math.PI/6,d=.37+.65*Math.sin(theta);
+          return point(Math.cos(theta)*xx*.98,Math.max(.11,bottom+.12-.39*d),d);
+        };
+        for(let i=0;i<12;i++)windowSpill.triangleGradient(spillCentre,spillEdge(i),spillEdge(i+1),ray,dark,dark);
       }
     }
   }
