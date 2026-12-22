@@ -225,10 +225,10 @@ function pyramidRoofYaw(builder: Builder, x: number, y: number, z: number, width
   }
 }
 
-function addServiceGeometry(structures: Builder, detail: Builder, service: string | undefined, x: number, y: number, z: number, width: number, depth: number, yaw: number, close = false) {
+function addServiceGeometry(structures: Builder, detail: Builder, service: string | undefined, x: number, y: number, z: number, width: number, depth: number, yaw: number, close = false, hasMarketPlatform = false) {
   const timber = color(82, 60, 40), plaster = color(201, 183, 143), stone = color(154, 153, 136), roof = color(103, 67, 49), dark = color(75, 72, 64);
   if (service === "market" || service === "merchant") {
-    structures.boxYaw(x, y + .02, z, width, .16, depth, yaw, color(154, 132, 83));
+    if (!hasMarketPlatform) structures.boxYaw(x, y + .02, z, width, .16, depth, yaw, color(154, 132, 83));
     // Close up, the bazaar stalls are the market: the far-zoom canopy would hide them.
     if (close) return;
     const canopy = offsetLocal(x, z, yaw, 0, depth * .12);
@@ -1226,11 +1226,14 @@ function addFlowerGarden(ground: Frame, f: Frame, w: number, d: number, variant:
   }
 }
 /** Lively bazaar on the market platform: two stall rows facing a central aisle, crates, barrels, sacks, two table clusters. */
-function addBazaar(f: Frame, w: number, d: number, variant: number) {
+const bazaarAisleLimits = (depth:number) => [-.33*depth+1.45,.1*depth-1.45] as const;
+function addBazaar(f: Frame, w: number, d: number, variant: number,
+  groundOverlay?: (start: number, end: number) => void) {
   const p = sub(f, 0, 0, 0, .18), r = seeded(variant ^ 0xba2a), big = w >= 24, stallW = big ? 2.6 : 2.2, pitch = big ? 3.3 : 2.8,
     count = Math.max(1, Math.floor((w - 2) / pitch));
   // Paving on the platform (top .18): seeded flag patches at .182, a lighter border and aisle at .186, and a 2 m grid of
   // darker joints at .19 inside the border; flat, upward, never coplanar; ~70 triangles.
+  const pavingStart = f.b.i.length;
   const slab = (x0: number, x1: number, z0: number, z1: number, y: number, tint: RGB) =>
     polygon(f.b, [pt(f, x0, y, z0), pt(f, x1, y, z0), pt(f, x1, y, z1), pt(f, x0, y, z1)], pt(f, (x0 + x1) / 2, y - 1, (z0 + z1) / 2), tint);
   const hw = w / 2 - .05, hd = d / 2 - .05, rim = .55, cell = 2, nx = Math.floor((w - 2 * rim) / cell), nz = Math.floor((d - 2 * rim) / cell),
@@ -1244,9 +1247,12 @@ function addBazaar(f: Frame, w: number, d: number, variant: number) {
   const light = color(170, 150, 104), joint = color(122, 104, 66);
   slab(-hw, hw, hd - rim, hd, .186, light); slab(-hw, hw, -hd, -hd + rim, .186, light);
   slab(-hw, -hw + rim, -hd + rim, hd - rim, .186, light); slab(hw - rim, hw, -hd + rim, hd - rim, .186, light);
-  slab(-hw + rim, hw - rim, -.33 * d + 1.45, .1 * d - 1.45, .186, color(162, 141, 95));
+  const [aisleLow,aisleHigh]=bazaarAisleLimits(d);
+  slab(-hw + rim, hw - rim, aisleLow, aisleHigh, .186, color(162, 141, 95));
   for (let i = 0; i <= nx; i++) { const x = gx + i * cell; slab(x - .04, x + .04, -hd + rim, hd - rim, .19, joint); }
   for (let j = 0; j <= nz; j++) { const z = gz + j * cell; slab(-hw + rim, hw - rim, z - .04, z + .04, .19, joint); }
+  // The raised grid is color/trim, not hundreds of 4 mm physical kerbs.
+  groundOverlay?.(pavingStart, f.b.i.length);
   for (const [rowZ, dyaw] of [[-.33 * d, 0], [.1 * d, Math.PI]] as const) {
     const row = sub(p, 0, rowZ, dyaw);
     for (let i = 0; i < count; i++) {
@@ -1262,6 +1268,51 @@ function addBazaar(f: Frame, w: number, d: number, variant: number) {
     addSack(p, side * (w / 2 - .7), 0, .1 * d + .55);
     addTableSet(p, side * w * .18, d * .3, 3, r, { theta0: 0 });
   }
+}
+/** Preserve the original slab and stall solids. Only the existing clear
+ * central aisle and its two new, rendered approaches supply extra footing. */
+function addWalkableBazaarPlatform(f: Frame, site: {x:number;z:number;y:number;code?:string},
+  w: number, d: number, mark?: (start: number, end: number) => void) {
+  if (!site.code || ![site.x, site.z, site.y, w, d].every(Number.isFinite) || w < 10) return false;
+  const [aisleLow,aisleHigh]=bazaarAisleLimits(d), width=2.6;
+  if(aisleHigh-aisleLow<width) return false;
+  const edge = w / 2, halfDepth = d / 2, top = .18, riseLength = .9, center = (aisleLow+aisleHigh)/2,
+    lowZ = center - width/2, highZ = center + width/2, tint = color(154, 132, 83), apron = color(162, 141, 95),
+    metric = sourceUnitsPerMetreAt(site.z);
+  const landing = (a:number,b:number) => {
+    const p = pt(f,a,0,b), sample=finalSurfaceAt(site.x+p[0]*metric.x,site.z+p[2]*metric.z),
+      height=sample.groundHeight-site.y;
+    return sample.walkable&&sample.water.kind==="none"&&sample.deckHeight===null&&
+      height>=top-.30&&height<=top-.04?height:undefined;
+  };
+  const approaches: {side:number; a:number; lo:number; hi:number}[]=[];
+  for (const side of [-1, 1]) {
+    const a=side*(edge+riseLength), lo=landing(a,lowZ), hi=landing(a,highZ), mid=landing(a,center);
+    if(lo===undefined||hi===undefined||mid===undefined||Math.abs(mid-(lo+hi)/2)>.035) return false;
+    approaches.push({side,a,lo,hi});
+  }
+  const tag = (faces:()=>void) => {
+    const start=f.b.i.length;
+    faces();
+    mark?.(start,f.b.i.length);
+  };
+  const flat=(z0:number,z1:number)=>polygon(f.b,
+    [pt(f,-edge,top,z0),pt(f,-edge,top,z1),pt(f,edge,top,z1),pt(f,edge,top,z0)],
+    pt(f,0,top-1,(z0+z1)/2),tint);
+  cuboid(f,0,.02,0,w,.16,d,tint,false);
+  flat(-halfDepth,lowZ);flat(highZ,halfDepth);
+  tag(()=>flat(lowZ,highZ));
+  for(const {side,a,lo,hi} of approaches) {
+    const seam=side*edge, outerLo=pt(f,a,lo+.002,lowZ), outerHi=pt(f,a,hi+.002,highZ),
+      innerLo=pt(f,seam,top,lowZ), innerHi=pt(f,seam,top,highZ),
+      mid=pt(f,(a+seam)/2,Math.min(lo,hi)-.1,center);
+    tag(()=>polygon(f.b,[outerLo,innerLo,innerHi,outerHi],mid,apron));
+    // An apron is a rendered wedge. The sides remain ordinary collision
+    // solids; its low outside edge is flush with the existing graded ground.
+    for (const [b,outer,inner,h] of [[lowZ,outerLo,innerLo,lo],[highZ,outerHi,innerHi,hi]] as const)
+      polygon(f.b,[outer,inner,pt(f,seam,Math.min(h,.02)-.04,b),pt(f,a,h-.04,b)],mid,apron);
+  }
+  return true;
 }
 /** Inn front terrace in the setback (local z depth/2+0.6 .. depth/2+4.5), door path |x| < 1.4 kept clear. */
 function addInnTerrace(f: Frame, w: number, d: number, variant: number) {
@@ -1367,9 +1418,10 @@ function addOpenGateLeaves(f: Frame, width: number, inward: -1 | 1, swing: numbe
 }
 
 type LayerBuilders = { structures: Builder; nature: Builder; detail: Builder; closeDetail: Builder; nightGlow: Builder; lampPools: Builder; streetTrees: Builder; residenceGlass: Builder };
+type MarketNativeRanges = {paving(start:number,end:number):void; tread?(start:number,end:number):void};
 
 /** Draws one feature into the builders (already placed at the feature origin). */
-function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void, closedResidenceLeaf?: (range: StructureSurfaceRange) => void, residence?: ResidenceInteriorSource) {
+function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void, closedResidenceLeaf?: (range: StructureSurfaceRange) => void, residence?: ResidenceInteriorSource, market?: MarketNativeRanges) {
   const { structures, nature, detail, closeDetail, nightGlow, lampPools } = layers, close = tileSize <= 8;
   const x = 0, z = 0, y = 0, yaw = feature.yawRad || 0,
     width = feature.widthM ?? feature.footprintWidth ?? 8, depth = feature.depthM ?? feature.footprintDepth ?? 8, variant = feature.variant || 0;
@@ -1587,7 +1639,9 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       gradedCap(roadWidth / 2, .093, roadTint);
     }
   } else if (feature.kind === "service") {
-    addServiceGeometry(structures, detail, feature.service, x, y, z, width, depth, yaw, close);
+    const hasMarketPlatform=Boolean(close&&feature.service==="market"&&market&&
+      addWalkableBazaarPlatform(frameOf(structures,yaw),feature,width,depth,market.tread));
+    addServiceGeometry(structures, detail, feature.service, x, y, z, width, depth, yaw, close, hasMarketPlatform);
     const entrance = feature.serviceEntrance;
     if (entrance && tileSize <= 32) {
       // Keep the existing solid shell and mark the canonical closed door on
@@ -1602,7 +1656,8 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       const pull = offsetLocal(leaf.x, leaf.z, doorYaw, entrance.width / 2 - .18, .033);
       detail.boxYaw(pull.x, y + 1, pull.z, .062, .15, .025, doorYaw, IRON);
     }
-    if (close && feature.service === "market") addBazaar(frameOf(closeDetail, yaw), width, depth, variant);
+    if (close && feature.service === "market") addBazaar(frameOf(closeDetail, yaw), width, depth, variant,
+      hasMarketPlatform ? market?.paving : undefined);
     else if (close && feature.service === "inn") addInnTerrace(frameOf(closeDetail, yaw), width, depth, variant);
   } else if (feature.kind === "bench") {
     if (close) addBench(frameOf(closeDetail, yaw), 0, 0, 0);
@@ -1762,6 +1817,8 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     streetlampPools:StreetlampPoolAnchor[]=[],
     fieldCropFields:number[]=[],
     inspectionGroundOverlays:StructureSurfaceRange[]=[],
+    inspectionCloseGroundOverlays:StructureSurfaceRange[]=[],
+    inspectionStairTreads:StructureSurfaceRange[]=[],
     windowGlows = new Map<string, { builder: Builder; building: Omit<NightGlowBuilding, "geometry"> }>();
   const fpsDistantHomes = new Builder();
   const roadside: Parameters<typeof buildFpsLeafyRoadside>[1][number][]=[];
@@ -1811,7 +1868,13 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       source&&interiorSources ? ([start, end]) => {
         const base = result.detail.indices.length;
         interiorSources?.push({ ...source, closedLeafDetailRange: [base + start, base + end] });
-      } : undefined, source);
+      } : undefined, source, feature.service==="market" ? {
+        paving: (a,b)=>inspectionCloseGroundOverlays.push([a,b]),
+        tread: tile.size===2?(a,b)=>{
+          const base=result.structures.indices.length;
+          inspectionStairTreads.push([base+a,base+b]);
+        }:undefined,
+      }:undefined);
     if(feature.kind==="street-lamp"&&layers.lampPools.i.length>poolStart)
       streetlampPools.push({code:feature.code,x:feature.x,z:feature.z,y:feature.y,yaw:feature.yawRad,start:poolStart,end:layers.lampPools.i.length});
     if (tile.size <= 8 && layers.structures.i.length > start &&
@@ -1828,6 +1891,8 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     streetTrees: layers.streetTrees.finish(),
     ...(roadside.length?{fpsRoadsideTrees:buildFpsLeafyRoadside(tile,roadside)}:{}),
     ...(inspectionGroundOverlays.length?{inspectionGroundOverlays}:{}),
+    ...(inspectionCloseGroundOverlays.length?{inspectionCloseGroundOverlays}:{}),
+    ...(inspectionStairTreads.length?{inspectionStairTreads}:{}),
     detail: mergeGeometry(result.detail, layers.detail.finish()),
     ...(tile.size<=8?{
       closeDetail:layers.closeDetail.finish(),

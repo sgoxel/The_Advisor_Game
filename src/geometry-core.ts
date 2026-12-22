@@ -66,9 +66,11 @@ export type TileGeometry = {
   fpsMidNature?: Geometry;
   /** Shallow rendered street/path ribbons over authoritative dry ground. */
   inspectionGroundOverlays?: readonly StructureSurfaceRange[];
+  /** Cosmetic bazaar paving above the actual close-detail platform footing. */
+  inspectionCloseGroundOverlays?: readonly StructureSurfaceRange[];
   /** Base fine-mesh tops, excluding interleaved skirts and later water underlay. */
   inspectionTerrainTops?: readonly StructureSurfaceRange[];
-  /** Top faces of explicitly authored outdoor steps in the structure layer. */
+  /** Top faces of explicitly authored outdoor steps and aprons in structures. */
   inspectionStairTreads?: readonly StructureSurfaceRange[];
   /** Walkable top faces of the actual low mine rail beams in detail. */
   inspectionRailTreads?: readonly StructureSurfaceRange[];
