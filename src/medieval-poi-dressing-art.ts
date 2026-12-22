@@ -5,7 +5,7 @@ import type {MedievalWorldPropBuilder} from "./medieval-world-prop-recipes.ts";
 type V=readonly [number,number,number];
 type Tint=readonly [number,number,number];
 type Slot=0|1|2;
-type Context="ruined-structure"|"used-shrine";
+type Context="ruined-structure"|"used-shrine"|"fallen-fortification"|"megalithic-circle";
 type Anchor="ground-foot"|"existing-offering-surface"|"existing-lantern-hook";
 type Recipe=Readonly<{
   context:Context; anchor:Anchor; attachAt:V; footprintM:readonly [width:number,depth:number]; heightM:number;
@@ -19,6 +19,10 @@ export const MEDIEVAL_POI_DRESSING_ART={
   "collapsed-masonry": {context:"ruined-structure",anchor:"ground-foot",attachAt:FOOT,footprintM:[1.19,.87],heightM:.44,minPathBufferM:.53,minLandmarkBufferM:.17,maxSlopeDeg:10,weight:5,variants:2},
   "carved-fragment": {context:"ruined-structure",anchor:"ground-foot",attachAt:FOOT,footprintM:[.67,.39],heightM:.38,minPathBufferM:.32,minLandmarkBufferM:.14,maxSlopeDeg:9,weight:2,variants:2},
   "broken-lintel": {context:"ruined-structure",anchor:"ground-foot",attachAt:FOOT,footprintM:[1.05,.42],heightM:.31,minPathBufferM:.45,minLandmarkBufferM:.18,maxSlopeDeg:8,weight:1,variants:2},
+  "keep-broken-parapet": {context:"fallen-fortification",anchor:"ground-foot",attachAt:FOOT,footprintM:[.93,.51],heightM:.33,minPathBufferM:.50,minLandmarkBufferM:.20,maxSlopeDeg:7,weight:2,variants:2},
+  "keep-split-gate-jamb": {context:"fallen-fortification",anchor:"ground-foot",attachAt:FOOT,footprintM:[.44,.39],heightM:.69,minPathBufferM:.51,minLandmarkBufferM:.22,maxSlopeDeg:6,weight:2,variants:2},
+  "circle-low-kerbstones": {context:"megalithic-circle",anchor:"ground-foot",attachAt:FOOT,footprintM:[.74,.45],heightM:.25,minPathBufferM:.53,minLandmarkBufferM:.16,maxSlopeDeg:8,weight:2,variants:2},
+  "circle-split-standing-stone": {context:"megalithic-circle",anchor:"ground-foot",attachAt:FOOT,footprintM:[.56,.41],heightM:.58,minPathBufferM:.56,minLandmarkBufferM:.21,maxSlopeDeg:6,weight:2,variants:2},
   "shrine-plinth": {context:"used-shrine",anchor:"ground-foot",attachAt:FOOT,footprintM:[.61,.52],heightM:.47,minPathBufferM:.47,minLandmarkBufferM:.22,maxSlopeDeg:5,weight:1,variants:2},
   "marked-votive-stone": {context:"used-shrine",anchor:"ground-foot",attachAt:FOOT,footprintM:[.45,.31],heightM:.62,minPathBufferM:.42,minLandmarkBufferM:.17,maxSlopeDeg:5,weight:2,variants:2},
   "offering-vessel": {context:"used-shrine",anchor:"existing-offering-surface",attachAt:FOOT,footprintM:[.28,.25],heightM:.17,minPathBufferM:.26,minLandmarkBufferM:.035,maxSlopeDeg:3,weight:3,variants:2},
@@ -29,6 +33,8 @@ export type MedievalPoiDressingKind=keyof typeof MEDIEVAL_POI_DRESSING_ART;
 
 export const MEDIEVAL_POI_DRESSING_CONTEXT_KINDS={
   "ruined-structure":["broken-column","fallen-capital","collapsed-masonry","carved-fragment","broken-lintel"],
+  "fallen-fortification":["keep-broken-parapet","keep-split-gate-jamb"],
+  "megalithic-circle":["circle-low-kerbstones","circle-split-standing-stone"],
   "used-shrine":["shrine-plinth","marked-votive-stone","offering-vessel","hanging-lantern","votive-incense-dish"],
 } as const satisfies Readonly<Record<Context,readonly MedievalPoiDressingKind[]>>;
 
@@ -162,8 +168,37 @@ function shrine(g:MedievalWorldPropBuilder,kind:MedievalPoiDressingKind,v:number
       break;
   }
 }
+function variantLandmark(g:MedievalWorldPropBuilder,kind:MedievalPoiDressingKind,v:number){
+  switch(kind){
+    case "keep-broken-parapet":
+      for(const [x,z,w,d,a] of [[-.298,.058,.315,.676,.06],[.012,.02,.30,.70,-.025],[.309,-.047,.279,.66,-.07]] as const){
+        chipBlock(g,x,-.5,z,w,.44,d,a,v,old);
+      }
+      chipBlock(g,-.215,-.104,.035,.454,.503,.63,.04,v+1,v?pale:old);
+      chipBlock(g,.177,-.108,-.031,.387,v?.252:.346,.60,-.08,v+3,old);
+      break;
+    case "keep-split-gate-jamb":
+      chipBlock(g,0,-.5,.025,.865,.22,.74,.074,v,old);
+      chipBlock(g,-.035,-.297,-.005,.62,.785,.602,-.07,v+1,pale);
+      g.box(-.048,.098,.296,.353,.102,.058,dark,STONE);
+      g.box(-.138,-.005,.310,.062,.29,.028,v?old:iron,v?STONE:METAL);
+      g.box(-.138,.124,.324,.205,.043,.021,dark,STONE);
+      break;
+    case "circle-low-kerbstones":
+      chipBlock(g,-.258,-.5,-.022,.403,v?.79:.686,.68,-.067,v,old);
+      chipBlock(g,.203,-.5,.039,.410,.942,.57,.090,v+1,pale);
+      break;
+    case "circle-split-standing-stone":
+      chipBlock(g,-.134,-.5,.012,.552,.966,.69,.093,v,pale);
+      chipBlock(g,.173,-.5,-.055,.406,v?.81:.69,.64,-.122,v+2,old);
+      g.box(-.056,-.396,.023,.51,.09,.47,moss,STONE);
+      break;
+  }
+}
 export function buildMedievalPoiDressingArt(g:MedievalWorldPropBuilder,kind:MedievalPoiDressingKind,variant:number):void{
   const v=Number.isSafeInteger(variant)?((variant%2)+2)%2:0;
-  if(MEDIEVAL_POI_DRESSING_ART[kind].context==="ruined-structure")ruined(g,kind,v);
-  else shrine(g,kind,v);
+  const context=MEDIEVAL_POI_DRESSING_ART[kind].context;
+  if(context==="ruined-structure")ruined(g,kind,v);
+  else if(context==="used-shrine")shrine(g,kind,v);
+  else variantLandmark(g,kind,v);
 }

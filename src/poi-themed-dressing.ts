@@ -97,8 +97,12 @@ export function planPoiThemedDressing(input:PoiDressingInput):readonly PoiDressi
      input.season!==undefined&&!SEASONS.includes(input.season)||
      road.code!==site.code+"/ACCESS"||road.code!==site.access.branchCode||road.from!==site.code||
      !road.centerline||road.centerline.length<2||road.centerline.length>64)return [];
-  const shrine=site.kind==="critical-place",theme=shrine?"poi-shrine":"poi-ruin",
-    context=shrine?"used-shrine":"ruined-structure",ownerCap=shrine?POI_DRESSING_OWNER_CAP.shrine:POI_DRESSING_OWNER_CAP.ruin;
+  const shrine=site.kind==="critical-place",theme=shrine?"poi-shrine":"poi-ruin";
+  if(!Number.isSafeInteger(site.variant)||site.variant<0||
+     site.archetype!==(shrine?(site.variant%2?"stone-circle":"way-shrine"):(site.variant%2?"fallen-keep":"old-watch")))return [];
+  const circle=site.archetype==="stone-circle",keep=site.archetype==="fallen-keep";
+  const context=circle?"megalithic-circle":keep?"fallen-fortification":shrine?"used-shrine":"ruined-structure",
+    ownerCap=keep?4:shrine?POI_DRESSING_OWNER_CAP.shrine:POI_DRESSING_OWNER_CAP.ruin;
   const limit=Math.min(ownerCap,Math.floor(input.limit??ownerCap));
   if(!Number.isFinite(limit)||limit<=0)return [];
   const zone=Math.min(site.radiusM,MAX_ZONE_M),metric=sourceUnitsPerMetreAt(site.z);
@@ -165,7 +169,16 @@ export function planPoiThemedDressing(input:PoiDressingInput):readonly PoiDressi
     // no such exception; explicit native route keepouts always veto.
     const onExistingSolid=support?.kind==="existing-offering-surface"&&
       probes.every(p=>inside(...p,support.contact));
-    if(probes.some(p=>!onSite(...p))||!onExistingSolid&&pathEdges.some(([a,b])=>distanceToPassage(x,z,a,b)<=margin))return false;
+    // Preserve the entire clear visitor centre, not just nine point samples.
+    // The new profiles get no raised-contact exception to their central pad.
+    if(circle||keep){
+      const [width,depth]=recipe.footprintM,cos=Math.cos(yaw),sin=Math.sin(yaw);
+      const padDistance=Math.hypot(Math.max(0,Math.abs(-x*cos+z*sin)-width/2),
+        Math.max(0,Math.abs(-x*sin-z*cos)-depth/2));
+      if(padDistance<(circle?5.80:2.30))return false;
+    }
+    if(probes.some(p=>!onSite(...p))||
+       !onExistingSolid&&pathEdges.some(([a,b])=>distanceToPassage(x,z,a,b)<=margin))return false;
     let anchorYM:number;
     if(support){
       const under=surface(x,z);
@@ -204,7 +217,7 @@ export function planPoiThemedDressing(input:PoiDressingInput):readonly PoiDressi
 
   // The first two verified shrine fixtures can receive small dressing. No
   // planned terrain furnishing may turn into a raised offering or lantern.
-  if(shrine){
+  if(context==="used-shrine"){
     for(const s of [...supports.values()].sort(bySeed)){
       if(out.length>=Math.min(limit,2))break;
       const possibilities=KINDS[context].filter(k=>ART[k].anchor===s.kind);
