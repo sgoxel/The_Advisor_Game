@@ -1,0 +1,219 @@
+// World dressing recipes: deterministic geometry and placement metadata only.
+// Sizes are full dimensions. Mesh origin is at half height above the floor.
+// UV slots use the common wood / metal / matte-grain albedo and normal atlas.
+type Vec=readonly [number,number,number];
+type Colour=readonly [number,number,number];
+type AtlasSlot=0|1|2;
+export type MedievalWorldPropBuilder=Readonly<{
+  box(cx:number,cy:number,cz:number,w:number,h:number,d:number,tint:Colour,slot?:AtlasSlot):void;
+  quad(a:Vec,b:Vec,c:Vec,d:Vec,tint:Colour,slot?:AtlasSlot):void;
+}>;
+type Theme="forest"|"cave-natural"|"mine-worked";
+type Anchor="ground-off-route"|"trail-verge"|"work-face-side";
+type Recipe=Readonly<{
+  theme:Theme; anchor:Anchor; footprintM:readonly [width:number,depth:number]; heightM:number;
+  // Extra clearance beyond the footprint, not a radius from its centre.
+  minPathBufferM:number; maxSlopeDeg:number; weight:number; variants:2|3;
+}>;
+
+export const MEDIEVAL_WORLD_PROP_RECIPES={
+  "fallen-branch":   {theme:"forest",anchor:"ground-off-route",footprintM:[1.45,.8],heightM:.26,minPathBufferM:.3,maxSlopeDeg:15,weight:5,variants:3},
+  "rotting-stump":   {theme:"forest",anchor:"ground-off-route",footprintM:[.67,.64],heightM:.43,minPathBufferM:.4,maxSlopeDeg:16,weight:4,variants:2},
+  "forest-fern":     {theme:"forest",anchor:"ground-off-route",footprintM:[.68,.62],heightM:.35,minPathBufferM:.18,maxSlopeDeg:22,weight:6,variants:3},
+  "forest-cairn":    {theme:"forest",anchor:"trail-verge",footprintM:[.55,.43],heightM:.49,minPathBufferM:.4,maxSlopeDeg:12,weight:1,variants:2},
+  "trail-marker":    {theme:"forest",anchor:"trail-verge",footprintM:[.4,.28],heightM:.92,minPathBufferM:.46,maxSlopeDeg:10,weight:1,variants:2},
+  "cave-scree":      {theme:"cave-natural",anchor:"ground-off-route",footprintM:[.97,.74],heightM:.27,minPathBufferM:.3,maxSlopeDeg:17,weight:5,variants:3},
+  "cave-split-rock": {theme:"cave-natural",anchor:"ground-off-route",footprintM:[.91,.66],heightM:.61,minPathBufferM:.48,maxSlopeDeg:12,weight:3,variants:3},
+  "cave-flowstone":  {theme:"cave-natural",anchor:"ground-off-route",footprintM:[.88,.69],heightM:.24,minPathBufferM:.38,maxSlopeDeg:15,weight:2,variants:2},
+  "cave-stalagmite": {theme:"cave-natural",anchor:"ground-off-route",footprintM:[.78,.68],heightM:.87,minPathBufferM:.6,maxSlopeDeg:10,weight:2,variants:2},
+  "cave-nodule":     {theme:"cave-natural",anchor:"ground-off-route",footprintM:[.51,.46],heightM:.29,minPathBufferM:.32,maxSlopeDeg:13,weight:1,variants:2},
+  "mine-handcart":   {theme:"mine-worked",anchor:"work-face-side",footprintM:[.91,1.35],heightM:.71,minPathBufferM:.65,maxSlopeDeg:4,weight:1,variants:2},
+  "mine-tool-rack":  {theme:"mine-worked",anchor:"work-face-side",footprintM:[.86,.38],heightM:1.08,minPathBufferM:.55,maxSlopeDeg:5,weight:1,variants:2},
+  "mine-ore-crate":  {theme:"mine-worked",anchor:"work-face-side",footprintM:[.69,.53],heightM:.41,minPathBufferM:.4,maxSlopeDeg:6,weight:4,variants:2},
+  "mine-workbench":  {theme:"mine-worked",anchor:"work-face-side",footprintM:[1.02,.55],heightM:.79,minPathBufferM:.57,maxSlopeDeg:5,weight:1,variants:2},
+  "mine-tailings":   {theme:"mine-worked",anchor:"work-face-side",footprintM:[.84,.63],heightM:.25,minPathBufferM:.34,maxSlopeDeg:12,weight:4,variants:3},
+} as const satisfies Readonly<Record<string,Recipe>>;
+export type MedievalWorldPropKind=keyof typeof MEDIEVAL_WORLD_PROP_RECIPES;
+
+export function medievalWorldPropVariant(seed:string,ownerKey:string,slot:string|number,kind:MedievalWorldPropKind):number{
+  const key=JSON.stringify([seed,ownerKey,slot,kind]);
+  let h=2166136261;
+  for(let i=0;i<key.length;i++)h=Math.imul(h^key.charCodeAt(i),16777619);
+  return (h>>>0)%MEDIEVAL_WORLD_PROP_RECIPES[kind].variants;
+}
+
+const OAK:Colour=[137,93,56], BARK:Colour=[88,64,46], DARKWOOD:Colour=[107,75,54],
+  ENDGRAIN:Colour=[175,136,86], IRON:Colour=[76,81,77], PITTED:Colour=[95,95,83],
+  ROCK:Colour=[122,117,106], WARMROCK:Colour=[126,106,86], LIME:Colour=[149,137,112],
+  SHALE:Colour=[95,98,95], MOSS:Colour=[97,111,68], LEAF:Colour=[74,107,64];
+
+// Keep engine-free helpers and short polygon strips for reuse by either renderer.
+const add=(a:Vec,b:Vec):Vec=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
+const scale=(a:Vec,k:number):Vec=>[a[0]*k,a[1]*k,a[2]*k];
+const cross=(a:Vec,b:Vec):Vec=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const norm=(a:Vec):Vec=>scale(a,1/Math.hypot(...a));
+const tri=(b:MedievalWorldPropBuilder,a:Vec,c:Vec,d:Vec,k:Colour,t:AtlasSlot)=>b.quad(a,c,d,d,k,t);
+
+function tube(b:MedievalWorldPropBuilder,a:Vec,c:Vec,r0:number,r1:number,sides:number,tint:Colour,cap:Colour,slot:AtlasSlot){
+  const axis=norm(add(c,scale(a,-1))),u=norm(cross(Math.abs(axis[1])>.75?[1,0,0]:[0,1,0],axis)),v=cross(axis,u);
+  function at(p:Vec,r:number,i:number){
+    const angle=i*2*Math.PI/sides;
+    return add(p,add(scale(u,r*Math.cos(angle)),scale(v,r*Math.sin(angle))));
+  }
+  for(let i=0;i<sides;i++){
+    const n=(i+1)%sides,p=at(a,r0,i),q=at(a,r0,n),top=at(c,r1,i),topNext=at(c,r1,n);
+    b.quad(p,q,topNext,top,tint,slot);
+    tri(b,q,p,a,cap,slot);tri(b,top,topNext,c,cap,slot);
+  }
+}
+
+// Rotated elliptical sections with chipped silhouettes, no zero-radius rings.
+function rock(b:MedievalWorldPropBuilder,x:number,y:number,z:number,rx:number,rz:number,h:number,j:number,k:Colour){
+  const n=6,angle=.19+j*.41;
+  function at(i:number,row:number):Vec{
+    const a=angle+i*2*Math.PI/n,off=(i*13+j*7)%5, taper=row===0?.93:row===1?1:.41;
+    return [x+rx*(Math.cos(a)*taper*(.80+.036*off)+(row===2?.16:0)),
+      y+h*(row===0?0:row===1?.30+.05*off:.78+.05*off),
+      z+rz*(Math.sin(a)*taper*(.84+.031*off)-(row===2?.14:0))];
+  }
+  const roof:Vec=[x+rx*.15,y+h,z-rz*.13],bottom:Vec=[x,y,z];
+  for(let i=0;i<n;i++){
+    const q=(i+1)%n,color=(i+j)%4===0?SHALE:k;
+    // Angles increase towards +Z: this winding is outward and the crown up.
+    b.quad(at(q,0),at(i,0),at(i,1),at(q,1),color,2);
+    b.quad(at(q,1),at(i,1),at(i,2),at(q,2),color,2);
+    tri(b,at(q,2),at(i,2),roof,k,2);tri(b,at(i,0),at(q,0),bottom,k,2);
+  }
+}
+function frond(b:MedievalWorldPropBuilder,a:number,h:number,r:number,tint:Colour){
+  const along=(d:number,y:number,w:number):Vec=>[Math.cos(a)*d+Math.sin(a)*w,y,Math.sin(a)*d-Math.cos(a)*w];
+  const root:Vec=[0,-.5,0],rib=along(r*.57,-.5+h*.78,0),tip=along(r,-.5+h,0),
+    left=along(r*.54,-.5+h*.68,-.072),right=along(r*.54,-.5+h*.68,.072);
+  for(const [p,q,s,k] of [[root,left,rib,tint],[rib,left,tip,tint],[root,rib,right,MOSS],[right,rib,tip,MOSS]] as const){
+    tri(b,p,q,s,k,0);tri(b,s,q,p,k,0);
+  }
+}
+function forest(b:MedievalWorldPropBuilder,kind:MedievalWorldPropKind,v:number){
+  switch(kind){
+    case "fallen-branch": {
+      const s=v===1?-1:1,y=-.314+.001*v;
+      tube(b,[-.414,y,-.099*s],[.42-.016*v,-.265,.16*s],.185,.053,7,BARK,ENDGRAIN,0);
+      tube(b,[-.08,-.283,.003*s],[.106,-.018,-.394*s],.075,.022,5,DARKWOOD,ENDGRAIN,0);
+      tube(b,[.135,-.268,.068*s],[.342,.03,.354*s],.059,.015,5,BARK,ENDGRAIN,0);
+      break;
+    }
+    case "rotting-stump":
+      tube(b,[-.048,-.5,.015],[-.048,.408-v*.075,.015],.289,.202,8,BARK,ENDGRAIN,0);
+      for(let i=0;i<3;i++){
+        const a=(i+v*.37)*2*Math.PI/3;
+        tube(b,[-.04,-.36,.01],[Math.cos(a)*.4,-.454,Math.sin(a)*.38],.096,.035,5,DARKWOOD,ENDGRAIN,0);
+      }
+      break;
+    case "forest-fern":
+      for(let i=0;i<6;i++)frond(b,i*2*Math.PI/6+v*.28,.62+((i+v)%3)*.17,.365+((i*3+v)%4)*.031,LEAF);
+      break;
+    case "forest-cairn":
+      rock(b,0,-.5,0,.42,.373,.3,v,SHALE);
+      rock(b,-.032,-.253,.025,.33,.25,.27,v+3,ROCK);
+      rock(b,.055,-.024,-.026,.257,.197,.25,v+1,MOSS);
+      rock(b,.015,.186,.014,.174,.145,.303,v+2,ROCK);
+      break;
+    case "trail-marker":
+      b.box(0,-.018,0,.155,.964,.18,DARKWOOD,0);
+      b.box(0,.274,.069,.68,.18,.085,ENDGRAIN,0);
+      for(const x of [-.24,.24])b.box(x,.267,.119,.037,.029,.017,IRON,1);
+      b.box(v===0?.124:-.124,.269,.129,.113,.028,.011,ROCK,2);
+      rock(b,-.226,-.5,.06,.197,.249,.119,v,SHALE);
+      break;
+  }
+}
+function cave(b:MedievalWorldPropBuilder,kind:MedievalWorldPropKind,v:number){
+  switch(kind){
+    case "cave-scree":
+      rock(b,-.232,-.5,-.152,.183,.229,.32,v,SHALE);
+      rock(b,.104,-.5,-.102,.229,.239,.59,v+2,ROCK);
+      rock(b,.222,-.5,.232,.17,.165,.24,v+3,WARMROCK);
+      rock(b,-.112,-.5,.21,.163,.16,.30,v+4,LIME);
+      break;
+    case "cave-split-rock":
+      rock(b,-.163,-.5,-.015,.282,.42,.91,v,SHALE);
+      rock(b,.177,-.5,.025,.262,.299,.72-v*.095,v+2,ROCK);
+      break;
+    case "cave-flowstone":
+      rock(b,-.069,-.5,.095,.438,.365,.48,v,ROCK);
+      rock(b,.015,-.15,.039,.355,.283,.37,v+1,LIME);
+      rock(b,.104,.129,-.02,.274,.204,.31,v+3,LIME);
+      break;
+    case "cave-stalagmite":
+      tube(b,[.071,-.5,.019],[.071,-.173,.019],.218,.151,7,ROCK,LIME,2);
+      tube(b,[.071,-.173,.019],[.013,.472,v===0?.066:-.082],.154,.02,7,LIME,ROCK,2);
+      tube(b,[-.258,-.479,.094],[-.192,.031,.111],.128,.021,5,ROCK,LIME,2);
+      tube(b,[.218,-.479,-.209],[.191,-.055,-.164],.122,.011,5,LIME,LIME,2);
+      break;
+    case "cave-nodule":
+      rock(b,-.127,-.5,.043,.338,.346,.68,v,SHALE);
+      rock(b,.142,-.16,-.03,.226,.223,.643,v+1,v?WARMROCK:LIME);
+      break;
+  }
+}
+function legs(b:MedievalWorldPropBuilder,y:number,h:number){
+  for(const x of [-.38,.38])for(const z of [-.31,.31])b.box(x,y,z,.103,h,.09,DARKWOOD,0);
+}
+function mine(b:MedievalWorldPropBuilder,kind:MedievalWorldPropKind,v:number){
+  const plank=v===0?OAK:DARKWOOD;
+  switch(kind){
+    case "mine-handcart": {
+      b.box(0,-.163,-.098,.73,.104,.62,DARKWOOD,0);
+      for(const side of [-1,1]){
+        b.box(side*.35,.047,-.095,.074,.339,.64,plank,0);
+        b.box(0,.057,-.095+side*.299,.70,.315,.075,plank,0);
+        b.box(side*.245,-.161,.034,.082,.076,.902,DARKWOOD,0);
+        for(const z of [-.31,.123]){
+          const outer=side*.483,inner=side*.365;
+          tube(b,[inner,-.31,z],[outer,-.31,z],.19,.19,8,DARKWOOD,IRON,1);
+          tube(b,[side*.474,-.31,z],[side*.496,-.31,z],.060,.060,6,IRON,PITTED,1);
+        }
+      }
+      if(v===1)rock(b,.02,-.11,-.08,.273,.204,.271,v,SHALE);
+      break;
+    }
+    case "mine-tool-rack":
+      for(const s of [-1,1])b.box(s*.405,-.038,.201,.119,.924,.105,DARKWOOD,0);
+      b.box(0,.169,.188,.865,.147,.083,plank,0);
+      b.box(0,-.421,.128,.882,.139,.207,plank,0);
+      tube(b,[-.22,-.305,.074],[-.234,.288,.072],.035,.031,5,OAK,ENDGRAIN,0);
+      b.box(-.234,.267,.069,.255,.114,.104,IRON,1);
+      tube(b,[.161,-.335,.069],[.264,.301,.067],.028,.026,5,OAK,ENDGRAIN,0);
+      b.box(.264,.288,.069,.183,v===0?.075:.121,.086,PITTED,1);
+      break;
+    case "mine-ore-crate":
+      b.box(0,-.422,0,.866,.156,.877,DARKWOOD,0);
+      for(const s of [-1,1]){
+        b.box(s*.423,-.026,0,.098,.64,.871,plank,0);
+        b.box(0,-.026,s*.423,.866,.64,.098,plank,0);
+        for(const x of [-.34,.34])b.box(x,-.12,s*.473,.084,.605,.039,DARKWOOD,0);
+      }
+      rock(b,-.146,-.366,.033,.245,.262,.819,v,SHALE);
+      rock(b,.155,-.366,-.12,.217,.263,.678,v+2,ROCK);
+      break;
+    case "mine-workbench":
+      legs(b,-.065,.87);
+      for(let i=0;i<4;i++)b.box(-.357+.238*i,.422,0,.231,.156,.898,i%2?DARKWOOD:plank,0);
+      b.box(0,-.152,0,.863,.106,.097,DARKWOOD,0);
+      b.box(v===1?.235:-.235,.34,-.465,.172,.277,.064,IRON,1);
+      break;
+    case "mine-tailings":
+      rock(b,-.221,-.5,-.056,.247,.379,.48,v,ROCK);
+      rock(b,.102,-.5,-.014,.325,.287,.93,v+2,SHALE);
+      rock(b,.245,-.5,.236,.185,.193,.51,v+3,v===1?LIME:WARMROCK);
+      break;
+  }
+}
+
+export function buildMedievalWorldProp(b:MedievalWorldPropBuilder,kind:MedievalWorldPropKind,variant:number):void{
+  const recipe=MEDIEVAL_WORLD_PROP_RECIPES[kind],count=recipe.variants;
+  const v=Number.isSafeInteger(variant)?((variant%count)+count)%count:0;
+  if(recipe.theme==="forest")forest(b,kind,v);
+  else if(recipe.theme==="cave-natural")cave(b,kind,v);
+  else mine(b,kind,v);
+}

@@ -1,0 +1,169 @@
+// Local dressing for existing landmark owners, never a landmark generator.
+// Full footprint dimensions are metres. Each mesh is centred in a unit box.
+import type {MedievalWorldPropBuilder} from "./medieval-world-prop-recipes.ts";
+
+type V=readonly [number,number,number];
+type Tint=readonly [number,number,number];
+type Slot=0|1|2;
+type Context="ruined-structure"|"used-shrine";
+type Anchor="ground-foot"|"existing-offering-surface"|"existing-lantern-hook";
+type Recipe=Readonly<{
+  context:Context; anchor:Anchor; attachAt:V; footprintM:readonly [width:number,depth:number]; heightM:number;
+  minPathBufferM:number; minLandmarkBufferM:number; maxSlopeDeg:number; weight:number; variants:2;
+}>;
+const FOOT=[0,-.5,0] as const,CROWN=[0,.5,0] as const;
+
+export const MEDIEVAL_POI_DRESSING_ART={
+  "broken-column": {context:"ruined-structure",anchor:"ground-foot",attachAt:FOOT,footprintM:[.65,.65],heightM:.67,minPathBufferM:.45,minLandmarkBufferM:.19,maxSlopeDeg:7,weight:2,variants:2},
+  "fallen-capital": {context:"ruined-structure",anchor:"ground-foot",attachAt:FOOT,footprintM:[.72,.60],heightM:.29,minPathBufferM:.39,minLandmarkBufferM:.12,maxSlopeDeg:10,weight:2,variants:2},
+  "collapsed-masonry": {context:"ruined-structure",anchor:"ground-foot",attachAt:FOOT,footprintM:[1.19,.87],heightM:.44,minPathBufferM:.53,minLandmarkBufferM:.17,maxSlopeDeg:10,weight:5,variants:2},
+  "carved-fragment": {context:"ruined-structure",anchor:"ground-foot",attachAt:FOOT,footprintM:[.67,.39],heightM:.38,minPathBufferM:.32,minLandmarkBufferM:.14,maxSlopeDeg:9,weight:2,variants:2},
+  "broken-lintel": {context:"ruined-structure",anchor:"ground-foot",attachAt:FOOT,footprintM:[1.05,.42],heightM:.31,minPathBufferM:.45,minLandmarkBufferM:.18,maxSlopeDeg:8,weight:1,variants:2},
+  "shrine-plinth": {context:"used-shrine",anchor:"ground-foot",attachAt:FOOT,footprintM:[.61,.52],heightM:.47,minPathBufferM:.47,minLandmarkBufferM:.22,maxSlopeDeg:5,weight:1,variants:2},
+  "marked-votive-stone": {context:"used-shrine",anchor:"ground-foot",attachAt:FOOT,footprintM:[.45,.31],heightM:.62,minPathBufferM:.42,minLandmarkBufferM:.17,maxSlopeDeg:5,weight:2,variants:2},
+  "offering-vessel": {context:"used-shrine",anchor:"existing-offering-surface",attachAt:FOOT,footprintM:[.28,.25],heightM:.17,minPathBufferM:.26,minLandmarkBufferM:.035,maxSlopeDeg:3,weight:3,variants:2},
+  "hanging-lantern": {context:"used-shrine",anchor:"existing-lantern-hook",attachAt:CROWN,footprintM:[.23,.22],heightM:.34,minPathBufferM:.46,minLandmarkBufferM:.035,maxSlopeDeg:0,weight:1,variants:2},
+  "votive-incense-dish": {context:"used-shrine",anchor:"existing-offering-surface",attachAt:FOOT,footprintM:[.24,.23],heightM:.13,minPathBufferM:.23,minLandmarkBufferM:.035,maxSlopeDeg:3,weight:2,variants:2},
+} as const satisfies Readonly<Record<string,Recipe>>;
+export type MedievalPoiDressingKind=keyof typeof MEDIEVAL_POI_DRESSING_ART;
+
+export const MEDIEVAL_POI_DRESSING_CONTEXT_KINDS={
+  "ruined-structure":["broken-column","fallen-capital","collapsed-masonry","carved-fragment","broken-lintel"],
+  "used-shrine":["shrine-plinth","marked-votive-stone","offering-vessel","hanging-lantern","votive-incense-dish"],
+} as const satisfies Readonly<Record<Context,readonly MedievalPoiDressingKind[]>>;
+
+export function medievalPoiDressingVariant(seed:string,ownerKey:string,stableSlot:string|number,kind:MedievalPoiDressingKind):number{
+  let h=2166136261;
+  const s=JSON.stringify([seed,ownerKey,stableSlot,kind]);
+  for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);
+  return (h>>>0)%MEDIEVAL_POI_DRESSING_ART[kind].variants;
+}
+
+const old:Tint=[120,114,99], pale:Tint=[153,140,118], dark:Tint=[98,92,79],
+  lime:Tint=[171,155,127], moss:Tint=[104,112,75], clay:Tint=[166,99,71],
+  glaze:Tint=[73,113,114], brass:Tint=[153,124,72], iron:Tint=[77,79,73],
+  amber:Tint=[203,145,80], cinder:Tint=[92,80,67];
+const STONE=2, METAL=1, CERAMIC=2;
+
+function tri(g:MedievalWorldPropBuilder,a:V,b:V,c:V,t:Tint,u:Slot){g.quad(a,b,c,c,t,u);}
+
+// Broken parallelepiped: clipped corner bevels plus a sloped, uneven crown.
+// Coordinates describe local footprint width/depth even when rotated in yaw.
+function chipBlock(g:MedievalWorldPropBuilder,cx:number,cy:number,cz:number,
+  w:number,h:number,d:number,yaw:number,s:number,t:Tint){
+  const outline=[[-.41,-.5],[.33,-.5],[.5,-.28],[.5,.25],[.21,.5],[-.33,.5],[-.5,.25],[-.5,-.31]];
+  const c=Math.cos(yaw),sine=Math.sin(yaw);
+  function p(i:number,top:boolean):V{
+    const [u,v]=outline[i], xx=w*u,zz=d*v;
+    return [cx+c*xx-sine*zz,cy+(top?h*(.83+.046*((i*3+s)%4)):0),cz+sine*xx+c*zz];
+  }
+  const top:V=[cx,cy+h,cz],low:V=[cx,cy,cz];
+  for(let i=0;i<outline.length;i++){
+    const k=(i+1)%outline.length;
+    g.quad(p(k,false),p(i,false),p(i,true),p(k,true),(i+s)%4===0?dark:t,STONE);
+    tri(g,p(k,true),p(i,true),top,t,STONE);
+    tri(g,p(i,false),p(k,false),low,t,STONE);
+  }
+}
+
+// Profile is traced from underside to lip and back to a small centre ring.
+function turned(g:MedievalWorldPropBuilder,rings:readonly (readonly [number,number])[],sides:number,phase:number,
+  material:(side:number,band:number)=>readonly [Tint,Slot],fracture=0){
+  const rim=rings.length-2;
+  const p=(r:number,i:number):V=>{
+    const a=(i%sides)*Math.PI*2/sides+phase,[y,d]=rings[r];
+    const chip=r===rim&&fracture ? .085*((i*7)%4)/3:0;
+    return [d*Math.cos(a),y-chip,d*Math.sin(a)];
+  };
+  for(let r=0;r<rings.length-1;r++)for(let i=0;i<sides;i++){
+    const [t,s]=material(i,r);g.quad(p(r,i+1),p(r,i),p(r+1,i),p(r+1,i+1),t,s);
+  }
+}
+function lin(g:MedievalWorldPropBuilder,x0:number,y0:number,x1:number,y1:number,z:number,w:number,t:Tint,u:Slot){
+  const l=Math.hypot(x1-x0,y1-y0),dx=w*(y1-y0)/l/2,dy=-w*(x1-x0)/l/2;
+  g.quad([x0-dx,y0-dy,z],[x0+dx,y0+dy,z],[x1+dx,y1+dy,z],[x1-dx,y1-dy,z],t,u);
+}
+
+function ruined(g:MedievalWorldPropBuilder,kind:MedievalPoiDressingKind,v:number){
+  switch(kind){
+    case "broken-column":
+      turned(g,[[-.5,.002],[-.5,.45],[-.36,.45],[-.305,.37],[-.245,.337],
+        [-.124,.31],[.25,.30],[.47,.281-v*.03],[.48,.002]],10,v*.39,
+        (i,j)=>[j===7?dark:j===3?pale:i%3===0?dark:old,STONE],1);
+      break;
+    case "fallen-capital":
+      chipBlock(g,-.04,-.5,.04,.66,.26,.63,.15,v,pale);
+      chipBlock(g,.024,-.289,.017,.79,.7,.57,-.17,v+2,old);
+      for(const x of [-.22,.19])g.box(x,-.04,.295,.073,.23,.053,dark,STONE);
+      break;
+    case "collapsed-masonry":
+      for(const [x,y,z,w,h,d,a] of [
+        [-.225,-.5,.125,.32,.63,.42,.3], [.224,-.5,.109,.374,.52,.36,-.25],
+        [-.16,-.50,-.241,.41,.45,.32,-.18], [.231,-.5,-.242,.385,.47,.33,.2],
+        [.046,-.106,.027,.49,.58-v*.16,.44,.4],
+      ] as const)chipBlock(g,x,y,z,w,h,d,a,v,v===1?old:pale);
+      break;
+    case "carved-fragment":
+      chipBlock(g,-.05,-.5,.025,.68,.78,.70,-.12,v,old);
+      g.box(-.118,-.038,.349,.42,.364,.041,pale,STONE);
+      lin(g,-.261,-.12,-.092,.127,.371,.036,dark,STONE);
+      lin(g,-.092,.127,.002,.055,.371,.036,dark,STONE);
+      lin(g,-.19,-.072,-.078,.078,.372,.023,lime,STONE);
+      break;
+    case "broken-lintel":
+      chipBlock(g,-.181,-.5,-.013,.552,.82,.65,.06,v,pale);
+      chipBlock(g,.286,-.5,.062,.34,.624-v*.14,.57,-.235,v+3,old);
+      g.box(-.185,-.247,.321,.485,.070,.027,dark,STONE);
+      break;
+  }
+}
+function shrine(g:MedievalWorldPropBuilder,kind:MedievalPoiDressingKind,v:number){
+  switch(kind){
+    case "shrine-plinth":
+      g.box(0,-.412,0,.91,.176,.88,old,STONE);
+      g.box(0,-.289,0,.79,.094,.76,pale,STONE);
+      g.box(0,.026,0,v===0?.629:.660,.60,.598,v===0?old:pale,STONE);
+      g.box(0,.352,0,.824,.085,.774,dark,STONE);
+      g.box(0,.44,0,.884,.109,.83,lime,STONE);
+      lin(g,-.13,-.026,0,.143,.301,.035,dark,STONE);
+      lin(g,0,.143,.141,-.026,.301,.035,dark,STONE);
+      break;
+    case "marked-votive-stone":
+      g.box(0,-.408,0,.846,.184,.81,old,STONE);
+      chipBlock(g,0,-.318,0,.68,.789,.61,0,v,pale);
+      for(const [x,y] of [[-.109,-.031],[.109,-.031],[-.109,.188],[.109,.188]] as const){
+        lin(g,x,y,0,.079,.309,.032,v?dark:brass,v?STONE:METAL);
+      }
+      g.box(0,-.184,.307,.35,.027,.018,dark,STONE);
+      break;
+    case "offering-vessel":
+      turned(g,[[-.5,.002],[-.5,.21],[-.393,.273],[-.276,.34],[-.12,.43],
+        [.148,.481-v*.04],[.351,.405-v*.10],[.446,.33],[.5,.348],[.5,.259],[.39,.248],
+        [.293,.237],[.218,.19],[.211,.002]],10,v*.31,
+        (i,j)=>[j===7||j===8?(i%2?lime:glaze):j===5&&v?glaze:j>=9?old:clay,CERAMIC]);
+      break;
+    case "hanging-lantern":
+      for(const x of [-.283,.283])for(const z of [-.283,.283])g.box(x,-.142,z,.046,.60,.046,iron,METAL);
+      g.box(0,-.449,0,.63,.102,.63,iron,METAL);
+      g.box(0,.179,0,.646,.066,.646,iron,METAL);
+      const roof=.323,peak:V=[0,roof+v*.041,0],points=[[-.38,.208,-.38],[.38,.208,-.38],[.38,.208,.38],[-.38,.208,.38]] as const;
+      for(let i=0;i<4;i++)tri(g,points[(i+1)%4],points[i],peak,brass,METAL);
+      g.box(0,.394+v*.022,0,.056,.11-v*.041,.062,iron,METAL);
+      for(const x of [-.048,.048])g.box(x,.452,0,.023,.096,.029,iron,METAL);
+      g.box(0,.489,0,.09,.022,.031,brass,METAL);
+      g.box(0,-.134,0,.133,.44,.132,v?lime:amber,CERAMIC);
+      break;
+    case "votive-incense-dish":
+      turned(g,[[-.5,.002],[-.5,.175],[-.449,.263],[-.351,.264],
+        [-.22,.32],[.047,.422],[.315,.465-v*.022],[.485,.45],
+        [.498,.379],[.379,.346],[.156,.276],[-.038,.164],[-.04,.002]],10,v*.20,
+        (_i,j)=>[j===6||j===7?brass:j>=9?cinder:glaze,j===6||j===7?METAL:CERAMIC]);
+      for(const x of [-.095,.02,.093])g.box(x,.217,.008,.023,.338,.028,cinder,STONE);
+      break;
+  }
+}
+export function buildMedievalPoiDressingArt(g:MedievalWorldPropBuilder,kind:MedievalPoiDressingKind,variant:number):void{
+  const v=Number.isSafeInteger(variant)?((variant%2)+2)%2:0;
+  if(MEDIEVAL_POI_DRESSING_ART[kind].context==="ruined-structure")ruined(g,kind,v);
+  else shrine(g,kind,v);
+}

@@ -1,3 +1,5 @@
+import {WORLD_SEED} from "./config.ts";
+import {marketDressingReceipts,type MarketDressingReceipt} from "./bazaar-themed-dressing.ts";
 import {RESIDENCE_OUTER_THICKNESS_M} from "./residence-dimensions.ts";
 import { buildFpsLeafyRoadside, roadsideTreeDimensions } from "./fps-forest-scene.ts";
 import type { StreetlampPoolAnchor } from "./streetlamp-local.ts";
@@ -1303,7 +1305,11 @@ function addWalkableBazaarPlatform(f: Frame, site: {x:number;z:number;y:number;c
   flat(-halfDepth,lowZ);flat(highZ,halfDepth);
   tag(()=>flat(lowZ,highZ));
   for(const {side,a,lo,hi} of approaches) {
-    const seam=side*edge, outerLo=pt(f,a,lo+.002,lowZ), outerHi=pt(f,a,hi+.002,highZ),
+    // Continue the same sloped face a little below grade. Terrain then meets
+    // it continuously, instead of presenting a tiny first-contact lip that
+    // can stop fine swept walking before the player's feet can rise.
+    const toeBurial=.026;
+    const seam=side*edge, outerLo=pt(f,a,lo-toeBurial,lowZ), outerHi=pt(f,a,hi-toeBurial,highZ),
       innerLo=pt(f,seam,top,lowZ), innerHi=pt(f,seam,top,highZ),
       mid=pt(f,(a+seam)/2,Math.min(lo,hi)-.1,center);
     tag(()=>polygon(f.b,[outerLo,innerLo,innerHi,outerHi],mid,apron));
@@ -1815,7 +1821,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     // occupancy can gate them; street lamps keep the shared tile-level glow.
     chimneyMouths:ChimneyMouth[]=[],
     streetlampPools:StreetlampPoolAnchor[]=[],
-    fieldCropFields:number[]=[],
+    fieldCropFields:number[]=[], marketDressing:MarketDressingReceipt[]=[],
     inspectionGroundOverlays:StructureSurfaceRange[]=[],
     inspectionCloseGroundOverlays:StructureSurfaceRange[]=[],
     inspectionStairTreads:StructureSurfaceRange[]=[],
@@ -1853,6 +1859,12 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
         },
       });
     }
+    if(tile.size<=8&&feature.kind==="service"&&feature.service==="market"&&
+       feature.widthM!==undefined&&feature.depthM!==undefined&&marketDressing.length<72)
+      marketDressing.push(...marketDressingReceipts(WORLD_SEED,{
+        code:feature.code,x:feature.x,z:feature.z,y:feature.y,
+        widthM:feature.widthM,depthM:feature.depthM,yawRad:feature.yawRad,
+      }).slice(0,72-marketDressing.length));
     const chimney=residentialChimneyMouth(feature,tile.size);
     if(chimney)chimneyMouths.push(chimney);
     if(tile.size<=8&&feature.kind==="field"&&fieldCropFields.length<FIELD_CROP_STRIDE*FIELD_CROP_TILE_LIMIT)
@@ -1902,6 +1914,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       ...(streetlampPools.length?{streetlampPools}:{}),
       chimneyMouths,
       ...(fieldCropFields.length?{fieldCropFields:Float64Array.from(fieldCropFields)}:{}),
+      ...(marketDressing.length?{marketDressing}:{}),
       nightGlowByBuilding: [...windowGlows.values()]
         .map(({ builder, building }) => ({ ...building, geometry: builder.finish() }))
         .filter((entry) => entry.geometry.positions.length > 0),
