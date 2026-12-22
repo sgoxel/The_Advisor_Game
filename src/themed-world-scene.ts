@@ -149,6 +149,9 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    triangles+=b.rows.length*(b.rows[0]?.triangles??0);instanceBytes+=b.data.byteLength;
   }
   return {count:active.size,draws:[...groups.values()].filter(b=>b.rows.length>0).length,triangles,instanceBytes,uploads,
-   ids:[...active].sort(order),ownedReceipts:nextOwned,duplicateReceipts:duplicates,atlasBaseBytes:surface?ATLAS_BASE_BYTES:0};
+   ids:[...active].sort(order),
+   models:[...groups].filter(([,b])=>b.rows.length>0).map(([key,b])=>({key,count:b.rows.length,
+    first:{x:b.rows[0].row.x,z:b.rows[0].row.z,y:b.rows[0].row.y}})).sort((a,b)=>order(a.key,b.key)),
+   ownedReceipts:nextOwned,duplicateReceipts:duplicates,atlasBaseBytes:surface?ATLAS_BASE_BYTES:0};
  }};
 }
