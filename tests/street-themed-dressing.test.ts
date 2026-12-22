@@ -8,6 +8,7 @@ import {PROP_PHYSICS_PROFILES} from "../src/prop-physics-profile.ts";
 import {roadWidthM,ROAD_SHOULDER_M} from "../src/road-dimensions.ts";
 import {settlementExteriorFor} from "../src/settlement-exterior.ts";
 import {streetDressingReceipts} from "../src/street-themed-dressing.ts";
+import {buildTile} from "../src/geometry.ts";
 import {featuresFor,finalSurfaceAt,tileForPosition,WORLD_SEED} from "../src/world.ts";
 
 const place=villages[0];
@@ -22,6 +23,11 @@ const found=()=>streetDressingReceipts(input);
 const same=(a:number,b:number)=>Math.abs(a-b)<1e-7;
 test("actual Alderwick forge and exact front access route yield five distinct dry service-verge props",()=>{
  const out=found();
+ const owners=new Map(out.map(p=>{const fine=tileForPosition(p.x,p.z,17);return [fine.key,fine];}));
+ const actual=[...owners.values()].flatMap(fine=>(buildTile(fine,{skipBaseTerrain:true}).streetDressing??[]).filter(r=>r.ownerCode===forge!.code));
+ assert.equal(new Set(actual.map(p=>p.id)).size,out.length);
+ assert.deepEqual(actual.map(p=>p.id).sort(),out.map(p=>p.id).sort());
+ assert.equal(buildTile(tile,{skipBaseTerrain:true}).streetDressing,undefined,"coarser block never duplicates fine receipts");
  assert.deepEqual(out.map(r=>r.kind),["delivery-crate","barrel","basket","signpost","street-bench"]);
  assert.equal(new Set(out.map(r=>r.id)).size,5);
  const route=features.find(x=>x.code===out[0].routeCode);

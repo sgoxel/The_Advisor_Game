@@ -43,6 +43,7 @@ import { DEFAULT_GRAPHICS, FPS_DISTANCES, GRAPHICS_PREFERENCES_KEY, GRAPHICS_QUA
 import {FIELD_CROP_CLOSE_M} from "./field-crop-cards.ts";
 import type {CropTile,createFieldCropScene} from "./field-crop-scene.ts";
 import {marketPropRecipe} from "./market-prop-art.ts";
+import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
 import type {createThemedWorldScene,ThemedWorldSource} from "./themed-world-scene.ts";
 import {residenceDressingRuntime} from "./residence-dressing-runtime.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
@@ -446,7 +447,7 @@ type CachedTile = {
   chimneyMouths?:readonly ChimneyMouth[];
   streetlampPools?:{geometry:Uint32Array;mesh:pc.Mesh;anchors:readonly StreetlampPoolAnchor[];localKey:string;instance?:pc.MeshInstance};
   fieldCropFields?:Float64Array;
-  marketDressing?:TileGeometry["marketDressing"]; poiDressing?:TileGeometry["poiDressing"];
+  marketDressing?:TileGeometry["marketDressing"]; poiDressing?:TileGeometry["poiDressing"];streetDressing?:TileGeometry["streetDressing"];
   residenceInteriorSources?: readonly ResidenceInteriorSource[];
   residenceDoorDetail?: Uint32Array;
   residenceRoadSource?: {geometry:Geometry;ranges:readonly StructureSurfaceRange[]};
@@ -2884,7 +2885,7 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
       billboardInput,inspectionSource,caveSource,
       chimneyMouths: next.data.chimneyMouths,streetlampPools,
       fieldCropFields: next.data.fieldCropFields,
-      marketDressing: next.data.marketDressing,poiDressing:next.data.poiDressing,
+      marketDressing: next.data.marketDressing,poiDressing:next.data.poiDressing,streetDressing:next.data.streetDressing,
       ...(next.workerSeed === WORLD_SEED && next.kind === "detail" && next.tile.size === 2
         && next.data.residenceInteriorSources?.length ? { residenceInteriorSources: next.data.residenceInteriorSources } : {}),
       ...(next.data.residenceInteriorSources?.length ? {residenceDoorDetail:next.data.detail.indices} : {}),
@@ -5319,7 +5320,7 @@ async function start() {
     const key=enabled?activeKeys.map(k=>{
       const t=tileCache.get(k);
       return t?.entity.enabled&&t.workerSeed===WORLD_SEED&&
-        ((allowMarketDressing&&t.marketDressing?.length)||t.poiDressing?.length)?t.serial:0;
+        ((allowMarketDressing&&t.marketDressing?.length)||t.poiDressing?.length||t.streetDressing?.length)?t.serial:0;
     }).filter(v=>v!==0).join(","):"";
     if(themedExteriorKey===key)return exteriorThemedSources;
     themedExteriorKey=key;
@@ -5330,6 +5331,11 @@ async function start() {
         ...(allowMarketDressing?t.marketDressing??[]:[]).map(row=>({
           id:row.id,art:{family:"market" as const,kind:row.kind,variant:row.variant},
           x:row.x,z:row.z,y:row.y+marketPropRecipe(row.kind,row.variant).sizeM[1]*.5,yaw:row.yaw,
+        })),
+        ...(t.streetDressing??[]).map(row=>({
+          id:row.id,art:row.model,x:row.x,z:row.z,
+          y:row.y+(row.model.family==="market"?marketPropRecipe(row.model.kind,row.model.variant).sizeM[1]:PROP_PHYSICS_PROFILES.barrel.sizeM[1])*.5,
+          yaw:row.yaw,
         })),
         ...(t.poiDressing??[]).map(row=>({
           id:row.id,art:{family:"poi" as const,kind:row.model,variant:row.variant},

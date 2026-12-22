@@ -98,7 +98,9 @@ export function estimateGeometryBytes(data: object): number {
   const cropFields=(data as {fieldCropFields?:Float64Array}).fieldCropFields;
   const dressing=(data as {marketDressing?:readonly {id:string;kind:string}[]}).marketDressing;
   const poi=(data as {poiDressing?:readonly {id:string;owner:string;model:string}[]}).poiDressing;
+  const street=(data as {streetDressing?:readonly {id:string;ownerCode:string;routeCode:string;kind:string}[]}).streetDressing;
   let bytes = cropFields?.byteLength ?? 0;
+  if(street)for(const p of street)bytes+=136+2*(p.id.length+p.ownerCode.length+p.routeCode.length+p.kind.length);
   if(poi)for(const p of poi)bytes+=96+2*(p.id.length+p.owner.length+p.model.length);
   if(dressing)for(const row of dressing)bytes+=112+2*(row.id.length+row.kind.length);
   // Skip the per-building window-glow table: it is a list, not one buffer set.

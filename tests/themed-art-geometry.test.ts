@@ -7,12 +7,13 @@ import {MEDIEVAL_WORLD_PROP_RECIPES,type MedievalWorldPropKind} from "../src/med
 import {MEDIEVAL_POI_DRESSING_ART,type MedievalPoiDressingKind} from "../src/medieval-poi-dressing-art.ts";
 test("every published recipe shape fits one small atlas mesh and carries consistent vertex data",()=>{
  const keys:ThemedArtKey[]=[
+  {family:"medieval",kind:"barrel",variant:0},{family:"medieval",kind:"barrel",variant:1},
   ...MARKET_PROP_KINDS.flatMap(kind=>([0,1] as const).map(variant=>({family:"market" as const,kind,variant}))),
   ...RESIDENCE_DRESSING_KINDS.flatMap(kind=>([0,1] as const).map(variant=>({family:"residence" as const,kind,variant}))),
   ...(Object.keys(MEDIEVAL_WORLD_PROP_RECIPES) as MedievalWorldPropKind[]).flatMap(kind=>Array.from({length:MEDIEVAL_WORLD_PROP_RECIPES[kind].variants},(_,variant)=>({family:"natural" as const,kind,variant}))),
   ...(Object.keys(MEDIEVAL_POI_DRESSING_ART) as MedievalPoiDressingKind[]).flatMap(kind=>[0,1].map(variant=>({family:"poi" as const,kind,variant}))),
  ];
- assert.equal(keys.length,83);assert.equal(new Set(keys.map(themedArtId)).size,83);
+ assert.equal(keys.length,85);assert.equal(new Set(keys.map(themedArtId)).size,85);
  for(const key of keys){
   const geo=themedArtGeometry(key);assert(geo,themedArtId(key));
   const n=geo.triangles*3;
