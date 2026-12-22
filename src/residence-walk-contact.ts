@@ -3,6 +3,7 @@ import type { InspectionGround, InspectionPoint } from "./inspection-locomotion.
 import { residenceFootSupport } from "./residence-foot-support.ts";
 import { buildResidenceShellMesh } from "./residence-shell-mesh.ts";
 import type { planResidenceShell } from "./residence-shell.ts";
+import {rotateRoomLeaf} from "./residence-door-hinge.ts";
 
 type Shell=NonNullable<ReturnType<typeof planResidenceShell>>;
 type Transform=Readonly<{
@@ -15,7 +16,7 @@ const overlaps=(a:InspectionBounds,b:InspectionBounds)=>
 
 /** One exact, open, authoritative house. Unlifted collision triangles come from
  * the same authored envelope as the renderer. The game supplies ownership. */
-export function buildResidenceWalkContact(shell:Shell,floorYM:number,transform:Transform,roomDoorOpen?:(doorKey:string)=>boolean,outerWallsFromFacade=false){
+export function buildResidenceWalkContact(shell:Shell,floorYM:number,transform:Transform,roomDoorAngle?:(doorKey:string)=>number,outerWallsFromFacade=false){
   if((shell.storeys<2&&!shell.roomPlan)||!Number.isFinite(floorYM))return;
   const mesh=buildResidenceShellMesh(shell,transform.project,0,outerWallsFromFacade);
   if(!mesh)return;
@@ -29,6 +30,22 @@ export function buildResidenceWalkContact(shell:Shell,floorYM:number,transform:T
       minY:Math.min(a.y,b.y,c.y),maxY:Math.max(a.y,b.y,c.y),
       minZ:Math.min(a.z,b.z,c.z),maxZ:Math.max(a.z,b.z,c.z)});
   }
+  const pivots=new Map((shell.roomPlan?.partitions??[]).map(p=>[p.doorKey,transform.project(p.opening.left,p.z,0)]));
+  const origin=transform.project(0,0,0),across=transform.project(1,0,0),depth=transform.project(0,1,0);
+  // Match angle orientation even with a test or room using a non-reflected basis.
+  const rotationSign=(across.x-origin.x)*(depth.z-origin.z)-(across.z-origin.z)*(depth.x-origin.x)<0?1:-1;
+  const moved=new Map<typeof solids[number],{angle:number;solid:InspectionSolid}>();
+  const rotated=(s:typeof solids[number]):InspectionSolid=>{
+    const angle=s.roomDoorKey?roomDoorAngle?.(s.roomDoorKey)??0:0;
+    const pivot=s.roomDoorKey?pivots.get(s.roomDoorKey):undefined;
+    if(!angle||!Number.isFinite(angle)||!pivot||!s.triangle)return s;
+    const old=moved.get(s);
+    if(old?.angle===angle)return old.solid;
+    const [a,b,c]=s.triangle.map(p=>rotateRoomLeaf(p,pivot,angle*rotationSign));
+    const solid:InspectionSolid={triangle:[a,b,c],minX:Math.min(a.x,b.x,c.x),maxX:Math.max(a.x,b.x,c.x),
+      minY:s.minY,maxY:s.maxY,minZ:Math.min(a.z,b.z,c.z),maxZ:Math.max(a.z,b.z,c.z)};
+    moved.set(s,{angle,solid});return solid;
+  };
   const [left,near,right,far]=shell.floors[0].panels[0];
   return {
     ground(x:number,z:number,radiusM:number,maxHeightM:number|undefined):{owned:true;hit?:InspectionGround}|undefined{
@@ -53,6 +70,10 @@ export function buildResidenceWalkContact(shell:Shell,floorYM:number,transform:T
       }
       return {owned:true,hit:best===undefined?undefined:flat(floorYM+best)};
     },
-    solids:(bounds:InspectionBounds)=>solids.filter(s=>!(s.roomDoorKey&&roomDoorOpen?.(s.roomDoorKey))&&overlaps(s,bounds)),
+    solids(bounds:InspectionBounds){
+      const hits:InspectionSolid[]=[];
+      for(const s of solids){const actual=rotated(s);if(overlaps(actual,bounds))hits.push(actual);}
+      return hits;
+    },
   };
 }
