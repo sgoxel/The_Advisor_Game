@@ -28,7 +28,7 @@ test("two exact mines produce repeatable threshold, entrance chamber, braced tun
   assert.deepEqual(initial,[plan.shell.entranceId,plan.entryChamber]);
   assert.ok(!initial.includes(plan.workChamber));
   assert.ok(nearbyMineSections(plan,plan.workChamber).includes(plan.shell.entranceId));
-  assert.deepEqual(plan.shell.rooms.map(x=>mineSectionZone(plan,x.id)),
+  assert.deepEqual(plan.shell.rooms.slice(0,6).map(x=>mineSectionZone(plan,x.id)),
     ["entry chamber","entry chamber","timber tunnel","timber tunnel","timber tunnel","work chamber"]);
   assert.equal(plan.braces.length,6);
  }
@@ -48,7 +48,7 @@ test("emitted timber shares physical contact while centre walk stays clear to wo
   assert.ok(f);
   return {x,y:f.heightM,z};
  };
- const end=plan.shell.rooms.at(-1)!.point[1];
+ const end=plan.shell.rooms.find(r=>r.id===plan.workChamber)!.point[1];
  for(let z=.3;z<end-.25;z+=.09){
   const a=floor(0,z),b=floor(0,z+.09);
   assert.equal(cast.clear(a,b,INSPECTION_BODY),true);

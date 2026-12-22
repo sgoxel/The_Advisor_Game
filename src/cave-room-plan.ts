@@ -8,6 +8,7 @@ export type CaveRoom = Readonly<{
 export type CaveLink = Readonly<{id:string; from:string; to:string; widthM:number; grade:number}>;
 export type CaveInteriorPlan = Readonly<{
   interiorId:string; recipeVersion:string; shape:"s-corridor"|"branched-hall";
+  topology?:"tree"|"loop";
   entranceId:string; rooms:readonly CaveRoom[]; links:readonly CaveLink[];
 }>;
 
@@ -56,12 +57,18 @@ export function planCaveInterior(seed:string,mouth:CaveMouthFootprint):CaveInter
     const pocket=room("POCKET-A","pocket",[turn*(bend+4.6),20],1.5,2.6);
     const branchEnd=room("POCKET-B","pocket",[-turn*(bend+5.9),36],1.75,2.9);
     if(!link(c,hall,3.3)||!link(c,pocket,1.8)||!link(hall,branchEnd,1.9))return;
+    // The alternate path runs outside the centre-line bend, only after the
+    // entrance rooms. Existing neighbour streaming sees real connector edges.
+    if(((bits>>>19)&3)===3){
+      const ringBend=room("RING-BEND","turn",[turn*(bend+5.5),28],1.8,2.9);
+      if(!link(pocket,ringBend,2.05)||!link(ringBend,hall,2.15))return;
+    }
   }else{
     const end=room("TURN-END","turn",[turn*.7,27],2,2.9);
     if(!link(c,end,2.4))return;
   }
   return {interiorId:mouth.interiorId,recipeVersion:CAVE_ENTRY_VERSION,shape:branch?"branched-hall":"s-corridor",
-    entranceId:entry.id,rooms,links};
+    topology:links.length===rooms.length?"loop":"tree",entranceId:entry.id,rooms,links};
 }
 
 /** Keep the current section and chosen adjacent connectors; the actual exit

@@ -23,6 +23,9 @@ import { planResidenceShell } from "./residence-shell.ts";
 import { buildResidenceTileShell } from "./residence-tile-shell.ts";
 import { clipResidenceRoadGeometry } from "./residence-road-overlay-geometry.ts";
 import { buildResidenceWalkContact } from "./residence-walk-contact.ts";
+import type {InspectionSolid,InspectionBounds} from "./inspection-contact.ts";
+import type {PilotFracture,PilotSaveScope} from "./residence-prop-save.ts";
+type PropsPilot = ReturnType<typeof import("./residence-prop-pilot-render.ts").mountResidencePropPilot>;
 import type {StructureSurfaceRange} from "./geometry-core.ts";
 import { createFoliageCardMaterial } from "./foliage-card-material.ts";
 import { buildNearWoodlandMapGeometry } from "./woodland-map-presentation.ts";
@@ -445,6 +448,12 @@ const tileCache = new Map<string, CachedTile>();
 // One bounded interior at ordinary ground FPS. Evidence remains a local-only
 // observer, never an on/off switch for the public feature.
 const residenceLocalEvidence = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+// The authored Millwell pilot is available through ordinary play; its plan owns the exact seed and home scope.
+let activePropsPilot:{id:string;serial:number;pilot:PropsPilot}|undefined;
+// Private Millwell proof: a bounded cache for this campaign and room only.
+// The save file holds state, not the event or the three rendered fragments.
+let pilotFractureSession:{campaign:string;interior:string;values:Map<string,PilotFracture>}|undefined;
+let lastPilotPushProbe:unknown;
 // Only read-only camera inspection is exposed here. Authoritative
 // passage for a resident remains separate from presentation.
 let residenceCameraGrant: {source:ResidenceInteriorSource;actor:string|undefined;
@@ -470,7 +479,7 @@ let pendingResidenceDoor:ResidenceDoorIntent|undefined;
 type ResidencePacket = NonNullable<ReturnType<typeof buildResidenceTileShell>>;
 let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:number;
   mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];originalIndices:Uint32Array;openedRooms:Set<string>;
-  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null}|undefined;
+  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"]}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
 let residenceOpenDraw:{key:string;serial:number;id:string;mesh:pc.Mesh;original:Uint32Array;road?:ResidenceRoadDraw;
@@ -927,6 +936,7 @@ function prepareInspectionFrame(dt:number){
     if(result==="unavailable"){startupInspectionPending=false;touchInspectionRequested=false;}
   }
   if(!inspection)return;
+  activePropsPilot?.pilot.advance(dt);
   if(inspection.touch&&touchInspectionBlocked()){touchInspectionHud?.clear();return;}
   if(inspection.touch||(document.activeElement===canvas&&document.pointerLockElement===canvas)){
     const input=inspection.touch?touchInspectionInput:inspectionInput;
@@ -2028,6 +2038,7 @@ function closeResidenceDoor(){
   const open=residenceOpenDraw;
   if(!open)return;
   residenceOpenDraw=undefined;
+  activePropsPilot?.pilot.dispose();activePropsPilot=undefined;touchInspectionHud?.syncContext();
   const owner=tileCache.get(open.key);
   if(owner?.serial!==open.serial){
     if(open.road&&open.road.original.refCount===0)open.road.original.destroy();
@@ -2237,7 +2248,8 @@ function tryResidenceOpen(){
       const point=view.frame.renderToSource(x/CANONICAL_METRES_PER_SOURCE_UNIT,z/CANONICAL_METRES_PER_SOURCE_UNIT);
       return shell.placement.fromWorld({...point,y:0});
     },
-  },doorKey=>shell.openedRooms.has(doorKey),source.hasWindowOpenings===true):undefined;
+  },doorKey=>shell.openedRooms.has(doorKey),source.hasWindowOpenings===true,
+  shell.physicsProps?.length?bounds=>pilotPropSolids(view,shell.id,shell.serial,bounds):undefined):undefined;
   if(needsWalk&&!walk)return false;
   const leaves=sources.flatMap(s=>s.closedLeafDetailRange?[[...s.closedLeafDetailRange,s.interiorId] as const]:[])
     .sort((a,b)=>a[0]-b[0]);
@@ -2252,9 +2264,87 @@ function tryResidenceOpen(){
   if(road)road.instance.mesh=road.replacement;
   shell.road=undefined; // transferred, not another retained copy
   residenceOpenDraw={key:shell.key,serial:shell.serial,id:shell.id,mesh,original,road,walk,frame:view.frame,debugOnly:residenceDoorMode(source)==="debug"};
+  if(shell.physicsProps?.length&&shell.livedIn) {
+    const ownerOpen=residenceOpenDraw,specs=shell.physicsProps,furniture=shell.livedIn;
+    void import("./residence-prop-pilot-render.ts").then(({mountResidencePropPilot,readPilotFractures,writePilotFractures})=>{
+      if(residenceOpenDraw!==ownerOpen||residenceDraw!==shell||tileCache.get(shell.key)?.serial!==shell.serial)return;
+      const tile=owner.tile,frame=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2);
+      const campaign=campaignIdentity?.id;
+      const scope:PilotSaveScope|undefined=campaign?{campaign,seed:WORLD_SEED,interior:shell.id,specs,
+        halfWidthM:furniture.halfWidthM,nearM:furniture.nearM,farM:furniture.farM}:undefined;
+      let storage:Storage|undefined;
+      try { storage=window.localStorage; }catch { /* The room still works without persistence. */ }
+      if(scope&&(pilotFractureSession?.campaign!==campaign||pilotFractureSession?.interior!==shell.id))
+        pilotFractureSession={campaign:scope.campaign,interior:shell.id,values:readPilotFractures(storage,scope)};
+      const fractures=scope?pilotFractureSession?.values:undefined;
+      const pilot=mountResidencePropPilot({parent:shell.entity,device:app.graphicsDevice,specs,table:furniture.table,
+        savedFracture:id=>fractures?.get(id),
+        saveFracture(id,value){
+          if(residenceOpenDraw===ownerOpen&&residenceDraw===shell&&campaignIdentity?.id===campaign&&
+             scope&&fractures&&fractures.size<4&&!fractures.has(id)){
+            fractures.set(id,value);
+            writePilotFractures(storage,scope,fractures);
+          }
+        },
+        halfWidthM:furniture.halfWidthM,nearM:furniture.nearM,farM:furniture.farM,
+        project(a,b,y){const v=shell.placement.toWorld(a,b,y);return frame.sourceToRender(v.x,v.z,v.y);}});
+      activePropsPilot={id:shell.id,serial:shell.serial,pilot};debugLog.record("physics-room-ready");touchInspectionHud?.syncContext();
+    }).catch(error=>{debugLog.record("physics-unavailable");console.warn("Millwell physics pilot mount failed",error);});
+  }
   return true;
 }
 
+function pilotPropSolids(view:InspectionSession,id:string,serial:number,b:InspectionBounds):readonly InspectionSolid[]{
+  const active=activePropsPilot,draw=residenceDraw;
+  if(!active||active.id!==id||active.serial!==serial||draw?.id!==id||draw.serial!==serial)return [];
+  const out:InspectionSolid[]=[];
+  for(const v of active.pilot.visual.values()){
+    if(v.damage==="broken")continue;
+    const [x,y,z]=v.centreM,p=draw.placement.toWorld(x,z,y),r=view.frame.sourceToRender(p.x,p.z,p.y);
+    const a=r.x*CANONICAL_METRES_PER_SOURCE_UNIT,c=r.z*CANONICAL_METRES_PER_SOURCE_UNIT,rad=v.radiusM;
+    const halfY=v.spec.profile==="vase"?.19:.44;
+    const s={minX:a-rad,maxX:a+rad,minZ:c-rad,maxZ:c+rad,minY:p.y-halfY,maxY:p.y+halfY};
+    if(s.minX<=b.maxX&&s.maxX>=b.minX&&s.minY<=b.maxY&&s.maxY>=b.minY&&s.minZ<=b.maxZ&&s.maxZ>=b.minZ)out.push(s);
+  }
+  return out;
+}
+function interactNearbyPilotProp(action:"push"|"toss"):boolean {
+  const draw=residenceDraw,active=activePropsPilot,v=inspection;
+  if(!active||!draw||!v?.pose.grounded||active.id!==draw.id||active.serial!==draw.serial||residenceOpenDraw?.frame!==v.frame)return false;
+  const local=(d:number)=>{
+    const p=inspectionViewPoint(v.frame,v.pose,d);
+    return draw.placement.fromWorld({...p,y:v.pose.feet.y});
+  };
+  const p=local(0),q=local(1),dx=q.acrossM-p.acrossM,dz=q.inwardM-p.inwardM;
+  let best:{id:string;distance:number}|undefined;
+  const attempts:Array<{slot:string;distance:number;facing:number;clear?:boolean;reachGap?:number}>=[];
+  lastPilotPushProbe={across:p.acrossM,depth:p.inwardM,dx,dz,attempts};
+  for(const [id,o] of active.pilot.visual){
+    if(o.damage==="broken")continue;
+    const [x,y,z]=o.centreM,a=x-p.acrossM,b=z-p.inwardM,d=Math.hypot(a,b);
+    const attempt:{slot:string;distance:number;facing:number;clear?:boolean;reachGap?:number}=
+      {slot:o.spec.slot,distance:d,facing:dx*a+dz*b};
+    attempts.push(attempt);
+    if(d>1.95||d<.1||attempt.facing<d*.55||Math.abs(y-p.aboveFloorM)>1.6||best&&d>=best.distance)continue;
+    // Check a thin, chest-height reach instead of sweeping the walking body
+    // into the very collider we are trying to touch. Stop before the target's
+    // conservative world-aligned bounds; intervening walls remain blockers.
+    const scale=CANONICAL_METRES_PER_SOURCE_UNIT;
+    const allowance=o.radiusM*Math.SQRT2+.07;
+    const fraction=Math.max(0,1-allowance/d);
+    const reachHeight=o.spec.slot==="table-vase"?Math.max(.20,Math.min(1.2,y-p.aboveFloorM-.035)):.20;
+    const probe=draw.placement.toWorld(p.acrossM+a*fraction,p.inwardM+b*fraction,p.aboveFloorM+reachHeight);
+    const r=v.frame.sourceToRender(probe.x,probe.z,probe.y);
+    const nearBody={x:v.pose.feet.x,y:v.pose.feet.y+reachHeight,z:v.pose.feet.z};
+    attempt.reachGap=allowance;
+    attempt.clear=v.world.clear(nearBody,{x:r.x*scale,y:probe.y,z:r.z*scale},{...INSPECTION_BODY,radiusM:.035,heightM:.08})===true;
+    if(!attempt.clear)continue;
+    best={id,distance:d};
+  }
+  if(!best)return false;
+  void active.pilot.interact(best.id,dx,dz,action).then(ok=>{ if(residenceOpenDraw?.id===active.id&&activePropsPilot===active){ if(ok)debugLog.record(action==="toss"?"physics-toss":"physics-push");else if(active.pilot.report().error)debugLog.record("physics-unavailable"); } });
+  return true;
+}
 function clearResidenceDraw() {
   closeResidenceDoor();
   const draw=residenceDraw;
@@ -2318,7 +2408,7 @@ function syncResidenceDraw() {
   if(outsideY===undefined||insideY===undefined)return;
   // Draw the room floor clear of the equal-depth terrain. Do not lift
   // native support, the exterior threshold, the ceiling or upper floors.
-  const packet=buildResidenceTileShell(owner.tile,WORLD_SEED,source,{outsideY,insideY},{groundFloorRenderLiftM:.035});
+  const packet=buildResidenceTileShell(owner.tile,WORLD_SEED,source,{outsideY,insideY},{groundFloorRenderLiftM:.035,preparePhysicsProps:true});
   if(!packet)return;
   const bytes=estimateGeometryBytes({mesh:packet.mesh.geometry});
   const memory=terrainAdmissionEstimate();
@@ -2335,7 +2425,7 @@ function syncResidenceDraw() {
   maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
   residenceDraw={key,serial:owner.serial,id:source.interiorId,entity,bytes,
     mesh,roomLeaves:packet.mesh.roomLeaves,originalIndices:packet.mesh.geometry.indices,openedRooms:new Set(),
-    placement:packet.placement,room:packet.shell.floors[0].panels[0],plan:packet.shell,floorYM:packet.floor.floorY};
+    placement:packet.placement,room:packet.shell.floors[0].panels[0],plan:packet.shell,floorYM:packet.floor.floorY,physicsProps:packet.physicsProps,livedIn:packet.livedIn};
 }
 
 function sameCaveTarget(a:CaveTarget|undefined,b:CaveTarget|undefined){
@@ -3523,7 +3613,11 @@ function setupControls() {
   if(phoneInspectionSupported){
     touchInspectionHud=mountTouchInspection(canvas,touchInspectionInput,
       ()=>!!inspection?.touch&&!touchInspectionBlocked(),
-      (dx,dy)=>{if(inspection?.touch)inspection.pose=lookInspection(inspection.pose,dx,dy);});
+      (dx,dy)=>{if(inspection?.touch)inspection.pose=lookInspection(inspection.pose,dx,dy);},
+      {
+        scope:()=>activePropsPilot?.pilot,
+        run:action=>{interactNearbyPilotProp(action);},
+      });
     window.addEventListener("resize",()=>touchInspectionHud?.clear());
     window.addEventListener("blur",()=>touchInspectionHud?.clear());
     document.addEventListener("visibilitychange",()=>{if(document.hidden)touchInspectionHud?.clear();});
@@ -3767,6 +3861,8 @@ function setupControls() {
     };
   window.addEventListener("keydown", measureInput<KeyboardEvent>((event) => {
     if ($<HTMLDialogElement>("graphics-settings").open) return;
+    if((event.code==="KeyF"||event.code==="KeyG")&&!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&
+      document.activeElement===canvas&&document.pointerLockElement===canvas&&interactNearbyPilotProp(event.code==="KeyG"?"toss":"push")){event.preventDefault();return;}
     if(event.code==="KeyE"&&!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&
        document.activeElement===canvas&&document.pointerLockElement===canvas&&offerResidenceDoor()){
       event.preventDefault();return;
@@ -6131,6 +6227,8 @@ async function start() {
         intentPending:Boolean(pendingResidenceDoor), roadPrepared:residenceDraw?.road!==undefined,
         cameraAccess:residenceCameraGrant?.result??null,
         currentFrameUploads:uploadsThisFrame,
+        physicsPilot:activePropsPilot?.pilot.report(),
+        physicsReach:lastPilotPushProbe,
         opened:residenceOpenDraw?{id:residenceOpenDraw.id,key:residenceOpenDraw.key,serial:residenceOpenDraw.serial,clippedRoadTriangles:residenceOpenDraw.road?.triCount??0}:null,
         draw:residenceDraw?{id:residenceDraw.id,key:residenceDraw.key,
           serial:residenceDraw.serial,bytes:residenceDraw.bytes}:null,
@@ -7024,6 +7122,31 @@ async function start() {
     },
   });
   mountAdvisorPanel();
+  const physicsField = document.getElementById("open-prop-field-test") as HTMLButtonElement;
+  if(physicsField){
+    physicsField.hidden=false;
+    async function loadField(){
+      physicsField.removeEventListener("click",loadField);
+      physicsField.disabled=true;
+      try{
+        const {mountPropFieldTest}=await import("./prop-field-test.ts");
+        mountPropFieldTest(app,physicsField);
+        physicsField.disabled=false;
+        physicsField.click();
+      }catch{
+        debugLog.record("physics-unavailable");
+        physicsField.disabled=false;
+        physicsField.addEventListener("click",loadField);
+      }
+    }
+    physicsField.addEventListener("click",loadField);
+    physicsField.addEventListener("prop-field-test-status",event=>{
+      const stage=(event as CustomEvent).detail;
+      if(stage==="complete")debugLog.record("physics-field-complete");
+      else if(stage==="invalid")debugLog.record("physics-field-invalid");
+      else if(stage==="error")debugLog.record("physics-unavailable");
+    });
+  }
   // Compact shell: icon dock, segmented tabs, shortcuts and the help sheet.
   // Every action forwards to the authoritative controls above.
   debugLog.record("controls-ready");

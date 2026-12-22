@@ -120,6 +120,10 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 ### Ambient details
 
+#### [WP-S007-005-017 — Apply budgeted lightweight textures to all game surfaces](https://github.com/sgoxel/The_Advisor_Game/issues/1217)
+
+See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
+
 - WP-S007-005-001 — Show light chimney smoke at the closest zoom ([#909](https://github.com/sgoxel/The_Advisor_Game/issues/909))
 - WP-S007-005-002 — Add nearby rocks, stones and fallen logs as ground detail ([#948](https://github.com/sgoxel/The_Advisor_Game/issues/948))
 - WP-S007-005-003 — Add SEED-based cactus clusters to dry desert ([#950](https://github.com/sgoxel/The_Advisor_Game/issues/950))
@@ -199,6 +203,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S009-006-001 — Persist verified SEED/version-keyed terrain/geography foundations; measure real browser-restart reuse ([#681](https://github.com/sgoxel/The_Advisor_Game/issues/681))
 - WP-S010-006-001 — Measure close-up game performance on a real Galaxy A55 ([#362](https://github.com/sgoxel/The_Advisor_Game/issues/362))
 
+#### [WP-S009-001-003 — Make startup progress reflect measured work](https://github.com/sgoxel/The_Advisor_Game/issues/1131)
+
 ### Readiness, audits & release verification
 
 - WP-S009-004-001 — Audit what the deployed game actually supports ([#38](https://github.com/sgoxel/The_Advisor_Game/issues/38))
@@ -275,6 +281,24 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S010-008-002 — Create/resume player-SEED campaigns with real creation-time fantasy clock and persistent protagonist ([#510](https://github.com/sgoxel/The_Advisor_Game/issues/510))
 - WP-S010-008-003 — Restore saved game actions exactly once after restart ([#511](https://github.com/sgoxel/The_Advisor_Game/issues/511))
 - WP-S010-008-004 — Keep test clock and durable campaign saves mutually exclusive ([#1056](https://github.com/sgoxel/The_Advisor_Game/issues/1056))
+
+#### [WP-S010-005-015 — Distinguish the worked face of the Alderwick mine without adding geometry](https://github.com/sgoxel/The_Advisor_Game/issues/1204)
+
+#### [WP-S010-005-016 — Suspend surface dynamics only in deep underground interiors](https://github.com/sgoxel/The_Advisor_Game/issues/1205)
+
+#### [WP-S010-005-017 — Generate distinct house room and hallway layouts from the SEED](https://github.com/sgoxel/The_Advisor_Game/issues/1207)
+
+#### [WP-S010-005-018 — Generate branching and looped underground routes from the SEED](https://github.com/sgoxel/The_Advisor_Game/issues/1208)
+
+#### [WP-S010-005-019 — Replace floating window outlines with occupied-home light spill](https://github.com/sgoxel/The_Advisor_Game/issues/1209)
+
+#### [WP-S010-005-020 — Control each room lamp from a house entrance panel](https://github.com/sgoxel/The_Advisor_Game/issues/1210)
+
+#### [WP-S010-005-021 ΓÇö Place indoor lighting at intervals of at most 10 m](https://github.com/sgoxel/The_Advisor_Game/issues/1214)
+
+#### [WP-S010-005-022 — Apply a lightweight rock texture to natural caves](https://github.com/sgoxel/The_Advisor_Game/issues/1216)
+
+#### [WP-S010-005-024 — Pilot shared object physics for moving and breakable props](https://github.com/sgoxel/The_Advisor_Game/issues/1220)
 
 ## STAGE S011 — Living Fauna
 

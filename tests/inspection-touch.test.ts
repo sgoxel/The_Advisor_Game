@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {createTouchInspectionInput,touchInspectionPhone} from "../src/inspection-touch.ts";
+import {createTouchInspectionInput,createTouchObjectGesture,touchInspectionPhone} from "../src/inspection-touch.ts";
 import {stepInspection} from "../src/inspection-locomotion.ts";
 
 test("touch-primary phones only, independent of rotation and pointer lock",()=>{
@@ -36,4 +36,20 @@ test("jump is one edge and cancellation releases all fingers and actions",()=>{
   assert.equal(input.sample().sprint,true);
   input.up(2);input.down(4,"jump");input.clear();
   assert.equal(input.sample().jumpPressed,false);assert.equal(input.active,false);
+});
+
+test("context object input commits on its own release and never on cancel or a stale room",()=>{
+ const gestures=createTouchObjectGesture(),room={},next={},move=createTouchInspectionInput();
+ move.stick(.6,0);
+ assert(gestures.start(4,room,"push"));
+ assert.equal(gestures.release(3,room,true),undefined);
+ assert.equal(gestures.release(4,room,true),"push");
+ assert.equal(gestures.release(4,room,true),undefined);
+ assert(move.sample().analog!.strafe>0,"second finger stays active");
+ assert(gestures.start(5,room,"toss"));gestures.cancel(5);
+ assert.equal(gestures.release(5,room,true),undefined);
+ assert(gestures.start(6,room,"toss"));
+ assert.equal(gestures.release(6,next,true),undefined);
+ assert(gestures.start(7,next,"push"));
+ assert.equal(gestures.release(7,next,false),undefined);
 });
