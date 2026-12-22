@@ -1,3 +1,5 @@
+import {WORLD_SEED} from "./config.ts";
+import {marketDressingReceipts,type MarketDressingReceipt} from "./bazaar-themed-dressing.ts";
 import {RESIDENCE_OUTER_THICKNESS_M} from "./residence-dimensions.ts";
 import { buildFpsLeafyRoadside, roadsideTreeDimensions } from "./fps-forest-scene.ts";
 import type { StreetlampPoolAnchor } from "./streetlamp-local.ts";
@@ -1760,7 +1762,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     // occupancy can gate them; street lamps keep the shared tile-level glow.
     chimneyMouths:ChimneyMouth[]=[],
     streetlampPools:StreetlampPoolAnchor[]=[],
-    fieldCropFields:number[]=[],
+    fieldCropFields:number[]=[], marketDressing:MarketDressingReceipt[]=[],
     inspectionGroundOverlays:StructureSurfaceRange[]=[],
     windowGlows = new Map<string, { builder: Builder; building: Omit<NightGlowBuilding, "geometry"> }>();
   const fpsDistantHomes = new Builder();
@@ -1796,6 +1798,12 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
         },
       });
     }
+    if(tile.size<=8&&feature.kind==="service"&&feature.service==="market"&&
+       feature.widthM!==undefined&&feature.depthM!==undefined&&marketDressing.length<72)
+      marketDressing.push(...marketDressingReceipts(WORLD_SEED,{
+        code:feature.code,x:feature.x,z:feature.z,y:feature.y,
+        widthM:feature.widthM,depthM:feature.depthM,yawRad:feature.yawRad,
+      }).slice(0,72-marketDressing.length));
     const chimney=residentialChimneyMouth(feature,tile.size);
     if(chimney)chimneyMouths.push(chimney);
     if(tile.size<=8&&feature.kind==="field"&&fieldCropFields.length<FIELD_CROP_STRIDE*FIELD_CROP_TILE_LIMIT)
@@ -1837,6 +1845,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       ...(streetlampPools.length?{streetlampPools}:{}),
       chimneyMouths,
       ...(fieldCropFields.length?{fieldCropFields:Float64Array.from(fieldCropFields)}:{}),
+      ...(marketDressing.length?{marketDressing}:{}),
       nightGlowByBuilding: [...windowGlows.values()]
         .map(({ builder, building }) => ({ ...building, geometry: builder.finish() }))
         .filter((entry) => entry.geometry.positions.length > 0),

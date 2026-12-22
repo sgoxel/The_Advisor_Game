@@ -19,6 +19,7 @@ export type WorldPropAnchor=Readonly<{
  /** Author-defined slot jitter in anchor-local metres, not render coordinates.
   * Candidate offsets may be tried only within this owner-provided anchor. */
  alternatives:readonly Offset[];
+ allowed?:readonly WorldPropKind[];
 }>;
 export type WorldPropRecipe=Readonly<{
  width:number;depth:number;slopeMax:number;variants:number;
@@ -71,7 +72,7 @@ export function planWorldPropOwner(input:Readonly<{
  const grid=new Map<string,Rect[]>(),out:WorldPropPlacement[]=[];
  for(const a of anchors){
   if(out.length>=limit)break;
-  const themed=THEMES[a.theme].kinds,available=themed.filter(k=>recipeGood(input.recipes[k]));
+  const themed=THEMES[a.theme].kinds,available=themed.filter(k=>(!a.allowed||a.allowed.includes(k))&&recipeGood(input.recipes[k]));
   if(!available.length)continue;
   const selected=available[hash(input.seed,input.owner,a.key,"kind")%available.length];
   const recipe=input.recipes[selected]!;
