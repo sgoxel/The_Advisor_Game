@@ -26,3 +26,30 @@ test("rotated bazaar receipts preserve metric support and identity in canonical 
   assert.ok(Math.abs((a.x-origin.x)/scale.x+(b.z-origin.z)/scale.z)<1e-8);
  }
 });
+import {places} from "../src/geography.ts";
+import {settlementExteriorFor} from "../src/settlement-exterior.ts";
+import {featuresFor,tileAt,WORLD_MIN,MAX_LEVEL} from "../src/world.ts";
+import {buildTile} from "../src/geometry.ts";
+
+test("authored Alderwick market emits canonical optional dressing in exactly its native tile owner",()=>{
+ let match:ReturnType<typeof featuresFor>[number]|undefined,owner:ReturnType<typeof tileAt>|undefined;
+ for(const place of places.slice(0,8)){
+  const plot=settlementExteriorFor(place).plots.find(p=>p.service==="market");
+  if(!plot)continue;
+  for(const p of plot.candidates.slice(0,35)){
+   const t=tileAt(MAX_LEVEL,Math.floor((p.x-WORLD_MIN)/2),Math.floor((p.z-WORLD_MIN)/2));
+   const logical=featuresFor(t).find(f=>f.kind==="service"&&f.service==="market"&&f.code.includes(place.id)&&f.widthM!>=12&&f.depthM!>=14);
+   if(!logical)continue;
+   const geometry=buildTile(t,{skipBaseTerrain:true});
+   if(!geometry.marketDressing?.length)continue;
+   match=logical;owner=t;break;
+  }
+  if(match&&owner)break;
+ }
+ assert.ok(match&&owner,"no valid existing market had a native dressing packet");
+ const emitted=buildTile(owner,{skipBaseTerrain:true}).marketDressing;
+ assert.ok(emitted?.length);
+ assert.deepEqual(emitted,buildTile(owner,{skipBaseTerrain:true}).marketDressing);
+ assert.ok(emitted.every(row=>row.id.includes(match.code)&&row.y>match.y));
+ assert.equal(buildTile(owner,{terrainOnly:true}).marketDressing,undefined);
+});

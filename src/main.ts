@@ -40,6 +40,7 @@ import { DEFAULT_GRAPHICS, FPS_DISTANCES, GRAPHICS_PREFERENCES_KEY, GRAPHICS_QUA
   type GraphicsPreferences } from "./graphics-preferences.ts";
 import {FIELD_CROP_CLOSE_M} from "./field-crop-cards.ts";
 import type {CropTile,createFieldCropScene} from "./field-crop-scene.ts";
+import type {createWorldMarketPropScene} from "./world-market-prop-scene.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
 import {beginDoorInspection,inspectionEntryPlanAt,type InspectionDoorCandidateReceipt} from "./inspection-entry-target.ts";
@@ -439,6 +440,7 @@ type CachedTile = {
   chimneyMouths?:readonly ChimneyMouth[];
   streetlampPools?:{geometry:Uint32Array;mesh:pc.Mesh;anchors:readonly StreetlampPoolAnchor[];localKey:string;instance?:pc.MeshInstance};
   fieldCropFields?:Float64Array;
+  marketDressing?:TileGeometry["marketDressing"];
   residenceInteriorSources?: readonly ResidenceInteriorSource[];
   residenceDoorDetail?: Uint32Array;
   residenceRoadSource?: {geometry:Geometry;ranges:readonly StructureSurfaceRange[]};
@@ -2820,6 +2822,7 @@ function processStreaming(material: pc.StandardMaterial) {
       billboardInput,inspectionSource,caveSource,
       chimneyMouths: next.data.chimneyMouths,streetlampPools,
       fieldCropFields: next.data.fieldCropFields,
+      marketDressing: next.data.marketDressing,
       ...(next.workerSeed === WORLD_SEED && next.kind === "detail" && next.tile.size === 2
         && next.data.residenceInteriorSources?.length ? { residenceInteriorSources: next.data.residenceInteriorSources } : {}),
       ...(next.data.residenceInteriorSources?.length ? {residenceDoorDetail:next.data.detail.indices} : {}),
@@ -5212,6 +5215,9 @@ async function start() {
   let cpuFrameStartedAt = 0;
   let groundBillboards:ReturnType<typeof createGroundBillboardDriver>|undefined, groundBillboardRequested=false;
   let fieldCrops:ReturnType<typeof createFieldCropScene>|undefined,cropRequested=false,cropTiles:CropTile[]=[],cropKey="";
+  let marketScene:ReturnType<typeof createWorldMarketPropScene>|undefined,marketRequested=false,marketSelection="";
+  let marketTiles:{serial:number;receipts:NonNullable<TileGeometry["marketDressing"]>}[]=[];
+  const allowMarketDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("market-dressing")!=="off";
   let billboardSelectionKey="", billboardTiles:readonly BillboardInput[]=[];
   app.on("update", (dt: number) => {
     if (rendererState.phase === "lost") return;
@@ -5298,6 +5304,24 @@ async function start() {
         .catch(error=>console.warn("Field crop cards could not be displayed",error));
     }
     fieldCrops?.update(cropsVisible,cropTiles,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,camera,daylightTintUniform);
+    const marketsVisible=allowMarketDressing&&ready&&projectionTransition<=.001&&!bridgeInspectionAngle&&
+      tileLayerVisible("closeDetail")&&rabbitHalfHeightM<=90;
+    const marketKey=marketsVisible?activeKeys.map(k=>{const t=tileCache.get(k);return t?.entity.enabled&&t.marketDressing?t.serial:0;})
+      .filter(n=>n!==0).join(","):"";
+    if(marketKey!==marketSelection){
+      marketSelection=marketKey;
+      marketTiles=marketsVisible?activeKeys.flatMap(k=>{
+        const t=tileCache.get(k);
+        return t?.entity.enabled&&t.marketDressing?[{serial:t.serial,receipts:t.marketDressing}]:[];
+      }):[];
+    }
+    if(marketTiles.length&&!marketRequested){
+      marketRequested=true;
+      void import("./world-market-prop-scene.ts").then(({createWorldMarketPropScene})=>{
+        marketScene=createWorldMarketPropScene(app,flatRoot,renderFrame);
+      }).catch(error=>console.warn("Market dressing could not be displayed",error));
+    }
+    marketScene?.update(marketsVisible,marketTiles,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,graphicsPreferences.quality);
 
 
     // Once the close camera is ready, the geometric margin counts even if
@@ -6212,6 +6236,7 @@ async function start() {
   Object.defineProperty(window, "advisorWorld", {
     value: {
       seed: WORLD_SEED,
+      ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:marketTiles.length,graphics:marketScene?.evidence()})}:{}),
       ...(residenceLocalEvidence ? { residencePrewarmEvidence: () => ({
         completed: residencePrewarmCompleted, last: lastResidencePrewarm ?? null,
         intentPending:Boolean(pendingResidenceDoor), roadPrepared:residenceDraw?.road!==undefined,
