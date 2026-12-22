@@ -5288,9 +5288,11 @@ async function start() {
   let fieldCrops:ReturnType<typeof createFieldCropScene>|undefined,cropRequested=false,cropTiles:CropTile[]=[],cropKey="";
   let themedExteriorKey="";
   let forestCentreKey="",forestHalo:readonly Tile[]=[],forestDemand:ForestBillboardDemand|undefined,nextForestSurvey=0;
+  // Only the local EVPC acceptance harness can compare this authoring layer off.
+  const allowForestDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("forest-dressing")!=="off";
   function updateForestDemand(){
     const view=inspection;
-    if(!view||!layers.nature||deepSurfacePaused||residenceOpenDraw||caveDraw?.motion?.currentSide()==="underground"){
+    if(!allowForestDressing||!view||!layers.nature||deepSurfacePaused||residenceOpenDraw||caveDraw?.motion?.currentSide()==="underground"){
       forestDemand=undefined;nextForestSurvey=0;return;
     }
     const now=performance.now();
@@ -5361,7 +5363,7 @@ async function start() {
     return draw.themed;
   }
   function updateThemedExterior(enabled:boolean){
-    const forestFor=(t:CachedTile)=>layers.nature?groundBillboards?.forestReceipts(t.tile.key,t.serial):undefined;
+    const forestFor=(t:CachedTile)=>allowForestDressing&&layers.nature?groundBillboards?.forestReceipts(t.tile.key,t.serial):undefined;
     const key=enabled?activeKeys.map(k=>{
       const t=tileCache.get(k);
       return t?.entity.enabled&&t.workerSeed===WORLD_SEED&&
