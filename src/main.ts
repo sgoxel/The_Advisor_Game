@@ -23,6 +23,7 @@ import { buildResidenceTileShell } from "./residence-tile-shell.ts";
 import { clipResidenceRoadGeometry } from "./residence-road-overlay-geometry.ts";
 import { buildResidenceWalkContact } from "./residence-walk-contact.ts";
 import type {InspectionSolid,InspectionBounds} from "./inspection-contact.ts";
+import type {PilotFracture} from "./residence-prop-pilot-render.ts";
 type PropsPilot = ReturnType<typeof import("./residence-prop-pilot-render.ts").mountResidencePropPilot>;
 import type {StructureSurfaceRange} from "./geometry-core.ts";
 import { createFoliageCardMaterial } from "./foliage-card-material.ts";
@@ -448,6 +449,9 @@ const tileCache = new Map<string, CachedTile>();
 const residenceLocalEvidence = location.hostname === "localhost" || location.hostname === "127.0.0.1";
 const residencePropPilotEvidence=residenceLocalEvidence&&new URLSearchParams(location.search).get("props-pilot")==="1";
 let activePropsPilot:{id:string;serial:number;pilot:PropsPilot}|undefined;
+// Private Millwell proof only: survives closing/reopening a room this session,
+// not page reload or saved games. A campaign change starts with a clean room.
+let pilotFractureSession:{campaign:string;values:Map<string,PilotFracture>}|undefined;
 let lastPilotPushProbe:unknown;
 // Only read-only camera inspection is exposed here. Authoritative
 // passage for a resident remains separate from presentation.
@@ -2264,7 +2268,15 @@ function tryResidenceOpen(){
     void import("./residence-prop-pilot-render.ts").then(({mountResidencePropPilot})=>{
       if(residenceOpenDraw!==ownerOpen||residenceDraw!==shell||tileCache.get(shell.key)?.serial!==shell.serial)return;
       const tile=owner.tile,frame=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2);
+      const campaign=campaignIdentity?.id;
+      if(campaign&&pilotFractureSession?.campaign!==campaign)pilotFractureSession={campaign,values:new Map()};
+      const fractures=campaign?pilotFractureSession?.values:undefined;
       const pilot=mountResidencePropPilot({parent:shell.entity,specs,table:furniture.table,
+        savedFracture:id=>fractures?.get(id),
+        saveFracture(id,value){
+          if(residenceOpenDraw===ownerOpen&&residenceDraw===shell&&campaignIdentity?.id===campaign&&
+             fractures&&fractures.size<4&&!fractures.has(id))fractures.set(id,value);
+        },
         halfWidthM:furniture.halfWidthM,nearM:furniture.nearM,farM:furniture.farM,
         project(a,b,y){const v=shell.placement.toWorld(a,b,y);return frame.sourceToRender(v.x,v.z,v.y);}});
       activePropsPilot={id:shell.id,serial:shell.serial,pilot};
@@ -2278,6 +2290,7 @@ function pilotPropSolids(view:InspectionSession,id:string,serial:number,b:Inspec
   if(!active||active.id!==id||active.serial!==serial||draw?.id!==id||draw.serial!==serial)return [];
   const out:InspectionSolid[]=[];
   for(const v of active.pilot.visual.values()){
+    if(v.damage==="broken")continue;
     const [x,y,z]=v.centreM,p=draw.placement.toWorld(x,z,y),r=view.frame.sourceToRender(p.x,p.z,p.y);
     const a=r.x*CANONICAL_METRES_PER_SOURCE_UNIT,c=r.z*CANONICAL_METRES_PER_SOURCE_UNIT,rad=v.radiusM;
     const halfY=v.spec.profile==="vase"?.19:.44;
@@ -2298,6 +2311,7 @@ function interactNearbyPilotProp(action:"push"|"toss"):boolean {
   const attempts:Array<{slot:string;distance:number;facing:number;clear?:boolean;reachGap?:number}>=[];
   lastPilotPushProbe={across:p.acrossM,depth:p.inwardM,dx,dz,attempts};
   for(const [id,o] of active.pilot.visual){
+    if(o.damage==="broken")continue;
     const [x,y,z]=o.centreM,a=x-p.acrossM,b=z-p.inwardM,d=Math.hypot(a,b);
     const attempt:{slot:string;distance:number;facing:number;clear?:boolean;reachGap?:number}=
       {slot:o.spec.slot,distance:d,facing:dx*a+dz*b};
@@ -2309,9 +2323,10 @@ function interactNearbyPilotProp(action:"push"|"toss"):boolean {
     const scale=CANONICAL_METRES_PER_SOURCE_UNIT;
     const allowance=o.radiusM*Math.SQRT2+.07;
     const fraction=Math.max(0,1-allowance/d);
-    const probe=draw.placement.toWorld(p.acrossM+a*fraction,p.inwardM+b*fraction,p.aboveFloorM+.20);
+    const reachHeight=o.spec.slot==="table-vase"?Math.max(.20,Math.min(1.2,y-p.aboveFloorM-.035)):.20;
+    const probe=draw.placement.toWorld(p.acrossM+a*fraction,p.inwardM+b*fraction,p.aboveFloorM+reachHeight);
     const r=v.frame.sourceToRender(probe.x,probe.z,probe.y);
-    const nearBody={x:v.pose.feet.x,y:v.pose.feet.y+.20,z:v.pose.feet.z};
+    const nearBody={x:v.pose.feet.x,y:v.pose.feet.y+reachHeight,z:v.pose.feet.z};
     attempt.reachGap=allowance;
     attempt.clear=v.world.clear(nearBody,{x:r.x*scale,y:probe.y,z:r.z*scale},{...INSPECTION_BODY,radiusM:.035,heightM:.08})===true;
     if(!attempt.clear)continue;
