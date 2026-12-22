@@ -288,6 +288,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 #### [WP-S010-005-020 — Control each room lamp from a house entrance panel](https://github.com/sgoxel/The_Advisor_Game/issues/1210)
 
+#### [WP-S010-005-021 ΓÇö Place indoor lighting at intervals of at most 10 m](https://github.com/sgoxel/The_Advisor_Game/issues/1214)
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior
