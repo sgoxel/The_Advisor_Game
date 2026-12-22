@@ -2037,7 +2037,7 @@ function closeResidenceDoor(){
   const open=residenceOpenDraw;
   if(!open)return;
   residenceOpenDraw=undefined;
-  activePropsPilot?.pilot.dispose();activePropsPilot=undefined;
+  activePropsPilot?.pilot.dispose();activePropsPilot=undefined;touchInspectionHud?.syncContext();
   const owner=tileCache.get(open.key);
   if(owner?.serial!==open.serial){
     if(open.road&&open.road.original.refCount===0)open.road.original.destroy();
@@ -2287,7 +2287,7 @@ function tryResidenceOpen(){
         },
         halfWidthM:furniture.halfWidthM,nearM:furniture.nearM,farM:furniture.farM,
         project(a,b,y){const v=shell.placement.toWorld(a,b,y);return frame.sourceToRender(v.x,v.z,v.y);}});
-      activePropsPilot={id:shell.id,serial:shell.serial,pilot};
+      activePropsPilot={id:shell.id,serial:shell.serial,pilot};touchInspectionHud?.syncContext();
     }).catch(error=>console.warn("Local physics pilot mount failed",error));
   }
   return true;
@@ -3614,7 +3614,11 @@ function setupControls() {
   if(phoneInspectionSupported){
     touchInspectionHud=mountTouchInspection(canvas,touchInspectionInput,
       ()=>!!inspection?.touch&&!touchInspectionBlocked(),
-      (dx,dy)=>{if(inspection?.touch)inspection.pose=lookInspection(inspection.pose,dx,dy);});
+      (dx,dy)=>{if(inspection?.touch)inspection.pose=lookInspection(inspection.pose,dx,dy);},
+      residencePropPilotEvidence?{
+        scope:()=>activePropsPilot?.pilot,
+        run:action=>{interactNearbyPilotProp(action);},
+      }:undefined);
     window.addEventListener("resize",()=>touchInspectionHud?.clear());
     window.addEventListener("blur",()=>touchInspectionHud?.clear());
     document.addEventListener("visibilitychange",()=>{if(document.hidden)touchInspectionHud?.clear();});

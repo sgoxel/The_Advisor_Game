@@ -2196,6 +2196,8 @@ body.inspection-mode :is(.bottom-bar, #focus-coordinates, #compass, #label-leade
   position: absolute; display: flex; gap: 7px; right: calc(14px + env(safe-area-inset-right));
   bottom: calc(16px + env(safe-area-inset-bottom));
 }
+.inspection-touch-object-actions { bottom: calc(70px + env(safe-area-inset-bottom)); }
+.inspection-touch-object-actions[hidden] { display: none; }
 .inspection-touch-actions button { min-width: 46px; min-height: 46px; border-radius: 24px; padding: 0 8px; font: 600 12px system-ui; }
 .inspection-touch-actions button[data-held] { background: #b9ae78; color: #161710; }
 /* Keep the two thumb zones clear without hiding dialogue or travel actions. */
