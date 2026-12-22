@@ -42,9 +42,15 @@ export function planSunkenStairInterior(seed:string,approach:Pick<Approach,"inte
    id:prefix+"/LINK/"+i,from:a.id,to:b.id,widthM,
    grade:(b.point[2]-a.point[2])/Math.hypot(b.point[0]-a.point[0],b.point[1]-a.point[1]),
  });
- return {interiorId:approach.interiorId,recipeVersion:SUNKEN_STAIR_VERSION,shape:"branched-hall",entranceId:mouth.id,
-   rooms:[mouth,landing,bend1,junction,hall,pocketLeft,pocketRight],links:[
-     edge(mouth,landing,3.1,0),edge(landing,bend1,2.8,1),edge(bend1,junction,2.7,2),
-     edge(junction,hall,3.35,3),edge(junction,pocketLeft,2.1,4),edge(hall,pocketRight,2.2,5),
-   ]};
+ const rooms=[mouth,landing,bend1,junction,hall,pocketLeft,pocketRight];
+ const links=[edge(mouth,landing,3.1,0),edge(landing,bend1,2.8,1),edge(bend1,junction,2.7,2),
+   edge(junction,hall,3.35,3),edge(junction,pocketLeft,2.1,4),edge(hall,pocketRight,2.2,5)];
+ const loop=((bits>>>23)&7)===5;
+ if(loop){
+   const returnPassage=room("SIDE-PASSAGE","turn",sign*(bend+5.05),28.65,1.75,3.0);
+   rooms.push(returnPassage);
+   links.push(edge(pocketLeft,returnPassage,2.05,6),edge(returnPassage,hall,2.15,7));
+ }
+ return {interiorId:approach.interiorId,recipeVersion:SUNKEN_STAIR_VERSION,shape:"branched-hall",
+   topology:loop?"loop":"tree",entranceId:mouth.id,rooms,links};
 }

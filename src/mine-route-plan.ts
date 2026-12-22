@@ -41,6 +41,26 @@ export function planMineInterior(seed:string,mouth:CaveMouthFootprint):MinePlan|
  const links:CaveLink[]=rooms.slice(1).map((r,i)=>({
   id:prefix+"LINK/"+i,from:rooms[i].id,to:r.id,widthM:i<2?3:2.85,grade:-.18
  }));
+ // Retain the braced haul line; choose a side drift behind the first
+ // timber section. A loop returns later at the centre of a different
+ // timber bay instead of passing through either support frame.
+ const driftMode=(bits>>>17)&7,side=(bits&8)?-1:1;
+ const sideSections:string[]=[];
+ let loop=false;
+ if(driftMode===5||driftMode===7){
+   const drift=(name:string,centre:CaveRoom):CaveRoom=>({
+     id:prefix+name,role:"turn",point:[side*4.8,centre.point[1],centre.point[2]],radiusM:1.50,clearanceM:2.55});
+   const add=(a:CaveRoom,b:CaveRoom)=>{
+     const length=Math.hypot(a.point[0]-b.point[0],a.point[1]-b.point[1]);
+     links.push({id:prefix+"LINK/"+links.length,from:a.id,to:b.id,widthM:1.95,grade:(b.point[2]-a.point[2])/length});
+   };
+   const sideA=drift("SIDE-A",second);
+   rooms.push(sideA);sideSections.push(sideA.id);add(second,sideA);
+   if(driftMode===7){
+     const sideB=drift("SIDE-B",third);
+     rooms.push(sideB);sideSections.push(sideB.id);add(sideA,sideB);add(sideB,third);loop=true;
+   }
+ }
  const braces:MineBrace[]=[];
  for(const centre of [first,second,third]){
   for(const d of [-1.05,1.05]){
@@ -48,8 +68,8 @@ export function planMineInterior(seed:string,mouth:CaveMouthFootprint):MinePlan|
    braces.push({id:centre.id+"/FRAMING/"+z,section:centre.id,z,clearHalfWidthM:1.24,clearanceM:2.16});
   }
  }
- return {shell:{interiorId:mouth.interiorId,recipeVersion:MINE_ENTRY_VERSION,shape:"s-corridor",entranceId:mouthRoom.id,rooms,links},
-  variant:deep?"deep-braced":"shallow-braced",entryChamber:entry.id,tunnelSections:[first.id,second.id,third.id],
+ return {shell:{interiorId:mouth.interiorId,recipeVersion:MINE_ENTRY_VERSION,shape:sideSections.length?"branched-hall":"s-corridor",topology:loop?"loop":"tree",entranceId:mouthRoom.id,rooms,links},
+  variant:deep?"deep-braced":"shallow-braced",entryChamber:entry.id,tunnelSections:[first.id,second.id,third.id,...sideSections],
   workChamber:work.id,braces};
 }
 
