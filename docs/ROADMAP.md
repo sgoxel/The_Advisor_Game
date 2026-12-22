@@ -298,6 +298,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-024 — Pilot shared object physics for moving and breakable props](https://github.com/sgoxel/The_Advisor_Game/issues/1220)
 
+#### [WP-S010-005-025 — Stream SEED-driven props by location theme](https://github.com/sgoxel/The_Advisor_Game/issues/1224)
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior
