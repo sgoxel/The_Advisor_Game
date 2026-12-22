@@ -73,7 +73,7 @@ export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly s
       const tone=mossRockTone(p[0],p[1],p[2],distance,color===floorColor?"floor":color===roofColor?"roof":"wall");
       const glow=mossTorchEnergy(...p,n[0]/len,n[1]/len,n[2]/len,torchY);
       const warmth=[130,91,52];
-      colors.push(...color.slice(0,3).map((c,i)=>Math.max(0,Math.min(255,Math.round(c+tone+glow*warmth[i])))),255);
+      colors.push(...color.slice(0,3).map((c,i)=>Math.max(0,Math.min(255,Math.round(c+tone+glow*warmth[i])))),128+Math.round(127*glow));
     }
     indices.push(offset,offset+1,offset+2,offset,offset+2,offset+3);
     if(support)supports.push([start,indices.length]);

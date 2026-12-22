@@ -50,6 +50,10 @@ test("Moss landing torch uses an existing wall edge, leaves the walkable mesh in
   assert.deepEqual(decorated.indices.slice(0,lit.indices.length),lit.indices);
   assert.deepEqual(decorated.positions.slice(0,lit.positions.length),lit.positions);
   assert.equal((decorated.indices.length-lit.indices.length)/3,30);
+  const alphas=(bytes:Uint8Array)=>Array.from(bytes.filter((_,i)=>i%4===3));
+  assert.ok(alphas(lit.colors).some(a=>a>150));
+  assert.ok(alphas(lit.colors).every(a=>a>=128));
+  assert.deepEqual([...new Set(alphas(decorated.colors.slice(lit.colors.length)))].sort((a,b)=>a-b),[0,64]);
   assert.ok(mossTorchEnergy(0,h-1,z,0,1,0,h)>.2);
   assert.equal(mossTorchEnergy(0,h,2.4,0,0,1,h),0);
   assert.equal(mossTorchEnergy(0,h,13,0,0,-1,h),0);

@@ -43,27 +43,27 @@ type Point=readonly [number,number,number];
  * draw only. Appended after physical contact is built, never an obstacle. */
 export function mossTorchDecoration(base:Geometry,headY:number):Geometry{
   const p:number[]=[],n:number[]=[],c:number[]=[],idx:number[]=[];
-  function face(a:Point,b:Point,d:Point,color:readonly number[]){
+  function face(a:Point,b:Point,d:Point,color:readonly number[],alpha:number){
     const u=b.map((q,i)=>q-a[i]),v=d.map((q,i)=>q-a[i]);
     const ny=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],m=Math.hypot(...ny);
     if(!m)return;
     const offset=base.positions.length/3+p.length/3;
-    for(const point of [a,b,d]){p.push(...point);n.push(...ny.map(t=>t/m));c.push(...color,64);}
+    for(const point of [a,b,d]){p.push(...point);n.push(...ny.map(t=>t/m));c.push(...color,alpha);}
     idx.push(offset,offset+1,offset+2);
   }
-  function cone(low:Point,high:Point,lowRadius:number,highRadius:number,color:readonly number[]){
+  function cone(low:Point,high:Point,lowRadius:number,highRadius:number,color:readonly number[],alpha=64){
     for(let i=0;i<5;i++){
       const a=i*Math.PI*2/5,b=(i+1)*Math.PI*2/5;
       const corner=(pt:Point,r:number,t:number):Point=>[pt[0]+Math.cos(t)*r,pt[1],pt[2]+Math.sin(t)*r];
       const l0=corner(low,lowRadius,a),l1=corner(low,lowRadius,b),h0=corner(high,highRadius,a),h1=corner(high,highRadius,b);
-      face(l0,h0,l1,color);face(h0,h1,l1,color);
+      face(l0,h0,l1,color,alpha);face(h0,h1,l1,color,alpha);
     }
   }
   const {x,z}=MOSS_TORCH;
   cone([1.49,headY-.51,z],[x,headY-.12,z],.035,.055,[72,47,30]);
   cone([x,headY-.16,z],[x,headY-.055,z],.058,.112,[107,68,29]);
-  cone([x,headY-.06,z],[x-.032,headY+.24,z+.024],.093,0,[255,149,39]);
-  cone([x-.025,headY-.057,z-.019],[x-.078,headY+.153,z-.009],.049,0,[255,225,119]);
+  cone([x,headY-.06,z],[x-.032,headY+.24,z+.024],.093,0,[255,149,39],0);
+  cone([x-.025,headY-.057,z-.019],[x-.078,headY+.153,z-.009],.049,0,[255,225,119],0);
   const positions=new Float32Array(base.positions.length+p.length),normals=new Float32Array(base.normals.length+n.length),
     colors=new Uint8Array(base.colors.length+c.length),indices=new Uint32Array(base.indices.length+idx.length);
   positions.set(base.positions);positions.set(p,base.positions.length);

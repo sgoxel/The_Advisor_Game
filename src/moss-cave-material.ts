@@ -3,10 +3,12 @@ import {CANONICAL_METRES_PER_SOURCE_UNIT} from "./planet.ts";
 import {LIT_DIFFUSE_GLSL,LIT_DIFFUSE_WGSL,LIT_NORMAL_GLSL,LIT_NORMAL_WGSL} from "./surface-detail.ts";
 
 // One cave material, no surface classification by colour and no terrain changes.
-// Alpha is a non-opacity material tag: opaque rock is 255, torch geometry is 64.
+// Vertex alpha is not opacity: 128..255 encodes local bounce on stone,
+// 64 is unlit bracket and 0 is the luminous flame.
 export function installMossCaveMaterial(m:pc.StandardMaterial){
   const scale=CANONICAL_METRES_PER_SOURCE_UNIT.toFixed(6);
   m.name="Moss Sunken Stair stone";
+  m.emissive.set(1,1,1);
   m.setParameter("mossStoneOrigin",[0,0,0]);
   for(const w of [false,true]){
     const C=m.getShaderChunks(w?pc.SHADERLANGUAGE_WGSL:pc.SHADERLANGUAGE_GLSL);
@@ -21,7 +23,7 @@ export function installMossCaveMaterial(m:pc.StandardMaterial){
         ${VDecl} rx = ${dx}(rp);
         ${VDecl} ry = ${dy}(rp);
         ${D} footprint = max(length(rx), length(ry));
-        ${D} fade = (1.0-smoothstep(0.035,0.21,footprint))*step(0.75,vVertexColor.a);
+        ${D} fade = (1.0-smoothstep(0.035,0.21,footprint))*step(0.498,vVertexColor.a);
         ${D} strata = sin(rp.y*11.2+sin(rp.x*1.91+rp.z*2.14)*1.6+sin(rp.z*5.2-rp.x*3.8)*0.26);
         ${D} grain = sin(dot(rp,${V}(7.3,3.1,-5.8))) * sin(dot(rp,${V}(-4.2,8.4,6.7)));
         ${D} grainFade = 1.0-smoothstep(0.037,0.091,footprint);
@@ -37,5 +39,15 @@ export function installMossCaveMaterial(m:pc.StandardMaterial){
     `);
     C.set("diffusePS",w?LIT_DIFFUSE_WGSL:LIT_DIFFUSE_GLSL);
     C.set("normalMapPS",w?LIT_NORMAL_WGSL:LIT_NORMAL_GLSL);
+    C.set("emissivePS",`
+      ${w?"fn":"void"} getEmission() {
+        ${D} alpha = vVertexColor.a;
+        ${D} stone = step(0.498,alpha);
+        ${D} bounce = clamp((255.0*alpha-128.0)/127.0,0.0,1.0)*stone;
+        ${D} flame = 1.0-step(0.1,alpha);
+        dEmission = sdMul * (stone*${V}(0.009,0.008,0.006) + bounce*${V}(0.24,0.119,0.044)) +
+          flame*vVertexColor.rgb*${V}(0.90,0.76,0.45);
+      }
+    `);
   }
 }
