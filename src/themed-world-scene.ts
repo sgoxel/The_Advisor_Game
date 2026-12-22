@@ -21,7 +21,7 @@ function sameRow(a:VisibleProp,b:VisibleProp){
 /** The caller passes only the active game's authoritative, current sources.
  * An indoors/underground transition replaces the source roster, rather than
  * letting hidden exterior props compete for the same limited GPU budget. */
-export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:LocalRenderFrame){
+export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:LocalRenderFrame,admit:(estimatedBytes:number)=>boolean=()=>true){
  const device=app.graphicsDevice,format=pc.VertexFormat.getDefaultInstancingFormat(device);
  const root=new pc.Entity("Themed world props",app);
  root.enabled=false;parent.addChild(root);
@@ -30,7 +30,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  const buckets=new Map<number,Map<number,VisibleProp[]>>(),groups=new Map<string,Batch>();
  const stats=new Map<string,number|undefined>();
  const transform=new pc.Mat4(),position=new pc.Vec3(),rotation=new pc.Quat(),scale=new pc.Vec3();
- let lastX=NaN,lastZ=NaN,lastQuality:ThemedPropQuality|undefined,lastRebase=-1,disposed=false,uploads=0;
+ let lastX=NaN,lastZ=NaN,lastQuality:ThemedPropQuality|undefined,lastRebase=-1,disposed=false,uploads=0,deferred=false;
  function index(){
   const ids=new Set<string>();buckets.clear();duplicates=0;
   for(const source of [...sources.values()].sort((a,b)=>b.serial-a.serial||order(a.id,b.id))){
@@ -87,7 +87,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   if(changed)sources=new Map(roster.map(s=>[s.id,s]));
   const moved=lastRebase!==frame.stats.rebases;
   if(changed||moved){index();lastRebase=frame.stats.rebases;}
-  if(!changed&&!moved&&lastX===focus.x&&lastZ===focus.z&&lastQuality===quality)return;
+  if(!deferred&&!changed&&!moved&&lastX===focus.x&&lastZ===focus.z&&lastQuality===quality)return;
   lastX=focus.x;lastZ=focus.z;lastQuality=quality;
   const at=frame.sourceToRender(focus.x,focus.z),max=THEMED_PROP_BUDGETS[quality].radiusM*UNIT;
   const candidates:(VisibleProp&{id:string;distanceM:number})[]=[];
@@ -102,7 +102,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   }
   const selected=selectThemedRenderProps(candidates,quality,active).selected;
   const wanted=new Map<string,VisibleProp[]>();
-  active=new Set(selected.map(p=>p.id));
+  deferred=false;
   for(const p of selected){
    let list=wanted.get(p.group);if(!list){list=[];wanted.set(p.group,list);}
    list.push(p);
@@ -111,9 +111,17 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   for(const [key,b] of groups)if(!wanted.has(key)){release(key,b);dimensions.delete(key);}
   for(const [key,rows] of wanted){
    let old=groups.get(key);
-   if(!old){const b=make(rows[0]);old=b;dimensions.set(key,b.scale);groups.set(key,b);}
    rows.sort((a,b)=>order(a.row.id,b.row.id));
-   if(!moved&&old.rows.length===rows.length&&rows.every((p,i)=>sameRow(p,old!.rows[i])))continue;
+   if(old&&!moved&&old.rows.length===rows.length&&rows.every((p,i)=>sameRow(p,old!.rows[i])))continue;
+   const request=(old?0:rows[0].triangles*3*36+(surface?0:ATLAS_BASE_BYTES*2))+rows.length*128;
+   if(!admit(request)){
+    deferred=true;
+    // A moved root cannot display old transforms, and withdrawn IDs must
+    // disappear even when this frame has no upload slot.
+    if(old&&(moved||old.rows.some(p=>!rows.some(r=>sameRow(p,r))))){old.rows=[];old.entity.enabled=false;old.instance.instancingCount=0;}
+    continue;
+   }
+   if(!old){const b=make(rows[0]);old=b;dimensions.set(key,b.scale);groups.set(key,b);}
    allocate(old,rows.length);scale.set(...dimensions.get(key)!);
    for(let i=0;i<rows.length;i++){
     const {row,point}=rows[i],u=sourceUnitsPerMetreAt(row.z);
@@ -125,7 +133,8 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    if(!old.buffer.setData(old.data))throw new Error("Themed instance buffer upload failed");
    uploads++;old.rows=rows;old.instance.instancingCount=rows.length;old.entity.enabled=true;
   }
-  root.enabled=selected.length>0;
+  active=new Set([...groups.values()].flatMap(b=>b.rows.map(p=>p.row.id)));
+  root.enabled=active.size>0;
  }
  function dispose(){
   if(disposed)return;disposed=true;app.off("destroy",dispose);
@@ -139,7 +148,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   for(const b of groups.values()){
    triangles+=b.rows.length*(b.rows[0]?.triangles??0);instanceBytes+=b.data.byteLength;
   }
-  return {count:active.size,draws:groups.size,triangles,instanceBytes,uploads,
+  return {count:active.size,draws:[...groups.values()].filter(b=>b.rows.length>0).length,triangles,instanceBytes,uploads,
    ids:[...active].sort(order),ownedReceipts:nextOwned,duplicateReceipts:duplicates,atlasBaseBytes:surface?ATLAS_BASE_BYTES:0};
  }};
 }
