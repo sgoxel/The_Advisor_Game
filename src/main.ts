@@ -1,3 +1,4 @@
+import {ASH_DUNGEON_ID,ASH_DUNGEON_SECTION} from "./ash-dungeon-dressing.ts";
 import {undergroundEntranceEnd,pauseSurfacePresentation} from "./underground-surface-presentation.ts";
 import {installMossCaveMaterial} from "./moss-cave-material.ts";
 import {isMossVisualPilot} from "./moss-cave-visual.ts";
@@ -5336,27 +5337,38 @@ async function start() {
   let residenceSourceRoster:readonly ThemedWorldSource[]=[];
   let caveThemedSerial=0;
   let cachedCaveThemed:{draw:CaveDraw;section:CavePacket["first"];id:string;source:ThemedWorldSource|undefined}|undefined;
-  function verifiedOpenUndergroundSource(){
-    const draw=currentCaveDraw(inspection?.frame);
-    // Only stock non-stepped cave/mine shells are admitted. The separate
-    // lighting pilot belongs exclusively to the stepped Sunken Stair.
-    if(!draw?.open||draw.target.kind==="sunken-stair"||draw.motion?.currentSide()!=="underground"||
-       draw.contact!==draw.themedSection.contact){
+  function verifiedOpenUndergroundSource(draw:ReturnType<typeof currentCaveDraw>){
+    if(!draw?.open||draw.motion?.currentSide()!=="underground"||draw.contact!==draw.themedSection.contact){
       cachedCaveThemed=undefined;return;
     }
     const section=draw.themedSection,id=draw.currentSection;
-    if(section.nativeFixtures?.shell!==(draw.target.kind==="mine"?"stock-mine":"stock-cave")||section.nativeFixtures.stockLights!=="none")return;
+    const isAsh=draw.target.kind==="sunken-stair";
+    if(isAsh){
+      const view=inspection,receipt=draw.target.receipt,local=view&&draw.packet.local(view.pose.feet);
+      if(!view||!local||receipt.interiorId!==ASH_DUNGEON_ID||draw.plan.recipeVersion!==SUNKEN_STAIR_VERSION||
+         id!==ASH_DUNGEON_SECTION||draw.sectionSignature!==section.loadedSectionKey||
+         section.localGround(local.acrossM,local.inwardM,receipt.interiorId)?.owner!==ASH_DUNGEON_SECTION){
+        cachedCaveThemed=undefined;return;
+      }
+    }else if(section.nativeFixtures?.shell!==(draw.target.kind==="mine"?"stock-mine":"stock-cave")||section.nativeFixtures.stockLights!=="none"){
+      cachedCaveThemed=undefined;return;
+    }
     if(cachedCaveThemed?.draw===draw&&cachedCaveThemed.section===section&&cachedCaveThemed.id===id)return cachedCaveThemed.source;
     const {key,serial,receipt}=draw.target,nativeSerial=++caveThemedSerial;
-    const rows=draw.packet.dressing(WORLD_SEED,section,{interiorId:receipt.interiorId,outsideSurfaceKey:key,
+    // Exact Ash has no installed torch/extra fixture; the packet seals the stock
+    // section itself. The planned link routes remain reserved by the planner.
+    const stamp={interiorId:receipt.interiorId,outsideSurfaceKey:key,
       ownerSerial:serial,displaySerial:serial,collisionSerial:serial,nativeSerial,sectionId:id,
-      loadedSectionKey:draw.sectionSignature,open:true,side:"underground",fixtures:{complete:true,nativeSerial,rects:[]}});
-    const source:ThemedWorldSource|undefined=rows.length?{id:draw.target.kind+"/"+receipt.interiorId,serial:nativeSerial,props:rows.map(row=>({
-      id:row.id,art:{family:"natural",kind:row.model,variant:row.variant},x:row.x,z:row.z,
-      y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[row.model].heightM*.5,yaw:row.yaw,
-    }))}:undefined;
+      loadedSectionKey:draw.sectionSignature,open:true,side:"underground" as const,fixtures:{complete:true,nativeSerial,rects:[]}};
+    const props:ThemedWorldSource["props"]=isAsh?draw.packet.ashDressing(WORLD_SEED,section,stamp):
+      draw.packet.dressing(WORLD_SEED,section,stamp).map(row=>({
+        id:row.id,art:{family:"natural" as const,kind:row.model,variant:row.variant},x:row.x,z:row.z,
+        y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[row.model].heightM*.5,yaw:row.yaw,
+      }));
+    const source:ThemedWorldSource|undefined=props.length?{id:draw.target.kind+"/"+receipt.interiorId,serial:nativeSerial,props}:undefined;
     cachedCaveThemed={draw,section,id,source};return source;
   }
+
   function verifiedOpenResidenceSource(){
     const view=inspection,draw=residenceDraw,open=residenceOpenDraw;
     if(!view||!draw?.themed||!draw.entity.enabled||open?.frame!==view.frame||
@@ -5416,9 +5428,12 @@ async function start() {
     return exteriorThemedSources;
   }
   function updateThemedWorld(){
-    const source=verifiedOpenUndergroundSource()??verifiedOpenResidenceSource();
+    const draw=currentCaveDraw(inspection?.frame);
+    const underground=Boolean(draw?.open&&draw.motion?.currentSide()==="underground");
+    const source=underground?verifiedOpenUndergroundSource(draw):verifiedOpenResidenceSource();
+    if(!underground)cachedCaveThemed=undefined;
     if(source!==residenceSourceRoster[0])residenceSourceRoster=source?[source]:[];
-    const inside=Boolean(source)||caveDraw?.motion?.currentSide()==="underground";
+    const inside=Boolean(source)||underground;
     const close=ready&&projectionTransition<=.001&&!bridgeInspectionAngle&&tileLayerVisible("closeDetail")&&view.halfHeight*CANONICAL_METRES_PER_SOURCE_UNIT<=90;
     const sources=inside?residenceSourceRoster:updateThemedExterior(Boolean(close));
     if(sources.length&&!themedRequested){
