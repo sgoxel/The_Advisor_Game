@@ -19,7 +19,7 @@ test("every published recipe shape fits one small atlas mesh and carries consist
   assert.equal(geo.positions.length,n*3);assert.equal(geo.colors.length,n*4);
   assert.equal(geo.normals.length,n*3);assert.equal(geo.uvs.length,n*2);
   assert(geo.uvs.every(v=>v>0&&v<1));assert(geo.sizeM.every(v=>v>0));
-  assert(geo.positions.every(v=>Number.isFinite(v)&&Math.abs(v)<.9));
+  assert(geo.positions.every(v=>Number.isFinite(v)&&Math.abs(v)<=.500001));
  }
  assert.equal(themedArtGeometry({family:"natural",kind:"rotting-stump",variant:2}),undefined);
  assert.equal(themedArtGeometry({family:"poi",kind:"broken-column",variant:-1}),undefined);
