@@ -8,7 +8,7 @@
  * The renderer uses the shared dusk and dawn lighting fade. Windows also
  * require a resident who is confirmed to be indoors in that building.
  */
-import type { Geometry } from "./geometry-core.ts";
+import type { Geometry, NightGlowBuilding } from "./geometry-core.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { wrapSourceX } from "./planet.ts";
 
@@ -102,6 +102,16 @@ export function litBuildingCodes(
     }
   }
   return lit;
+}
+
+/** A built window belongs only to its exact house; other occupied
+ * buildings use the low-cost solid fallback. */
+export function occupiedWindowGeometry(
+  building: Pick<NightGlowBuilding,"code"|"geometry"|"interiorGeometry">,
+  lit: ReadonlySet<string>, interiorCode?: string,
+): Geometry | undefined {
+  if(!lit.has(building.code))return;
+  return building.code===interiorCode ? building.interiorGeometry??building.geometry : building.geometry;
 }
 
 /** Stable key for a lit set, so callers rebuild only on a real change. */

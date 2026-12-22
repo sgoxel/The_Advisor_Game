@@ -65,7 +65,7 @@ import { debugLog } from "./debug-log.ts";
 import { debugMode, inspectDoorMode, holdTemporaryDoor } from "./debug-mode.ts";
 import { emptyInventory, itemsHeldBy, parseInventory, seededItems, serializeInventory, type InventoryState } from "./inventory.ts";
 import { performItemTransfer } from "./item-transfer.ts";
-import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, type LitBuilding } from "./night-lighting.ts";
+import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, occupiedWindowGeometry, type LitBuilding } from "./night-lighting.ts";
 import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentMayTakeIdleWorker, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentStationaryPartialCarryover, selectedResidentVisibleInView, selectedResidentCurrentCarryover, inspectedResidentSource, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentGateWatchFocus, residentSnapshotDisplayTick, RESIDENT_SNAPSHOT_MAX_LAG_TICKS, RESIDENT_ACTOR_SCAN_BUDGET, RESIDENT_ACTOR_FIRST_LOOK_BUDGET, activeResidentWorkers, type ResidentQuery, type ResidentQueryJob, type ResidentQueryResult } from "./resident-query.ts";
 import { TIME_SCALE } from "./clock.ts";
 import { createWildernessOverlay } from "./wilderness-overlay.ts";
@@ -530,15 +530,20 @@ function refreshBuildingGlow(tick: number, force = false) {
   }
   // The actor query prioritizes people outside. Resolve each visible house’s
   // owner at the current Simulation tick, including accepted journeys.
+  const activeInterior=residenceDraw?.entity.enabled&&tileCache.get(residenceDraw.key)?.serial===residenceDraw.serial
+    ? residenceDraw.id : undefined;
   const lit = litBuildingCodes(residents, all, visible, code => simulation.projectedResidentByCode(code, tick)),
-    key = `${night ? "n" : "d"}/${visible ? "v" : "h"}/${buildingGlowTiles.size}/${[...buildingGlowTiles.keys()].join(",")}/${litSetKey(lit)}`;
+    key = `${night ? "n" : "d"}/${visible ? "v" : "h"}/${buildingGlowTiles.size}/${[...buildingGlowTiles.keys()].join(",")}/${litSetKey(lit)}/${activeInterior??""}`;
   if (key === buildingGlowKey) return;
   buildingGlowKey = key;
   let rendered = 0;
   for (const [jobKey, tile] of buildingGlowTiles) {
     if (!tile.entity.enabled && !tile.entity.parent) { buildingGlowTiles.delete(jobKey); continue; }
     const merged = mergeGlowGeometry(
-      tile.buildings.filter((building) => lit.has(building.code)).map((building) => building.geometry));
+      tile.buildings.flatMap(building=>{
+        const selected=occupiedWindowGeometry(building,lit,activeInterior);
+        return selected?[selected]:[];
+      }));
     if (!merged) { tile.entity.enabled = false; continue; }
     rendered++;
     const mesh = new pc.Mesh(app.graphicsDevice);

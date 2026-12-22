@@ -99,6 +99,7 @@ export type NightGlowBuilding = {
   depthM: number;
   yawRad: number;
   geometry: Geometry;
+  interiorGeometry?: Geometry;
 };
 
 /**

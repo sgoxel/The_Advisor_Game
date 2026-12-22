@@ -263,6 +263,14 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 #### [WP-S010-005-014 — Make Millwell House feel inhabited with local material and a usable room corner](https://github.com/sgoxel/The_Advisor_Game/issues/1201)
 
 - WP-S010-005-001 — Walk into and back out of a home without teleporting ([#358](https://github.com/sgoxel/The_Advisor_Game/issues/358))
+
+#### [WP-S010-005-019 — Replace floating window outlines with occupied-home light spill](https://github.com/sgoxel/The_Advisor_Game/issues/1209)
+
+Keep the solid fallback for occupied homes without a built interior; use soft light anchored to the actual aperture when built.
+
+#### [WP-S010-005-020 — Control each room lamp from a house entrance panel](https://github.com/sgoxel/The_Advisor_Game/issues/1210)
+
+Independent room lamps and a shared entrance panel; the existing occupancy default yields to an explicit local switch.
 - WP-S010-005-002 — Let residents enter a public service and reach its workstation ([#359](https://github.com/sgoxel/The_Advisor_Game/issues/359))
 - WP-S010-005-003 — Keep the same NPC when crossing between outdoors and indoors ([#360](https://github.com/sgoxel/The_Advisor_Game/issues/360))
 - WP-S010-005-004 — Restore a real interior change after leaving and reloading ([#361](https://github.com/sgoxel/The_Advisor_Game/issues/361))

@@ -1,3 +1,4 @@
+import { occupiedWindowGeometry } from "../src/night-lighting.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -195,4 +196,15 @@ test("window glow uses the same worker coordinates as facade geometry", () => {
   assert.notDeepEqual(glass.positions, quad(1).positions);
   assert.deepEqual(glow.positions, glass.positions);
   assert.deepEqual(glow.normals, glass.normals);
+});
+
+test("night window mode distinguishes active interior, fallback and unoccupied houses",()=>{
+  const a={code:"a",geometry:quad(0),interiorGeometry:quad(7)};
+  const b={code:"b",geometry:quad(8),interiorGeometry:quad(9)};
+  const active=new Set(["a","b"]);
+  assert.equal(occupiedWindowGeometry(a,active),a.geometry);
+  assert.equal(occupiedWindowGeometry(a,active,"a"),a.interiorGeometry);
+  assert.equal(occupiedWindowGeometry(b,active,"a"),b.geometry);
+  assert.equal(occupiedWindowGeometry(a,new Set(["b"]),"a"),undefined);
+  assert.equal(occupiedWindowGeometry(a,active,"b"),a.geometry);
 });

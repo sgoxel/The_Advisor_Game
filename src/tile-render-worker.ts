@@ -83,9 +83,11 @@ export async function renderTileJob(job: TileJob, started: number) {
       if (g.leafyDensityEnds) transfer.push(g.leafyDensityEnds.buffer);
     }
     for (const glow of data.nightGlowByBuilding ?? []) {
-      const g = glow.geometry;
-      transfer.push(g.positions.buffer,g.normals.buffer,g.colors.buffer,g.indices.buffer);
-      if (g.uvs) transfer.push(g.uvs.buffer);
+      for(const g of [glow.geometry,glow.interiorGeometry]){
+        if(!g)continue;
+        transfer.push(g.positions.buffer,g.normals.buffer,g.colors.buffer,g.indices.buffer);
+        if(g.uvs)transfer.push(g.uvs.buffer);
+      }
     }
     let dogSurvey;
     if(job.kind==="detail"&&job.dogSurveyHomes?.length){

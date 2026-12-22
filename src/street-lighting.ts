@@ -11,11 +11,12 @@ export function closeLightingWeight(scale:number){
 export const eveningLightWeight = (daylight:number) => Math.max(0,Math.min(1,(.85-daylight)/.65));
 export type FacadeWindow={x:number;z:number;y:number;yaw:number;width:number;height:number};
 /** Metre-sized exterior openings only; no room or interior generation. */
+export const FACADE_WINDOW_OUTSET_M=.035;
 export function facadeWindows(width:number,depth:number,height:number,storeys:number):FacadeWindow[]{
  const result:FacadeWindow[]=[];
  for(let floor=0;floor<Math.min(3,storeys);floor++)for(let wall=0;wall<4;wall++){
   const span=wall%2?depth:width,count=Math.min(4,Math.max(1,Math.floor((span-.8)/2.2))),yaw=wall*Math.PI/2,
-   distance=(wall%2?width:depth)/2+.035;
+   distance=(wall%2?width:depth)/2+FACADE_WINDOW_OUTSET_M;
   for(let i=0;i<count;i++){
    const along=(i-(count-1)/2)*Math.min(2.3,span/(count+1));
    if(wall===0&&floor===0&&Math.abs(along)<.9)continue; // front door
