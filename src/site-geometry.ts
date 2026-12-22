@@ -1,6 +1,9 @@
 import type { Geometry, TileGeometry } from "./geometry.ts";
 import { elevationToRenderY } from "./render-frame.ts";
-import { nearbyCriticalSites } from "./sites.ts";
+import { nearbyCriticalSites,siteAccessRoads,type CriticalSite } from "./sites.ts";
+import { WORLD_SEED } from "./config.ts";
+import { finalSurfaceAt,finalSurfaceLocalSlopeAt } from "./world-core.ts";
+import { planNativePoiDressing,type PoiDressingStreamReceipt } from "./poi-dressing-native-adapter.ts";
 import { wrapSourceX } from "./planet.ts";
 import { metresToSource, sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { heightAt, type Tile } from "./world.ts";
@@ -122,6 +125,7 @@ export function appendCriticalSiteGeometry(tile: Tile, data: TileGeometry) {
     detail = new SiteBuilder(),
     codes: string[] = [];
   let details = 0;
+  const owners:{site:CriticalSite;start:number;count:number;detailStart:number;detailCount:number;offeringSurfaceStart?:number}[]=[];
 
   for (const site of nearbyCriticalSites(originX, originZ, radius, 12)) {
     if (!ownedByTile(tile, site.x, site.z)) continue;
@@ -134,6 +138,8 @@ export function appendCriticalSiteGeometry(tile: Tile, data: TileGeometry) {
       stone: Tint = [171 + (variant % 12), 184 + (variant % 10), 181 + (variant % 9)],
       darkStone: Tint = [77, 87, 87],
       accent: Tint = [221, 191, 115];
+    const start=structures.indexCount,detailStart=detail.indexCount;
+    let offeringSurfaceStart:number|undefined;
     codes.push(site.code);
     structures.at(localX, y, localZ, site.z);
     detail.at(localX, y, localZ, site.z);
@@ -175,6 +181,7 @@ export function appendCriticalSiteGeometry(tile: Tile, data: TileGeometry) {
           1.7, 0.65, 1.7, accent,
         );
       }
+      offeringSurfaceStart=structures.indexCount;
       structures.box(0, -0.08, 0, 3.1, 1.1, 2.6, accent);
       structures.box(0, 1.0, 0, 1.3, 2.6, 1.3, darkStone);
       structures.box(0, 3.6, 0, 1.5, 0.55, 1.5, accent);
@@ -196,10 +203,23 @@ export function appendCriticalSiteGeometry(tile: Tile, data: TileGeometry) {
       }
       details += rubble;
     }
+    if(tile.size===2)owners.push({site,start,count:structures.indexCount-start,detailStart,
+      detailCount:detail.indexCount-detailStart,offeringSurfaceStart});
   }
 
   const structureGeometry = structures.finish(),
     detailGeometry = detail.finish();
+  if(owners.length){
+    const dressing:PoiDressingStreamReceipt[]=[];
+    for(const {site,start,count,detailStart,detailCount,offeringSurfaceStart} of owners){
+      const accessRoad=siteAccessRoads.find(road=>road.code===site.access.branchCode);
+      if(!accessRoad)continue;
+      dressing.push(...planNativePoiDressing({seed:WORLD_SEED,site,accessRoad,tile,offeringSurfaceStart,
+        structures:{mesh:structureGeometry,start,count},detail:{mesh:detailGeometry,start:detailStart,count:detailCount},
+        readSurface:(x,z)=>({...finalSurfaceAt(x,z),slope:finalSurfaceLocalSlopeAt(x,z)})}));
+    }
+    if(dressing.length)data.poiDressing=dressing;
+  }
   data.structures = mergeGeometry(data.structures, structureGeometry);
   data.detail = mergeGeometry(data.detail, detailGeometry);
   return Object.freeze({ meshes: codes.length, details, codes: Object.freeze(codes) });

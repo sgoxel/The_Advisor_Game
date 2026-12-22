@@ -40,7 +40,7 @@ import { DEFAULT_GRAPHICS, FPS_DISTANCES, GRAPHICS_PREFERENCES_KEY, GRAPHICS_QUA
   type GraphicsPreferences } from "./graphics-preferences.ts";
 import {FIELD_CROP_CLOSE_M} from "./field-crop-cards.ts";
 import type {CropTile,createFieldCropScene} from "./field-crop-scene.ts";
-import type {createWorldMarketPropScene} from "./world-market-prop-scene.ts";
+import {marketPropRecipe} from "./market-prop-art.ts";
 import type {createThemedWorldScene,ThemedWorldSource} from "./themed-world-scene.ts";
 import {residenceDressingRuntime} from "./residence-dressing-runtime.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
@@ -444,7 +444,7 @@ type CachedTile = {
   chimneyMouths?:readonly ChimneyMouth[];
   streetlampPools?:{geometry:Uint32Array;mesh:pc.Mesh;anchors:readonly StreetlampPoolAnchor[];localKey:string;instance?:pc.MeshInstance};
   fieldCropFields?:Float64Array;
-  marketDressing?:TileGeometry["marketDressing"];
+  marketDressing?:TileGeometry["marketDressing"]; poiDressing?:TileGeometry["poiDressing"];
   residenceInteriorSources?: readonly ResidenceInteriorSource[];
   residenceDoorDetail?: Uint32Array;
   residenceRoadSource?: {geometry:Geometry;ranges:readonly StructureSurfaceRange[]};
@@ -2838,7 +2838,7 @@ function processStreaming(material: pc.StandardMaterial) {
       billboardInput,inspectionSource,caveSource,
       chimneyMouths: next.data.chimneyMouths,streetlampPools,
       fieldCropFields: next.data.fieldCropFields,
-      marketDressing: next.data.marketDressing,
+      marketDressing: next.data.marketDressing,poiDressing:next.data.poiDressing,
       ...(next.workerSeed === WORLD_SEED && next.kind === "detail" && next.tile.size === 2
         && next.data.residenceInteriorSources?.length ? { residenceInteriorSources: next.data.residenceInteriorSources } : {}),
       ...(next.data.residenceInteriorSources?.length ? {residenceDoorDetail:next.data.detail.indices} : {}),
@@ -5231,7 +5231,9 @@ async function start() {
   let cpuFrameStartedAt = 0;
   let groundBillboards:ReturnType<typeof createGroundBillboardDriver>|undefined, groundBillboardRequested=false;
   let fieldCrops:ReturnType<typeof createFieldCropScene>|undefined,cropRequested=false,cropTiles:CropTile[]=[],cropKey="";
-  let marketScene:ReturnType<typeof createWorldMarketPropScene>|undefined,marketRequested=false,marketSelection="";
+  let themedExteriorKey="";
+  let exteriorThemedSources:readonly ThemedWorldSource[]=[];
+  const allowMarketDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("market-dressing")!=="off";
   let themedScene:ReturnType<typeof createThemedWorldScene>|undefined,themedRequested=false;
   let residenceSourceRoster:readonly ThemedWorldSource[]=[];
   let caveThemedSerial=0;
@@ -5267,10 +5269,38 @@ async function start() {
     if(local.inwardM<=.12||local.inwardM>=draw.room[3]||local.acrossM<draw.room[0]||local.acrossM>draw.room[2])return;
     return draw.themed;
   }
-  function updateThemedInteriors(){
+  function updateThemedExterior(enabled:boolean){
+    const key=enabled?activeKeys.map(k=>{
+      const t=tileCache.get(k);
+      return t?.entity.enabled&&t.workerSeed===WORLD_SEED&&
+        ((allowMarketDressing&&t.marketDressing?.length)||t.poiDressing?.length)?t.serial:0;
+    }).filter(v=>v!==0).join(","):"";
+    if(themedExteriorKey===key)return exteriorThemedSources;
+    themedExteriorKey=key;
+    exteriorThemedSources=key?activeKeys.flatMap(k=>{
+      const t=tileCache.get(k);
+      if(!t?.entity.enabled||t.workerSeed!==WORLD_SEED)return [];
+      const props:ThemedWorldSource["props"]=[
+        ...(allowMarketDressing?t.marketDressing??[]:[]).map(row=>({
+          id:row.id,art:{family:"market" as const,kind:row.kind,variant:row.variant},
+          x:row.x,z:row.z,y:row.y+marketPropRecipe(row.kind,row.variant).sizeM[1]*.5,yaw:row.yaw,
+        })),
+        ...(t.poiDressing??[]).map(row=>({
+          id:row.id,art:{family:"poi" as const,kind:row.model,variant:row.variant},
+          x:row.x,z:row.z,y:row.y,yaw:row.yaw,
+        })),
+      ];
+      return props.length?[{id:"exterior/"+k,serial:t.serial,props}]:[];
+    }):[];
+    return exteriorThemedSources;
+  }
+  function updateThemedWorld(){
     const source=verifiedOpenUndergroundSource()??verifiedOpenResidenceSource();
     if(source!==residenceSourceRoster[0])residenceSourceRoster=source?[source]:[];
-    if(source&&!themedRequested){
+    const inside=Boolean(source)||caveDraw?.motion?.currentSide()==="underground";
+    const close=ready&&projectionTransition<=.001&&!bridgeInspectionAngle&&tileLayerVisible("closeDetail")&&view.halfHeight*CANONICAL_METRES_PER_SOURCE_UNIT<=90;
+    const sources=inside?residenceSourceRoster:updateThemedExterior(Boolean(close));
+    if(sources.length&&!themedRequested){
       themedRequested=true;
       void import("./themed-world-scene.ts").then(({createThemedWorldScene})=>{
         themedScene=createThemedWorldScene(app,flatRoot,renderFrame,bytes=>{
@@ -5283,10 +5313,9 @@ async function start() {
         });
       }).catch(error=>{console.warn("Themed objects unavailable",error);});
     }
-    themedScene?.update(residenceSourceRoster,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,graphicsPreferences.quality);
+    themedScene?.update(sources,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,graphicsPreferences.quality);
   }
-  let marketTiles:{serial:number;receipts:NonNullable<TileGeometry["marketDressing"]>}[]=[];
-  const allowMarketDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("market-dressing")!=="off";
+
   let billboardSelectionKey="", billboardTiles:readonly BillboardInput[]=[];
   app.on("update", (dt: number) => {
     if (rendererState.phase === "lost") return;
@@ -5373,26 +5402,6 @@ async function start() {
         .catch(error=>console.warn("Field crop cards could not be displayed",error));
     }
     fieldCrops?.update(cropsVisible,cropTiles,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,camera,daylightTintUniform);
-    const marketsVisible=allowMarketDressing&&ready&&projectionTransition<=.001&&!bridgeInspectionAngle&&
-      tileLayerVisible("closeDetail")&&rabbitHalfHeightM<=90;
-    const marketKey=marketsVisible?activeKeys.map(k=>{const t=tileCache.get(k);return t?.entity.enabled&&t.marketDressing?t.serial:0;})
-      .filter(n=>n!==0).join(","):"";
-    if(marketKey!==marketSelection){
-      marketSelection=marketKey;
-      marketTiles=marketsVisible?activeKeys.flatMap(k=>{
-        const t=tileCache.get(k);
-        return t?.entity.enabled&&t.marketDressing?[{serial:t.serial,receipts:t.marketDressing}]:[];
-      }):[];
-    }
-    if(marketTiles.length&&!marketRequested){
-      marketRequested=true;
-      void import("./world-market-prop-scene.ts").then(({createWorldMarketPropScene})=>{
-        marketScene=createWorldMarketPropScene(app,flatRoot,renderFrame);
-      }).catch(error=>console.warn("Market dressing could not be displayed",error));
-    }
-    marketScene?.update(marketsVisible,marketTiles,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,graphicsPreferences.quality);
-
-
     // Once the close camera is ready, the geometric margin counts even if
     // scenery hides an animal or the nature layer is switched off.
     const animalView = inspection ? inspectionViewPoint(inspection.frame, inspection.pose) : view;
@@ -6199,7 +6208,7 @@ async function start() {
       syncSunkenSkirtPresentation();
       syncResidenceDoorAction();
     }
-    updateThemedInteriors();
+    updateThemedWorld();
     if (layers.grid && !globeShown)
       for (const key of activeKeys) {
         const t = tileCache.get(key)!.tile;
@@ -6306,7 +6315,7 @@ async function start() {
   Object.defineProperty(window, "advisorWorld", {
     value: {
       seed: WORLD_SEED,
-      ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:marketTiles.length,graphics:marketScene?.evidence()}),themedDressingEvidence:()=>({owners:residenceSourceRoster.map(t=>t.id),graphics:themedScene?.evidence()})}:{}),
+      ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:exteriorThemedSources.length,graphics:themedScene?.evidence()}),themedDressingEvidence:()=>({owners:[...residenceSourceRoster,...exteriorThemedSources].map(t=>t.id),graphics:themedScene?.evidence()})}:{}),
       ...(residenceLocalEvidence ? { residencePrewarmEvidence: () => ({
         completed: residencePrewarmCompleted, last: lastResidencePrewarm ?? null,
         intentPending:Boolean(pendingResidenceDoor), roadPrepared:residenceDraw?.road!==undefined,

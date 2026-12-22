@@ -97,7 +97,9 @@ export type GeometryBufferSet = Record<
 export function estimateGeometryBytes(data: object): number {
   const cropFields=(data as {fieldCropFields?:Float64Array}).fieldCropFields;
   const dressing=(data as {marketDressing?:readonly {id:string;kind:string}[]}).marketDressing;
+  const poi=(data as {poiDressing?:readonly {id:string;owner:string;model:string}[]}).poiDressing;
   let bytes = cropFields?.byteLength ?? 0;
+  if(poi)for(const p of poi)bytes+=96+2*(p.id.length+p.owner.length+p.model.length);
   if(dressing)for(const row of dressing)bytes+=112+2*(row.id.length+row.kind.length);
   // Skip the per-building window-glow table: it is a list, not one buffer set.
   for (const geometry of Object.values(data) as Partial<GeometryBufferSet[string]>[]) {

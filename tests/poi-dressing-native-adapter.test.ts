@@ -44,6 +44,8 @@ test("tagged offering uses the actual shrine plinth top, and missing, misaligned
  const {input}=shrine,normal=planNativePoiDressing(input),n=5+input.site.variant%2;
  // Existing SiteBuilder emits two boxes per upright stone, then the dais.
  const tagged=planNativePoiDressing({...input,offeringSurfaceStart:n*2*30});
+ assert.deepEqual(shrine.mesh.poiDressing,tagged,"production range capture preserves the actual tagged support");
+ assert.deepEqual(ruin.mesh.poiDressing,planNativePoiDressing(ruin.input),"production decoration uses the same owner receipts");
  const unphysical=planNativePoiDressing({...input,offeringSurfaceStart:n*2*30+1});
  assert.ok(normal.length>0&&normal.every(p=>MEDIEVAL_POI_DRESSING_ART[p.model].anchor==="ground-foot"));
  assert.ok(tagged.some(p=>p.model==="offering-vessel"||p.model==="votive-incense-dish"));
