@@ -41,6 +41,9 @@ import { DEFAULT_GRAPHICS, FPS_DISTANCES, GRAPHICS_PREFERENCES_KEY, GRAPHICS_QUA
 import {FIELD_CROP_CLOSE_M} from "./field-crop-cards.ts";
 import type {CropTile,createFieldCropScene} from "./field-crop-scene.ts";
 import type {createWorldMarketPropScene} from "./world-market-prop-scene.ts";
+import type {createThemedWorldScene,ThemedWorldSource} from "./themed-world-scene.ts";
+import {residenceDressingRuntime} from "./residence-dressing-runtime.ts";
+import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
 import {beginDoorInspection,inspectionEntryPlanAt,type InspectionDoorCandidateReceipt} from "./inspection-entry-target.ts";
@@ -480,7 +483,7 @@ let pendingResidenceDoor:ResidenceDoorIntent|undefined;
 type ResidencePacket = NonNullable<ReturnType<typeof buildResidenceTileShell>>;
 let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:number;
   mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];originalIndices:Uint32Array;openedRooms:Set<string>;
-  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"]}|undefined;
+  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;themedPacket?:ResidencePacket}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
 let residenceOpenDraw:{key:string;serial:number;id:string;mesh:pc.Mesh;original:Uint32Array;road?:ResidenceRoadDraw;
@@ -2265,6 +2268,18 @@ function tryResidenceOpen(){
   if(road)road.instance.mesh=road.replacement;
   shell.road=undefined; // transferred, not another retained copy
   residenceOpenDraw={key:shell.key,serial:shell.serial,id:shell.id,mesh,original,road,walk,frame:view.frame,debugOnly:residenceDoorMode(source)==="debug"};
+  if(shell.themedPacket&&owner.workerSeed===WORLD_SEED){
+    const packet=shell.themedPacket;
+    shell.themedPacket=undefined;
+    const installed={tileKey:packet.tileKey,serial:owner.serial,seed:owner.workerSeed,interiorId:shell.id};
+    const opened={tileKey:residenceOpenDraw.key,serial:residenceOpenDraw.serial,seed:WORLD_SEED,interiorId:residenceOpenDraw.id};
+    const dressing=residenceDressingRuntime(packet,installed,opened);
+    if(dressing.length)shell.themed={id:"residence/"+shell.id,serial:shell.serial,props:dressing.map(d=>{
+      const c=d.worldCenter,q=d.worldFront,u=sourceUnitsPerMetreAt(c.z);
+      return {id:d.id,art:{family:"residence",kind:d.recipe.key,variant:d.recipe.condition==="maintained"?0:1},
+        x:c.x,z:c.z,y:c.y,yaw:Math.atan2(wrapX(q.x-c.x)/u.x,(q.z-c.z)/u.z)};
+    })};
+  }
   if(shell.physicsProps?.length&&shell.livedIn) {
     const ownerOpen=residenceOpenDraw,specs=shell.physicsProps,furniture=shell.livedIn;
     void import("./residence-prop-pilot-render.ts").then(({mountResidencePropPilot,readPilotFractures,writePilotFractures})=>{
@@ -2424,7 +2439,7 @@ function syncResidenceDraw() {
   cachedGeometryBytes+=bytes;
   uploadsThisFrame++;
   maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
-  residenceDraw={key,serial:owner.serial,id:source.interiorId,entity,bytes,
+  residenceDraw={key,serial:owner.serial,id:source.interiorId,entity,bytes,themedPacket:packet.livedIn?packet:undefined,
     mesh,roomLeaves:packet.mesh.roomLeaves,originalIndices:packet.mesh.geometry.indices,openedRooms:new Set(),
     placement:packet.placement,room:packet.shell.floors[0].panels[0],plan:packet.shell,floorYM:packet.floor.floorY,physicsProps:packet.physicsProps,livedIn:packet.livedIn};
 }
@@ -5216,6 +5231,36 @@ async function start() {
   let groundBillboards:ReturnType<typeof createGroundBillboardDriver>|undefined, groundBillboardRequested=false;
   let fieldCrops:ReturnType<typeof createFieldCropScene>|undefined,cropRequested=false,cropTiles:CropTile[]=[],cropKey="";
   let marketScene:ReturnType<typeof createWorldMarketPropScene>|undefined,marketRequested=false,marketSelection="";
+  let themedScene:ReturnType<typeof createThemedWorldScene>|undefined,themedRequested=false;
+  let residenceSourceRoster:readonly ThemedWorldSource[]=[];
+  function verifiedOpenResidenceSource(){
+    const view=inspection,draw=residenceDraw,open=residenceOpenDraw;
+    if(!view||!draw?.themed||!draw.entity.enabled||open?.frame!==view.frame||
+       open.serial!==draw.serial||open.id!==draw.id||open.key!==draw.key)return;
+    const owner=tileCache.get(draw.key);
+    if(!owner?.entity.enabled||owner.serial!==draw.serial||owner.workerSeed!==WORLD_SEED)return;
+    const feet=inspectionViewPoint(view.frame,view.pose),local=draw.placement.fromWorld({...feet,y:view.pose.feet.y});
+    if(local.inwardM<=.12||local.inwardM>=draw.room[3]||local.acrossM<draw.room[0]||local.acrossM>draw.room[2])return;
+    return draw.themed;
+  }
+  function updateThemedResidence(){
+    const source=verifiedOpenResidenceSource();
+    if(source!==residenceSourceRoster[0])residenceSourceRoster=source?[source]:[];
+    if(source&&!themedRequested){
+      themedRequested=true;
+      void import("./themed-world-scene.ts").then(({createThemedWorldScene})=>{
+        themedScene=createThemedWorldScene(app,flatRoot,renderFrame,bytes=>{
+          if(uploadsThisFrame>=streamingBudget.maxUploadsPerFrame)return false;
+          const m=terrainAdmissionEstimate();
+          if(!streamingMemoryReservationFits(m.cpuBytes,m.gpuBytes,bytes,streamingBudget))return false;
+          uploadsThisFrame++;
+          maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
+          return true;
+        });
+      }).catch(error=>{console.warn("Themed objects unavailable",error);});
+    }
+    themedScene?.update(residenceSourceRoster,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,graphicsPreferences.quality);
+  }
   let marketTiles:{serial:number;receipts:NonNullable<TileGeometry["marketDressing"]>}[]=[];
   const allowMarketDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("market-dressing")!=="off";
   let billboardSelectionKey="", billboardTiles:readonly BillboardInput[]=[];
@@ -6130,6 +6175,7 @@ async function start() {
       syncSunkenSkirtPresentation();
       syncResidenceDoorAction();
     }
+    updateThemedResidence();
     if (layers.grid && !globeShown)
       for (const key of activeKeys) {
         const t = tileCache.get(key)!.tile;
@@ -6236,7 +6282,7 @@ async function start() {
   Object.defineProperty(window, "advisorWorld", {
     value: {
       seed: WORLD_SEED,
-      ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:marketTiles.length,graphics:marketScene?.evidence()})}:{}),
+      ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:marketTiles.length,graphics:marketScene?.evidence()}),themedDressingEvidence:()=>({owners:residenceSourceRoster.map(t=>t.id),graphics:themedScene?.evidence()})}:{}),
       ...(residenceLocalEvidence ? { residencePrewarmEvidence: () => ({
         completed: residencePrewarmCompleted, last: lastResidencePrewarm ?? null,
         intentPending:Boolean(pendingResidenceDoor), roadPrepared:residenceDraw?.road!==undefined,
