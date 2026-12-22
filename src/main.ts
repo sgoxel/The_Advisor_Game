@@ -5236,21 +5236,22 @@ async function start() {
   let residenceSourceRoster:readonly ThemedWorldSource[]=[];
   let caveThemedSerial=0;
   let cachedCaveThemed:{draw:CaveDraw;section:CavePacket["first"];id:string;source:ThemedWorldSource|undefined}|undefined;
-  function verifiedOpenCaveSource(){
+  function verifiedOpenUndergroundSource(){
     const draw=currentCaveDraw(inspection?.frame);
-    // Stock, unlit non-stepped cave only; mine braces and additional lighting
-    // must provide their own complete occupied footprints before admission.
-    if(!draw?.open||draw.target.kind!=="cave"||draw.motion?.currentSide()!=="underground"||
+    // Only stock non-stepped cave/mine shells are admitted. The separate
+    // lighting pilot belongs exclusively to the stepped Sunken Stair.
+    if(!draw?.open||draw.target.kind==="sunken-stair"||draw.motion?.currentSide()!=="underground"||
        draw.contact!==draw.themedSection.contact){
       cachedCaveThemed=undefined;return;
     }
     const section=draw.themedSection,id=draw.currentSection;
+    if(section.nativeFixtures?.shell!==(draw.target.kind==="mine"?"stock-mine":"stock-cave")||section.nativeFixtures.stockLights!=="none")return;
     if(cachedCaveThemed?.draw===draw&&cachedCaveThemed.section===section&&cachedCaveThemed.id===id)return cachedCaveThemed.source;
     const {key,serial,receipt}=draw.target,nativeSerial=++caveThemedSerial;
     const rows=draw.packet.dressing(WORLD_SEED,section,{interiorId:receipt.interiorId,outsideSurfaceKey:key,
       ownerSerial:serial,displaySerial:serial,collisionSerial:serial,nativeSerial,sectionId:id,
       loadedSectionKey:draw.sectionSignature,open:true,side:"underground",fixtures:{complete:true,nativeSerial,rects:[]}});
-    const source:ThemedWorldSource|undefined=rows.length?{id:"cave/"+receipt.interiorId,serial:nativeSerial,props:rows.map(row=>({
+    const source:ThemedWorldSource|undefined=rows.length?{id:draw.target.kind+"/"+receipt.interiorId,serial:nativeSerial,props:rows.map(row=>({
       id:row.id,art:{family:"natural",kind:row.model,variant:row.variant},x:row.x,z:row.z,
       y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[row.model].heightM*.5,yaw:row.yaw,
     }))}:undefined;
@@ -5267,7 +5268,7 @@ async function start() {
     return draw.themed;
   }
   function updateThemedInteriors(){
-    const source=verifiedOpenCaveSource()??verifiedOpenResidenceSource();
+    const source=verifiedOpenUndergroundSource()??verifiedOpenResidenceSource();
     if(source!==residenceSourceRoster[0])residenceSourceRoster=source?[source]:[];
     if(source&&!themedRequested){
       themedRequested=true;
