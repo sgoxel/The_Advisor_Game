@@ -120,6 +120,10 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 ### Ambient details
 
+#### [WP-S007-005-017 — Apply budgeted lightweight textures to all game surfaces](https://github.com/sgoxel/The_Advisor_Game/issues/1217)
+
+See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
+
 - WP-S007-005-001 — Show light chimney smoke at the closest zoom ([#909](https://github.com/sgoxel/The_Advisor_Game/issues/909))
 - WP-S007-005-002 — Add nearby rocks, stones and fallen logs as ground detail ([#948](https://github.com/sgoxel/The_Advisor_Game/issues/948))
 - WP-S007-005-003 — Add SEED-based cactus clusters to dry desert ([#950](https://github.com/sgoxel/The_Advisor_Game/issues/950))
@@ -289,6 +293,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 #### [WP-S010-005-020 — Control each room lamp from a house entrance panel](https://github.com/sgoxel/The_Advisor_Game/issues/1210)
 
 #### [WP-S010-005-021 ΓÇö Place indoor lighting at intervals of at most 10 m](https://github.com/sgoxel/The_Advisor_Game/issues/1214)
+
+#### [WP-S010-005-022 — Apply a lightweight rock texture to natural caves](https://github.com/sgoxel/The_Advisor_Game/issues/1216)
 
 #### [WP-S010-005-023 — Keep hinged doors visible, animated and pushable](https://github.com/sgoxel/The_Advisor_Game/issues/1219)
 
