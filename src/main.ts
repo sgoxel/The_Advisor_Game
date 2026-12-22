@@ -46,6 +46,7 @@ import {marketPropRecipe} from "./market-prop-art.ts";
 import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
 import type {createThemedWorldScene,ThemedWorldSource} from "./themed-world-scene.ts";
 import {residenceDressingRuntime} from "./residence-dressing-runtime.ts";
+import {planGenericHomeDressing} from "./residence-dressing-generic.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {MEDIEVAL_WORLD_PROP_RECIPES} from "./medieval-world-prop-recipes.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
@@ -2323,7 +2324,14 @@ function tryResidenceOpen(){
     shell.themedPacket=undefined;
     const installed={tileKey:packet.tileKey,serial:owner.serial,seed:owner.workerSeed,interiorId:shell.id};
     const opened={tileKey:residenceOpenDraw.key,serial:residenceOpenDraw.serial,seed:WORLD_SEED,interiorId:residenceOpenDraw.id};
-    const dressing=residenceDressingRuntime(packet,installed,opened);
+    const access=residenceCameraAccess(source);
+    // The stock generic renderer emits floor, roof, partitions, windows
+    // and stairs only; its known Millwell furnished pack uses its own audit.
+    // A new furniture/fixture emitter must supply its real occupancy first.
+    const dressing=packet.livedIn?residenceDressingRuntime(packet,installed,opened):
+      packet.physicsProps?.length||!access.ok||access.scope!=="camera-only"?[]:
+        planGenericHomeDressing({tile:owner.tile,packet,source,installed,opened,access,
+          inventory:{stamp:installed,complete:true,fixtures:[]}});
     if(dressing.length)shell.themed={id:"residence/"+shell.id,serial:shell.serial,props:dressing.map(d=>{
       const c=d.worldCenter,q=d.worldFront,u=sourceUnitsPerMetreAt(c.z);
       return {id:d.id,art:{family:"residence",kind:d.recipe.key,variant:d.recipe.condition==="maintained"?0:1},
@@ -2489,7 +2497,7 @@ function syncResidenceDraw() {
   cachedGeometryBytes+=bytes;
   uploadsThisFrame++;
   maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
-  residenceDraw={key,serial:owner.serial,id:source.interiorId,entity,bytes,themedPacket:packet.livedIn?packet:undefined,
+  residenceDraw={key,serial:owner.serial,id:source.interiorId,entity,bytes,themedPacket:packet,
     mesh,roomLeaves:packet.mesh.roomLeaves,geometry:packet.mesh.geometry,openedRooms:new Set(),hinges:new Map(),
     placement:packet.placement,room:packet.shell.floors[0].panels[0],plan:packet.shell,floorYM:packet.floor.floorY,physicsProps:packet.physicsProps,livedIn:packet.livedIn};
 }
