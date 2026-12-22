@@ -199,6 +199,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S009-006-001 — Persist verified SEED/version-keyed terrain/geography foundations; measure real browser-restart reuse ([#681](https://github.com/sgoxel/The_Advisor_Game/issues/681))
 - WP-S010-006-001 — Measure close-up game performance on a real Galaxy A55 ([#362](https://github.com/sgoxel/The_Advisor_Game/issues/362))
 
+#### [WP-S009-001-003 — Make startup progress reflect measured work](https://github.com/sgoxel/The_Advisor_Game/issues/1131)
+
 ### Readiness, audits & release verification
 
 - WP-S009-004-001 — Audit what the deployed game actually supports ([#38](https://github.com/sgoxel/The_Advisor_Game/issues/38))
@@ -263,10 +265,6 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 #### [WP-S010-005-014 — Make Millwell House feel inhabited with local material and a usable room corner](https://github.com/sgoxel/The_Advisor_Game/issues/1201)
 
 - WP-S010-005-001 — Walk into and back out of a home without teleporting ([#358](https://github.com/sgoxel/The_Advisor_Game/issues/358))
-
-#### [WP-S010-005-018 — Generate branching and looped underground routes from the SEED](https://github.com/sgoxel/The_Advisor_Game/issues/1208)
-
-[Enclosed circulation audit](ENCLOSED_CIRCULATION_AUDIT.md): cave, mine and dungeon must prove each physical connection within the current streaming budget.
 - WP-S010-005-002 — Let residents enter a public service and reach its workstation ([#359](https://github.com/sgoxel/The_Advisor_Game/issues/359))
 - WP-S010-005-003 — Keep the same NPC when crossing between outdoors and indoors ([#360](https://github.com/sgoxel/The_Advisor_Game/issues/360))
 - WP-S010-005-004 — Restore a real interior change after leaving and reloading ([#361](https://github.com/sgoxel/The_Advisor_Game/issues/361))
@@ -277,6 +275,18 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S010-008-002 — Create/resume player-SEED campaigns with real creation-time fantasy clock and persistent protagonist ([#510](https://github.com/sgoxel/The_Advisor_Game/issues/510))
 - WP-S010-008-003 — Restore saved game actions exactly once after restart ([#511](https://github.com/sgoxel/The_Advisor_Game/issues/511))
 - WP-S010-008-004 — Keep test clock and durable campaign saves mutually exclusive ([#1056](https://github.com/sgoxel/The_Advisor_Game/issues/1056))
+
+#### [WP-S010-005-015 — Distinguish the worked face of the Alderwick mine without adding geometry](https://github.com/sgoxel/The_Advisor_Game/issues/1204)
+
+#### [WP-S010-005-016 — Suspend surface dynamics only in deep underground interiors](https://github.com/sgoxel/The_Advisor_Game/issues/1205)
+
+#### [WP-S010-005-017 — Generate distinct house room and hallway layouts from the SEED](https://github.com/sgoxel/The_Advisor_Game/issues/1207)
+
+#### [WP-S010-005-018 — Generate branching and looped underground routes from the SEED](https://github.com/sgoxel/The_Advisor_Game/issues/1208)
+
+#### [WP-S010-005-019 — Replace floating window outlines with occupied-home light spill](https://github.com/sgoxel/The_Advisor_Game/issues/1209)
+
+#### [WP-S010-005-020 — Control each room lamp from a house entrance panel](https://github.com/sgoxel/The_Advisor_Game/issues/1210)
 
 ## STAGE S011 — Living Fauna
 
