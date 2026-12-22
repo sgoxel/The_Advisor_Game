@@ -669,13 +669,32 @@ function addSeatTree(f: Frame, lx: number, lz: number, crown: number) {
   coneAt(c, 0, 3.6, 0, crown * .44, 1.4, 6, LEAF);
   c.b.markCrown(crownStart, c.b.p.length / 3);
 }
-/** Shade tree: trunk and two foliage cones; crown 1.8 m is the 5 m tree, smaller crowns are a little lower; 23 triangles. */
-function addShadeTree(f: Frame, lx: number, lz: number, crown: number) {
+/** Low-poly broadleaf canopy for plaza shade trees. The two broad shoulder
+ * rings break the stacked-cone silhouette without another material or batch. */
+function addShadeTree(f: Frame, lx: number, lz: number, crown: number, variant: number) {
   const h = .6 + .4 * crown / 1.8;
   cuboid(f, lx, 0, lz, .24, 2.1 * h, .24, color(88, 64, 44));
   const crownStart = f.b.p.length / 3;
-  coneAt(f, lx, 1.5 * h, lz, crown, 3.5 * h, 7, LEAF);
-  coneAt(f, lx, 3.1 * h, lz, crown * .62, 1.9 * h, 6, LEAF_LIGHT);
+  // A separate stream varies the leaf masses by the square's seed and exact
+  // planted slot without advancing the existing square-layout random stream.
+  const r = seeded(variant ^ Math.imul(Math.round(lx * 128), 0x85ebca6b) ^ Math.imul(Math.round(lz * 128), 0xc2b2ae35));
+  const sides = 6, step = 2 * Math.PI / sides, phase = r() * step;
+  const lo: Point[] = [], hi: Point[] = [];
+  const shift = .08 * crown, shiftX = Math.cos(phase) * shift, shiftZ = Math.sin(phase) * shift;
+  for (let i = 0; i < sides; i++) {
+    const a = i * step + phase + (r() - .5) * .14, b = a + .16,
+      lowerR = crown * (.91 + r() * .09), upperR = crown * (.74 + r() * .12);
+    lo.push(pt(f, lx + Math.cos(a) * lowerR, (2.52 + r() * .23) * h, lz + Math.sin(a) * lowerR));
+    hi.push(pt(f, lx + shiftX + Math.cos(b) * upperR, (3.89 + r() * .31) * h, lz + shiftZ + Math.sin(b) * upperR));
+  }
+  const base = pt(f, lx, 1.5 * h, lz), top = pt(f, lx + shiftX, 5 * h, lz + shiftZ),
+    ref = pt(f, lx, 3.25 * h, lz);
+  for (let i = 0; i < sides; i++) {
+    const j = (i + 1) % sides, lit = r() > .51, face = lit ? LEAF_LIGHT : LEAF;
+    polygon(f.b, [base, lo[i], lo[j]], ref, LEAF);
+    polygon(f.b, [lo[i], hi[i], hi[j], lo[j]], ref, face);
+    polygon(f.b, [hi[i], top, hi[j]], ref, face);
+  }
   f.b.markCrown(crownStart, f.b.p.length / 3);
 }
 /** Square lamp post, the street-lamp shape at 1:1 (3.25 m post, arm, brass lantern, cap); no light of its own; 36 triangles. */
@@ -981,7 +1000,7 @@ function addSquare(ground: Frame, f: Frame, w: number, d: number, variant: numbe
       const hit = grid.find(([, x, z]) => layout.fits(x, z, treeBox, 0, 0));
       if (!hit) continue;
       layout.circles.push([hit[1], hit[2], crown]);
-      addShadeTree(p, hit[1], hit[2], crown);
+      addShadeTree(p, hit[1], hit[2], crown, variant);
     }
   } else if (trees !== "none") {
     const crown = ringTree, treeBox: Box = [-crown, crown, -crown, crown], spots: XZ[] = trees === "ring" ? ringSpots : [];
@@ -994,7 +1013,7 @@ function addSquare(ground: Frame, f: Frame, w: number, d: number, variant: numbe
     for (const [x, z] of spots) {
       if (!layout.fits(x, z, treeBox, 0, 0)) continue;
       layout.circles.push([x, z, crown]);
-      addShadeTree(p, x, z, crown);
+      addShadeTree(p, x, z, crown, variant);
     }
   }
   // Corner planters (turned along the chamfer/curve on a shaped square) or round flower beds, pulled in until they fit.

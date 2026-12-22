@@ -117,6 +117,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S007-004-008 — Preserve distant forest canopy in High FPS ([#1108](https://github.com/sgoxel/The_Advisor_Game/issues/1108))
 - WP-S007-004-009 — Let sunlight and moonlight pass through warm-dry woodland crowns in normal play ([#1127](https://github.com/sgoxel/The_Advisor_Game/issues/1127))
 - WP-S007-004-011 — Preserve the same tree silhouette across FPS detail levels ([#1140](https://github.com/sgoxel/The_Advisor_Game/issues/1140))
+- WP-S007-004-013 — Replace cone-only plaza shade trees with leafy crowns ([#1231](https://github.com/sgoxel/The_Advisor_Game/issues/1231))
 
 ### Ambient details
 
