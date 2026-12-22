@@ -1,4 +1,4 @@
-import { occupiedWindowGeometry } from "../src/night-lighting.ts";
+import { occupiedWindowGeometry, occupiedWindowTileKey } from "../src/night-lighting.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -207,4 +207,13 @@ test("night window mode distinguishes active interior, fallback and unoccupied h
   assert.equal(occupiedWindowGeometry(b,active,"a"),b.geometry);
   assert.equal(occupiedWindowGeometry(a,new Set(["b"]),"a"),undefined);
   assert.equal(occupiedWindowGeometry(a,active,"b"),a.geometry);
+});
+
+test("stable occupancy invalidates only the tile whose house gains or loses a built interior",()=>{
+  const a={code:"a",interiorGeometry:quad(7)},b={code:"b",interiorGeometry:quad(10)};
+  const lit=new Set(["a","b"]);
+  const aBefore=occupiedWindowTileKey([a],lit),bBefore=occupiedWindowTileKey([b],lit);
+  assert.notEqual(occupiedWindowTileKey([a],lit,"a"),aBefore);
+  assert.equal(occupiedWindowTileKey([b],lit,"a"),bBefore);
+  assert.equal(occupiedWindowTileKey([a],lit),aBefore);
 });

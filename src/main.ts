@@ -65,7 +65,7 @@ import { debugLog } from "./debug-log.ts";
 import { debugMode, inspectDoorMode, holdTemporaryDoor } from "./debug-mode.ts";
 import { emptyInventory, itemsHeldBy, parseInventory, seededItems, serializeInventory, type InventoryState } from "./inventory.ts";
 import { performItemTransfer } from "./item-transfer.ts";
-import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, occupiedWindowGeometry, type LitBuilding } from "./night-lighting.ts";
+import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, occupiedWindowGeometry, occupiedWindowTileKey, type LitBuilding } from "./night-lighting.ts";
 import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentMayTakeIdleWorker, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentStationaryPartialCarryover, selectedResidentVisibleInView, selectedResidentCurrentCarryover, inspectedResidentSource, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentGateWatchFocus, residentSnapshotDisplayTick, RESIDENT_SNAPSHOT_MAX_LAG_TICKS, RESIDENT_ACTOR_SCAN_BUDGET, RESIDENT_ACTOR_FIRST_LOOK_BUDGET, activeResidentWorkers, type ResidentQuery, type ResidentQueryJob, type ResidentQueryResult } from "./resident-query.ts";
 import { TIME_SCALE } from "./clock.ts";
 import { createWildernessOverlay } from "./wilderness-overlay.ts";
@@ -506,6 +506,7 @@ function retainWolfPrepared(next:(typeof uploads)[number],worldEpoch:string){
 const buildingGlowTiles = new Map<string, {
   buildings: readonly import("./geometry-core.ts").NightGlowBuilding[];
   entity: pc.Entity;
+  meshKey?: string;
 }>();
 let buildingGlowKey = "";
 /**
@@ -539,6 +540,9 @@ function refreshBuildingGlow(tick: number, force = false) {
   let rendered = 0;
   for (const [jobKey, tile] of buildingGlowTiles) {
     if (!tile.entity.enabled && !tile.entity.parent) { buildingGlowTiles.delete(jobKey); continue; }
+    const meshKey=occupiedWindowTileKey(tile.buildings,lit,activeInterior);
+    if(tile.meshKey===meshKey){if(tile.entity.enabled)rendered++;continue;}
+    tile.meshKey=meshKey;
     const merged = mergeGlowGeometry(
       tile.buildings.flatMap(building=>{
         const selected=occupiedWindowGeometry(building,lit,activeInterior);

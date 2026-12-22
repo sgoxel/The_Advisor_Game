@@ -114,6 +114,15 @@ export function occupiedWindowGeometry(
   return building.code===interiorCode ? building.interiorGeometry??building.geometry : building.geometry;
 }
 
+/** Geometry signature scoped to one tile, not every building in view. */
+export function occupiedWindowTileKey(
+  buildings: readonly Pick<NightGlowBuilding,"code"|"interiorGeometry">[],
+  lit: ReadonlySet<string>, interiorCode?: string,
+): string {
+  return JSON.stringify(buildings.filter(b=>lit.has(b.code))
+    .map(b=>[b.code,Boolean(interiorCode===b.code&&b.interiorGeometry)]));
+}
+
 /** Stable key for a lit set, so callers rebuild only on a real change. */
 export function litSetKey(codes: Iterable<string>): string {
   return [...codes].sort().join("|");
