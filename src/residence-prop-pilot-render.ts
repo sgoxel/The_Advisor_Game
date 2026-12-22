@@ -62,21 +62,26 @@ export function mountResidencePropPilot(input:PropsInput){
    if(!solver){
     const ammo=await loadOfficialPilotAmmo();
     if(!alive)return false;
-    solver=createPropSolver(ammo,4);
+    const local=createPropSolver(ammo,4,4);
     const book=profiles.bearingWall,{nearM:n,farM:f,halfWidthM:w,table}=input;
     const L=f-n,mid=(n+f)*.5,W=w*2;
-    const addFixed=(id:string,sizeM:PropVec3,at:PropVec3)=>solver!.add(id,{...book,sizeM},at);
-    addFixed("floor",[W,.20,L],[0,-.10,mid]);
-    addFixed("left",[.16,2.55,L],[-w-.08,1.275,mid]);addFixed("right",[.16,2.55,L],[w+.08,1.275,mid]);
-    addFixed("back",[W,2.55,.16],[0,1.275,f+.08]);addFixed("front",[W,2.55,.16],[0,1.275,n-.08]);
-    const [l,N,r,F,h]=table;
-    addFixed("table",[r-l,h,F-N],[(l+r)*.5,h*.5,(N+F)*.5]);
+    const addFixed=(id:string,sizeM:PropVec3,at:PropVec3)=>local.add(id,{...book,sizeM},at);
+    try{
+     addFixed("floor",[W,.20,L],[0,-.10,mid]);
+     addFixed("left",[.16,2.55,L],[-w-.08,1.275,mid]);addFixed("right",[.16,2.55,L],[w+.08,1.275,mid]);
+     addFixed("back",[W,2.55,.16],[0,1.275,f+.08]);addFixed("front",[W,2.55,.16],[0,1.275,n-.08]);
+     const [l,N,r,F,h]=table;
+     addFixed("table",[r-l,h,F-N],[(l+r)*.5,h*.5,(N+F)*.5]);
+     for(const [key,v] of visual){
+      if(!local.addPassive(key,profiles[v.spec.profile],v.centreM))throw new Error("Pilot passive collider could not be installed");
+     }
+     solver=local;
+    }catch(e){local.dispose();throw e;}
    }
    if(!born.has(id)){
-     if(!solver.add(id,profiles[item.spec.profile],item.centreM))return false;
+     if(!solver.promote(id))return false;
      born.add(id);
-     // The preview is bounded at four props. Until touched, the other
-     // items stay as cheap visible objects, not solver allocations.
+     // Only this ID moves into the dynamic budget, with no mesh replacement.
    }
    if(!solver.impulse(id,[dx/length*6,0,dz/length*6]))return false;
    lastPushed=id;pushes++;return true;
@@ -101,5 +106,5 @@ export function mountResidencePropPilot(input:PropsInput){
   visual.clear();materials.clear();born.clear();
  }
  return {visual,push,advance,dispose,report:()=>({ready:Boolean(solver),pending,error,pushes,lastPushed,
-  active:solver?.counts().dynamic??0,props:[...visual.values()].map(v=>({id:v.spec.id,slot:v.spec.slot,centreM:v.centreM}))})};
+  active:solver?.counts().dynamic??0,passive:solver?.passiveCount()??0,props:[...visual.values()].map(v=>({id:v.spec.id,slot:v.spec.slot,centreM:v.centreM}))})};
 }
