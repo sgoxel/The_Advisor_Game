@@ -40,7 +40,8 @@ export function mountResidencePropPilot(input:PropsInput){
  const visual=new Map<string,Visual>(),materials=new Map<string,pc.StandardMaterial>();
  const base=input.project(0,0,0),axis=input.project(1,0,0);
  const baseRotation=new pc.Quat().setFromEulerAngles(0,Math.atan2(base.z-axis.z,axis.x-base.x)*180/Math.PI,0),localRotation=new pc.Quat(),outRotation=new pc.Quat();
- let alive=true,error:string|undefined,pending=false,solver:ReturnType<typeof createPropSolver>|undefined,pushes=0,lastPushed:string|undefined;
+ let alive=true,error:string|undefined,pending=false,solver:ReturnType<typeof createPropSolver>|undefined,pushes=0,tosses=0,lastPushed:string|undefined,lastTossed:string|undefined;
+ let maxTossContact=0;
  for(const spec of input.specs){
   if(!(spec.profile in colours))continue;
   const p=profiles[spec.profile],entity=new pc.Entity("Physics "+spec.slot);
@@ -54,7 +55,7 @@ export function mountResidencePropPilot(input:PropsInput){
   visual.set(spec.id,{spec,entity,centreM:spec.centreM,radiusM:Math.hypot(w*.5,d*.5)});
  }
  const born=new Set<string>();
- async function push(id:string,dx:number,dz:number){
+ async function interact(id:string,dx:number,dz:number,action:"push"|"toss"){
   const item=visual.get(id),length=Math.hypot(dx,dz);
   if(!item||!alive||pending||!Number.isFinite(length)||length<.08)return false;
   pending=true;
@@ -78,19 +79,30 @@ export function mountResidencePropPilot(input:PropsInput){
      solver=local;
     }catch(e){local.dispose();throw e;}
    }
+   const before=solver.snapshot(id);
+   // A toss starts at the actual collider, not at a teleported hand position.
+   // Only accept a resting object; repeated input never stacks throw speed.
+   if(action==="toss"&&(!before||Math.hypot(...before.velocityMps)>.1||Math.hypot(...before.angularRadps)>.25))return false;
    if(!born.has(id)){
      if(!solver.promote(id))return false;
      born.add(id);
      // Only this ID moves into the dynamic budget, with no mesh replacement.
    }
-   if(!solver.impulse(id,[dx/length*6,0,dz/length*6]))return false;
-   lastPushed=id;pushes++;return true;
+   const mass=profiles[item.spec.profile].massKg;
+   const delta:PropVec3=action==="toss"
+    ?[dx/length*mass*4.2,mass*2.35,dz/length*mass*4.2]
+    :[dx/length*6,0,dz/length*6];
+   if(!solver.impulse(id,delta))return false;
+   if(action==="toss"){lastTossed=id;tosses++;maxTossContact=0;}
+   else{lastPushed=id;pushes++;}
+   return true;
   }catch(e){error=String(e);return false;}
   finally{pending=false;}
  }
  function advance(dt:number){
   if(!alive||!solver)return;
   solver.step(dt);
+  if(lastTossed)maxTossContact=Math.max(maxTossContact,solver.peakContactImpulse(lastTossed));
   for(const id of born){
    const v=visual.get(id),s=solver.snapshot(id);
    if(!s||!v)continue;
@@ -105,6 +117,7 @@ export function mountResidencePropPilot(input:PropsInput){
   for(const v of visual.values())v.entity.destroy();for(const m of materials.values())m.destroy();
   visual.clear();materials.clear();born.clear();
  }
- return {visual,push,advance,dispose,report:()=>({ready:Boolean(solver),pending,error,pushes,lastPushed,
+ return {visual,interact,advance,dispose,report:()=>({ready:Boolean(solver),pending,error,pushes,lastPushed,tosses,lastTossed,maxTossContact,
+  halfWidthM:input.halfWidthM,
   active:solver?.counts().dynamic??0,passive:solver?.passiveCount()??0,props:[...visual.values()].map(v=>({id:v.spec.id,slot:v.spec.slot,centreM:v.centreM}))})};
 }

@@ -2286,7 +2286,7 @@ function pilotPropSolids(view:InspectionSession,id:string,serial:number,b:Inspec
   }
   return out;
 }
-function pushNearbyPilotProp():boolean {
+function interactNearbyPilotProp(action:"push"|"toss"):boolean {
   const draw=residenceDraw,active=activePropsPilot,v=inspection;
   if(!active||!draw||!v?.pose.grounded||active.id!==draw.id||active.serial!==draw.serial||residenceOpenDraw?.frame!==v.frame)return false;
   const local=(d:number)=>{
@@ -2318,7 +2318,7 @@ function pushNearbyPilotProp():boolean {
     best={id,distance:d};
   }
   if(!best)return false;
-  void active.pilot.push(best.id,dx,dz);
+  void active.pilot.interact(best.id,dx,dz,action);
   return true;
 }
 function clearResidenceDraw() {
@@ -3835,8 +3835,8 @@ function setupControls() {
     };
   window.addEventListener("keydown", measureInput<KeyboardEvent>((event) => {
     if ($<HTMLDialogElement>("graphics-settings").open) return;
-    if(residencePropPilotEvidence&&event.code==="KeyF"&&!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&
-      document.activeElement===canvas&&document.pointerLockElement===canvas&&pushNearbyPilotProp()){event.preventDefault();return;}
+    if(residencePropPilotEvidence&&(event.code==="KeyF"||event.code==="KeyG")&&!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&
+      document.activeElement===canvas&&document.pointerLockElement===canvas&&interactNearbyPilotProp(event.code==="KeyG"?"toss":"push")){event.preventDefault();return;}
     if(event.code==="KeyE"&&!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&
        document.activeElement===canvas&&document.pointerLockElement===canvas&&offerResidenceDoor()){
       event.preventDefault();return;
