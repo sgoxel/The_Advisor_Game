@@ -9,6 +9,8 @@ Baseline: `fa6e5c15`. This is a plan audit, not a claim of a new shipped route.
 | Mine | `planMineInterior` chains the mouth, entry chamber, three braced tunnel segments and work chamber. | No separately walkable branches or loops, despite variant dimensions. |
 | Dungeon | `planSunkenStairInterior` links entrance stairs, landing, turns, junction, hall and two pockets. | Branches terminate. No second physically walkable route between the same junctions. |
 
+Castles and other large public buildings also belong in the review. #1135 and the interior architecture specify a first enterable cluster, but no castle-specific generated floor-plan runtime was identified in this baseline. Verify an actual entrance and cluster before claiming those interiors are covered.
+
 Implementation boundaries:
 - Start with a single bounded cave cycle that departs from the main route after the entrance hall and rejoins farther underground. Keep its doorway, exit ownership and neighbouring-tile protection unchanged. The branching recipe remains an independent option.
 - A mine may branch along an excavated side drift; add a return drift only when the level, room supports and clearance fit. A dungeon may reconnect using walled stone passages around a chamber. No decorative closed loop presented as a traversable route.
