@@ -2,7 +2,7 @@ import type {CaveMouthFootprint} from "./cave-mouth-approach.ts";
 import {planCaveInterior, type CaveInteriorPlan} from "./cave-room-plan.ts";
 import {planMineInterior} from "./mine-route-plan.ts";
 import {MEDIEVAL_WORLD_PROP_RECIPES,medievalWorldPropVariant,type MedievalWorldPropKind} from "./medieval-world-prop-recipes.ts";
-import {fitMossGradeRack,MOSS_GRADE_RACK} from "./mine-grade-rack.ts";
+import {fitMineGradePlane,MOSS_GRADE_RACK,SHALLOW_ORE_TUB} from "./mine-grade-rack.ts";
 import {planWorldPropOwner, type WorldPropAnchor, type WorldPropKind, type WorldPropRecipe} from "./world-prop-placement.ts";
 
 export const UNDERGROUND_DRESSING_ZONE_LIMIT=3;
@@ -36,7 +36,7 @@ const MODELS={
   "wood-support-offcut":"mine-workbench", "debris-pile":"mine-tailings",
 } as const satisfies Partial<Record<WorldPropKind,MedievalWorldPropKind>>;
 type Kind=keyof typeof MODELS;
-type Model=typeof MODELS[Kind]|typeof MOSS_GRADE_RACK.model;
+type Model=typeof MODELS[Kind]|typeof MOSS_GRADE_RACK.model|typeof SHALLOW_ORE_TUB.model;
 export type UndergroundDressingReceipt=Readonly<{
   id:string;anchorKey:string;interiorId:string;sectionId:string;theme:"cave-natural"|"mine-worked";
   model:Model;variant:number;x:number;z:number;floorYM:number;yaw:number;
@@ -152,9 +152,11 @@ export function planUndergroundThemedDressing(input:UndergroundDressingInput):re
   });
   const rows:UndergroundDressingReceipt[]=placed.map(p=>({id:p.id,anchorKey:p.anchorKey,interiorId:mouth.interiorId,sectionId:room.id,theme,
     model:MODELS[p.kind as Kind],variant:p.variant,x:p.x,z:p.z,floorYM:p.y,yaw:p.yaw}));
-  const pilot=MOSS_GRADE_RACK,{x,z,model}=pilot;
-  if(!mine||seed!==pilot.seed||mouth.interiorId!==pilot.interiorId||
-     cx!==0||Math.abs(cz-25.8)>1e-8||r!==3.5||room.clearanceM!==3.75||Math.abs(heading)>1e-8||
+  const moss=mouth.interiorId===MOSS_GRADE_RACK.interiorId,
+    pilot=moss?MOSS_GRADE_RACK:SHALLOW_ORE_TUB,{x,z,model}=pilot;
+  if(!mine||seed!==pilot.seed||mouth.interiorId!==pilot.interiorId||mine.variant!==(moss?"deep-braced":"shallow-braced")||
+     cx!==0||Math.abs(cz-(moss?25.8:22.6))>1e-8||r!==(moss?3.5:2.85)||
+     room.clearanceM!==(moss?3.75:3.30)||Math.abs(heading)>1e-8||
      !keepouts.rects.some(q=>q.kind==="portal")||keepouts.rects.filter(q=>q.kind==="rail").length<2||
      keepouts.rects.filter(q=>q.kind==="structure").length<6)return rows;
   const {minPathBufferM}=MEDIEVAL_WORLD_PROP_RECIPES[model];
@@ -162,14 +164,14 @@ export function planUndergroundThemedDressing(input:UndergroundDressingInput):re
   // Same route/rim/fixture guards as ordinary dressing, preserving *all*
   // admitted placements during overlap checking. Never evict an obstacle.
   if(!clearance(x,z,radius,minPathBufferM)||placed.some(p=>hitsRect(x,z,radius,p.bounds)))return rows;
-  const support=fitMossGradeRack(room.id,floorAt);
+  const support=fitMineGradePlane(pilot,room.id,floorAt);
   if(!support)return rows;
   if(rows.length>=UNDERGROUND_DRESSING_ZONE_LIMIT){
     const i=rows.map(p=>p.model).lastIndexOf("mine-tailings");
     if(i<0)return rows; // Do not replace a non-tailings authored dressing item.
     rows.splice(i,1);
   }
-  const key=room.id+"/surveyed-tool-rack-grade18-v1";
+  const key=room.id+(moss?"/surveyed-tool-rack-grade18-v1":"/surveyed-sample-tub-grade18-v1");
   rows.push({id:JSON.stringify([seed,owner,"theme-prop-v1",key]),anchorKey:key,interiorId:mouth.interiorId,
     sectionId:room.id,theme:"mine-worked",model,variant:medievalWorldPropVariant(seed,owner,key,model),
     x,z,floorYM:support.floorYM,yaw:0});
