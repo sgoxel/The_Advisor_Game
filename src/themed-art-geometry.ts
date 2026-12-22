@@ -1,0 +1,79 @@
+import {buildMarketProp,marketPropRecipe,MARKET_PROP_KINDS,type MarketPropKind} from "./market-prop-art.ts";
+import {buildResidenceDressing,residenceDressingRecipe,RESIDENCE_DRESSING_KINDS,type ResidenceDressingKind} from "./residence-dressing-art.ts";
+import {buildMedievalWorldProp,MEDIEVAL_WORLD_PROP_RECIPES,type MedievalWorldPropKind} from "./medieval-world-prop-recipes.ts";
+import {buildMedievalPoiDressingArt,MEDIEVAL_POI_DRESSING_ART,type MedievalPoiDressingKind} from "./medieval-poi-dressing-art.ts";
+type XYZ=readonly [number,number,number];
+type Band=0|1|2;
+type Builder={quad(a:XYZ,b:XYZ,c:XYZ,d:XYZ,rgb:XYZ,band?:Band):void;box(x:number,y:number,z:number,w:number,h:number,d:number,rgb:XYZ,band?:Band):void};
+export type ThemedArtKey=
+ {family:"market";kind:MarketPropKind;variant:0|1}|
+ {family:"residence";kind:ResidenceDressingKind;variant:0|1}|
+ {family:"natural";kind:MedievalWorldPropKind;variant:number}|
+ {family:"poi";kind:MedievalPoiDressingKind;variant:number};
+const WORLD_MAX_TRIANGLES=384;
+export const themedArtId=(art:ThemedArtKey)=>art.family+"/"+art.kind+"/"+art.variant;
+export function themedArtGeometry(art:ThemedArtKey){
+ const {variant}=art;
+ if(!Number.isInteger(variant)||variant<0)return undefined;
+ let sizeM:XYZ,maxTriangles:number,emit:(b:Builder)=>void;
+ switch(art.family){
+ case "market":{
+  if(!MARKET_PROP_KINDS.includes(art.kind)||art.variant>1)return undefined;
+  const r=marketPropRecipe(art.kind,art.variant);
+  sizeM=r.sizeM;maxTriangles=r.maxTriangles;emit=b=>buildMarketProp(b,r);break;
+ }
+ case "residence":{
+  if(!RESIDENCE_DRESSING_KINDS.includes(art.kind)||art.variant>1)return undefined;
+  const r=residenceDressingRecipe(art.kind,variant===0?"maintained":"worn");
+  sizeM=r.sizeM;maxTriangles=r.maxTriangles;emit=b=>buildResidenceDressing(b,r);break;
+ }
+ case "natural":{
+  if(!Object.hasOwn(MEDIEVAL_WORLD_PROP_RECIPES,art.kind))return undefined;
+  const r=MEDIEVAL_WORLD_PROP_RECIPES[art.kind];
+  if(variant>=r.variants)return undefined;
+  sizeM=[r.footprintM[0],r.heightM,r.footprintM[1]];maxTriangles=WORLD_MAX_TRIANGLES;
+  emit=b=>buildMedievalWorldProp(b,art.kind,variant);break;
+ }
+ case "poi":{
+  if(!Object.hasOwn(MEDIEVAL_POI_DRESSING_ART,art.kind))return undefined;
+  const r=MEDIEVAL_POI_DRESSING_ART[art.kind];
+  if(variant>=r.variants)return undefined;
+  sizeM=[r.footprintM[0],r.heightM,r.footprintM[1]];maxTriangles=WORLD_MAX_TRIANGLES;
+  emit=b=>buildMedievalPoiDressingArt(b,art.kind,variant);break;
+ }
+ default:return undefined;
+ }
+ const positions:number[]=[],normals:number[]=[],colors:number[]=[],uvs:number[]=[];
+ type UV=readonly [number,number];
+ function triangle(a:XYZ,b:XYZ,c:XYZ,rgb:XYZ,uv:readonly [UV,UV,UV]){
+  const ax=b[0]-a[0],ay=b[1]-a[1],az=b[2]-a[2],bx=c[0]-a[0],by=c[1]-a[1],bz=c[2]-a[2];
+  const nx=ay*bz-az*by,ny=az*bx-ax*bz,nz=ax*by-ay*bx,L=Math.hypot(nx,ny,nz);
+  if(L<1e-10)return;
+  if(!Number.isFinite(L))throw new TypeError("Nonfinite prop surface "+themedArtId(art));
+  [a,b,c].forEach((p,i)=>{
+   positions.push(...p);normals.push(nx/L,ny/L,nz/L);
+   colors.push(...rgb,255);uvs.push(...uv[i]);
+  });
+ }
+ const quad:Builder["quad"]=(a,b,c,d,rgb,band=0)=>{
+  const u=band/3+.009,U=(band+1)/3-.009,v=.025,V=.975;
+  if((a[0]===b[0]&&a[1]===b[1]&&a[2]===b[2])){
+   triangle(a,c,d,rgb,[[u,v],[U,V],[u,V]]);return;
+  }
+  triangle(a,b,c,rgb,[[u,v],[U,v],[U,V]]);
+  triangle(a,c,d,rgb,[[u,v],[U,V],[u,V]]);
+ };
+ const box:Builder["box"]=(cx,cy,cz,w,h,d,rgb,band=0)=>{
+  const x=cx-w/2,X=cx+w/2,y=cy-h/2,Y=cy+h/2,z=cz-d/2,Z=cz+d/2;
+  quad([x,y,Z],[X,y,Z],[X,Y,Z],[x,Y,Z],rgb,band);
+  quad([X,y,z],[x,y,z],[x,Y,z],[X,Y,z],rgb,band);
+  quad([X,y,Z],[X,y,z],[X,Y,z],[X,Y,Z],rgb,band);
+  quad([x,y,z],[x,y,Z],[x,Y,Z],[x,Y,z],rgb,band);
+  quad([x,Y,Z],[X,Y,Z],[X,Y,z],[x,Y,z],rgb,band);
+  quad([x,y,z],[X,y,z],[X,y,Z],[x,y,Z],rgb,band);
+ };
+ emit({quad,box});
+ const triangles=positions.length/9;
+ if(!triangles||triangles>maxTriangles)throw new RangeError(themedArtId(art)+": "+triangles+" triangles exceeds "+maxTriangles);
+ return {positions,normals,colors,uvs,triangles,sizeM};
+}
