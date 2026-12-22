@@ -481,6 +481,10 @@ class CaptureError(Exception):
     """A step, wait or page check failed."""
 
 
+class UnsettledSiteReadback(CaptureError):
+    """A real Site frame whose before/after readiness disagreed."""
+
+
 def launch(playwright: Playwright, renderer: str, chromium: str | None, channel: str | None = None,
            headed: bool = False, country_webgpu: bool = False, *, site_webgpu: bool = False) -> Browser:
     # Headed Xvfb captures use Mesa/OpenGL rather than Chromium SwiftShader:
@@ -957,10 +961,28 @@ class Session:
         self.page.screenshot(path=str(path), timeout=min(15000, self.args.timeout * 1000),
                              animations="disabled")
     def shot(self, suffix: str = "") -> None:
+        if self.name != "sites":
+            self.shot_once(suffix)
+            return
+        # A real frame can still coincide with a new refinement epoch even
+        # with uploads held. Quarantine it; reacquire actual settled evidence.
+        # Do not retry renderer errors or bypass any receipt checks.
+        for attempt in range(1, 5):
+            try:
+                self.shot_once(suffix, site_capture_attempt=attempt)
+                return
+            except UnsettledSiteReadback as error:
+                if attempt == 4:
+                    raise
+                print(f"RETRY site frame {suffix}: {error}", flush=True)
+
+    def shot_once(self, suffix: str, site_capture_attempt: int = 1) -> None:
         file = f"{self.name}-{self.profile}{'-' + suffix if suffix else ''}.png"
         path = Path(self.args.out) / file
         resident_proof = suffix in ("resident-canonical-details", "owned-home-entrance", "selected-foot-surface")
-        atomic_proof = resident_proof or self.args.site_webgpu
+        # Critical-site evidence must have the same settled frame guarantee
+        # on both renderers. The Linux GPU launcher is a separate concern.
+        atomic_proof = resident_proof or self.name == "sites" or self.args.site_webgpu
         if atomic_proof:
             # A transient `until:state.settled` can precede more terrain uploads.
             # Both the actual resident and owned doorway must be captured only
@@ -1074,6 +1096,22 @@ class Session:
             record["launcherProfile"] = "site-webgpu-swiftshader"
         if record["presentation"] is None:
             del record["presentation"]
+        if self.name == "sites":
+            record["captureAttempt"] = site_capture_attempt
+            if (not frame_settled_consistent and not
+                    (fell_back or state["error"] or post_capture_state["error"]
+                     or self.page_errors or self.console_errors)):
+                rejected = Path(self.args.out) / "rejected"
+                rejected.mkdir(exist_ok=True)
+                stem = f"{path.stem}-attempt-{site_capture_attempt}"
+                path.replace(rejected / f"{stem}.png")
+                (rejected / f"{stem}.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+                raise UnsettledSiteReadback(
+                    f"attempt {site_capture_attempt}/4, "
+                    f"pre={state['ready']}/{state['settled']}/{state['pending']} "
+                    f"post={post_capture_state['ready']}/{post_capture_state['settled']}/{post_capture_state['pending']} "
+                    f"HUD={tile_status_before!r} -> {tile_status_after!r}"
+                )
         self.records.append(record)
         write_records(self.args.out, self.records)
         print(f"captured {path}  backend={state['backend'] or '?'} detail={state['detailName']}"
