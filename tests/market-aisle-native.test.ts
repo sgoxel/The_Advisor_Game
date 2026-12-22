@@ -21,7 +21,7 @@ test("the real Corn Market centre aisle connects both street approaches, but not
   const feature=featuresFor(owner).find(f=>f.kind==="service"&&f.service==="market"&&f.name==="The Corn Market");
   assert(feature?.widthM&&feature.depthM);
   const {x,z,y,yawRad=0,widthM:w,depthM:d}=feature, c=Math.cos(yawRad),s=Math.sin(yawRad),
-    metric=sourceUnitsPerMetreAt(z), frame=new LocalRenderFrame(x,z), aisle=-.115*d, half=w/2;
+    metric=sourceUnitsPerMetreAt(z), frame=new LocalRenderFrame(home.x,home.z), aisle=-.115*d, half=w/2;
   const at=(a:number,b:number)=>({x:x+(a*c+b*s)*metric.x,z:z+(-a*s+b*c)*metric.z});
   const project=(p:{x:number;z:number})=>{const v=frame.sourceToRender(p.x,p.z);return {x:v.x*SCALE,z:v.z*SCALE};};
   const right=at(half+2,aisle),left=at(-half-1.20,aisle), middle=at(0,aisle), flank=at(0,-d/2-1.1),
@@ -104,6 +104,40 @@ test("the real Corn Market centre aisle connects both street approaches, but not
     assert(pass.heights.filter(h=>Math.abs(h-y-.18)<.001).length>200,"both trips stand on the true platform top");
     assert(pass.heights.some(h=>h>y+.025&&h<y+.15),"walking samples the physical apron before the platform");
   }
+  // Exact browser-stalled pose: the old 2 mm above-grade apron edge could
+  // block every small forward step while the native tread query was valid.
+  const stuck=project({x:-45264.08985650926,z:14768.006277970175}), capturedYaw=-.34685234999253467;
+  let onceBlocked=beginInspection(stuck.x,stuck.z,capturedYaw,world);
+  assert(onceBlocked?.grounded&&Math.abs(onceBlocked.feet.y-y)<.001);
+  for(let i=0;i<80;i++) onceBlocked=stepInspection(onceBlocked,keys,.009,world);
+  const plantedTravel=Math.hypot(onceBlocked.feet.x-stuck.x,onceBlocked.feet.z-stuck.z);
+  assert(plantedTravel>2.15&&onceBlocked.grounded&&Math.abs(onceBlocked.feet.y-y-.18)<.001,
+    JSON.stringify({plantedTravel,feet:onceBlocked.feet}));
+  let randomState=0xe5a7264b;
+  const random=()=>{
+    randomState=(Math.imul(randomState,1664525)+1013904223)>>>0;
+    return randomState/2**32;
+  };
+  // Different position phases, mild approach angles and render frame
+  // intervals at both ends; each run walks onto the slab and back to grade.
+  const phaseWitnesses=[];
+  for(const side of [-1,1]) for(let sample=0;sample<12;sample++){
+    const lateral=aisle+(random()-.5)*1.3,
+      outside=project(at(side*(half+1.65+random()*.45),lateral)),
+      inside=project(at(side*(half-1.6-random()*.35),lateral+(random()-.5)*.30));
+    let pose=beginInspection(outside.x,outside.z,0,world);
+    assert(pose?.grounded);
+    for(const [target,expectedY] of [[inside,y+.18],[outside,y]] as const){
+      for(let i=0;i<185&&distance(pose,target)>.11;i++){
+        const angle=Math.atan2(target.x-pose.feet.x,pose.feet.z-target.z),dt=sample===0?.009:.004+random()*.056;
+        pose=stepInspection({...pose,yaw:angle},keys,dt,world);
+      }
+      const gap=distance(pose,target), feetY=pose.feet.y;
+      assert(gap<=.11&&pose.grounded&&Math.abs(feetY-expectedY)<.001,
+        JSON.stringify({side,sample,gap,feetY,expectedY}));
+      phaseWitnesses.push(gap);
+    }
+  }
   const side=project(flank), flankStart=beginInspection(side.x,side.z,0,world);
   assert(flankStart,"closed flank has ordinary ground outside");
   const blocked=walk(flankStart,project(middle));
@@ -124,5 +158,6 @@ test("the real Corn Market centre aisle connects both street approaches, but not
   assert.equal(world.ground(p.x,p.z,.26),undefined,"missing owner never grants invisible support");
   t.diagnostic(JSON.stringify({finePackets:tiles.size, noTreadStopsM:untreated.gap,
     forwardEndErrorM:across.gap, reverseEndErrorM:back.gap, blockedFlankM:blocked.gap,
-    maxVisibleFootingM:Math.max(...across.heights)}));
+    maxVisibleFootingM:Math.max(...across.heights),plantedTravelM:plantedTravel,
+    approachLegs:phaseWitnesses.length,worstApproachEndErrorM:Math.max(...phaseWitnesses)}));
 });
