@@ -123,16 +123,16 @@ function ownerMark(row:Feature){
  * Call after a fine tile's stock geometry capture; caller must retire stale rows
  * with that same tile/worker/serial, and require enabled stock geometry at both
  * ownerTileKey and routeTileKey. Heights are measured ground and mesh centre. */
-type FrontageOptions=Readonly<{season?:Season;vetoSupport?:(x:number,z:number)=>boolean}>;
+type FrontageOptions=Readonly<{season?:Season;settlementCode?:string;vetoSupport?:(x:number,z:number)=>boolean}>;
 export function residenceFrontageReceipts(input:FrontageOptions&Readonly<{stamp:Stamp}>):readonly ResidenceFrontageReceipt[]{
- const {stamp:{tile,workerSeed,serial},season,vetoSupport}=input;
+ const {stamp:{tile,workerSeed,serial},season,settlementCode,vetoSupport}=input;
  if(!Number.isSafeInteger(serial)||serial<1)return [];
- return nativeResidenceFrontage({tile,workerSeed,season,vetoSupport}).map(row=>({...row,serial}));
+ return nativeResidenceFrontage({tile,workerSeed,season,settlementCode,vetoSupport}).map(row=>({...row,serial}));
 }
 /** Detached worker rows are bound to the real installed serial only by the
  * accepting tile cache after the exact seed and native snapshot match. */
 export function nativeResidenceFrontage(input:FrontageOptions&Readonly<{tile:Tile;workerSeed:string}>):readonly NativeResidenceFrontage[]{
- const {tile,workerSeed,season=SEASONS[h(WORLD_SEED,"residence-season")%4],vetoSupport}=input;
+ const {tile,workerSeed,season=SEASONS[h(WORLD_SEED,"residence-season")%4],settlementCode,vetoSupport}=input;
  if(workerSeed!==WORLD_SEED||!trueTile(tile,MAX_LEVEL)||!SEASONS.includes(season))return [];
  const parent=tileForPosition(tile.minX+1,tile.minZ+1,SURVEY_LEVEL),features=canonicalSurvey(parent);
  if(!features)return [];
@@ -141,7 +141,7 @@ export function nativeResidenceFrontage(input:FrontageOptions&Readonly<{tile:Til
  const output:NativeResidenceFrontage[]=[];
  for(const home of features.filter(f=>f.kind==="residence"&&f.x>=tile.minX-1.6&&f.x<=tile.minX+tile.size+1.6&&f.z>=tile.minZ-1.6&&f.z<=tile.minZ+tile.size+1.6)){
   const mark=ownerMark(home);
-  if(!mark)continue;
+  if(!mark||(settlementCode!==undefined&&mark.place.code!==settlementCode))continue;
   const path=byCode.get(mark.route);
   if(!path||path.kind!=="path"||path.serviceEntrancePath||path.ownerId!==home.ownerId||
      !finite(path.yawRad??NaN,path.length??NaN)||path.length!*M<1.2||path.length!*M>=40||

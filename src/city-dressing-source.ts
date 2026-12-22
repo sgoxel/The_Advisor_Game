@@ -1,5 +1,5 @@
 import { WORLD_SEED } from "./config.ts";
-import { places,roads } from "./geography.ts";
+import { nearbyPlaces,places,roads } from "./geography.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { wrapSourceX } from "./planet.ts";
 import { settlementExteriorFor } from "./settlement-exterior.ts";
@@ -44,7 +44,17 @@ export function closedSquareVergeForTile(tile:Tile,features:readonly Feature[]){
   seed:WORLD_SEED,place:c.place,plan:c.plan,square,street,tile,survey,roads,
  }));
 }
+/** Residential pilot is independent of the Falconcross civic-only scope. */
 export function closedHomeFrontageForTile(tile:Tile){
- if(!closeCivicScope(tile))return [];
- return nativeResidenceFrontage({tile,workerSeed:WORLD_SEED});
+ if(closeCivicScope(tile))return nativeResidenceFrontage({tile,workerSeed:WORLD_SEED});
+ if(WORLD_SEED!=="ADVISOR-0126-KERRAN"||tile.size!==2)return [];
+ const x=tile.minX+1,z=tile.minZ+1;
+ if(!Number.isFinite(x)||!Number.isFinite(z))return [];
+ // Use the existing geographic bucket, not a settlement/road rebuild. Near
+ // is only a cheap gate; the owner/door/path and fine patch still have to match.
+ const place=nearbyPlaces(x,z).find(p=>p.id==="0/0/0/0"&&p.kind==="village"&&p.code.startsWith(WORLD_SEED+"/"));
+ if(!place)return [];
+ const metric=sourceUnitsPerMetreAt(place.z);
+ if(Math.hypot(wrapSourceX(x-place.x)/metric.x,(z-place.z)/metric.z)>174)return [];
+ return nativeResidenceFrontage({tile,workerSeed:WORLD_SEED,settlementCode:place.code});
 }
