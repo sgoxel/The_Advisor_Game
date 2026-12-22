@@ -1,0 +1,145 @@
+import * as pc from "playcanvas";
+import {createMedievalPropSurface} from "./medieval-prop-art.ts";
+import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
+import {elevationToRenderY,type LocalRenderFrame,type RenderPoint} from "./render-frame.ts";
+import {themedArtGeometry,themedArtId,type ThemedArtKey} from "./themed-art-geometry.ts";
+import {selectThemedRenderProps,THEMED_PROP_BUDGETS,type ThemedPropQuality} from "./themed-render-budget.ts";
+export type ThemedWorldProp=Readonly<{
+ id:string;art:ThemedArtKey;x:number;z:number;
+ /** Absolute elevation of the mesh centre, not of its support. */ y:number; yaw:number;
+}>;
+export type ThemedWorldSource=Readonly<{id:string;serial:number;props:readonly ThemedWorldProp[]}>;
+type Location=Readonly<{x:number;z:number}>;
+type VisibleProp={row:ThemedWorldProp;point:RenderPoint;group:string;triangles:number};
+type Batch={entity:pc.Entity;mesh:pc.Mesh;instance:pc.MeshInstance;capacity:number;data:Float32Array;buffer:pc.VertexBuffer;rows:readonly VisibleProp[]};
+const CELL=elevationToRenderY(16),UNIT=elevationToRenderY(1),ATLAS_BASE_BYTES=24576;
+const order=(a:string,b:string)=>a<b?-1:a>b?1:0;
+function sameRow(a:VisibleProp,b:VisibleProp){
+ const x=a.row,y=b.row;
+ return x===y||(x.id===y.id&&x.x===y.x&&x.y===y.y&&x.z===y.z&&x.yaw===y.yaw);
+}
+/** The caller passes only the active game's authoritative, current sources.
+ * An indoors/underground transition replaces the source roster, rather than
+ * letting hidden exterior props compete for the same limited GPU budget. */
+export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:LocalRenderFrame){
+ const device=app.graphicsDevice,format=pc.VertexFormat.getDefaultInstancingFormat(device);
+ const root=new pc.Entity("Themed world props",app);
+ root.enabled=false;parent.addChild(root);
+ let surface:ReturnType<typeof createMedievalPropSurface>|undefined;
+ let sources=new Map<string,ThemedWorldSource>(),active=new Set<string>(),nextOwned=0,duplicates=0;
+ const buckets=new Map<number,Map<number,VisibleProp[]>>(),groups=new Map<string,Batch>();
+ const stats=new Map<string,number|undefined>();
+ const transform=new pc.Mat4(),position=new pc.Vec3(),rotation=new pc.Quat(),scale=new pc.Vec3();
+ let lastX=NaN,lastZ=NaN,lastQuality:ThemedPropQuality|undefined,lastRebase=-1,disposed=false,uploads=0;
+ function index(){
+  const ids=new Set<string>();buckets.clear();duplicates=0;
+  for(const source of [...sources.values()].sort((a,b)=>b.serial-a.serial||order(a.id,b.id))){
+   for(const row of source.props){
+    if(!row.id||![row.x,row.y,row.z,row.yaw].every(Number.isFinite))continue;
+    if(ids.has(row.id)){duplicates++;continue;}
+    const group=themedArtId(row.art);
+    if(!stats.has(group))stats.set(group,themedArtGeometry(row.art)?.triangles);
+    const triangles=stats.get(group);if(!triangles)continue;
+    const point=frame.sourceToRender(row.x,row.z,row.y);
+    if(!Number.isFinite(point.x+point.y+point.z))continue;
+    ids.add(row.id);
+    const x=Math.floor(point.x/CELL),z=Math.floor(point.z/CELL);
+    let byX=buckets.get(z);if(!byX){byX=new Map();buckets.set(z,byX);}
+    let rows=byX.get(x);if(!rows){rows=[];byX.set(x,rows);}
+    rows.push({point,row,group,triangles});
+   }
+  }
+  nextOwned=ids.size;
+ }
+ function allocate(batch:Batch,need:number){
+  if(batch.capacity>=need)return;
+  batch.capacity=Math.min(160,2**Math.ceil(Math.log2(need)));
+  const previous=batch.buffer;
+  batch.data=new Float32Array(batch.capacity*16);
+  batch.buffer=new pc.VertexBuffer(device,format,batch.capacity,{usage:pc.BUFFER_DYNAMIC});
+  batch.instance.setInstancing(batch.buffer,false);previous.destroy();
+ }
+ function make(first:VisibleProp){
+  const geometry=themedArtGeometry(first.row.art);
+  if(!geometry)throw new Error("Missing admitted themed mesh "+first.group);
+  const mesh=new pc.Mesh(device);
+  mesh.setPositions(geometry.positions);mesh.setNormals(geometry.normals);
+  mesh.setColors32(geometry.colors);mesh.setUvs(0,geometry.uvs);mesh.update(pc.PRIMITIVE_TRIANGLES);
+  const s=geometry.sizeM.map(elevationToRenderY) as [number,number,number];
+  surface??=createMedievalPropSurface(device);
+  const instance=new pc.MeshInstance(mesh,surface.material);
+  const buffer=new pc.VertexBuffer(device,format,1,{usage:pc.BUFFER_DYNAMIC});
+  instance.setInstancing(buffer,false);instance.instancingCount=0;
+  const entity=new pc.Entity("Themed prop: "+first.group,app);
+  entity.addComponent("render",{layers:[pc.LAYERID_WORLD],meshInstances:[instance],castShadows:false,receiveShadows:true});
+  entity.enabled=false;root.addChild(entity);
+  return {entity,mesh,instance,buffer,capacity:1,data:new Float32Array(16),rows:[],scale:s};
+ }
+ function release(group:string,batch:Batch){
+  batch.entity.destroy();batch.buffer.destroy();batch.mesh.destroy();groups.delete(group);
+ }
+ const dimensions=new Map<string,readonly [number,number,number]>();
+ function update(roster:readonly ThemedWorldSource[],focus:Location,quality:ThemedPropQuality){
+  if(disposed)return;
+  const changed=roster.length!==sources.size||roster.some(s=>{
+   const p=sources.get(s.id);return !p||p.serial!==s.serial||p.props!==s.props;
+  });
+  if(changed)sources=new Map(roster.map(s=>[s.id,s]));
+  const moved=lastRebase!==frame.stats.rebases;
+  if(changed||moved){index();lastRebase=frame.stats.rebases;}
+  if(!changed&&!moved&&lastX===focus.x&&lastZ===focus.z&&lastQuality===quality)return;
+  lastX=focus.x;lastZ=focus.z;lastQuality=quality;
+  const at=frame.sourceToRender(focus.x,focus.z),max=THEMED_PROP_BUDGETS[quality].radiusM*UNIT;
+  const candidates:(VisibleProp&{id:string;distanceM:number})[]=[];
+  if(Number.isFinite(at.x+at.z))for(let z=Math.floor((at.z-max)/CELL);z<=Math.floor((at.z+max)/CELL);z++){
+   const byX=buckets.get(z);if(!byX)continue;
+   for(let x=Math.floor((at.x-max)/CELL);x<=Math.floor((at.x+max)/CELL);x++){
+    for(const p of byX.get(x)??[]){
+     const distanceM=Math.hypot(p.point.x-at.x,p.point.z-at.z)/UNIT;
+     candidates.push({...p,id:p.row.id,distanceM});
+    }
+   }
+  }
+  const selected=selectThemedRenderProps(candidates,quality,active).selected;
+  const wanted=new Map<string,VisibleProp[]>();
+  active=new Set(selected.map(p=>p.id));
+  for(const p of selected){
+   let list=wanted.get(p.group);if(!list){list=[];wanted.set(p.group,list);}
+   list.push(p);
+  }
+  // Promptly discard GPU storage from a withdrawn source/different theme.
+  for(const [key,b] of groups)if(!wanted.has(key)){release(key,b);dimensions.delete(key);}
+  for(const [key,rows] of wanted){
+   let old=groups.get(key);
+   if(!old){const b=make(rows[0]);old=b;dimensions.set(key,b.scale);groups.set(key,b);}
+   rows.sort((a,b)=>order(a.row.id,b.row.id));
+   if(!moved&&old.rows.length===rows.length&&rows.every((p,i)=>sameRow(p,old!.rows[i])))continue;
+   allocate(old,rows.length);scale.set(...dimensions.get(key)!);
+   for(let i=0;i<rows.length;i++){
+    const {row,point}=rows[i],u=sourceUnitsPerMetreAt(row.z);
+    const ahead=frame.sourceToRender(row.x+Math.sin(row.yaw)*u.x,row.z+Math.cos(row.yaw)*u.z,row.y);
+    position.set(point.x,point.y,point.z);
+    rotation.setFromEulerAngles(0,Math.atan2(ahead.x-point.x,ahead.z-point.z)*180/Math.PI,0);
+    old.data.set(transform.setTRS(position,rotation,scale).data,i*16);
+   }
+   if(!old.buffer.setData(old.data))throw new Error("Themed instance buffer upload failed");
+   uploads++;old.rows=rows;old.instance.instancingCount=rows.length;old.entity.enabled=true;
+  }
+  root.enabled=selected.length>0;
+ }
+ function dispose(){
+  if(disposed)return;disposed=true;app.off("destroy",dispose);
+  for(const [key,b] of groups)release(key,b);
+  root.destroy();surface?.dispose();surface=undefined;
+  dimensions.clear();sources.clear();active.clear();stats.clear();buckets.clear();nextOwned=0;
+ }
+ app.once("destroy",dispose);
+ return {update,dispose,evidence(){
+  let triangles=0,instanceBytes=0;
+  for(const b of groups.values()){
+   triangles+=b.rows.length*(b.rows[0]?.triangles??0);instanceBytes+=b.data.byteLength;
+  }
+  return {count:active.size,draws:groups.size,triangles,instanceBytes,uploads,
+   ids:[...active].sort(order),ownedReceipts:nextOwned,duplicateReceipts:duplicates,atlasBaseBytes:surface?ATLAS_BASE_BYTES:0};
+ }};
+}
