@@ -1,3 +1,4 @@
+import type {ResidenceLivedInPlan,FurnitureBox} from "./residence-lived-in-plan.ts";
 import type {Geometry,StructureSurfaceRange} from "./geometry-core.ts";
 import type {planResidenceShell} from "./residence-shell.ts";
 import type {ResidenceEntryWorldPoint} from "./residence-entry-placement.ts";
@@ -11,6 +12,7 @@ export function buildResidenceShellMesh(
  shell:Shell, project:(x:number,z:number,y:number)=>ResidenceEntryWorldPoint,
  groundFloorRenderLiftM=0,
  outerWallsFromFacade=false,
+ livedIn?:ResidenceLivedInPlan,
 ):{geometry:Geometry; supports:readonly StructureSurfaceRange[];roomLeaves:readonly RoomLeafRange[]}|undefined{
  const a0=project(0,0,0),px=project(1,0,0),pz=project(0,1,0);
  const orientation=(px.x-a0.x)*(pz.z-a0.z)-(px.z-a0.z)*(pz.x-a0.x);
@@ -70,6 +72,40 @@ export function buildResidenceShellMesh(
      const start=indices.length;
      box(left,0,z-.04,right,height,z+.04,LEAF);
      roomLeaves.push({doorKey:partition.doorKey,start,end:indices.length});
+   }
+   if(livedIn){
+     // Render-only, appended after the original floor support and door ranges.
+     const lift=groundFloorRenderLiftM+.003;
+     const worn=livedIn.condition==="worn";
+     const wood=worn?[112,77,47,255]:[141,97,60,255];
+     const end=worn?[153,110,66,255]:[173,127,79,255];
+     const furniture=([x,z,X,Z,y]:FurnitureBox,leg:number,top:number)=>{
+       box(x,y-top+lift,z,X,y+lift,Z,end);
+       for(const a of [x+.045,X-leg-.045]) for(const b of [z+.04,Z-leg-.04])
+         box(a,lift,b,a+leg,y-top+lift,b+leg,wood);
+     };
+     furniture(livedIn.table,.085,.075);
+     furniture(livedIn.stool,.063,.065);
+     // Thin inlaid floor planks and a low stone wainscot, one existing
+     // material and no new draw call. Stone is below the verified windows.
+     const {halfWidthM:w,nearM:n,farM:f}=livedIn;
+     const pz=n+.43,qz=f-.12;
+     for(let i=0;i<22;i++){
+       const x=-w+.024+(2*w-.048)*i/22,X=-w+.024+(2*w-.048)*(i+1)/22;
+       const bias=((i*17)%7-3)*4;
+       quad([[x,lift,pz],[x,lift,qz],[X-.012,lift,qz],[X-.012,lift,pz]],
+         [wood[0]+bias,wood[1]+bias,wood[2]+bias,255]);
+     }
+     const wallX=-w+.014, near=n+.72, far=f-.15;
+     for(let row=0;row<4;row++){
+       const y=.09+row*.19,Y=y+.165;
+       for(let j=0;j<Math.ceil((far-near)/.48)+1;j++){
+         const z=Math.max(near,near+(j-(row%2)*.5)*.48),Z=Math.min(far,near+(j+1-(row%2)*.5)*.48-.022);
+         if(Z-z<.09)continue;
+         const bias=((row*23+j*11)%6-3)*5;
+         quad([[wallX,y,z],[wallX,Y,z],[wallX,Y,Z],[wallX,y,Z]],[123+bias,116+bias,101+bias,255]);
+       }
+     }
    }
  } catch(error){if(error instanceof RangeError)return undefined;throw error;}
  return {geometry:{positions:Float32Array.from(positions),indices:Uint32Array.from(indices),
