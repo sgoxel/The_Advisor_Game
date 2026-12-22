@@ -99,7 +99,11 @@ export function estimateGeometryBytes(data: object): number {
   const dressing=(data as {marketDressing?:readonly {id:string;kind:string}[]}).marketDressing;
   const poi=(data as {poiDressing?:readonly {id:string;owner:string;model:string}[]}).poiDressing;
   const street=(data as {streetDressing?:readonly {id:string;ownerCode:string;routeCode:string;kind:string}[]}).streetDressing;
+  const civic=(data as {civicDressing?:readonly {id:string;owner:string;key:string}[]}).civicDressing;
+  const frontage=(data as {frontageDressing?:readonly {id:string;ownerCode:string;routeCode:string;residentId:string;tileKey:string;ownerTileKey:string;routeTileKey:string}[]}).frontageDressing;
   let bytes = cropFields?.byteLength ?? 0;
+  if(civic)for(const p of civic)bytes+=120+2*(p.id.length+p.owner.length+p.key.length);
+  if(frontage)for(const p of frontage)bytes+=224+2*(p.id.length+p.ownerCode.length+p.routeCode.length+p.residentId.length+p.tileKey.length+p.ownerTileKey.length+p.routeTileKey.length);
   if(street)for(const p of street)bytes+=136+2*(p.id.length+p.ownerCode.length+p.routeCode.length+p.kind.length);
   if(poi)for(const p of poi)bytes+=96+2*(p.id.length+p.owner.length+p.model.length);
   if(dressing)for(const row of dressing)bytes+=112+2*(row.id.length+row.kind.length);
