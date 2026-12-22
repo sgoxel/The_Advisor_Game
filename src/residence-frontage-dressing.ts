@@ -41,6 +41,7 @@ export type ResidenceFrontageReceipt=Readonly<Point & {
  slot:string;model:Model;art:ThemedArtKey;season:Season;anchorYM:number;y:number;yaw:number;
  sizeM:readonly [number,number,number];physics:"static-dressing";
 }>;
+export type NativeResidenceFrontage=Omit<ResidenceFrontageReceipt,"serial">;
 const finite=(...n:number[])=>n.every(Number.isFinite);
 function h(...keys:string[]){
  const s=JSON.stringify(keys);let v=2166136261;
@@ -122,18 +123,22 @@ function ownerMark(row:Feature){
  * Call after a fine tile's stock geometry capture; caller must retire stale rows
  * with that same tile/worker/serial, and require enabled stock geometry at both
  * ownerTileKey and routeTileKey. Heights are measured ground and mesh centre. */
-export function residenceFrontageReceipts(input:Readonly<{
- stamp:Stamp;season?:Season;
- /** Canonical persisted wetness/installed collision veto only; avoid camera or weather frame state. */
- vetoSupport?:(x:number,z:number)=>boolean;
-}>):readonly ResidenceFrontageReceipt[]{
- const {stamp:{tile,workerSeed,serial},season=input.season??(SEASONS[h(WORLD_SEED,"residence-season")%4]),vetoSupport}=input;
- if(workerSeed!==WORLD_SEED||!trueTile(tile,MAX_LEVEL)||!Number.isSafeInteger(serial)||serial<1||!SEASONS.includes(season))return [];
+type FrontageOptions=Readonly<{season?:Season;vetoSupport?:(x:number,z:number)=>boolean}>;
+export function residenceFrontageReceipts(input:FrontageOptions&Readonly<{stamp:Stamp}>):readonly ResidenceFrontageReceipt[]{
+ const {stamp:{tile,workerSeed,serial},season,vetoSupport}=input;
+ if(!Number.isSafeInteger(serial)||serial<1)return [];
+ return nativeResidenceFrontage({tile,workerSeed,season,vetoSupport}).map(row=>({...row,serial}));
+}
+/** Detached worker rows are bound to the real installed serial only by the
+ * accepting tile cache after the exact seed and native snapshot match. */
+export function nativeResidenceFrontage(input:FrontageOptions&Readonly<{tile:Tile;workerSeed:string}>):readonly NativeResidenceFrontage[]{
+ const {tile,workerSeed,season=SEASONS[h(WORLD_SEED,"residence-season")%4],vetoSupport}=input;
+ if(workerSeed!==WORLD_SEED||!trueTile(tile,MAX_LEVEL)||!SEASONS.includes(season))return [];
  const parent=tileForPosition(tile.minX+1,tile.minZ+1,SURVEY_LEVEL),features=canonicalSurvey(parent);
  if(!features)return [];
  const byCode=new Map(features.map(f=>[f.code,f]));
  const localRoads=roads.filter(r=>r.maxZ>=tile.minZ-4&&r.minZ<=tile.minZ+tile.size+4);
- const output:ResidenceFrontageReceipt[]=[];
+ const output:NativeResidenceFrontage[]=[];
  for(const home of features.filter(f=>f.kind==="residence"&&f.x>=tile.minX-1.6&&f.x<=tile.minX+tile.size+1.6&&f.z>=tile.minZ-1.6&&f.z<=tile.minZ+tile.size+1.6)){
   const mark=ownerMark(home);
   if(!mark)continue;
@@ -198,7 +203,7 @@ export function residenceFrontageReceipts(input:Readonly<{
      const slot=(sign>0?"right":"left")+"/"+inset,variant=(h(WORLD_SEED,home.code,slot,season)&1) as 0|1;
      output.push({...p,id:JSON.stringify([WORLD_SEED,home.code,"frontage-v1",slot]),ownerCode:home.code,residentId:home.ownerId!,
       routeCode:path.code,tileKey:tile.key,ownerTileKey:tileForPosition(home.x,home.z).key,routeTileKey:tileForPosition(path.x,path.z).key,
-      serial,workerSeed,slot,model,art:{family:r.family,kind:r.kind,variant} as ThemedArtKey,
+      workerSeed,slot,model,art:{family:r.family,kind:r.kind,variant} as ThemedArtKey,
       season,sizeM,anchorYM,y:anchorYM+sizeM[1]/2,yaw:home.yawRad!,physics:"static-dressing"});
     }
     break;

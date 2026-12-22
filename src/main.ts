@@ -43,6 +43,7 @@ import { DEFAULT_GRAPHICS, FPS_DISTANCES, GRAPHICS_PREFERENCES_KEY, GRAPHICS_QUA
 import {FIELD_CROP_CLOSE_M} from "./field-crop-cards.ts";
 import type {CropTile,createFieldCropScene} from "./field-crop-scene.ts";
 import {marketPropRecipe} from "./market-prop-art.ts";
+import {residenceFrontageCurrent,type ResidenceFrontageReceipt} from "./residence-frontage-dressing.ts";
 import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
 import type {createThemedWorldScene,ThemedWorldSource} from "./themed-world-scene.ts";
 import {residenceDressingRuntime} from "./residence-dressing-runtime.ts";
@@ -448,7 +449,7 @@ type CachedTile = {
   chimneyMouths?:readonly ChimneyMouth[];
   streetlampPools?:{geometry:Uint32Array;mesh:pc.Mesh;anchors:readonly StreetlampPoolAnchor[];localKey:string;instance?:pc.MeshInstance};
   fieldCropFields?:Float64Array;
-  marketDressing?:TileGeometry["marketDressing"]; poiDressing?:TileGeometry["poiDressing"];streetDressing?:TileGeometry["streetDressing"];
+  marketDressing?:TileGeometry["marketDressing"]; poiDressing?:TileGeometry["poiDressing"];streetDressing?:TileGeometry["streetDressing"];civicDressing?:TileGeometry["civicDressing"];frontageDressing?:readonly ResidenceFrontageReceipt[];
   residenceInteriorSources?: readonly ResidenceInteriorSource[];
   residenceDoorDetail?: Uint32Array;
   residenceRoadSource?: {geometry:Geometry;ranges:readonly StructureSurfaceRange[]};
@@ -2879,6 +2880,10 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
     const caveSource=inspectionSource&&(next.data.caveMouthReceipts?.length||next.data.mineMouthReceipts?.length||next.data.sunkenStairMouthReceipts?.length)?
       {data:next.data,topVertices:next.natural?.replaced===true?(next.natural.surfaceVertices??0):0,
         bytes:estimateGeometryBytes(next.data)}:undefined;
+    const frontageDressing=next.kind==="detail"&&next.workerSeed===WORLD_SEED?next.data.frontageDressing?.flatMap(row=>{
+      const bound={...row,serial:uploadSerial};
+      return residenceFrontageCurrent(bound,{tile:next.tile,workerSeed:WORLD_SEED,serial:uploadSerial})?[bound]:[];
+    }):undefined;
     const previousTile=tileCache.get(next.jobKey);
     inspectionCachedSourceBytes+=(inspectionSource?.charge??0)+(caveSource?.bytes??0)-
       (previousTile?.inspectionSource?.charge??0)-(previousTile?.caveSource?.bytes??0);
@@ -2893,7 +2898,7 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
       billboardInput,inspectionSource,caveSource,
       chimneyMouths: next.data.chimneyMouths,streetlampPools,
       fieldCropFields: next.data.fieldCropFields,
-      marketDressing: next.data.marketDressing,poiDressing:next.data.poiDressing,streetDressing:next.data.streetDressing,
+      marketDressing: next.data.marketDressing,poiDressing:next.data.poiDressing,streetDressing:next.data.streetDressing,civicDressing:next.data.civicDressing,frontageDressing,
       ...(next.workerSeed === WORLD_SEED && next.kind === "detail" && next.tile.size === 2
         && next.data.residenceInteriorSources?.length ? { residenceInteriorSources: next.data.residenceInteriorSources } : {}),
       ...(next.data.residenceInteriorSources?.length ? {residenceDoorDetail:next.data.detail.indices} : {}),
@@ -5362,13 +5367,22 @@ async function start() {
     if(local.inwardM<=.12||local.inwardM>=draw.room[3]||local.acrossM<draw.room[0]||local.acrossM>draw.room[2])return;
     return draw.themed;
   }
+  const allowCityDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("city-dressing")!=="off";
+  function frontageReady(t:CachedTile,row:ResidenceFrontageReceipt){
+    const ready=(k:string)=>{
+      const owner=tileCache.get(k);
+      return owner?.entity.enabled===true&&owner.kind==="detail"&&owner.workerSeed===WORLD_SEED;
+    };
+    return row.serial===t.serial&&row.workerSeed===WORLD_SEED&&ready(row.ownerTileKey)&&ready(row.routeTileKey);
+  }
   function updateThemedExterior(enabled:boolean){
     const forestFor=(t:CachedTile)=>allowForestDressing&&layers.nature?groundBillboards?.forestReceipts(t.tile.key,t.serial):undefined;
     const key=enabled?activeKeys.map(k=>{
       const t=tileCache.get(k);
-      return t?.entity.enabled&&t.workerSeed===WORLD_SEED&&
-                ((allowMarketDressing&&t.marketDressing?.length)||t.poiDressing?.length||t.streetDressing?.length||forestFor(t)?.length)?
-          t.serial+":"+(forestFor(t)?.length??0):"";
+      if(!t?.entity.enabled||t.workerSeed!==WORLD_SEED)return "";
+      const forestCount=forestFor(t)?.length??0,mask=allowCityDressing?t.frontageDressing?.reduce((n,row,i)=>frontageReady(t,row)?n|(1<<i):n,0)??0:0;
+      return (allowMarketDressing&&t.marketDressing?.length)||t.poiDressing?.length||t.streetDressing?.length||
+        forestCount||mask||(allowCityDressing&&t.civicDressing?.length)?t.serial+":"+forestCount+":"+mask:"";
     }).filter(Boolean).join(","):"";
     if(themedExteriorKey===key)return exteriorThemedSources;
     themedExteriorKey=key;
@@ -5384,6 +5398,9 @@ async function start() {
           id:row.id,art:{family:"natural" as const,kind:row.model,variant:row.variant},x:row.x,z:row.z,
           y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[row.model].heightM*.5,yaw:row.yaw,
         })),
+        ...(allowCityDressing?t.civicDressing??[]:[]).map(row=>({id:row.id,art:row.model,x:row.x,y:row.y,z:row.z,yaw:row.yaw})),
+        ...(allowCityDressing?t.frontageDressing??[]:[]).filter(row=>frontageReady(t,row))
+          .map(row=>({id:row.id,art:row.art,x:row.x,y:row.y,z:row.z,yaw:row.yaw})),
         ...(t.streetDressing??[]).map(row=>({
           id:row.id,art:row.model,x:row.x,z:row.z,
           y:row.y+(row.model.family==="market"?marketPropRecipe(row.model.kind,row.model.variant).sizeM[1]:PROP_PHYSICS_PROFILES.barrel.sizeM[1])*.5,

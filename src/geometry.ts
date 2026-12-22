@@ -1,6 +1,8 @@
 import {WORLD_SEED} from "./config.ts";
 import {marketDressingReceipts,type MarketDressingReceipt} from "./bazaar-themed-dressing.ts";
 import {nativeStreetDressingForTile} from "./street-dressing-native.ts";
+import {closeCivicScope,closedSquareVergeForTile,closedHomeFrontageForTile} from "./city-dressing-source.ts";
+import {nativeTownSquareDressing,type TownSquareProp} from "./town-square-dressing.ts";
 import {RESIDENCE_OUTER_THICKNESS_M} from "./residence-dimensions.ts";
 import { buildFpsLeafyRoadside, roadsideTreeDimensions } from "./fps-forest-scene.ts";
 import type { StreetlampPoolAnchor } from "./streetlamp-local.ts";
@@ -1831,8 +1833,11 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
   const roadside: Parameters<typeof buildFpsLeafyRoadside>[1][number][]=[];
   const interiorSources: ResidenceInteriorSource[] | undefined =
     options.includeResidenceInteriorSources && tile.size <= 8 ? [] : undefined;
-  const streetDressing=nativeStreetDressingForTile(tile);
-  if (tile.size <= 512) for (const feature of featuresFor(tile, tile.size > 32)) {
+  const streetDressing=nativeStreetDressingForTile(tile),city=closeCivicScope(tile);
+  const stockFeatures=tile.size<=512?featuresFor(tile,tile.size>32):[];
+  const civicDressing:TownSquareProp[]=city?[...closedSquareVergeForTile(tile,stockFeatures)]:[];
+  const frontageDressing=city?closedHomeFrontageForTile(tile):[];
+  for(const feature of stockFeatures){
     if (feature.fpsSupplement) {
       const width = feature.widthM ?? 8, depth = feature.depthM ?? 8, yaw = feature.yawRad ?? 0,
         height = feature.house?.wallHeightM ?? 2.8, variant = feature.variant;
@@ -1871,7 +1876,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     if(chimney)chimneyMouths.push(chimney);
     if(tile.size<=8&&feature.kind==="field"&&fieldCropFields.length<FIELD_CROP_STRIDE*FIELD_CROP_TILE_LIMIT)
       fieldCropFields.push(...fieldCropReceipt(feature));
-    const start=layers.structures.i.length;
+    const start=layers.structures.i.length,closeStart=layers.closeDetail.i.length;
     const addGroundOverlay = (start: number, end: number) => {
       const base = result.structures.indices.length;
       inspectionGroundOverlays.push([base + start, base + end]);
@@ -1889,6 +1894,13 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
           inspectionStairTreads.push([base+a,base+b]);
         }:undefined,
       }:undefined);
+    if(city&&feature.kind==="park"&&feature.label==="square"&&feature.widthM!==undefined&&feature.depthM!==undefined){
+      civicDressing.push(...nativeTownSquareDressing({seed:WORLD_SEED,plan:city.plan,feature,tile,
+        program:squareProgramFor(feature.variant,feature.widthM,feature.depthM,feature.parkShape),
+        paving:{mesh:{positions:layers.structures.p,indices:layers.structures.i},start,end:layers.structures.i.length},
+        furnishings:{mesh:{positions:layers.closeDetail.p,indices:layers.closeDetail.i},start:closeStart,end:layers.closeDetail.i.length},
+      }));
+    }
     if(feature.kind==="street-lamp"&&layers.lampPools.i.length>poolStart)
       streetlampPools.push({code:feature.code,x:feature.x,z:feature.z,y:feature.y,yaw:feature.yawRad,start:poolStart,end:layers.lampPools.i.length});
     if (tile.size <= 8 && layers.structures.i.length > start &&
@@ -1918,6 +1930,8 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       ...(fieldCropFields.length?{fieldCropFields:Float64Array.from(fieldCropFields)}:{}),
       ...(marketDressing.length?{marketDressing}:{}),
       ...(streetDressing.length?{streetDressing}:{}),
+      ...(civicDressing.length?{civicDressing}:{}),
+      ...(frontageDressing.length?{frontageDressing}:{}),
       nightGlowByBuilding: [...windowGlows.values()]
         .map(({ builder, building }) => ({ ...building, geometry: builder.finish() }))
         .filter((entry) => entry.geometry.positions.length > 0),
