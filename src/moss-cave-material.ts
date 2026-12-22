@@ -13,9 +13,27 @@ export function installMossCaveMaterial(m:pc.StandardMaterial){
   for(const w of [false,true]){
     const C=m.getShaderChunks(w?pc.SHADERLANGUAGE_WGSL:pc.SHADERLANGUAGE_GLSL);
     const V=w?"vec3f":"vec3",D=w?"let":"float",VDecl=w?"let":"vec3",dx=w?"dpdx":"dFdx",dy=w?"dpdy":"dFdy",origin=w?"uniform.mossStoneOrigin":"mossStoneOrigin";
-    C.set("litUserDeclarationPS",w
+    const decl=w
       ?"uniform mossStoneOrigin: vec3f; var<private> sdMul: vec3f = vec3f(1.0); var<private> sdGrad: vec3f = vec3f(0.0);"
-      :"uniform vec3 mossStoneOrigin; vec3 sdMul = vec3(1.0); vec3 sdGrad = vec3(0.0);");
+      :"uniform vec3 mossStoneOrigin; vec3 sdMul = vec3(1.0); vec3 sdGrad = vec3(0.0);";
+    const fn=(name:string)=>w?`fn ${name}(p: vec3f) -> f32`:`float ${name}(vec3 p)`;
+    C.set("litUserDeclarationPS",decl+`
+      ${fn("mossHash")} {
+        ${VDecl} k = fract(p*${V}(0.1031,0.1096,0.11369));
+        ${VDecl} j = k + ${V}(dot(k,k.yzx+${V}(33.33)));
+        return fract((j.x+j.y)*j.z);
+      }
+      ${fn("mossNoise")} {
+        ${VDecl} q = floor(p);
+        ${VDecl} t = fract(p);
+        ${VDecl} f = t*t*(3.0-2.0*t);
+        ${D} a = mix(mossHash(q),mossHash(q+${V}(1.0,0.0,0.0)),f.x);
+        ${D} b = mix(mossHash(q+${V}(0.0,1.0,0.0)),mossHash(q+${V}(1.0,1.0,0.0)),f.x);
+        ${D} c = mix(mossHash(q+${V}(0.0,0.0,1.0)),mossHash(q+${V}(1.0,0.0,1.0)),f.x);
+        ${D} d = mix(mossHash(q+${V}(0.0,1.0,1.0)),mossHash(q+${V}(1.0,1.0,1.0)),f.x);
+        return mix(mix(a,b,f.y),mix(c,d,f.y),f.z);
+      }
+    `);
     C.set("litUserMainStartPS",`
       #ifdef FORWARD_PASS
       {
@@ -24,11 +42,13 @@ export function installMossCaveMaterial(m:pc.StandardMaterial){
         ${VDecl} ry = ${dy}(rp);
         ${D} footprint = max(length(rx), length(ry));
         ${D} fade = (1.0-smoothstep(0.035,0.21,footprint))*step(0.498,vVertexColor.a);
-        ${D} strata = sin(rp.y*11.2+sin(rp.x*1.91+rp.z*2.14)*1.6+sin(rp.z*5.2-rp.x*3.8)*0.26);
-        ${D} grain = sin(dot(rp,${V}(7.3,3.1,-5.8))) * sin(dot(rp,${V}(-4.2,8.4,6.7)));
-        ${D} grainFade = 1.0-smoothstep(0.037,0.091,footprint);
-        ${D} h = (strata*0.004+grain*0.002*grainFade)*fade;
-        sdMul = ${V}(1.0 + (strata*0.104+grain*0.072*grainFade)*fade);
+        ${D} mottled = mossNoise(rp*${V}(2.0,3.5,2.0));
+        ${D} coarse = mossNoise(rp*${V}(0.92,1.42,0.83));
+        ${D} strata = sin(rp.y*8.2+coarse*5.1+mottled*1.1);
+        ${D} grain = mossNoise(rp*11.4)-0.5;
+        ${D} grainFade = 1.0-smoothstep(0.026,0.076,footprint);
+        ${D} h = (strata*0.013+(mottled-0.5)*0.031+grain*0.009*grainFade)*fade;
+        sdMul = ${V}(1.0 + (strata*0.12+(mottled-0.5)*0.44+grain*0.26*grainFade)*fade);
         ${VDecl} geomN = normalize(cross(rx,ry) + ${V}(0.0,1e-12,0.0));
         ${VDecl} ux = cross(ry,geomN);
         ${VDecl} uy = cross(geomN,rx);
@@ -45,7 +65,7 @@ export function installMossCaveMaterial(m:pc.StandardMaterial){
         ${D} stone = step(0.498,alpha);
         ${D} bounce = clamp((255.0*alpha-128.0)/127.0,0.0,1.0)*stone;
         ${D} flame = 1.0-step(0.1,alpha);
-        dEmission = sdMul * (stone*${V}(0.009,0.008,0.006) + bounce*${V}(0.24,0.119,0.044)) +
+        dEmission = sdMul * (stone*${V}(0.016,0.014,0.011) + bounce*${V}(0.24,0.119,0.044)) +
           flame*vVertexColor.rgb*${V}(0.90,0.76,0.45);
       }
     `);

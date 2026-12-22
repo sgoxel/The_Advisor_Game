@@ -81,6 +81,14 @@ export function mossWallCrownOffset(x:number,z:number,distance:(x:number,z:numbe
   const dx=distance(x+eps,z)-distance(x-eps,z),dz=distance(x,z+eps)-distance(x,z-eps),len=Math.hypot(dx,dz);
   if(!Number.isFinite(edge)||!(len>.008))return [0,0];
   const rough=.09*Math.sin(z*.87+x*.47)+.045*Math.sin(z*1.69-x*.91);
-  const amount=Math.max(-.23,Math.min(.23,-edge*.56+rough))*smooth((z-18)/4);
+  const amount=Math.max(-.35,Math.min(.35,-edge*.83+rough))*smooth((z-18)/4);
   return [dx/len*amount,dz/len*amount];
+}
+
+/** A cave roof rounds down toward its rock boundary rather than growing
+ * from a flat vertical slab. Leave the mouth, stairs and landing intact. */
+export function mossVaultShoulder(edgeDistance:number,x:number,z:number){
+  const shoulder=1-smooth(Math.max(0,-edgeDistance)/1.55);
+  const wave=.64+.36*(.5+.5*Math.sin(z*.66+x*.51));
+  return -.68*shoulder*wave*smooth((z-18)/6);
 }

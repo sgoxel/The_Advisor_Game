@@ -21,16 +21,17 @@ test("Moss visual pilot changes only deep upper rock geometry, with identical fl
   const supportVertices=new Set<number>();
   for(const [start,end] of actual.supports)
     for(let k=start;k<end;k++) supportVertices.add(actual.geometry.indices[k]);
-  let changed=0,crownCorners=0;
+  let changed=0,crownCorners=0,roundedShoulders=0;
   for(let i=0;i<rendered.length;i+=3){
     const horizontal=Math.hypot(rendered[i]-original[i],rendered[i+2]-original[i+2]);
     if(original[i+2]<=18||supportVertices.has(i/3))assert.equal(horizontal,0);
-    if(horizontal){++crownCorners;assert.ok(horizontal<=.23001);}
+    if(horizontal){++crownCorners;assert.ok(horizontal<=.35001);}
     const delta=rendered[i+1]-original[i+1];
     if(original[i+2]<=12||supportVertices.has(i/3))assert.equal(delta,0);
-    if(delta){++changed;assert.ok(delta<0&&delta>=-.18001);}
+    if(delta<-.24)++roundedShoulders;
+    if(delta){++changed;assert.ok(delta<0&&delta>=-.86001);}
   }
-  assert.ok(changed>50);assert.ok(crownCorners>20);
+  assert.ok(changed>50);assert.ok(crownCorners>20);assert.ok(roundedShoulders>20);
   assert.notDeepEqual(actual.geometry.colors,control.geometry.colors);
   assert.deepEqual(buildSunkenStairShell(plan,all)?.geometry,actual.geometry);
 });
