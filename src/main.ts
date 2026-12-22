@@ -2645,13 +2645,12 @@ function probeResidencePrewarm() {
     });
 }
 
-function processStreaming(material: pc.StandardMaterial) {
+function processStreaming(material: pc.StandardMaterial,uploadStarted=performance.now()) {
   dispatchResidentQuery();
   if (selectionDirty) refreshSelection();
   // Move finished tiles to the GPU until this frame's upload time (or count) budget is used.
   // Generation itself runs in the worker pool.
   const relevant = (key: string) => key === tileAt(0,0,0).key || coverageTiles.some(tile=>coverageKey(tile)===key) || wanted.some(tile=>tile.key===key) || activeKeys.includes(key) || Boolean(lodTransition?.oldKeys.includes(key));
-  const uploadStarted = performance.now();
   for (;;) {
   if (captureStreamingQuiesced) break;
   if (uploadsThisFrame >= streamingBudget.maxUploadsPerFrame || (uploadsThisFrame > 0 && performance.now() - uploadStarted > UPLOAD_FRAME_BUDGET_MS)) break;
@@ -5122,6 +5121,7 @@ async function start() {
     prepareInspectionFrame(dt);
     const underground=inspection&&currentCaveDraw(inspection.frame);
     const physicallyInside=Boolean(underground?.open&&underground.motion?.currentSide()==="underground");
+    const wasDeep=deepSurfacePaused;
     deepSurfacePaused=pauseSurfacePresentation(physicallyInside,
       physicallyInside&&inspection&&underground?underground.packet.local(inspection.pose.feet).inwardM:NaN,
       underground?.surfaceEntranceEndM,deepSurfacePaused);
@@ -5324,7 +5324,7 @@ async function start() {
     const residentInspectorOpen = residentInspectorIsOpen();
     if (!npcListOpen) nearestResidentPending = false;
     const heroScale = isHeroScale(view.halfHeight);
-    if (focusPreviewReady) {
+    if (focusPreviewReady&&!deepSurfacePaused) {
       const close = !document.hidden && ready && heroScale && projectionTransition <= .001,
         snapshot = close ? residentQueries.latest : undefined,
         revision = snapshot ? `${snapshot.id}/${snapshot.residents.length}` : "",
@@ -5341,7 +5341,7 @@ async function start() {
       if (writeFocusSave && ((hadCarriedFocus && !carried) ||
           (carried && !document.hidden && now >= nextFocusSaveMs))) writeFocusSave();
     }
-    if (realSecond !== lastSimulationRealSecond || lastResidentDetailVisible !== smallDetailsVisible ||
+    if (wasDeep!==deepSurfacePaused || realSecond !== lastSimulationRealSecond || lastResidentDetailVisible !== smallDetailsVisible ||
         heroScale !== lastHeroScale || npcListOpen !== lastNpcListOpen || residentInspectorOpen !== lastResidentInspectorOpen || selectionDirty) {
       // A camera-only focus/zoom changes the authoritative resident query key.
       // Dispatch its new view even when Fantasy Time is fixed (e.g. on-demand
@@ -5372,8 +5372,8 @@ async function start() {
       // Compute the canonical future close-view actor snapshot before terrain
       // completes. The existing residentMode.actors gate still prevents sprites
       // and selection from appearing before coherent world geometry.
-      const queryActors = residentMode.actors || (!ready && heroScale);
-      const query = residentMode.inspect || queryActors
+      const queryActors = !deepSurfacePaused && (residentMode.actors || (!ready && heroScale));
+      const query = (!deepSurfacePaused&&residentMode.inspect) || queryActors
         ? residentRequestForView(simulation.tick, residentQueryLimitForView(queryActors), queryActors) : undefined;
       // Read the previous authoritative result before switching camera keys;
       // ResidentQueryQueue.current intentionally hides a nonmatching key.
@@ -5409,7 +5409,7 @@ async function start() {
       const acceptedSiteVisits = simulation.acceptedSiteVisitCount > 0;
       const displayTick = acceptedSiteVisits ? simulation.tick
         : residentSnapshotDisplayTick(snapshot?.tick ?? simulation.tick, simulation.tick);
-      const projectedResidents = snapshot
+      const projectedResidents = !deepSurfacePaused&&snapshot
         ? simulation.projectResidentView(snapshot.residents, displayTick, snapshot)
         : residentFocusPreview && query ? simulation.projectResidentView([], simulation.tick, query) : [];
       if (npcListOpen) {
@@ -5578,9 +5578,9 @@ async function start() {
     // Re-validate the drawn pool against authoritative Simulation before any of it
     // is presented, so a stale worker snapshot can never leave somebody standing in
     // the street after they have gone indoors or walked away.
-    reconcileDrawnActors(actors, characterVisuals);
+    if(!deepSurfacePaused)reconcileDrawnActors(actors, characterVisuals);
     // Per-frame walking: interpolate along the street route between Fantasy Time samples.
-    if (actorMotion.size) {
+    if (!deepSurfacePaused&&actorMotion.size) {
       // Derive both position and animation from the SAME absolute Fantasy Time
       // as the original Simulation snapshot. A frozen clock cannot carry an
       // original SEED actor into an unvalidated future 3D position.
@@ -5604,7 +5604,7 @@ async function start() {
     // Presentation-only crowd separation: two people can legitimately share a
     // doorway or handover spot, but the cut-outs must never draw as one figure.
     // Only the drawn position is nudged; Simulation coordinates are untouched.
-    const visibleActors = [...actorSources].filter(([actor]) => actor.enabled && actorResidents.has(actor));
+    const visibleActors = deepSurfacePaused?[]:[...actorSources].filter(([actor]) => actor.enabled && actorResidents.has(actor));
     if (visibleActors.length > 1) {
       const separated = separateVisibleActors(visibleActors.map(([actor, source]) => ({
         code: actorResidents.get(actor)!.code, x: source.x, z: source.z,
@@ -5616,7 +5616,7 @@ async function start() {
     }
     // Face from the final drawn transform. FPS uses the camera's heading so a
     // close pass cannot swing an upright illustration edge-on.
-    for (const actor of actors) if (actor.enabled) characterVisuals.face(actor, camera, !!inspection);
+    if(!deepSurfacePaused)for (const actor of actors) if (actor.enabled) characterVisuals.face(actor, camera, !!inspection);
     // Nearby people occasionally trade a short line. This is scenery, not a
     // conversation with the Advisor and never a command or world fact. The
     // screen scan is throttled; bubbles still follow the cached anchors.
@@ -6004,11 +6004,11 @@ async function start() {
     updateRouteOverlay(projectOverlay);
     updateContinuityOverlay(projectOverlay, flatToLonLat(view.x, view.z), { pending: inFlight, prepared: uploads.length, active: activeKeys.length, cached: tileCache.size });
     if (!errorText) {
-      uploadsThisFrame=0;
+      uploadsThisFrame=0;const uploadStarted=performance.now();
       // After the entrance hall, resident interior data gets first use of
       // the common upload budget. Existing surface queues keep their order.
       if(deepSurfacePaused)syncCaveDoor();
-      processStreaming(material);updateFpsForest(material);
+      processStreaming(material,uploadStarted);updateFpsForest(material);
       if(!deepSurfacePaused)updateFpsForestPromotions(performance.now());
       for (const key of new Set([...activeKeys,...(lodTransition?.oldKeys??[])])){
         const record=tileCache.get(key);
