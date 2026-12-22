@@ -15,6 +15,9 @@ import {nearbyCaveSections,type CaveInteriorPlan} from "./cave-room-plan.ts";
 import type {CaveMouthReceipt,CaveMouthFootprint} from "./cave-mouth-approach.ts";
 import {SUNKEN_STAIR_APERTURE_DEPTH_M} from "./sunken-stair-approach.ts";
 import type {InspectionPoint} from "./inspection-locomotion.ts";
+import {planUndergroundThemedDressing} from "./underground-themed-dressing.ts";
+import {caveNativeDressingKeepouts,caveDressingToWorld,matchesCaveDressingCommit,noCaveDressingReceipts,
+  type CaveDressingCommit} from "./cave-dressing-runtime-source.ts";
 
 export function cavePortalFrame(mouth:CaveMouthReceipt,frame:LocalRenderFrame){
   const {sourceX,sourceZ,yawRad,thresholdHeightM}=mouth;
@@ -45,6 +48,7 @@ export function prepareCaveMouthPacket(
   const tileFrame=cavePortalFrame(mouth,new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2)),
     movement=cavePortalFrame(mouth,sessionFrame);
   if(!tileFrame||!movement)return;
+  const toDressingSource=movement.toSource;
   // Only the dedicated stepped shaft extends the local aperture until the
   // load-bearing tunnel ceiling is below the outside ground.
   const opening={halfWidth:Math.min(mouth.widthM*.5-.10,1.55),depth:kind==="sunken-stair"?SUNKEN_STAIR_APERTURE_DEPTH_M:3.6,
@@ -68,6 +72,8 @@ export function prepareCaveMouthPacket(
   const collision=collisionSource&&buildInspectionNativeIndex(...collisionSource.layerArgs);
   if(!collision)return;
   const initial=nearbyCaveSections(plan,plan.entranceId);
+  const nativeKeepouts=caveNativeDressingKeepouts(kind,opened,tileFrame.local,opening);
+  const authoredSections=new WeakSet<object>();
   const section=(ids:readonly string[])=>{
     const shell=createSection(plan,ids);
     const contact=shell&&buildCaveContact(shell,movement);
@@ -85,11 +91,32 @@ export function prepareCaveMouthPacket(
       pos.set([p.x/SCALE,p.y/SCALE,p.z/SCALE],i);
       norm.set(d.map(q=>q/len),i);
     }
-    return {contact,geometry:{...source,positions:pos,normals:norm}};
+    const loadedSectionIds=Object.freeze([...new Set(ids)].sort());
+    const result={contact,geometry:{...source,positions:pos,normals:norm},localGround:shell.ground,
+      loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|")};
+    // Only currently supported stock shell families can supply this dressing
+    // authority. Mine's existing native shell identifies its authored frames.
+    // An unrecognised override or the stepped dungeon still walks unchanged.
+    if((kind==="cave"&&createSection===buildCaveShell||
+        kind==="mine"&&"braces" in shell&&Array.isArray(shell.braces))&&
+       loadedSectionIds.length===ids.length&&loadedSectionIds.every(id=>plan.rooms.some(r=>r.id===id)))
+      authoredSections.add(result);
+    return result;
   };
   const first=section(initial);
   if(!first)return;
   const local=(p:InspectionPoint)=>({...movement.local(p.x,p.z),feetHeightM:p.y});
-  return {collision,terrain:opened.terrain,structures:opened.structures,first,section,local,movement,initial,
+  function dressing(seed:string,installed:NonNullable<ReturnType<typeof section>>,commit:CaveDressingCommit){
+    if(!nativeKeepouts||kind==="sunken-stair"||!authoredSections.has(installed)||
+       !matchesCaveDressingCommit(mouth,commit,installed.loadedSectionKey,installed.loadedSectionIds))
+      return noCaveDressingReceipts();
+    const rows=planUndergroundThemedDressing({seed,kind,mouth:caveMouthFootprint(mouth),
+      native:{kind:"installed-underground-section",interiorId:mouth.interiorId,sectionId:commit.sectionId,
+        outsideSurfaceKey:mouth.tileKey,serial:commit.nativeSerial,ground:installed.localGround},
+      keepouts:{interiorId:mouth.interiorId,sectionId:commit.sectionId,serial:commit.nativeSerial,complete:true,
+        rects:[...nativeKeepouts,...commit.fixtures.rects]}});
+    return rows.length?rows.map(row=>caveDressingToWorld(mouth,toDressingSource,row)):noCaveDressingReceipts();
+  }
+  return {collision,terrain:opened.terrain,structures:opened.structures,first,section,local,movement,initial,dressing,
     indexBytes:collision.estimatedBytes};
 }
