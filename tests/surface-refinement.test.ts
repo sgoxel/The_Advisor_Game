@@ -333,6 +333,21 @@ test("bridge stripping avoids ordinary-tile copying and retains exact legacy rem
   assert.deepEqual([...result.indices], [0, 1, 2]);
 });
 
+test("bridge refinement preserves only intact platform/stair receipts when the structure indices compact", () => {
+  const {bridge}=finalSurfaceEvidenceAnchors(), tile=tileForPosition(bridge.x,bridge.z), data=buildTile(tile);
+  const positions=new Float32Array([0,0,0, 0,0,1, 1,0,0, 2,0,0, 2,0,1, 3,0,0, 4,0,0, 4,0,1, 5,0,0]);
+  data.structures={positions,normals:new Float32Array(positions.length).fill(1),
+    indices:Uint32Array.from([0,1,2,3,4,5,6,7,8]),
+    colors:Uint8Array.from([...[0,1,2].flatMap(()=>[115,88,56,255]),
+      ...[0,1,2,3,4,5].flatMap(()=>[154,132,83,255])])};
+  data.inspectionGroundOverlays=[[0,6]];
+  data.inspectionStairTreads=[[0,6],[6,9]];
+  const refined=refineTileSurfacePresentation(tile,data,true);
+  assert.deepEqual(refined.inspectionGroundOverlays,[[0,3]],"plain overlay still remaps its surviving face");
+  assert.deepEqual(refined.inspectionStairTreads,[[3,6]],"one changed tread is rejected; the exact later tread follows its rendered face");
+  assert.deepEqual([...refined.structures.positions.slice(9,18)],[...positions.slice(18,27)]);
+});
+
 test("refined bridge shell joins the owned top without adding a second floor", () => {
   const { bridge } = finalSurfaceEvidenceAnchors();
   const tile = tileForPosition(bridge.x, bridge.z);

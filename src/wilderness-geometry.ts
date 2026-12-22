@@ -216,7 +216,7 @@ export function appendWildernessGeometry(tile: Tile, data: TileGeometry) {
   if(caveMouths.length)data.caveMouthReceipts=caveMouths;
   if(mineMouths.length)data.mineMouthReceipts=mineMouths;
   if(sunkenStairMouths.length)data.sunkenStairMouthReceipts=sunkenStairMouths;
-  if(stairTreads.length)data.inspectionStairTreads=stairTreads;
+  if(stairTreads.length)data.inspectionStairTreads=[...(data.inspectionStairTreads??[]),...stairTreads];
   if(railTreads.length)data.inspectionRailTreads=railTreads;
   data.structures=mergeGeometry(data.structures,body.finish());data.detail=mergeGeometry(data.detail,detail.finish());
 }

@@ -1,3 +1,4 @@
+import {undergroundEntranceEnd,pauseSurfacePresentation} from "./underground-surface-presentation.ts";
 import {installMossCaveMaterial} from "./moss-cave-material.ts";
 import {isMossVisualPilot} from "./moss-cave-visual.ts";
 import { holdLeafyForestHalo } from "./fps-leafy-lod.ts";
@@ -22,6 +23,7 @@ import { planResidenceShell } from "./residence-shell.ts";
 import { buildResidenceTileShell } from "./residence-tile-shell.ts";
 import { clipResidenceRoadGeometry } from "./residence-road-overlay-geometry.ts";
 import { buildResidenceWalkContact } from "./residence-walk-contact.ts";
+import {advanceRoomHinge,startRoomHinge,type RoomHinge} from "./residence-door-hinge.ts";
 import type {InspectionSolid,InspectionBounds} from "./inspection-contact.ts";
 import type {PilotFracture,PilotSaveScope} from "./residence-prop-save.ts";
 type PropsPilot = ReturnType<typeof import("./residence-prop-pilot-render.ts").mountResidencePropPilot>;
@@ -44,7 +46,7 @@ import type {createWorldMarketPropScene} from "./world-market-prop-scene.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
 import {beginDoorInspection,inspectionEntryPlanAt,type InspectionDoorCandidateReceipt} from "./inspection-entry-target.ts";
-import {INSPECTION_BODY,inspectionWheelAction,lookInspection,stepInspection,inspectionStepDuration,type InspectionCollision,type InspectionPose} from "./inspection-locomotion.ts";
+import {INSPECTION_BODY,inspectionWheelAction,lookInspection,stepInspection,inspectionStepDuration,type InspectionCollision,type InspectionPose,type InspectionKeys} from "./inspection-locomotion.ts";
 import {inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionNearCandidates,inspectionRecenterMotion,inspectionStreamRefresh,inspectionTile,inspectionViewLine,inspectionViewPoint,inspectionVerticalFov,inspectionTerrainCoverageView,INSPECTION_LENS} from "./inspection-view.ts";
 import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
 import {captureInspectionTileSource,createInspectionDetailCache,type InspectionTileSource} from "./inspection-detail-cache.ts";
@@ -466,10 +468,10 @@ type CaveDraw={
   target:CaveTarget;plan:CaveInteriorPlan;packet:CavePacket; bytes:number;open:boolean;
   terrain:pc.MeshInstance;original:pc.Mesh;structure:pc.Mesh;
   terrainCut?:pc.Mesh;shell?:pc.Entity;mesh?:pc.Mesh;contact:CavePacket["first"]["contact"];
-  motion?:ReturnType<typeof cavePhysicalMovement>;currentSection:string;sectionSignature:string;sectionBytes:number;
+  motion?:ReturnType<typeof cavePhysicalMovement>;currentSection:string;sectionSignature:string;sectionBytes:number;surfaceEntranceEndM?:number;
 };
 let pendingCaveDoor:CaveTarget|undefined, caveDraw:CaveDraw|undefined, caveFailure:CaveTarget|undefined;
-let nextCaveSectionCheck=0,nextCavePacketAttempt=0;
+let nextCaveSectionCheck=0,nextCavePacketAttempt=0,deepSurfacePaused=false;
 let stairSkirtDraw:CaveDraw|undefined, stairSkirtRebase=-1;
 const inactiveStairSkirt=new Float32Array(4);
 let nextResidencePrewarmProbe = 0, residencePrewarmCompleted = 0;
@@ -479,7 +481,8 @@ type ResidenceDoorIntent={key:string;id:string;serial:number;frame:LocalRenderFr
 let pendingResidenceDoor:ResidenceDoorIntent|undefined;
 type ResidencePacket = NonNullable<ReturnType<typeof buildResidenceTileShell>>;
 let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:number;
-  mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];originalIndices:Uint32Array;openedRooms:Set<string>;
+  mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];geometry:Geometry;openedRooms:Set<string>;
+  hinges:Map<string,{entity:pc.Entity;state:RoomHinge;left:number;depth:number;width:number}>;
   placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"]}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
@@ -945,10 +948,11 @@ function prepareInspectionFrame(dt:number){
     const seconds=inspectionStepDuration(dt);
     if(seconds>0&&(input.active||!p.grounded||p.crouched)){
       const keys=input.sample();
+      updateResidenceRoomHinges(inspection,seconds,keys);
       inspection.pose=stepInspection(p,keys,seconds,inspection.world);
       inspection.motionSeconds+=seconds;
       if(keys.forward!==keys.back||keys.left!==keys.right)inspection.movementSeconds+=seconds;
-    }
+    }else if(seconds>0)updateResidenceRoomHinges(inspection,seconds);
     if(inspectionStreamRefresh(inspectionPlanAnchor,inspection.pose))selectionDirty=true;
   }
 }
@@ -2150,28 +2154,72 @@ function reachableInteriorDoor(view:InspectionSession,aimed=false){
   return result;
 }
 
-function offerResidenceDoor(aimedInteriorOnly=false){
-  const roomTarget=inspection&&reachableInteriorDoor(inspection,aimedInteriorOnly),draw=residenceDraw;
-  if(roomTarget&&draw){
-    // Render and collision change together, only after the existing budget
-    // admits one update to the already-loaded house mesh.
-    if(uploadsThisFrame>=streamingBudget.maxUploadsPerFrame)return false;
-    const ranges=draw.roomLeaves.filter(r=>r.doorKey===roomTarget.doorKey||draw.openedRooms.has(r.doorKey));
-    if(!ranges.some(r=>r.doorKey===roomTarget.doorKey))return false;
-    const remaining=draw.originalIndices.length-ranges.reduce((n,r)=>n+r.end-r.start,0);
-    if(remaining<=0)return false;
-    const indices=new Uint32Array(remaining);
-    let from=0,to=0;
-    for(const range of ranges){
-      const span=draw.originalIndices.subarray(from,range.start);
-      indices.set(span,to);to+=span.length;from=range.end;
+function updateResidenceRoomHinges(view:InspectionSession,dt:number,keys?:InspectionKeys){
+  const draw=residenceDraw,open=residenceOpenDraw;
+  if(!draw?.hinges.size||open?.frame!==view.frame||open.id!==draw.id||open.serial!==draw.serial)return;
+  const local=(x:number,z:number)=>draw.placement.fromWorld({
+    ...view.frame.renderToSource(x/CANONICAL_METRES_PER_SOURCE_UNIT,z/CANONICAL_METRES_PER_SOURCE_UNIT),y:view.pose.feet.y});
+  const feet=view.pose.feet,p=local(feet.x,feet.z),yaw=view.pose.yaw,c=Math.cos(yaw),s=Math.sin(yaw);
+  const f=keys?(keys.analog?.forward??Number(keys.forward)-Number(keys.back)):0;
+  const t=keys?(keys.analog?.strafe??Number(keys.right)-Number(keys.left)):0;
+  const probe=local(feet.x+(s*f+c*t)*.1,feet.z+(-c*f+s*t)*.1);
+  for(const [key,h] of draw.hinges){
+    if(!draw.openedRooms.has(key)){
+      if(uploadsThisFrame>=streamingBudget.maxUploadsPerFrame)continue;
+      const used=draw.roomLeaves.filter(r=>r.doorKey===key||draw.openedRooms.has(r.doorKey));
+      const all=draw.geometry.indices,indices=new Uint32Array(all.length-used.reduce((n,r)=>n+r.end-r.start,0));
+      let from=0,to=0;
+      for(const range of used){
+        const span=all.subarray(from,range.start);
+        indices.set(span,to);to+=span.length;from=range.end;
+      }
+      indices.set(all.subarray(from),to);
+      draw.mesh.setIndices(indices);draw.mesh.update(pc.PRIMITIVE_TRIANGLES,false);
+      draw.openedRooms.add(key);h.entity.enabled=true;
+      caveDidUpload();
     }
-    indices.set(draw.originalIndices.subarray(from),to);
-    draw.mesh.setIndices(indices);
-    draw.mesh.update(pc.PRIMITIVE_TRIANGLES,false);
-    draw.openedRooms.add(roomTarget.doorKey);
-    uploadsThisFrame++;
-    maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
+    if(Math.abs(p.aboveFloorM)>.35)continue;
+    const next=advanceRoomHinge(h.state,dt,{across:p.acrossM-h.left,depth:p.inwardM-h.depth,
+      dx:(probe.acrossM-p.acrossM)*10,dz:(probe.inwardM-p.inwardM)*10,
+      // The existing swept body is a horizontal square; its projection
+      // onto a rotated leaf can reach sqrt(2) times the half width.
+      radius:INSPECTION_BODY.radiusM*Math.SQRT2},h.width);
+    if(next.angle!==h.state.angle)h.entity.setLocalEulerAngles(0,next.angle,0);
+    h.state=next;
+  }
+}
+
+function offerResidenceDoor(aimedInteriorOnly=false){
+  const view=inspection,roomTarget=view&&reachableInteriorDoor(view,aimedInteriorOnly),draw=residenceDraw;
+  if(roomTarget&&draw&&view){
+    if(draw.hinges.has(roomTarget.doorKey))return true;
+    const owner=tileCache.get(draw.key),material=residenceInteriorMaterial,range=draw.roomLeaves.find(r=>r.doorKey===roomTarget.doorKey);
+    const portal=draw.plan.roomPlan?.partitions.find(p=>p.doorKey===roomTarget.doorKey);
+    if(!owner||owner.serial!==draw.serial||!material||!range||!portal||
+       uploadsThisFrame>=streamingBudget.maxUploadsPerFrame)return false;
+    const g=draw.geometry,indices=g.indices.slice(range.start,range.end);
+    const min=Math.min(...indices),max=Math.max(...indices)+1;
+    const frame=new LocalRenderFrame(owner.tile.minX+owner.tile.size/2,owner.tile.minZ+owner.tile.size/2);
+    const at=draw.placement.toWorld(portal.opening.left,portal.z,0),pivot=frame.sourceToRender(at.x,at.z,at.y);
+    const positions=g.positions.slice(min*3,max*3);
+    for(let i=0;i<positions.length;i+=3){positions[i]-=pivot.x;positions[i+1]-=pivot.y;positions[i+2]-=pivot.z;}
+    for(let i=0;i<indices.length;i++)indices[i]-=min;
+    const geometry={positions,indices,normals:g.normals.slice(min*3,max*3),colors:g.colors.slice(min*4,max*4)};
+    const bytes=estimateGeometryBytes({mesh:geometry}),memory=terrainAdmissionEstimate();
+    if(!streamingMemoryReservationFits(memory.cpuBytes,memory.gpuBytes,bytes,streamingBudget))return false;
+    const name="roomHinge"+draw.hinges.size;
+    const mesh=uploadGeometry(geometry,draw.entity,name,material);
+    const entity=draw.entity.findByName(name) as pc.Entity|null;
+    if(!mesh||!entity?.render){entity?.destroy();return false;}
+    entity.enabled=false;
+    entity.render.castShadows=draw.entity.render?.castShadows===true;
+    entity.setLocalPosition(pivot.x,pivot.y,pivot.z);
+    const point=inspectionViewPoint(view.frame,view.pose);
+    const player=draw.placement.fromWorld({...point,y:view.pose.feet.y});
+    draw.hinges.set(roomTarget.doorKey,{entity,state:startRoomHinge(player.inwardM,portal.z),
+      left:portal.opening.left,depth:portal.z,width:portal.opening.right-portal.opening.left});
+    owner.bytes+=bytes;draw.bytes+=bytes;cachedGeometryBytes+=bytes;
+    caveDidUpload();
     return true;
   }
   if(caveDraw?.open)return false;
@@ -2249,7 +2297,7 @@ function tryResidenceOpen(){
       const point=view.frame.renderToSource(x/CANONICAL_METRES_PER_SOURCE_UNIT,z/CANONICAL_METRES_PER_SOURCE_UNIT);
       return shell.placement.fromWorld({...point,y:0});
     },
-  },doorKey=>shell.openedRooms.has(doorKey),source.hasWindowOpenings===true,
+  },doorKey=>shell.hinges.get(doorKey)?.state.angle??0,source.hasWindowOpenings===true,
   shell.physicsProps?.length?bounds=>pilotPropSolids(view,shell.id,shell.serial,bounds):undefined):undefined;
   if(needsWalk&&!walk)return false;
   const leaves=sources.flatMap(s=>s.closedLeafDetailRange?[[...s.closedLeafDetailRange,s.interiorId] as const]:[])
@@ -2425,7 +2473,7 @@ function syncResidenceDraw() {
   uploadsThisFrame++;
   maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
   residenceDraw={key,serial:owner.serial,id:source.interiorId,entity,bytes,
-    mesh,roomLeaves:packet.mesh.roomLeaves,originalIndices:packet.mesh.geometry.indices,openedRooms:new Set(),
+    mesh,roomLeaves:packet.mesh.roomLeaves,geometry:packet.mesh.geometry,openedRooms:new Set(),hinges:new Map(),
     placement:packet.placement,room:packet.shell.floors[0].panels[0],plan:packet.shell,floorYM:packet.floor.floorY,physicsProps:packet.physicsProps,livedIn:packet.livedIn};
 }
 
@@ -2631,7 +2679,7 @@ function syncCaveDoor(){
     if(!caveUploadBudget(packet.indexBytes))return;
     d=caveDraw={target:pending,plan,packet,terrain,original:terrain.mesh,structure,open:false,
       bytes:packet.indexBytes,contact:packet.first.contact,sectionBytes:0,currentSection:plan.entranceId,
-      sectionSignature:[...packet.initial].sort().join("|")};
+      sectionSignature:[...packet.initial].sort().join("|"),surfaceEntranceEndM:undergroundEntranceEnd(plan)};
     owner.bytes+=d.bytes;cachedGeometryBytes+=d.bytes;
   }
   if(!d.terrainCut){
@@ -2736,14 +2784,12 @@ function probeResidencePrewarm() {
     });
 }
 
-function processStreaming(material: pc.StandardMaterial) {
-  uploadsThisFrame = 0;
+function processStreaming(material: pc.StandardMaterial,uploadStarted=performance.now()) {
   dispatchResidentQuery();
   if (selectionDirty) refreshSelection();
   // Move finished tiles to the GPU until this frame's upload time (or count) budget is used.
   // Generation itself runs in the worker pool.
   const relevant = (key: string) => key === tileAt(0,0,0).key || coverageTiles.some(tile=>coverageKey(tile)===key) || wanted.some(tile=>tile.key===key) || activeKeys.includes(key) || Boolean(lodTransition?.oldKeys.includes(key));
-  const uploadStarted = performance.now();
   for (;;) {
   if (captureStreamingQuiesced) break;
   if (uploadsThisFrame >= streamingBudget.maxUploadsPerFrame || (uploadsThisFrame > 0 && performance.now() - uploadStarted > UPLOAD_FRAME_BUDGET_MS)) break;
@@ -4248,9 +4294,9 @@ async function start() {
     if(nightGlowMaterial){nightGlowMaterial.opacity=glowOpacity;nightGlowMaterial.update();}
     if(lampPoolMaterial){lampPoolMaterial.opacity=.45*glowOpacity;lampPoolMaterial.update();}
     if(hadGlow!==(eveningGlow>GLOW_VISIBILITY_EPSILON))setLayers();
-    refreshBuildingGlow(tick);
+    if(!deepSurfacePaused)refreshBuildingGlow(tick);
     const fpsFocus=inspection&&projectionTransition<=.001&&inspectionViewPoint(inspection.frame,inspection.pose);
-    updateLocalStreetlamps(fpsFocus&&hadGlow&&glowOpacity>.1?fpsFocus:undefined,glowOpacity);
+    updateLocalStreetlamps(!deepSurfacePaused&&fpsFocus&&hadGlow&&glowOpacity>.1?fpsFocus:undefined,glowOpacity);
 
     if(fpsFocus){
       sun.light!.normalOffsetBias=fpsShadowNormalOffset;
@@ -4287,7 +4333,7 @@ async function start() {
     }
     // Moving water ripples (presentation time, wrapped to keep shader precision).
     const rippleTime=(performance.now()/1000)%600;
-    for(const material of [worldMaterial,foliageCardMaterial,terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
+    if(!deepSurfacePaused)for(const material of [worldMaterial,foliageCardMaterial,terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
     app.scene.ambientLight.set(light.ambient[0] * exposure.floor,light.ambient[1] * exposure.floor,light.ambient[2] * exposure.floor);
     flatBackdrop.set(...light.sky,1);
     daylightTintUniform.set([light.terrainTint[0] * exposure.floor,light.terrainTint[1] * exposure.floor,light.terrainTint[2] * exposure.floor]);
@@ -5222,6 +5268,12 @@ async function start() {
   app.on("update", (dt: number) => {
     if (rendererState.phase === "lost") return;
     prepareInspectionFrame(dt);
+    const underground=inspection&&currentCaveDraw(inspection.frame);
+    const physicallyInside=Boolean(underground?.open&&underground.motion?.currentSide()==="underground");
+    const wasDeep=deepSurfacePaused;
+    deepSurfacePaused=pauseSurfacePresentation(physicallyInside,
+      physicallyInside&&inspection&&underground?underground.packet.local(inspection.pose.feet).inwardM:NaN,
+      underground?.surfaceEntranceEndM,deepSurfacePaused);
     const cpuUpdateStarted = performance.now();
     cpuFrameStartedAt = cpuUpdateStarted;
     // Adaptive resolution: average the frame time, decide every couple of seconds.
@@ -5241,19 +5293,19 @@ async function start() {
     // an explicit debug hook, never by gameplay. It pins Fantasy Time so terrain
     // and lighting evidence cannot be captured at an unreadable hour.
     const simulationTick = effectiveTick(now);
-    if(ready)updateWilderness(view.x,view.z,view.halfHeight,scaleValueForHalfHeight(view.halfHeight),projectionTransition,projectTransportGround);
+    if(ready&&!deepSurfacePaused)updateWilderness(view.x,view.z,view.halfHeight,scaleValueForHalfHeight(view.halfHeight),projectionTransition,projectTransportGround);
     const smokeHalfHeightM=view.halfHeight*CANONICAL_METRES_PER_SOURCE_UNIT;
     const smokeSeconds=performance.now()/1000,smokePhase=Math.floor(smokeSeconds*15);
     // One shared, continuous breeze phase for every foliage surface (tree canopies
     // and the grass/shrub billboards), so nothing snaps at any clock wrap.
-    if(animatedLeafyCardMaterial){
+    if(!deepSurfacePaused&&animatedLeafyCardMaterial){
       const phase=fpsLeafyPhaseOverride??leafSwayPhaseOverride;
       fpsLeafyWindClock.set(phase===null?leafyWindClock(smokeSeconds):[phase,phase*1.7]);
       animatedLeafyCardMaterial.setParameter("fpsLeafyWindClock",fpsLeafyWindClock);
     }
-    if (foliageMaterial) foliageMaterial.setParameter("leafSwayPhase", leafSwayPhaseOverride ?? windPhase(smokeSeconds));
-    if (woodlandCardMaterial) woodlandCardMaterial.setParameter("leafSwayPhase", leafSwayPhaseOverride ?? windPhase(smokeSeconds));
-    if(ready && projectionTransition<=.001 && tileLayerVisible("detail") && smokeHalfHeightM<=CHIMNEY_SMOKE_LIMITS.halfHeightM){
+    if (!deepSurfacePaused&&foliageMaterial) foliageMaterial.setParameter("leafSwayPhase", leafSwayPhaseOverride ?? windPhase(smokeSeconds));
+    if (!deepSurfacePaused&&woodlandCardMaterial) woodlandCardMaterial.setParameter("leafSwayPhase", leafSwayPhaseOverride ?? windPhase(smokeSeconds));
+    if(!deepSurfacePaused && ready && projectionTransition<=.001 && tileLayerVisible("detail") && smokeHalfHeightM<=CHIMNEY_SMOKE_LIMITS.halfHeightM){
       if(lastSmokeSelection!==smokePhase){
         lastSmokeSelection=smokePhase;
         smokeMouths=chimneyMouthsInView(activeKeys.flatMap(key=>{
@@ -5270,7 +5322,7 @@ async function start() {
     }else if(smokeMouths.length){smokeMouths=[];lastSmokeSelection=-1;}
     smokeScene?.update(smokeMouths,smokeSeconds);
     const rabbitHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
-      rabbitDetail = ready && layers.nature && projectionTransition <= 0.001 && rabbitHalfHeightM < 80;
+      rabbitDetail = !deepSurfacePaused && ready && layers.nature && projectionTransition <= 0.001 && rabbitHalfHeightM < 80;
     const spritesVisible=rabbitDetail&&isHeroScale(view.halfHeight)&&!bridgeInspectionAngle;
     const billboardKey=spritesVisible?activeKeys.map(k=>tileCache.get(k)?.billboardInput?.serial??0).join(","):"";
     if(billboardKey!==billboardSelectionKey){
@@ -5288,7 +5340,7 @@ async function start() {
       }).catch(error=>console.warn("Decorative vegetation could not be displayed",error));
     }
     groundBillboards?.update(spritesVisible,billboardTiles,camera,performance.now()/1000,daylightTintUniform,inspection?inspectionViewPoint(inspection.frame,inspection.pose):{x:view.x,z:view.z},grassMoon);
-    const cropsVisible=ready&&projectionTransition<=.001&&!bridgeInspectionAngle&&
+    const cropsVisible=!deepSurfacePaused&&ready&&projectionTransition<=.001&&!bridgeInspectionAngle&&
       tileLayerVisible("detail")&&rabbitHalfHeightM<=FIELD_CROP_CLOSE_M;
     const cropTileKey=cropsVisible?activeKeys.map(k=>{const t=tileCache.get(k);return t?.entity.enabled&&t.fieldCropFields?t.serial:0;})
       .filter(serial=>serial!==0).join(","):"";
@@ -5327,11 +5379,11 @@ async function start() {
     // Once the close camera is ready, the geometric margin counts even if
     // scenery hides an animal or the nature layer is switched off.
     const animalView = inspection ? inspectionViewPoint(inspection.frame, inspection.pose) : view;
-    const inspectionFocus = inspection && (animalFocusPreview || focusPreviewReady) &&
+    const inspectionFocus = !deepSurfacePaused && inspection && (animalFocusPreview || focusPreviewReady) &&
       !document.hidden && ready && !handoffWaitingForDestination && projectionTransition <= .001
       ? inspectionGroundFocus(inspection.frame, inspection.pose, view.aspect, movementFocusBuffer, inspection.touch)
       : undefined;
-    const animalFocus = animalFocusPreview && !document.hidden && ready &&
+    const animalFocus = !deepSurfacePaused && animalFocusPreview && !document.hidden && ready &&
       !handoffWaitingForDestination && projectionTransition <= .001 && rabbitHalfHeightM < 80
       ? inspection ? inspectionFocus : (() => {
           const { shiftM, shape } = cameraFocusGeometry(view, movementFocusBuffer);
@@ -5389,7 +5441,7 @@ async function start() {
     rabbitScene?.update(rabbitDetail,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,gazelleScene?.supplementalRabbits(),animalFocus);
     // Feed may observe a close view while it is being prepared, but scene
     // publication waits for normal terrain readiness and its presentation gate.
-    dogGameFeed?.focus(animalView.x,animalView.z,projectionTransition<=.001?rabbitHalfHeightM:Infinity,simulationTick);
+    dogGameFeed?.focus(animalView.x,animalView.z,!deepSurfacePaused&&projectionTransition<=.001?rabbitHalfHeightM:Infinity,simulationTick);
     const dogFocus=rabbitHalfHeightM<35?animalFocus:undefined;
     if((rabbitDetail||dogFocus)&&dogGameFeed&&!captureStreamingQuiesced)
       dogGameFeed.recoverWarm(performance.now(),key=>tileCache.get(key),
@@ -5407,7 +5459,7 @@ async function start() {
       dogScene.update(dogRoutes??emptyDogRoutes,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,fraction,dogFocus,rabbitDetail);
     }
     const duckHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
-      duckDetail = ready && layers.nature && projectionTransition <= 0.001 && duckHalfHeightM < 80;
+      duckDetail = !deepSurfacePaused && ready && layers.nature && projectionTransition <= 0.001 && duckHalfHeightM < 80;
     if ((duckDetail || animalFocus) && !duckSceneRequested) {
       duckSceneRequested = true;
       void import("./wild-duck-scene.ts").then(({ createWildDuckScene }) => {
@@ -5416,7 +5468,7 @@ async function start() {
     }
     duckScene?.update(duckDetail, animalView.x, animalView.z, duckHalfHeightM, simulationTick, animalFocus);
     const pigeonHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
-      pigeonDetail = ready && layers.nature && layers.structures && projectionTransition <= 0.001 && pigeonHalfHeightM < PIGEON_DETAIL_LIMIT_M;
+      pigeonDetail = !deepSurfacePaused && ready && layers.nature && layers.structures && projectionTransition <= 0.001 && pigeonHalfHeightM < PIGEON_DETAIL_LIMIT_M;
     const pigeonFocus = pigeonHalfHeightM < PIGEON_DETAIL_LIMIT_M ? animalFocus : undefined;
     if ((pigeonDetail || pigeonFocus) && !pigeonSceneRequested) {
       pigeonSceneRequested = true;
@@ -5426,7 +5478,7 @@ async function start() {
     }
     pigeonScene?.update(pigeonDetail, animalView.x, animalView.z, pigeonHalfHeightM, simulationTick, pigeonFocus);
     const frogHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
-      frogDetail = ready && layers.nature && projectionTransition <= 0.001 && frogHalfHeightM < FROG_DETAIL_LIMIT_M;
+      frogDetail = !deepSurfacePaused && ready && layers.nature && projectionTransition <= 0.001 && frogHalfHeightM < FROG_DETAIL_LIMIT_M;
     const frogFocus = frogHalfHeightM < FROG_DETAIL_LIMIT_M ? animalFocus : undefined;
     if ((frogDetail || frogFocus) && !frogSceneRequested) {
       frogSceneRequested = true;
@@ -5439,7 +5491,7 @@ async function start() {
     const residentInspectorOpen = residentInspectorIsOpen();
     if (!npcListOpen) nearestResidentPending = false;
     const heroScale = isHeroScale(view.halfHeight);
-    if (focusPreviewReady) {
+    if (focusPreviewReady&&!deepSurfacePaused) {
       const close = !document.hidden && ready && heroScale && projectionTransition <= .001,
         snapshot = close ? residentQueries.latest : undefined,
         revision = snapshot ? `${snapshot.id}/${snapshot.residents.length}` : "",
@@ -5456,7 +5508,7 @@ async function start() {
       if (writeFocusSave && ((hadCarriedFocus && !carried) ||
           (carried && !document.hidden && now >= nextFocusSaveMs))) writeFocusSave();
     }
-    if (realSecond !== lastSimulationRealSecond || lastResidentDetailVisible !== smallDetailsVisible ||
+    if (wasDeep!==deepSurfacePaused || realSecond !== lastSimulationRealSecond || lastResidentDetailVisible !== smallDetailsVisible ||
         heroScale !== lastHeroScale || npcListOpen !== lastNpcListOpen || residentInspectorOpen !== lastResidentInspectorOpen || selectionDirty) {
       // A camera-only focus/zoom changes the authoritative resident query key.
       // Dispatch its new view even when Fantasy Time is fixed (e.g. on-demand
@@ -5487,8 +5539,8 @@ async function start() {
       // Compute the canonical future close-view actor snapshot before terrain
       // completes. The existing residentMode.actors gate still prevents sprites
       // and selection from appearing before coherent world geometry.
-      const queryActors = residentMode.actors || (!ready && heroScale);
-      const query = residentMode.inspect || queryActors
+      const queryActors = !deepSurfacePaused && (residentMode.actors || (!ready && heroScale));
+      const query = (!deepSurfacePaused&&residentMode.inspect) || queryActors
         ? residentRequestForView(simulation.tick, residentQueryLimitForView(queryActors), queryActors) : undefined;
       // Read the previous authoritative result before switching camera keys;
       // ResidentQueryQueue.current intentionally hides a nonmatching key.
@@ -5524,7 +5576,7 @@ async function start() {
       const acceptedSiteVisits = simulation.acceptedSiteVisitCount > 0;
       const displayTick = acceptedSiteVisits ? simulation.tick
         : residentSnapshotDisplayTick(snapshot?.tick ?? simulation.tick, simulation.tick);
-      const projectedResidents = snapshot
+      const projectedResidents = !deepSurfacePaused&&snapshot
         ? simulation.projectResidentView(snapshot.residents, displayTick, snapshot)
         : residentFocusPreview && query ? simulation.projectResidentView([], simulation.tick, query) : [];
       if (npcListOpen) {
@@ -5693,9 +5745,9 @@ async function start() {
     // Re-validate the drawn pool against authoritative Simulation before any of it
     // is presented, so a stale worker snapshot can never leave somebody standing in
     // the street after they have gone indoors or walked away.
-    reconcileDrawnActors(actors, characterVisuals);
+    if(!deepSurfacePaused)reconcileDrawnActors(actors, characterVisuals);
     // Per-frame walking: interpolate along the street route between Fantasy Time samples.
-    if (actorMotion.size) {
+    if (!deepSurfacePaused&&actorMotion.size) {
       // Derive both position and animation from the SAME absolute Fantasy Time
       // as the original Simulation snapshot. A frozen clock cannot carry an
       // original SEED actor into an unvalidated future 3D position.
@@ -5719,7 +5771,7 @@ async function start() {
     // Presentation-only crowd separation: two people can legitimately share a
     // doorway or handover spot, but the cut-outs must never draw as one figure.
     // Only the drawn position is nudged; Simulation coordinates are untouched.
-    const visibleActors = [...actorSources].filter(([actor]) => actor.enabled && actorResidents.has(actor));
+    const visibleActors = deepSurfacePaused?[]:[...actorSources].filter(([actor]) => actor.enabled && actorResidents.has(actor));
     if (visibleActors.length > 1) {
       const separated = separateVisibleActors(visibleActors.map(([actor, source]) => ({
         code: actorResidents.get(actor)!.code, x: source.x, z: source.z,
@@ -5731,7 +5783,7 @@ async function start() {
     }
     // Face from the final drawn transform. FPS uses the camera's heading so a
     // close pass cannot swing an upright illustration edge-on.
-    for (const actor of actors) if (actor.enabled) characterVisuals.face(actor, camera, !!inspection);
+    if(!deepSurfacePaused)for (const actor of actors) if (actor.enabled) characterVisuals.face(actor, camera, !!inspection);
     // Nearby people occasionally trade a short line. This is scenery, not a
     // conversation with the Advisor and never a command or world fact. The
     // screen scan is throttled; bubbles still follow the cached anchors.
@@ -5893,16 +5945,16 @@ async function start() {
     droppedFrameCount += Math.max(0, Math.floor(dt / (1 / 60)) - 1);
     applyDaylight(simulation.tick,dt);
     updateHandoff(dt);
-    if(inspection){
+    if(inspection&&!deepSurfacePaused){
       const p=inspectionViewPoint(inspection.frame,inspection.pose),focus=flatToLonLat(p.x,p.z);
       nightStars.update(camera,projectionTransition<=.001,localSecondOfDay(simulation.tick,focus.lon),focus.lat,displayedDaylight?.daylight??1,flatBackdrop,sun.up,fpsCaster);
     }else nightStars.update(camera,false,0,0,1,flatBackdrop);
     const twinkle=starTwinkleUniform(simulationTick,TIME_SCALE,reducedStarMotion.matches);
     globe?.setStarTwinkle(twinkle);
     nightStars.setTwinkle(twinkle);
-    sunGlare.update(Boolean(inspection&&projectionTransition<=.001&&coverageComplete&&!lodTransition),sun.up,fpsCaster);
+    sunGlare.update(Boolean(!deepSurfacePaused&&inspection&&projectionTransition<=.001&&coverageComplete&&!lodTransition),sun.up,fpsCaster);
     sun.light!.castShadows =
-      view.halfHeight < 500 && projectionTransition <= 0.001 && (!inspection || fpsCaster.strength>.001);
+      !deepSurfacePaused && view.halfHeight < 500 && projectionTransition <= 0.001 && (!inspection || fpsCaster.strength>.001);
     const destinations =
       projectionTransition > 0.001 || view.halfHeight > 25000
         ? continents.map((c) => ({
@@ -6119,14 +6171,19 @@ async function start() {
     updateRouteOverlay(projectOverlay);
     updateContinuityOverlay(projectOverlay, flatToLonLat(view.x, view.z), { pending: inFlight, prepared: uploads.length, active: activeKeys.length, cached: tileCache.size });
     if (!errorText) {
-      processStreaming(material);updateFpsForest(material);updateFpsForestPromotions(performance.now());
+      uploadsThisFrame=0;const uploadStarted=performance.now();
+      // After the entrance hall, resident interior data gets first use of
+      // the common upload budget. Existing surface queues keep their order.
+      if(deepSurfacePaused)syncCaveDoor();
+      processStreaming(material,uploadStarted);updateFpsForest(material);
+      if(!deepSurfacePaused)updateFpsForestPromotions(performance.now());
       for (const key of new Set([...activeKeys,...(lodTransition?.oldKeys??[])])){
         const record=tileCache.get(key);
         if(record?.entity.enabled) syncFpsForestOwner(record);
       }
       probeResidencePrewarm();
       if(inspection||residenceDraw)syncResidenceDraw();
-      syncCaveDoor();
+      if(!deepSurfacePaused)syncCaveDoor();
       syncSunkenSkirtPresentation();
       syncResidenceDoorAction();
     }
@@ -6244,6 +6301,7 @@ async function start() {
         currentFrameUploads:uploadsThisFrame,
         physicsPilot:activePropsPilot?.pilot.report(),
         physicsReach:lastPilotPushProbe,
+        roomHinges:residenceDraw?[...residenceDraw.hinges].map(([key,h])=>({key,angle:h.state.angle,target:h.state.target,visible:h.entity.enabled&&residenceDraw!.entity.enabled})):[],
         opened:residenceOpenDraw?{id:residenceOpenDraw.id,key:residenceOpenDraw.key,serial:residenceOpenDraw.serial,clippedRoadTriangles:residenceOpenDraw.road?.triCount??0}:null,
         draw:residenceDraw?{id:residenceDraw.id,key:residenceDraw.key,
           serial:residenceDraw.serial,bytes:residenceDraw.bytes}:null,
@@ -6252,7 +6310,7 @@ async function start() {
         const frame=inspection?.frame,d=currentCaveDraw(frame);
         return {opened:d?.open??false,section:d?.currentSection??null,side:d?.motion?.currentSide()??"surface",
           mouth:d?.target.receipt.interiorId??pendingCaveDoor?.receipt.interiorId??null,
-          geometryPrepared:Boolean(d?.terrainCut&&d?.shell),serial:d?.target.serial??null,
+          geometryPrepared:Boolean(d?.terrainCut&&d?.shell),serial:d?.target.serial??null,surfacePaused:deepSurfacePaused,sunShadows:sun.light!.castShadows,
           pending:Boolean(pendingCaveDoor),failure:caveFailure?.receipt.interiorId??null,
           candidates:inspection?caveApproaches(inspection).map(x=>({id:x.target.receipt.interiorId,d:x.candidate.distanceSquaredM})):[]};
       }} : {}),
