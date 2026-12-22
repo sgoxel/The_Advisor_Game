@@ -1,3 +1,4 @@
+import {undergroundEntranceEnd,pauseSurfacePresentation} from "./underground-surface-presentation.ts";
 import {installMossCaveMaterial} from "./moss-cave-material.ts";
 import {isMossVisualPilot} from "./moss-cave-visual.ts";
 import { holdLeafyForestHalo } from "./fps-leafy-lod.ts";
@@ -455,10 +456,10 @@ type CaveDraw={
   target:CaveTarget;plan:CaveInteriorPlan;packet:CavePacket; bytes:number;open:boolean;
   terrain:pc.MeshInstance;original:pc.Mesh;structure:pc.Mesh;
   terrainCut?:pc.Mesh;shell?:pc.Entity;mesh?:pc.Mesh;contact:CavePacket["first"]["contact"];
-  motion?:ReturnType<typeof cavePhysicalMovement>;currentSection:string;sectionSignature:string;sectionBytes:number;
+  motion?:ReturnType<typeof cavePhysicalMovement>;currentSection:string;sectionSignature:string;sectionBytes:number;surfaceEntranceEndM?:number;
 };
 let pendingCaveDoor:CaveTarget|undefined, caveDraw:CaveDraw|undefined, caveFailure:CaveTarget|undefined;
-let nextCaveSectionCheck=0,nextCavePacketAttempt=0;
+let nextCaveSectionCheck=0,nextCavePacketAttempt=0,deepSurfacePaused=false;
 let stairSkirtDraw:CaveDraw|undefined, stairSkirtRebase=-1;
 const inactiveStairSkirt=new Float32Array(4);
 let nextResidencePrewarmProbe = 0, residencePrewarmCompleted = 0;
@@ -2539,7 +2540,7 @@ function syncCaveDoor(){
     if(!caveUploadBudget(packet.indexBytes))return;
     d=caveDraw={target:pending,plan,packet,terrain,original:terrain.mesh,structure,open:false,
       bytes:packet.indexBytes,contact:packet.first.contact,sectionBytes:0,currentSection:plan.entranceId,
-      sectionSignature:[...packet.initial].sort().join("|")};
+      sectionSignature:[...packet.initial].sort().join("|"),surfaceEntranceEndM:undergroundEntranceEnd(plan)};
     owner.bytes+=d.bytes;cachedGeometryBytes+=d.bytes;
   }
   if(!d.terrainCut){
@@ -2645,7 +2646,6 @@ function probeResidencePrewarm() {
 }
 
 function processStreaming(material: pc.StandardMaterial) {
-  uploadsThisFrame = 0;
   dispatchResidentQuery();
   if (selectionDirty) refreshSelection();
   // Move finished tiles to the GPU until this frame's upload time (or count) budget is used.
@@ -4149,9 +4149,9 @@ async function start() {
     if(nightGlowMaterial){nightGlowMaterial.opacity=glowOpacity;nightGlowMaterial.update();}
     if(lampPoolMaterial){lampPoolMaterial.opacity=.45*glowOpacity;lampPoolMaterial.update();}
     if(hadGlow!==(eveningGlow>GLOW_VISIBILITY_EPSILON))setLayers();
-    refreshBuildingGlow(tick);
+    if(!deepSurfacePaused)refreshBuildingGlow(tick);
     const fpsFocus=inspection&&projectionTransition<=.001&&inspectionViewPoint(inspection.frame,inspection.pose);
-    updateLocalStreetlamps(fpsFocus&&hadGlow&&glowOpacity>.1?fpsFocus:undefined,glowOpacity);
+    updateLocalStreetlamps(!deepSurfacePaused&&fpsFocus&&hadGlow&&glowOpacity>.1?fpsFocus:undefined,glowOpacity);
 
     if(fpsFocus){
       sun.light!.normalOffsetBias=fpsShadowNormalOffset;
@@ -4188,7 +4188,7 @@ async function start() {
     }
     // Moving water ripples (presentation time, wrapped to keep shader precision).
     const rippleTime=(performance.now()/1000)%600;
-    for(const material of [worldMaterial,foliageCardMaterial,terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
+    if(!deepSurfacePaused)for(const material of [worldMaterial,foliageCardMaterial,terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
     app.scene.ambientLight.set(light.ambient[0] * exposure.floor,light.ambient[1] * exposure.floor,light.ambient[2] * exposure.floor);
     flatBackdrop.set(...light.sky,1);
     daylightTintUniform.set([light.terrainTint[0] * exposure.floor,light.terrainTint[1] * exposure.floor,light.terrainTint[2] * exposure.floor]);
@@ -5120,6 +5120,11 @@ async function start() {
   app.on("update", (dt: number) => {
     if (rendererState.phase === "lost") return;
     prepareInspectionFrame(dt);
+    const underground=inspection&&currentCaveDraw(inspection.frame);
+    const physicallyInside=Boolean(underground?.open&&underground.motion?.currentSide()==="underground");
+    deepSurfacePaused=pauseSurfacePresentation(physicallyInside,
+      physicallyInside&&inspection&&underground?underground.packet.local(inspection.pose.feet).inwardM:NaN,
+      underground?.surfaceEntranceEndM,deepSurfacePaused);
     const cpuUpdateStarted = performance.now();
     cpuFrameStartedAt = cpuUpdateStarted;
     // Adaptive resolution: average the frame time, decide every couple of seconds.
@@ -5139,19 +5144,19 @@ async function start() {
     // an explicit debug hook, never by gameplay. It pins Fantasy Time so terrain
     // and lighting evidence cannot be captured at an unreadable hour.
     const simulationTick = effectiveTick(now);
-    if(ready)updateWilderness(view.x,view.z,view.halfHeight,scaleValueForHalfHeight(view.halfHeight),projectionTransition,projectTransportGround);
+    if(ready&&!deepSurfacePaused)updateWilderness(view.x,view.z,view.halfHeight,scaleValueForHalfHeight(view.halfHeight),projectionTransition,projectTransportGround);
     const smokeHalfHeightM=view.halfHeight*CANONICAL_METRES_PER_SOURCE_UNIT;
     const smokeSeconds=performance.now()/1000,smokePhase=Math.floor(smokeSeconds*15);
     // One shared, continuous breeze phase for every foliage surface (tree canopies
     // and the grass/shrub billboards), so nothing snaps at any clock wrap.
-    if(animatedLeafyCardMaterial){
+    if(!deepSurfacePaused&&animatedLeafyCardMaterial){
       const phase=fpsLeafyPhaseOverride??leafSwayPhaseOverride;
       fpsLeafyWindClock.set(phase===null?leafyWindClock(smokeSeconds):[phase,phase*1.7]);
       animatedLeafyCardMaterial.setParameter("fpsLeafyWindClock",fpsLeafyWindClock);
     }
-    if (foliageMaterial) foliageMaterial.setParameter("leafSwayPhase", leafSwayPhaseOverride ?? windPhase(smokeSeconds));
-    if (woodlandCardMaterial) woodlandCardMaterial.setParameter("leafSwayPhase", leafSwayPhaseOverride ?? windPhase(smokeSeconds));
-    if(ready && projectionTransition<=.001 && tileLayerVisible("detail") && smokeHalfHeightM<=CHIMNEY_SMOKE_LIMITS.halfHeightM){
+    if (!deepSurfacePaused&&foliageMaterial) foliageMaterial.setParameter("leafSwayPhase", leafSwayPhaseOverride ?? windPhase(smokeSeconds));
+    if (!deepSurfacePaused&&woodlandCardMaterial) woodlandCardMaterial.setParameter("leafSwayPhase", leafSwayPhaseOverride ?? windPhase(smokeSeconds));
+    if(!deepSurfacePaused && ready && projectionTransition<=.001 && tileLayerVisible("detail") && smokeHalfHeightM<=CHIMNEY_SMOKE_LIMITS.halfHeightM){
       if(lastSmokeSelection!==smokePhase){
         lastSmokeSelection=smokePhase;
         smokeMouths=chimneyMouthsInView(activeKeys.flatMap(key=>{
@@ -5168,7 +5173,7 @@ async function start() {
     }else if(smokeMouths.length){smokeMouths=[];lastSmokeSelection=-1;}
     smokeScene?.update(smokeMouths,smokeSeconds);
     const rabbitHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
-      rabbitDetail = ready && layers.nature && projectionTransition <= 0.001 && rabbitHalfHeightM < 80;
+      rabbitDetail = !deepSurfacePaused && ready && layers.nature && projectionTransition <= 0.001 && rabbitHalfHeightM < 80;
     const spritesVisible=rabbitDetail&&isHeroScale(view.halfHeight)&&!bridgeInspectionAngle;
     const billboardKey=spritesVisible?activeKeys.map(k=>tileCache.get(k)?.billboardInput?.serial??0).join(","):"";
     if(billboardKey!==billboardSelectionKey){
@@ -5186,7 +5191,7 @@ async function start() {
       }).catch(error=>console.warn("Decorative vegetation could not be displayed",error));
     }
     groundBillboards?.update(spritesVisible,billboardTiles,camera,performance.now()/1000,daylightTintUniform,inspection?inspectionViewPoint(inspection.frame,inspection.pose):{x:view.x,z:view.z},grassMoon);
-    const cropsVisible=ready&&projectionTransition<=.001&&!bridgeInspectionAngle&&
+    const cropsVisible=!deepSurfacePaused&&ready&&projectionTransition<=.001&&!bridgeInspectionAngle&&
       tileLayerVisible("detail")&&rabbitHalfHeightM<=FIELD_CROP_CLOSE_M;
     const cropTileKey=cropsVisible?activeKeys.map(k=>{const t=tileCache.get(k);return t?.entity.enabled&&t.fieldCropFields?t.serial:0;})
       .filter(serial=>serial!==0).join(","):"";
@@ -5207,11 +5212,11 @@ async function start() {
     // Once the close camera is ready, the geometric margin counts even if
     // scenery hides an animal or the nature layer is switched off.
     const animalView = inspection ? inspectionViewPoint(inspection.frame, inspection.pose) : view;
-    const inspectionFocus = inspection && (animalFocusPreview || focusPreviewReady) &&
+    const inspectionFocus = !deepSurfacePaused && inspection && (animalFocusPreview || focusPreviewReady) &&
       !document.hidden && ready && !handoffWaitingForDestination && projectionTransition <= .001
       ? inspectionGroundFocus(inspection.frame, inspection.pose, view.aspect, movementFocusBuffer, inspection.touch)
       : undefined;
-    const animalFocus = animalFocusPreview && !document.hidden && ready &&
+    const animalFocus = !deepSurfacePaused && animalFocusPreview && !document.hidden && ready &&
       !handoffWaitingForDestination && projectionTransition <= .001 && rabbitHalfHeightM < 80
       ? inspection ? inspectionFocus : (() => {
           const { shiftM, shape } = cameraFocusGeometry(view, movementFocusBuffer);
@@ -5269,7 +5274,7 @@ async function start() {
     rabbitScene?.update(rabbitDetail,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,gazelleScene?.supplementalRabbits(),animalFocus);
     // Feed may observe a close view while it is being prepared, but scene
     // publication waits for normal terrain readiness and its presentation gate.
-    dogGameFeed?.focus(animalView.x,animalView.z,projectionTransition<=.001?rabbitHalfHeightM:Infinity,simulationTick);
+    dogGameFeed?.focus(animalView.x,animalView.z,!deepSurfacePaused&&projectionTransition<=.001?rabbitHalfHeightM:Infinity,simulationTick);
     const dogFocus=rabbitHalfHeightM<35?animalFocus:undefined;
     if((rabbitDetail||dogFocus)&&dogGameFeed&&!captureStreamingQuiesced)
       dogGameFeed.recoverWarm(performance.now(),key=>tileCache.get(key),
@@ -5287,7 +5292,7 @@ async function start() {
       dogScene.update(dogRoutes??emptyDogRoutes,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,fraction,dogFocus,rabbitDetail);
     }
     const duckHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
-      duckDetail = ready && layers.nature && projectionTransition <= 0.001 && duckHalfHeightM < 80;
+      duckDetail = !deepSurfacePaused && ready && layers.nature && projectionTransition <= 0.001 && duckHalfHeightM < 80;
     if ((duckDetail || animalFocus) && !duckSceneRequested) {
       duckSceneRequested = true;
       void import("./wild-duck-scene.ts").then(({ createWildDuckScene }) => {
@@ -5296,7 +5301,7 @@ async function start() {
     }
     duckScene?.update(duckDetail, animalView.x, animalView.z, duckHalfHeightM, simulationTick, animalFocus);
     const pigeonHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
-      pigeonDetail = ready && layers.nature && layers.structures && projectionTransition <= 0.001 && pigeonHalfHeightM < PIGEON_DETAIL_LIMIT_M;
+      pigeonDetail = !deepSurfacePaused && ready && layers.nature && layers.structures && projectionTransition <= 0.001 && pigeonHalfHeightM < PIGEON_DETAIL_LIMIT_M;
     const pigeonFocus = pigeonHalfHeightM < PIGEON_DETAIL_LIMIT_M ? animalFocus : undefined;
     if ((pigeonDetail || pigeonFocus) && !pigeonSceneRequested) {
       pigeonSceneRequested = true;
@@ -5306,7 +5311,7 @@ async function start() {
     }
     pigeonScene?.update(pigeonDetail, animalView.x, animalView.z, pigeonHalfHeightM, simulationTick, pigeonFocus);
     const frogHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
-      frogDetail = ready && layers.nature && projectionTransition <= 0.001 && frogHalfHeightM < FROG_DETAIL_LIMIT_M;
+      frogDetail = !deepSurfacePaused && ready && layers.nature && projectionTransition <= 0.001 && frogHalfHeightM < FROG_DETAIL_LIMIT_M;
     const frogFocus = frogHalfHeightM < FROG_DETAIL_LIMIT_M ? animalFocus : undefined;
     if ((frogDetail || frogFocus) && !frogSceneRequested) {
       frogSceneRequested = true;
@@ -5773,16 +5778,16 @@ async function start() {
     droppedFrameCount += Math.max(0, Math.floor(dt / (1 / 60)) - 1);
     applyDaylight(simulation.tick,dt);
     updateHandoff(dt);
-    if(inspection){
+    if(inspection&&!deepSurfacePaused){
       const p=inspectionViewPoint(inspection.frame,inspection.pose),focus=flatToLonLat(p.x,p.z);
       nightStars.update(camera,projectionTransition<=.001,localSecondOfDay(simulation.tick,focus.lon),focus.lat,displayedDaylight?.daylight??1,flatBackdrop,sun.up,fpsCaster);
     }else nightStars.update(camera,false,0,0,1,flatBackdrop);
     const twinkle=starTwinkleUniform(simulationTick,TIME_SCALE,reducedStarMotion.matches);
     globe?.setStarTwinkle(twinkle);
     nightStars.setTwinkle(twinkle);
-    sunGlare.update(Boolean(inspection&&projectionTransition<=.001&&coverageComplete&&!lodTransition),sun.up,fpsCaster);
+    sunGlare.update(Boolean(!deepSurfacePaused&&inspection&&projectionTransition<=.001&&coverageComplete&&!lodTransition),sun.up,fpsCaster);
     sun.light!.castShadows =
-      view.halfHeight < 500 && projectionTransition <= 0.001 && (!inspection || fpsCaster.strength>.001);
+      !deepSurfacePaused && view.halfHeight < 500 && projectionTransition <= 0.001 && (!inspection || fpsCaster.strength>.001);
     const destinations =
       projectionTransition > 0.001 || view.halfHeight > 25000
         ? continents.map((c) => ({
@@ -5999,14 +6004,19 @@ async function start() {
     updateRouteOverlay(projectOverlay);
     updateContinuityOverlay(projectOverlay, flatToLonLat(view.x, view.z), { pending: inFlight, prepared: uploads.length, active: activeKeys.length, cached: tileCache.size });
     if (!errorText) {
-      processStreaming(material);updateFpsForest(material);updateFpsForestPromotions(performance.now());
+      uploadsThisFrame=0;
+      // After the entrance hall, resident interior data gets first use of
+      // the common upload budget. Existing surface queues keep their order.
+      if(deepSurfacePaused)syncCaveDoor();
+      processStreaming(material);updateFpsForest(material);
+      if(!deepSurfacePaused)updateFpsForestPromotions(performance.now());
       for (const key of new Set([...activeKeys,...(lodTransition?.oldKeys??[])])){
         const record=tileCache.get(key);
         if(record?.entity.enabled) syncFpsForestOwner(record);
       }
       probeResidencePrewarm();
       if(inspection||residenceDraw)syncResidenceDraw();
-      syncCaveDoor();
+      if(!deepSurfacePaused)syncCaveDoor();
       syncSunkenSkirtPresentation();
       syncResidenceDoorAction();
     }
@@ -6129,7 +6139,7 @@ async function start() {
         const frame=inspection?.frame,d=currentCaveDraw(frame);
         return {opened:d?.open??false,section:d?.currentSection??null,side:d?.motion?.currentSide()??"surface",
           mouth:d?.target.receipt.interiorId??pendingCaveDoor?.receipt.interiorId??null,
-          geometryPrepared:Boolean(d?.terrainCut&&d?.shell),serial:d?.target.serial??null,
+          geometryPrepared:Boolean(d?.terrainCut&&d?.shell),serial:d?.target.serial??null,surfacePaused:deepSurfacePaused,sunShadows:sun.light!.castShadows,
           pending:Boolean(pendingCaveDoor),failure:caveFailure?.receipt.interiorId??null,
           candidates:inspection?caveApproaches(inspection).map(x=>({id:x.target.receipt.interiorId,d:x.candidate.distanceSquaredM})):[]};
       }} : {}),
