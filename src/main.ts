@@ -44,6 +44,7 @@ import type {createWorldMarketPropScene} from "./world-market-prop-scene.ts";
 import type {createThemedWorldScene,ThemedWorldSource} from "./themed-world-scene.ts";
 import {residenceDressingRuntime} from "./residence-dressing-runtime.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
+import {MEDIEVAL_WORLD_PROP_RECIPES} from "./medieval-world-prop-recipes.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
 import {beginDoorInspection,inspectionEntryPlanAt,type InspectionDoorCandidateReceipt} from "./inspection-entry-target.ts";
@@ -468,7 +469,7 @@ type CavePacket=NonNullable<ReturnType<typeof prepareCaveMouthPacket>>;
 type CaveDraw={
   target:CaveTarget;plan:CaveInteriorPlan;packet:CavePacket; bytes:number;open:boolean;
   terrain:pc.MeshInstance;original:pc.Mesh;structure:pc.Mesh;
-  terrainCut?:pc.Mesh;shell?:pc.Entity;mesh?:pc.Mesh;contact:CavePacket["first"]["contact"];
+  terrainCut?:pc.Mesh;shell?:pc.Entity;mesh?:pc.Mesh;contact:CavePacket["first"]["contact"];themedSection:CavePacket["first"];
   motion?:ReturnType<typeof cavePhysicalMovement>;currentSection:string;sectionSignature:string;sectionBytes:number;
 };
 let pendingCaveDoor:CaveTarget|undefined, caveDraw:CaveDraw|undefined, caveFailure:CaveTarget|undefined;
@@ -2604,7 +2605,7 @@ function syncCaveDoor(){
     if(!replacement)return;
     const delta=bytes-d.sectionBytes;
     d.bytes+=delta;owner.bytes+=delta;cachedGeometryBytes+=delta;
-    d.sectionBytes=bytes;d.mesh=replacement;d.contact=next.contact;
+    d.sectionBytes=bytes;d.mesh=replacement;d.contact=next.contact;d.themedSection=next;
     d.currentSection=nearest.id;d.sectionSignature=signature;
     instance.mesh=replacement;
     if(old.refCount===0)old.destroy();
@@ -2645,7 +2646,7 @@ function syncCaveDoor(){
     if(!packet||!terrain?.mesh||!structure){fail();return;}
     if(!caveUploadBudget(packet.indexBytes))return;
     d=caveDraw={target:pending,plan,packet,terrain,original:terrain.mesh,structure,open:false,
-      bytes:packet.indexBytes,contact:packet.first.contact,sectionBytes:0,currentSection:plan.entranceId,
+      bytes:packet.indexBytes,contact:packet.first.contact,themedSection:packet.first,sectionBytes:0,currentSection:plan.entranceId,
       sectionSignature:[...packet.initial].sort().join("|")};
     owner.bytes+=d.bytes;cachedGeometryBytes+=d.bytes;
   }
@@ -5233,6 +5234,28 @@ async function start() {
   let marketScene:ReturnType<typeof createWorldMarketPropScene>|undefined,marketRequested=false,marketSelection="";
   let themedScene:ReturnType<typeof createThemedWorldScene>|undefined,themedRequested=false;
   let residenceSourceRoster:readonly ThemedWorldSource[]=[];
+  let caveThemedSerial=0;
+  let cachedCaveThemed:{draw:CaveDraw;section:CavePacket["first"];id:string;source:ThemedWorldSource|undefined}|undefined;
+  function verifiedOpenCaveSource(){
+    const draw=currentCaveDraw(inspection?.frame);
+    // Stock, unlit non-stepped cave only; mine braces and additional lighting
+    // must provide their own complete occupied footprints before admission.
+    if(!draw?.open||draw.target.kind!=="cave"||draw.motion?.currentSide()!=="underground"||
+       draw.contact!==draw.themedSection.contact){
+      cachedCaveThemed=undefined;return;
+    }
+    const section=draw.themedSection,id=draw.currentSection;
+    if(cachedCaveThemed?.draw===draw&&cachedCaveThemed.section===section&&cachedCaveThemed.id===id)return cachedCaveThemed.source;
+    const {key,serial,receipt}=draw.target,nativeSerial=++caveThemedSerial;
+    const rows=draw.packet.dressing(WORLD_SEED,section,{interiorId:receipt.interiorId,outsideSurfaceKey:key,
+      ownerSerial:serial,displaySerial:serial,collisionSerial:serial,nativeSerial,sectionId:id,
+      loadedSectionKey:draw.sectionSignature,open:true,side:"underground",fixtures:{complete:true,nativeSerial,rects:[]}});
+    const source:ThemedWorldSource|undefined=rows.length?{id:"cave/"+receipt.interiorId,serial:nativeSerial,props:rows.map(row=>({
+      id:row.id,art:{family:"natural",kind:row.model,variant:row.variant},x:row.x,z:row.z,
+      y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[row.model].heightM*.5,yaw:row.yaw,
+    }))}:undefined;
+    cachedCaveThemed={draw,section,id,source};return source;
+  }
   function verifiedOpenResidenceSource(){
     const view=inspection,draw=residenceDraw,open=residenceOpenDraw;
     if(!view||!draw?.themed||!draw.entity.enabled||open?.frame!==view.frame||
@@ -5243,8 +5266,8 @@ async function start() {
     if(local.inwardM<=.12||local.inwardM>=draw.room[3]||local.acrossM<draw.room[0]||local.acrossM>draw.room[2])return;
     return draw.themed;
   }
-  function updateThemedResidence(){
-    const source=verifiedOpenResidenceSource();
+  function updateThemedInteriors(){
+    const source=verifiedOpenCaveSource()??verifiedOpenResidenceSource();
     if(source!==residenceSourceRoster[0])residenceSourceRoster=source?[source]:[];
     if(source&&!themedRequested){
       themedRequested=true;
@@ -6175,7 +6198,7 @@ async function start() {
       syncSunkenSkirtPresentation();
       syncResidenceDoorAction();
     }
-    updateThemedResidence();
+    updateThemedInteriors();
     if (layers.grid && !globeShown)
       for (const key of activeKeys) {
         const t = tileCache.get(key)!.tile;
