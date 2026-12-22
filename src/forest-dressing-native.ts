@@ -1,7 +1,7 @@
 import {makeBillboardPlacementGuard} from "./billboard-placement-guard.ts";
 import {climateSampleAt} from "./climate.ts";
 import {forestCoverForTile} from "./forest-cover.ts";
-import {FOREST_DRESSING_MIN_INPUT_HALO_M,planForestThemedDressing,type ForestDressingInput,
+import {FOREST_DRESSING_MIN_INPUT_HALO_M,FOREST_DRESSING_SURFACE_CHECK_LIMIT,planForestThemedDressing,type ForestDressingInput,
   type ForestDressingReceipt} from "./forest-themed-dressing.ts";
 import {forestTextureFor} from "./forest-texture.ts";
 import {billboardGuardRadius} from "./ground-billboard-data.ts";
@@ -12,7 +12,7 @@ import {nearbyCriticalSites} from "./sites.ts";
 import {vegetationForTile} from "./vegetation.ts";
 import {finalSurfaceAt,finalSurfaceLocalSlopeAt,tileForPosition,WORLD_SEED,type Tile} from "./world.ts";
 
-const TILE_SIZE=2,TILE_LEVEL=17,MAX_HALO_OWNERS=9,MAX_FOOTPRINT_SURFACE_CHECKS=180;
+const TILE_SIZE=2,TILE_LEVEL=17,MAX_HALO_OWNERS=9;
 const MAX_SPRITES=720; // The native ground-billboard worker bounds this same ordered root list.
 const HALF_WORLD=SOURCE_PRESENTATION_WIDTH*.5;
 const EMPTY:readonly ForestDressingReceipt[]=Object.freeze([]);
@@ -75,7 +75,8 @@ export function captureNativeForestShrubs(tile:Tile,serial:number):ForestDressin
 /** Optional close-tile snap-in: no mesh, cache mutation, global scan, or
  * arbitrary trail assumption. Partial halo or stale worker facts produce no
  * props, so the caller may retry once the next native owner receipt arrives. */
-export function planNativeForestThemedDressing(tile:Tile,source:ForestDressingNativeSource):readonly ForestDressingReceipt[]{
+export function planNativeForestThemedDressing(tile:Tile,source:ForestDressingNativeSource,
+  density:NonNullable<ForestDressingInput["density"]>="native-stand"):readonly ForestDressingReceipt[]{
   const halo=nativeForestDressingHalo(tile);
   if(!halo||halo.tiles.length>MAX_HALO_OWNERS)return EMPTY;
   const snapshots:{tile:Tile;serial:number;roots:readonly PlacementFootprint[]}[]=[];
@@ -115,8 +116,8 @@ export function planNativeForestThemedDressing(tile:Tile,source:ForestDressingNa
   const critical=nearbyCriticalSites(tile.minX+1,tile.minZ+1,34,12);
   if(critical.length===12)return EMPTY; // Do not guess when the native query is truncated.
   let checked=0;
-  const rows=planForestThemedDressing({seed:WORLD_SEED,tile,fineCover:true,halosComplete:true,crowns,vegetation,blockers,readSurface(x,z){
-    if(++checked>MAX_FOOTPRINT_SURFACE_CHECKS)return;
+  const rows=planForestThemedDressing({seed:WORLD_SEED,tile,fineCover:true,halosComplete:true,crowns,vegetation,blockers,density,readSurface(x,z){
+    if(++checked>FOREST_DRESSING_SURFACE_CHECK_LIMIT)return;
     const surface=finalSurfaceAt(x,z);
     if(!surface.walkable||surface.water.kind!=="none"||surface.deckHeight!==null||
        surface.traversal!=="open"||surface.reservedUse!==null||surface.vegetationDensityScale<.6||
