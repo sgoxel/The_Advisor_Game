@@ -263,6 +263,10 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 #### [WP-S010-005-014 — Make Millwell House feel inhabited with local material and a usable room corner](https://github.com/sgoxel/The_Advisor_Game/issues/1201)
 
 - WP-S010-005-001 — Walk into and back out of a home without teleporting ([#358](https://github.com/sgoxel/The_Advisor_Game/issues/358))
+
+#### [WP-S010-005-018 — Generate branching and looped underground routes from the SEED](https://github.com/sgoxel/The_Advisor_Game/issues/1208)
+
+[Enclosed circulation audit](ENCLOSED_CIRCULATION_AUDIT.md): cave, mine and dungeon must prove each physical connection within the current streaming budget.
 - WP-S010-005-002 — Let residents enter a public service and reach its workstation ([#359](https://github.com/sgoxel/The_Advisor_Game/issues/359))
 - WP-S010-005-003 — Keep the same NPC when crossing between outdoors and indoors ([#360](https://github.com/sgoxel/The_Advisor_Game/issues/360))
 - WP-S010-005-004 — Restore a real interior change after leaving and reloading ([#361](https://github.com/sgoxel/The_Advisor_Game/issues/361))
