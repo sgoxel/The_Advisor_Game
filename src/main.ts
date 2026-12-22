@@ -42,7 +42,13 @@ import { DEFAULT_GRAPHICS, FPS_DISTANCES, GRAPHICS_PREFERENCES_KEY, GRAPHICS_QUA
   type GraphicsPreferences } from "./graphics-preferences.ts";
 import {FIELD_CROP_CLOSE_M} from "./field-crop-cards.ts";
 import type {CropTile,createFieldCropScene} from "./field-crop-scene.ts";
-import type {createWorldMarketPropScene} from "./world-market-prop-scene.ts";
+import {marketPropRecipe} from "./market-prop-art.ts";
+import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
+import type {createThemedWorldScene,ThemedWorldSource} from "./themed-world-scene.ts";
+import {residenceDressingRuntime} from "./residence-dressing-runtime.ts";
+import {planGenericHomeDressing} from "./residence-dressing-generic.ts";
+import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
+import {MEDIEVAL_WORLD_PROP_RECIPES} from "./medieval-world-prop-recipes.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
 import {beginDoorInspection,inspectionEntryPlanAt,type InspectionDoorCandidateReceipt} from "./inspection-entry-target.ts";
@@ -51,7 +57,7 @@ import {inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionNearCandi
 import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
 import {captureInspectionTileSource,createInspectionDetailCache,type InspectionTileSource} from "./inspection-detail-cache.ts";
 import {urgentTerrainTrimPressure} from "./urgent-terrain-pressure.ts";
-import type {createGroundBillboardDriver,BillboardInput} from "./grass-preview-driver.ts";
+import type {createGroundBillboardDriver,BillboardInput,ForestBillboardDemand} from "./grass-preview-driver.ts";
 // Opt-in only; an ordinary Pages visit still uses the original grass renderer and lens.
 const grassPreview=new URLSearchParams(location.search).get("grassPrototype")==="120";
 import {windPhase} from "./wind.ts";
@@ -442,7 +448,7 @@ type CachedTile = {
   chimneyMouths?:readonly ChimneyMouth[];
   streetlampPools?:{geometry:Uint32Array;mesh:pc.Mesh;anchors:readonly StreetlampPoolAnchor[];localKey:string;instance?:pc.MeshInstance};
   fieldCropFields?:Float64Array;
-  marketDressing?:TileGeometry["marketDressing"];
+  marketDressing?:TileGeometry["marketDressing"]; poiDressing?:TileGeometry["poiDressing"];streetDressing?:TileGeometry["streetDressing"];
   residenceInteriorSources?: readonly ResidenceInteriorSource[];
   residenceDoorDetail?: Uint32Array;
   residenceRoadSource?: {geometry:Geometry;ranges:readonly StructureSurfaceRange[]};
@@ -467,7 +473,7 @@ type CavePacket=NonNullable<ReturnType<typeof prepareCaveMouthPacket>>;
 type CaveDraw={
   target:CaveTarget;plan:CaveInteriorPlan;packet:CavePacket; bytes:number;open:boolean;
   terrain:pc.MeshInstance;original:pc.Mesh;structure:pc.Mesh;
-  terrainCut?:pc.Mesh;shell?:pc.Entity;mesh?:pc.Mesh;contact:CavePacket["first"]["contact"];
+  terrainCut?:pc.Mesh;shell?:pc.Entity;mesh?:pc.Mesh;contact:CavePacket["first"]["contact"];themedSection:CavePacket["first"];
   motion?:ReturnType<typeof cavePhysicalMovement>;currentSection:string;sectionSignature:string;sectionBytes:number;surfaceEntranceEndM?:number;
 };
 let pendingCaveDoor:CaveTarget|undefined, caveDraw:CaveDraw|undefined, caveFailure:CaveTarget|undefined;
@@ -483,7 +489,7 @@ type ResidencePacket = NonNullable<ReturnType<typeof buildResidenceTileShell>>;
 let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:number;
   mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];geometry:Geometry;openedRooms:Set<string>;
   hinges:Map<string,{entity:pc.Entity;state:RoomHinge;left:number;depth:number;width:number}>;
-  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"]}|undefined;
+  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;themedPacket?:ResidencePacket}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
 let residenceOpenDraw:{key:string;serial:number;id:string;mesh:pc.Mesh;original:Uint32Array;road?:ResidenceRoadDraw;
@@ -2313,6 +2319,25 @@ function tryResidenceOpen(){
   if(road)road.instance.mesh=road.replacement;
   shell.road=undefined; // transferred, not another retained copy
   residenceOpenDraw={key:shell.key,serial:shell.serial,id:shell.id,mesh,original,road,walk,frame:view.frame,debugOnly:residenceDoorMode(source)==="debug"};
+  if(shell.themedPacket&&owner.workerSeed===WORLD_SEED){
+    const packet=shell.themedPacket;
+    shell.themedPacket=undefined;
+    const installed={tileKey:packet.tileKey,serial:owner.serial,seed:owner.workerSeed,interiorId:shell.id};
+    const opened={tileKey:residenceOpenDraw.key,serial:residenceOpenDraw.serial,seed:WORLD_SEED,interiorId:residenceOpenDraw.id};
+    const access=residenceCameraAccess(source);
+    // The stock generic renderer emits floor, roof, partitions, windows
+    // and stairs only; its known Millwell furnished pack uses its own audit.
+    // A new furniture/fixture emitter must supply its real occupancy first.
+    const dressing=packet.livedIn?residenceDressingRuntime(packet,installed,opened):
+      packet.physicsProps?.length||!access.ok||access.scope!=="camera-only"?[]:
+        planGenericHomeDressing({tile:owner.tile,packet,source,installed,opened,access,
+          inventory:{stamp:installed,complete:true,fixtures:[]}});
+    if(dressing.length)shell.themed={id:"residence/"+shell.id,serial:shell.serial,props:dressing.map(d=>{
+      const c=d.worldCenter,q=d.worldFront,u=sourceUnitsPerMetreAt(c.z);
+      return {id:d.id,art:{family:"residence",kind:d.recipe.key,variant:d.recipe.condition==="maintained"?0:1},
+        x:c.x,z:c.z,y:c.y,yaw:Math.atan2(wrapX(q.x-c.x)/u.x,(q.z-c.z)/u.z)};
+    })};
+  }
   if(shell.physicsProps?.length&&shell.livedIn) {
     const ownerOpen=residenceOpenDraw,specs=shell.physicsProps,furniture=shell.livedIn;
     void import("./residence-prop-pilot-render.ts").then(({mountResidencePropPilot,readPilotFractures,writePilotFractures})=>{
@@ -2472,7 +2497,7 @@ function syncResidenceDraw() {
   cachedGeometryBytes+=bytes;
   uploadsThisFrame++;
   maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
-  residenceDraw={key,serial:owner.serial,id:source.interiorId,entity,bytes,
+  residenceDraw={key,serial:owner.serial,id:source.interiorId,entity,bytes,themedPacket:packet,
     mesh,roomLeaves:packet.mesh.roomLeaves,geometry:packet.mesh.geometry,openedRooms:new Set(),hinges:new Map(),
     placement:packet.placement,room:packet.shell.floors[0].panels[0],plan:packet.shell,floorYM:packet.floor.floorY,physicsProps:packet.physicsProps,livedIn:packet.livedIn};
 }
@@ -2637,7 +2662,7 @@ function syncCaveDoor(){
     if(!replacement)return;
     const delta=bytes-d.sectionBytes;
     d.bytes+=delta;owner.bytes+=delta;cachedGeometryBytes+=delta;
-    d.sectionBytes=bytes;d.mesh=replacement;d.contact=next.contact;
+    d.sectionBytes=bytes;d.mesh=replacement;d.contact=next.contact;d.themedSection=next;
     d.currentSection=nearest.id;d.sectionSignature=signature;
     instance.mesh=replacement;
     if(old.refCount===0)old.destroy();
@@ -2678,7 +2703,7 @@ function syncCaveDoor(){
     if(!packet||!terrain?.mesh||!structure){fail();return;}
     if(!caveUploadBudget(packet.indexBytes))return;
     d=caveDraw={target:pending,plan,packet,terrain,original:terrain.mesh,structure,open:false,
-      bytes:packet.indexBytes,contact:packet.first.contact,sectionBytes:0,currentSection:plan.entranceId,
+      bytes:packet.indexBytes,contact:packet.first.contact,themedSection:packet.first,sectionBytes:0,currentSection:plan.entranceId,
       sectionSignature:[...packet.initial].sort().join("|"),surfaceEntranceEndM:undergroundEntranceEnd(plan)};
     owner.bytes+=d.bytes;cachedGeometryBytes+=d.bytes;
   }
@@ -2868,7 +2893,7 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
       billboardInput,inspectionSource,caveSource,
       chimneyMouths: next.data.chimneyMouths,streetlampPools,
       fieldCropFields: next.data.fieldCropFields,
-      marketDressing: next.data.marketDressing,
+      marketDressing: next.data.marketDressing,poiDressing:next.data.poiDressing,streetDressing:next.data.streetDressing,
       ...(next.workerSeed === WORLD_SEED && next.kind === "detail" && next.tile.size === 2
         && next.data.residenceInteriorSources?.length ? { residenceInteriorSources: next.data.residenceInteriorSources } : {}),
       ...(next.data.residenceInteriorSources?.length ? {residenceDoorDetail:next.data.detail.indices} : {}),
@@ -5261,9 +5286,140 @@ async function start() {
   let cpuFrameStartedAt = 0;
   let groundBillboards:ReturnType<typeof createGroundBillboardDriver>|undefined, groundBillboardRequested=false;
   let fieldCrops:ReturnType<typeof createFieldCropScene>|undefined,cropRequested=false,cropTiles:CropTile[]=[],cropKey="";
-  let marketScene:ReturnType<typeof createWorldMarketPropScene>|undefined,marketRequested=false,marketSelection="";
-  let marketTiles:{serial:number;receipts:NonNullable<TileGeometry["marketDressing"]>}[]=[];
+  let themedExteriorKey="";
+  let forestCentreKey="",forestHalo:readonly Tile[]=[],forestDemand:ForestBillboardDemand|undefined,nextForestSurvey=0;
+  // Only the local EVPC acceptance harness can compare this authoring layer off.
+  const allowForestDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("forest-dressing")!=="off";
+  function updateForestDemand(){
+    const view=inspection;
+    if(!allowForestDressing||!view||!layers.nature||deepSurfacePaused||residenceOpenDraw||caveDraw?.motion?.currentSide()==="underground"){
+      forestDemand=undefined;nextForestSurvey=0;return;
+    }
+    const now=performance.now();
+    if(now<nextForestSurvey)return forestDemand;
+    nextForestSurvey=now+160;
+    const focus=inspectionViewPoint(view.frame,view.pose),centre=inspectionTile(focus.x,focus.z);
+    if(!centre){forestDemand=undefined;return;}
+    if(centre.key!==forestCentreKey){
+      forestCentreKey=centre.key;
+      const cells:Tile[]=[];
+      for(let z=-2;z<=2;z++)for(let x=-2;x<=2;x++){
+        const t=inspectionTile(wrapX(centre.minX+2*x+1),centre.minZ+2*z+1);
+        if(t)cells.push(t);
+      }
+      forestHalo=cells;
+    }
+    const installed=forestHalo.flatMap(tile=>{
+      const owner=tileCache.get(tile.key);
+      return owner?.workerSeed===WORLD_SEED&&owner.billboardInput&&owner.tile.size===2?
+        [{tile:owner.tile,serial:owner.serial}]:[];
+    });
+    const targets=installed.filter(({tile})=>{
+      const owner=tileCache.get(tile.key);
+      return owner?.entity.enabled&&(owner.fpsForest||owner.entity.findByName("fpsMidNature"))&&
+        Math.abs(wrapX(tile.minX-centre.minX))<=2&&Math.abs(tile.minZ-centre.minZ)<=2;
+    }).sort((a,b)=>{
+      const dist=(t:Tile)=>Math.hypot(wrapX(t.minX-centre.minX),t.minZ-centre.minZ);
+      return dist(a.tile)-dist(b.tile)||compareText(a.tile.key,b.tile.key);
+    }).slice(0,9);
+    forestDemand=targets.length?{installed,targets}:undefined;
+    return forestDemand;
+  }
+  let exteriorThemedSources:readonly ThemedWorldSource[]=[];
   const allowMarketDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("market-dressing")!=="off";
+  let themedScene:ReturnType<typeof createThemedWorldScene>|undefined,themedRequested=false;
+  let residenceSourceRoster:readonly ThemedWorldSource[]=[];
+  let caveThemedSerial=0;
+  let cachedCaveThemed:{draw:CaveDraw;section:CavePacket["first"];id:string;source:ThemedWorldSource|undefined}|undefined;
+  function verifiedOpenUndergroundSource(){
+    const draw=currentCaveDraw(inspection?.frame);
+    // Only stock non-stepped cave/mine shells are admitted. The separate
+    // lighting pilot belongs exclusively to the stepped Sunken Stair.
+    if(!draw?.open||draw.target.kind==="sunken-stair"||draw.motion?.currentSide()!=="underground"||
+       draw.contact!==draw.themedSection.contact){
+      cachedCaveThemed=undefined;return;
+    }
+    const section=draw.themedSection,id=draw.currentSection;
+    if(section.nativeFixtures?.shell!==(draw.target.kind==="mine"?"stock-mine":"stock-cave")||section.nativeFixtures.stockLights!=="none")return;
+    if(cachedCaveThemed?.draw===draw&&cachedCaveThemed.section===section&&cachedCaveThemed.id===id)return cachedCaveThemed.source;
+    const {key,serial,receipt}=draw.target,nativeSerial=++caveThemedSerial;
+    const rows=draw.packet.dressing(WORLD_SEED,section,{interiorId:receipt.interiorId,outsideSurfaceKey:key,
+      ownerSerial:serial,displaySerial:serial,collisionSerial:serial,nativeSerial,sectionId:id,
+      loadedSectionKey:draw.sectionSignature,open:true,side:"underground",fixtures:{complete:true,nativeSerial,rects:[]}});
+    const source:ThemedWorldSource|undefined=rows.length?{id:draw.target.kind+"/"+receipt.interiorId,serial:nativeSerial,props:rows.map(row=>({
+      id:row.id,art:{family:"natural",kind:row.model,variant:row.variant},x:row.x,z:row.z,
+      y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[row.model].heightM*.5,yaw:row.yaw,
+    }))}:undefined;
+    cachedCaveThemed={draw,section,id,source};return source;
+  }
+  function verifiedOpenResidenceSource(){
+    const view=inspection,draw=residenceDraw,open=residenceOpenDraw;
+    if(!view||!draw?.themed||!draw.entity.enabled||open?.frame!==view.frame||
+       open.serial!==draw.serial||open.id!==draw.id||open.key!==draw.key)return;
+    const owner=tileCache.get(draw.key);
+    if(!owner?.entity.enabled||owner.serial!==draw.serial||owner.workerSeed!==WORLD_SEED)return;
+    const feet=inspectionViewPoint(view.frame,view.pose),local=draw.placement.fromWorld({...feet,y:view.pose.feet.y});
+    if(local.inwardM<=.12||local.inwardM>=draw.room[3]||local.acrossM<draw.room[0]||local.acrossM>draw.room[2])return;
+    return draw.themed;
+  }
+  function updateThemedExterior(enabled:boolean){
+    const forestFor=(t:CachedTile)=>allowForestDressing&&layers.nature?groundBillboards?.forestReceipts(t.tile.key,t.serial):undefined;
+    const key=enabled?activeKeys.map(k=>{
+      const t=tileCache.get(k);
+      return t?.entity.enabled&&t.workerSeed===WORLD_SEED&&
+                ((allowMarketDressing&&t.marketDressing?.length)||t.poiDressing?.length||t.streetDressing?.length||forestFor(t)?.length)?
+          t.serial+":"+(forestFor(t)?.length??0):"";
+    }).filter(Boolean).join(","):"";
+    if(themedExteriorKey===key)return exteriorThemedSources;
+    themedExteriorKey=key;
+    exteriorThemedSources=key?activeKeys.flatMap(k=>{
+      const t=tileCache.get(k);
+      if(!t?.entity.enabled||t.workerSeed!==WORLD_SEED)return [];
+      const props:ThemedWorldSource["props"]=[
+        ...(allowMarketDressing?t.marketDressing??[]:[]).map(row=>({
+          id:row.id,art:{family:"market" as const,kind:row.kind,variant:row.variant},
+          x:row.x,z:row.z,y:row.y+marketPropRecipe(row.kind,row.variant).sizeM[1]*.5,yaw:row.yaw,
+        })),
+        ...(forestFor(t)??[]).map(row=>({
+          id:row.id,art:{family:"natural" as const,kind:row.model,variant:row.variant},x:row.x,z:row.z,
+          y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[row.model].heightM*.5,yaw:row.yaw,
+        })),
+        ...(t.streetDressing??[]).map(row=>({
+          id:row.id,art:row.model,x:row.x,z:row.z,
+          y:row.y+(row.model.family==="market"?marketPropRecipe(row.model.kind,row.model.variant).sizeM[1]:PROP_PHYSICS_PROFILES.barrel.sizeM[1])*.5,
+          yaw:row.yaw,
+        })),
+        ...(t.poiDressing??[]).map(row=>({
+          id:row.id,art:{family:"poi" as const,kind:row.model,variant:row.variant},
+          x:row.x,z:row.z,y:row.y,yaw:row.yaw,
+        })),
+      ];
+      return props.length?[{id:"exterior/"+k,serial:t.serial,props}]:[];
+    }):[];
+    return exteriorThemedSources;
+  }
+  function updateThemedWorld(){
+    const source=verifiedOpenUndergroundSource()??verifiedOpenResidenceSource();
+    if(source!==residenceSourceRoster[0])residenceSourceRoster=source?[source]:[];
+    const inside=Boolean(source)||caveDraw?.motion?.currentSide()==="underground";
+    const close=ready&&projectionTransition<=.001&&!bridgeInspectionAngle&&tileLayerVisible("closeDetail")&&view.halfHeight*CANONICAL_METRES_PER_SOURCE_UNIT<=90;
+    const sources=inside?residenceSourceRoster:updateThemedExterior(Boolean(close));
+    if(sources.length&&!themedRequested){
+      themedRequested=true;
+      void import("./themed-world-scene.ts").then(({createThemedWorldScene})=>{
+        themedScene=createThemedWorldScene(app,flatRoot,renderFrame,bytes=>{
+          if(uploadsThisFrame>=streamingBudget.maxUploadsPerFrame)return false;
+          const m=terrainAdmissionEstimate();
+          if(!streamingMemoryReservationFits(m.cpuBytes,m.gpuBytes,bytes,streamingBudget))return false;
+          uploadsThisFrame++;
+          maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
+          return true;
+        });
+      }).catch(error=>{console.warn("Themed objects unavailable",error);});
+    }
+    themedScene?.update(sources,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,graphicsPreferences.quality);
+  }
+
   let billboardSelectionKey="", billboardTiles:readonly BillboardInput[]=[];
   app.on("update", (dt: number) => {
     if (rendererState.phase === "lost") return;
@@ -5339,7 +5495,7 @@ async function start() {
         groundBillboards=createGroundBillboardDriver(app,flatRoot,renderFrame,grassPreview);
       }).catch(error=>console.warn("Decorative vegetation could not be displayed",error));
     }
-    groundBillboards?.update(spritesVisible,billboardTiles,camera,performance.now()/1000,daylightTintUniform,inspection?inspectionViewPoint(inspection.frame,inspection.pose):{x:view.x,z:view.z},grassMoon);
+    groundBillboards?.update(spritesVisible,billboardTiles,camera,performance.now()/1000,daylightTintUniform,inspection?inspectionViewPoint(inspection.frame,inspection.pose):{x:view.x,z:view.z},grassMoon,updateForestDemand());
     const cropsVisible=!deepSurfacePaused&&ready&&projectionTransition<=.001&&!bridgeInspectionAngle&&
       tileLayerVisible("detail")&&rabbitHalfHeightM<=FIELD_CROP_CLOSE_M;
     const cropTileKey=cropsVisible?activeKeys.map(k=>{const t=tileCache.get(k);return t?.entity.enabled&&t.fieldCropFields?t.serial:0;})
@@ -5356,26 +5512,6 @@ async function start() {
         .catch(error=>console.warn("Field crop cards could not be displayed",error));
     }
     fieldCrops?.update(cropsVisible,cropTiles,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,camera,daylightTintUniform);
-    const marketsVisible=allowMarketDressing&&ready&&projectionTransition<=.001&&!bridgeInspectionAngle&&
-      tileLayerVisible("closeDetail")&&rabbitHalfHeightM<=90;
-    const marketKey=marketsVisible?activeKeys.map(k=>{const t=tileCache.get(k);return t?.entity.enabled&&t.marketDressing?t.serial:0;})
-      .filter(n=>n!==0).join(","):"";
-    if(marketKey!==marketSelection){
-      marketSelection=marketKey;
-      marketTiles=marketsVisible?activeKeys.flatMap(k=>{
-        const t=tileCache.get(k);
-        return t?.entity.enabled&&t.marketDressing?[{serial:t.serial,receipts:t.marketDressing}]:[];
-      }):[];
-    }
-    if(marketTiles.length&&!marketRequested){
-      marketRequested=true;
-      void import("./world-market-prop-scene.ts").then(({createWorldMarketPropScene})=>{
-        marketScene=createWorldMarketPropScene(app,flatRoot,renderFrame);
-      }).catch(error=>console.warn("Market dressing could not be displayed",error));
-    }
-    marketScene?.update(marketsVisible,marketTiles,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,graphicsPreferences.quality);
-
-
     // Once the close camera is ready, the geometric margin counts even if
     // scenery hides an animal or the nature layer is switched off.
     const animalView = inspection ? inspectionViewPoint(inspection.frame, inspection.pose) : view;
@@ -6187,6 +6323,7 @@ async function start() {
       syncSunkenSkirtPresentation();
       syncResidenceDoorAction();
     }
+    updateThemedWorld();
     if (layers.grid && !globeShown)
       for (const key of activeKeys) {
         const t = tileCache.get(key)!.tile;
@@ -6293,7 +6430,7 @@ async function start() {
   Object.defineProperty(window, "advisorWorld", {
     value: {
       seed: WORLD_SEED,
-      ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:marketTiles.length,graphics:marketScene?.evidence()})}:{}),
+      ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:exteriorThemedSources.length,graphics:themedScene?.evidence()}),themedDressingEvidence:()=>({owners:[...residenceSourceRoster,...exteriorThemedSources].map(t=>t.id),graphics:themedScene?.evidence()})}:{}),
       ...(residenceLocalEvidence ? { residencePrewarmEvidence: () => ({
         completed: residencePrewarmCompleted, last: lastResidencePrewarm ?? null,
         intentPending:Boolean(pendingResidenceDoor), roadPrepared:residenceDraw?.road!==undefined,

@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {FOREST_DRESSING_ANCHOR_LIMIT, FOREST_DRESSING_TILE_LIMIT,planForestThemedDressing,type ForestDressingInput} from "../src/forest-themed-dressing.ts";
+import {FOREST_DRESSING_ANCHOR_LIMIT,FOREST_DRESSING_BASELINE_TILE_LIMIT,FOREST_DRESSING_SURFACE_CHECK_LIMIT,
+  FOREST_DRESSING_TILE_LIMIT,planForestThemedDressing,type ForestDressingInput} from "../src/forest-themed-dressing.ts";
 import {MEDIEVAL_WORLD_PROP_RECIPES} from "../src/medieval-world-prop-recipes.ts";
 import {sourceUnitsPerMetreAt} from "../src/physical-scale.ts";
 import {SOURCE_PRESENTATION_WIDTH,wrapSourceX} from "../src/planet.ts";
@@ -76,4 +77,26 @@ test("water, reserved road, glade and excessive slopes are vetoed, and trail fix
   assert.ok(plans.some(p=>p.model==="trail-marker"||p.model==="forest-cairn"));
   const round=planForestThemedDressing({...input,blockers:[{x:first.x,z:first.z,widthM:1.2,depthM:1.2}]});
   assert.ok(!round.some(p=>p.id===first.id));
+});
+
+test("measured stand earns only bounded extra roots; one dark pocket cannot densify sparse, steep or wet ground",()=>{
+  const input=scenario(),base=planForestThemedDressing({...input,density:"baseline"});
+  let probes=0;
+  const dense=planForestThemedDressing({...input,density:"native-stand",readSurface(){
+    probes++;return dry;
+  }});
+  assert.equal(base.length,FOREST_DRESSING_BASELINE_TILE_LIMIT);
+  assert.equal(dense.length,FOREST_DRESSING_TILE_LIMIT);
+  assert.deepEqual(dense.slice(0,base.length),base);
+  assert.ok(probes<=FOREST_DRESSING_SURFACE_CHECK_LIMIT);
+  assert.equal(dense.length,new Set(dense.map(q=>q.anchorKey)).size);
+  const pocket=planForestThemedDressing({...input,density:"native-stand",readSurface(x,z){
+    return {...dry,standDensity:x<.75&&z<.75?.96:.39};
+  }});
+  assert.ok(pocket.length>0&&pocket.length<=FOREST_DRESSING_BASELINE_TILE_LIMIT);
+  const sparse=planForestThemedDressing({...input,density:"native-stand",readSurface:()=>({...dry,standDensity:.42})});
+  assert.ok(sparse.length>0&&sparse.length<=2);
+  for(const patch of [{slope:.70},{water:{...dry.water,kind:"lake" as const}},{material:"Road" as const}]){
+    assert.deepEqual(planForestThemedDressing({...input,density:"native-stand",readSurface:()=>({...dry,...patch})}),[]);
+  }
 });

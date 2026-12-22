@@ -10,13 +10,16 @@ import {createGroundBillboards as createMapGrass} from "./ground-billboard-scene
 import {grassSectorForCamera,grassSectorOverlaps} from "./grass-sector-prototype.ts";
 import type {BillboardGround} from "./ground-billboard-data.ts";
 import type {GroundBillboardReply,GroundBillboardRequest,GroundBillboardResult} from "./ground-billboard-worker.ts";
+import {createForestBillboardQueue,type ForestBillboardDemand,type ForestBillboardReply,type ForestBillboardWork} from "./forest-billboard-work.ts";
+export type {ForestBillboardDemand,InstalledForestBillboardOwner} from "./forest-billboard-work.ts";
 export type BillboardInput=Readonly<{tile:Tile;serial:number;terrain:BillboardGround}>;
 export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,frame:LocalRenderFrame,preview120=false){
  let cameraGrass:ReturnType<typeof createGroundBillboards>|undefined;
  let mapGrass:ReturnType<typeof createMapGrass>|undefined;
  let usesCameraGrass=false,syntheticPhase:number|null=null;
- let worker:Worker|undefined,pending:GroundBillboardRequest|undefined,fault=false,seq=0;
+ let worker:Worker|undefined,pending:GroundBillboardRequest|ForestBillboardWork|undefined,fault=false,seq=0;
  const drawn=new Map<number,GroundBillboardResult>(),failed=new Set<number>();
+ const forestQueue=createForestBillboardQueue(WORLD_SEED);
  const pool=new Map<number, {x:number;z:number;radius:number}>();
  let rebases=-1, candidates=0, dispatched=0, reused=0, outgoing=0, limited=false, sector=360;
  let desired:readonly BillboardInput[]=[],current:readonly BillboardInput[]=[];
@@ -24,21 +27,29 @@ export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,fram
  function start(){
    if(worker||fault)return;
    worker=new Worker(new URL("./ground-billboard-worker.ts",import.meta.url),{type:"module",name:workerNameForSeed(WORLD_SEED)});
-   worker.onmessage=({data:r}:MessageEvent<GroundBillboardReply>)=>{
-     if(!pending||r.id!==pending.id||r.serial!==pending.serial||r.key!==pending.tile.key||r.seed!==WORLD_SEED)return;
+   worker.onmessage=({data:r}:MessageEvent<GroundBillboardReply|ForestBillboardReply>)=>{
+     if(!pending||r.id!==pending.id)return;
+     if("kind" in pending){
+       const q=pending;pending=undefined;
+       forestQueue.accept(q,"kind" in r?r:undefined);
+       return;
+     }
+     if("kind" in r||r.serial!==pending.serial||r.key!==pending.tile.key||r.seed!==WORLD_SEED)return;
      const q=pending;pending=undefined;
      if(limited||desired.some(x=>x.serial===q.serial&&x.tile.key===r.key)){
        if(r.result)drawn.set(r.serial,r.result);else failed.add(r.serial);
      }
    };
-   worker.onerror=()=>{worker?.terminate();worker=undefined;pending=undefined;fault=true;};
+   worker.onerror=()=>{worker?.terminate();worker=undefined;pending=undefined;fault=true;forestQueue.setDemand(undefined);};
  }
- app.once("destroy",()=>{worker?.terminate();drawn.clear();failed.clear();});
+ app.once("destroy",()=>{worker?.terminate();worker=undefined;pending=undefined;forestQueue.setDemand(undefined);drawn.clear();failed.clear();});
  return {
-   update(visible:boolean,tiles:readonly BillboardInput[],camera:pc.Entity,now:number,light:ArrayLike<number>,focus:{x:number;z:number},moon?:readonly [number,number,number]){
+   update(visible:boolean,tiles:readonly BillboardInput[],camera:pc.Entity,now:number,light:ArrayLike<number>,focus:{x:number;z:number},moon?:readonly [number,number,number],
+     forest?:ForestBillboardDemand){
      candidates=visible?tiles.length:0;
      const lens=camera.camera;
      const fps=lens?.projection===PROJECTION_PERSPECTIVE;
+     forestQueue.setDemand(fps&&!fault?forest:undefined,focus);
      usesCameraGrass=preview120||fps;
      sector=fps&&lens?grassSectorForCamera(lens.fov,lens.aspectRatio,lens.horizontalFov,preview120):360;
      limited=visible&&fps&&sector<180;
@@ -88,6 +99,12 @@ export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,fram
         dispatched++;worker.postMessage(pending);
        }
      }
+     // Forest is optional background work on the *same* already-started
+     // worker. A waiting regular sprite tile always got first admission.
+     if(worker&&!pending){
+       const extra=forestQueue.next(seq+1);
+       if(extra){seq++;pending=extra;worker.postMessage(extra);}
+     }
      const parts=desired.flatMap(d=>{
       const roots=drawn.get(d.serial);
       return roots?[{serial:d.serial,rootSprites:roots}]:[];
@@ -108,11 +125,14 @@ export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,fram
        mapGrass?.update(parts,camera,now,light,visible,focus);
      }
    },
+   /** Exact current owner receipts; undefined while pending/withdrawn/not admitted. */
+   forestReceipts(tileKey:string,serial:number){return forestQueue.rows(tileKey,serial);},
    evidence(){
      const scene=(usesCameraGrass?cameraGrass:mapGrass)?.evidence();
      return {...scene,mode:usesCameraGrass?"fixed-grass":"map-grass",
        tiles:desired.filter(q=>drawn.has(q.serial)).length,expected:desired.length,candidates,dispatched,reused,outgoing,cached:drawn.size,
-       sector:limited?sector:360,pending:pending?.tile.key??null,failed:failed.size,workerFault:fault};
+       sector:limited?sector:360,pending:pending&&!("kind" in pending)?pending.tile.key:null,failed:failed.size,workerFault:fault,
+       forest:forestQueue.evidence()};
    },
    /** Evidence only: pass an exact breeze phase through to the scene, or null for real time. */
     setSyntheticPhase(phase:number|null){syntheticPhase=phase;cameraGrass?.setSyntheticPhase(phase);mapGrass?.setSyntheticPhase(phase);}

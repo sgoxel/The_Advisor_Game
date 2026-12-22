@@ -1,5 +1,6 @@
 import {WORLD_SEED} from "./config.ts";
 import {marketDressingReceipts,type MarketDressingReceipt} from "./bazaar-themed-dressing.ts";
+import {nativeStreetDressingForTile} from "./street-dressing-native.ts";
 import {RESIDENCE_OUTER_THICKNESS_M} from "./residence-dimensions.ts";
 import { buildFpsLeafyRoadside, roadsideTreeDimensions } from "./fps-forest-scene.ts";
 import type { StreetlampPoolAnchor } from "./streetlamp-local.ts";
@@ -1830,6 +1831,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
   const roadside: Parameters<typeof buildFpsLeafyRoadside>[1][number][]=[];
   const interiorSources: ResidenceInteriorSource[] | undefined =
     options.includeResidenceInteriorSources && tile.size <= 8 ? [] : undefined;
+  const streetDressing=nativeStreetDressingForTile(tile);
   if (tile.size <= 512) for (const feature of featuresFor(tile, tile.size > 32)) {
     if (feature.fpsSupplement) {
       const width = feature.widthM ?? 8, depth = feature.depthM ?? 8, yaw = feature.yawRad ?? 0,
@@ -1915,6 +1917,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       chimneyMouths,
       ...(fieldCropFields.length?{fieldCropFields:Float64Array.from(fieldCropFields)}:{}),
       ...(marketDressing.length?{marketDressing}:{}),
+      ...(streetDressing.length?{streetDressing}:{}),
       nightGlowByBuilding: [...windowGlows.values()]
         .map(({ builder, building }) => ({ ...building, geometry: builder.finish() }))
         .filter((entry) => entry.geometry.positions.length > 0),

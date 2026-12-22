@@ -20,9 +20,14 @@ type Sample=Pick<FinalSurface,
 }>;
 type ExtraBlocker=Readonly<{x:number;z:number;widthM:number;depthM:number}>;
 
-export const FOREST_DRESSING_TILE_LIMIT=3;
+export const FOREST_DRESSING_BASELINE_TILE_LIMIT=3;
+export const FOREST_DRESSING_TILE_LIMIT=6;
 export const FOREST_DRESSING_ANCHOR_LIMIT=12;
 export const FOREST_DRESSING_MIN_INPUT_HALO_M=3;
+const STAND_PROBE_CORNERS=[[.25,.25],[.25,.75],[.75,.25],[.75,.75]] as const;
+// Four stand samples, up to one eligibility check per extra crown, and the
+// original bounded set of three pose attempts × five ground contacts.
+export const FOREST_DRESSING_SURFACE_CHECK_LIMIT=STAND_PROBE_CORNERS.length+FOREST_DRESSING_ANCHOR_LIMIT*(1+3*5);
 
 /** Supply the native fine cover and native vegetation snapshots; never infer a
  * forest from a name or synthesize another plant/rock scatter. A halo includes
@@ -35,6 +40,8 @@ export type ForestDressingInput=Readonly<{
   crowns:readonly Crown[];vegetation:readonly VegetationOccupant[];
   blockers?:readonly ExtraBlocker[];
   readSurface(x:number,z:number):Sample|undefined;
+  /** Stand scaling requires the same authoritative surface used for pose tests. */
+  density?:"native-stand"|"baseline";
   /** Signed metres from an existing trail's outer edge: negative means in
    * the walking lane. Undefined means no verified nearby authored trail. */
   trailEdgeDistanceM?(x:number,z:number):number|undefined;
@@ -91,6 +98,21 @@ function coverDistinct<T extends {code:string;x:number;z:number}>(values:readonl
   }
   return [...seen.values()];
 }
+function permitsForest(p:Sample|undefined):p is Sample {
+  return !!p&&p.walkable&&p.traversal==="open"&&p.reservedUse===null&&p.water.kind==="none"&&
+    !NOT_FOREST_GROUND.has(p.material)&&!NOT_FOREST_GROUND.has(p.groundMaterial)&&
+    Number.isFinite(p.standDensity)&&p.standDensity>=.35&&p.standDensity<=1&&
+    Number.isFinite(p.vegetationDensityScale)&&p.vegetationDensityScale>=.60;
+}
+function woodlandQuota(stand:readonly number[]){
+  const mean=stand.reduce((sum,s)=>sum+s,0)/STAND_PROBE_CORNERS.length;
+  // Missing, wet, steep or protected probes count as zero. A single dark
+  // pocket in a clearing cannot expand the surrounding tile's decoration.
+  if(stand.filter(s=>s>=.35).length<3||mean<.48)return {limit:2,bonusMin:undefined};
+  if(mean<.56)return {limit:FOREST_DRESSING_BASELINE_TILE_LIMIT,bonusMin:undefined};
+  if(mean<.72)return {limit:4,bonusMin:.55};
+  return {limit:FOREST_DRESSING_TILE_LIMIT,bonusMin:.64};
+}
 
 /** Pure owner adapter, called once per canonical 2-source-unit packet, not on
  * a render frame. Produce only static art receipts; terrain, route, vegetation
@@ -136,36 +158,54 @@ export function planForestThemedDressing(input:ForestDressingInput):readonly For
   if(exclusions.length>512)return [];
 
   const anchors:WorldPropAnchor[]=[];
-  const ranked=crowns
+  const owned=crowns
     .filter(c=>c.code.startsWith(seed+"/FOREST/TREE/"))
     .map(c=>({c,rank:random(seed,c.code,"admission")}))
-    .filter(({c,rank})=>{const [x,z]=toLocal(c.x,c.z);return rank%5<2&&x>=0&&x<width&&z>=0&&z<depth;})
-    .sort((a,b)=>a.rank-b.rank||cmp(a.c.code,b.c.code)).slice(0,FOREST_DRESSING_ANCHOR_LIMIT);
+    .filter(({c})=>{const [x,z]=toLocal(c.x,c.z);return x>=0&&x<width&&z>=0&&z<depth;})
+    .sort((a,b)=>a.rank-b.rank||cmp(a.c.code,b.c.code));
+  const base=owned.filter(({rank})=>rank%5<2).slice(0,FOREST_DRESSING_ANCHOR_LIMIT);
+  const check=(x:number,z:number)=>input.readSurface(...toCanonical(x,z));
+  const quota=input.density==="native-stand"&&owned.length>=4?woodlandQuota(STAND_PROBE_CORNERS.map(([a,b])=>{
+    const p=check(a*width,b*depth);
+    return permitsForest(p)&&Number.isFinite(p.slope)&&p.slope>=0&&p.slope<=.4?p.standDensity:0;
+  })):{limit:FOREST_DRESSING_BASELINE_TILE_LIMIT,bonusMin:undefined};
   const edgeAt=(x:number,z:number)=>input.trailEdgeDistanceM?.(...toCanonical(x,z));
-  for(const {c,rank} of ranked){
+  function candidate({c,rank}:typeof owned[number],extra=false){
     const [cx,cz]=toLocal(c.x,c.z), angle=unit(random(seed,c.code,"bearing"))*2*Math.PI,
       offset=1.55+unit(random(seed,c.code,"offset"))*1.35;
     const x=cx+Math.cos(angle)*offset,z=cz+Math.sin(angle)*offset;
-    if(x<0||x>=width||z<0||z>=depth)continue;
+    if(x<0||x>=width||z<0||z>=depth)return;
     const edge=edgeAt(x,z);
-    if(edge!==undefined&&(!Number.isFinite(edge)||edge<PATH_M))continue;
-    const localVerge=edge!==undefined&&edge>=.80&&edge<=2.75&&rank%7===0;
+    if(edge!==undefined&&(!Number.isFinite(edge)||edge<PATH_M))return;
+    const localVerge=!extra&&edge!==undefined&&edge>=.80&&edge<=2.75&&rank%7===0;
     const natural=c.family==="warm-dry-woodland"?NATURAL.filter(k=>k!=="ground-fern"):NATURAL;
     const pick=pickKind(localVerge?VERGE:natural,random(seed,c.code,"model"));
+    if(extra){
+      // Additional native roots are lower priority and must occupy genuinely
+      // dense terrain apart from the already authored crown slots.
+      if(anchors.some(a=>Math.hypot(a.x-x,a.z-z)<1.8))return;
+      const p=check(x,z);
+      if(!permitsForest(p)||p.standDensity<quota.bonusMin!||!Number.isFinite(p.slope)||
+         p.slope<0||p.slope>recipes[pick].slopeMax)return;
+    }
     anchors.push({
-      key:c.code+"/ground-fringe-v1",theme:"forest",use:"ground",x,z,heading:angle,priority:1-rank/4294967296,
+      key:c.code+"/ground-fringe-v1",theme:"forest",use:"ground",x,z,heading:angle,priority:(extra?0:1)-rank/4294967296,
       allowed:[pick],alternatives:localVerge?[[0,0]]:[[0,0],[.23,0],[0,.29]],
     });
   }
+  base.forEach(a=>candidate(a));
+  if(quota.bonusMin!==undefined){
+    // Retain the same total anchor budget; at most twelve extra root checks.
+    for(const a of owned.filter(({rank})=>rank%5>=2).slice(0,FOREST_DRESSING_ANCHOR_LIMIT)){
+      if(anchors.length===FOREST_DRESSING_ANCHOR_LIMIT)break;
+      candidate(a,true);
+    }
+  }
 
-  return planWorldPropOwner({seed,owner:tile.key,ownerBounds,anchors,exclusions,recipes,limit:FOREST_DRESSING_TILE_LIMIT,
+  return planWorldPropOwner({seed,owner:tile.key,ownerBounds,anchors,exclusions,recipes,limit:quota.limit,
     ground(x,z){
-      const point=toCanonical(x,z),p=input.readSurface(...point),edge=edgeAt(x,z);
-      if(!p||!p.walkable||p.traversal!=="open"||p.reservedUse!==null||
-         p.water.kind!=="none"||NOT_FOREST_GROUND.has(p.material)||NOT_FOREST_GROUND.has(p.groundMaterial)||
-         !Number.isFinite(p.standDensity)||p.standDensity<.35||
-         !Number.isFinite(p.vegetationDensityScale)||p.vegetationDensityScale<.60||
-         (edge!==undefined&&(!Number.isFinite(edge)||edge<PATH_M)))return undefined;
+      const p=check(x,z),edge=edgeAt(x,z);
+      if(!permitsForest(p)||(edge!==undefined&&(!Number.isFinite(edge)||edge<PATH_M)))return undefined;
       return {y:p.groundHeight,slope:p.slope,wet:false};
     },
   }).map(p=>{

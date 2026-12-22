@@ -1,6 +1,7 @@
 // World dressing recipes: deterministic geometry and placement metadata only.
 // Sizes are full dimensions. Mesh origin is at half height above the floor.
 // UV slots use the common wood / metal / matte-grain albedo and normal atlas.
+import {MOSS_GRADE_RACK,mossGradeRackBottom} from "./mine-grade-rack.ts";
 type Vec=readonly [number,number,number];
 type Colour=readonly [number,number,number];
 type AtlasSlot=0|1|2;
@@ -29,6 +30,9 @@ export const MEDIEVAL_WORLD_PROP_RECIPES={
   "cave-nodule":     {theme:"cave-natural",anchor:"ground-off-route",footprintM:[.51,.46],heightM:.29,minPathBufferM:.32,maxSlopeDeg:13,weight:1,variants:2},
   "mine-handcart":   {theme:"mine-worked",anchor:"work-face-side",footprintM:[.91,1.35],heightM:.71,minPathBufferM:.65,maxSlopeDeg:4,weight:1,variants:2},
   "mine-tool-rack":  {theme:"mine-worked",anchor:"work-face-side",footprintM:[.86,.38],heightM:1.08,minPathBufferM:.55,maxSlopeDeg:5,weight:1,variants:2},
+  // Special certified fixed-grade placement only; never a generic slope recipe.
+  "mine-tool-rack-grade18": {theme:"mine-worked",anchor:"work-face-side",footprintM:[MOSS_GRADE_RACK.widthM,MOSS_GRADE_RACK.depthM],
+    heightM:MOSS_GRADE_RACK.heightM,minPathBufferM:.55,maxSlopeDeg:5,weight:1,variants:2},
   "mine-ore-crate":  {theme:"mine-worked",anchor:"work-face-side",footprintM:[.69,.53],heightM:.41,minPathBufferM:.4,maxSlopeDeg:6,weight:4,variants:2},
   "mine-workbench":  {theme:"mine-worked",anchor:"work-face-side",footprintM:[1.02,.55],heightM:.79,minPathBufferM:.57,maxSlopeDeg:5,weight:1,variants:2},
   "mine-tailings":   {theme:"mine-worked",anchor:"work-face-side",footprintM:[.84,.63],heightM:.25,minPathBufferM:.34,maxSlopeDeg:12,weight:4,variants:3},
@@ -159,6 +163,26 @@ function cave(b:MedievalWorldPropBuilder,kind:MedievalWorldPropKind,v:number){
 function legs(b:MedievalWorldPropBuilder,y:number,h:number){
   for(const x of [-.38,.38])for(const z of [-.31,.31])b.box(x,y,z,.103,h,.09,DARKWOOD,0);
 }
+function toolRack(b:MedievalWorldPropBuilder,v:number,plank:Colour,graded:boolean){
+  const top=.424,cap=-.34;
+  for(const s of [-1,1])b.box(s*.405,graded?(top+cap)/2:-.038,.201,.119,graded?top-cap:.924,.105,DARKWOOD,0);
+  b.box(0,.169,.188,.865,.147,.083,plank,0);
+  if(graded){
+    // This bevel is the underside of the same small timber plinth, not
+    // a platform in the terrain. Its top is horizontal and supports both uprights.
+    const x=-.475,X=.475,z=-.14,Z=.34,y=mossGradeRackBottom(z),Y=mossGradeRackBottom(Z);
+    b.quad([x,Y,Z],[X,Y,Z],[X,cap,Z],[x,cap,Z],DARKWOOD,0);
+    b.quad([X,y,z],[x,y,z],[x,cap,z],[X,cap,z],DARKWOOD,0);
+    b.quad([X,Y,Z],[X,y,z],[X,cap,z],[X,cap,Z],ENDGRAIN,0);
+    b.quad([x,y,z],[x,Y,Z],[x,cap,Z],[x,cap,z],ENDGRAIN,0);
+    b.quad([x,cap,Z],[X,cap,Z],[X,cap,z],[x,cap,z],plank,0);
+    b.quad([x,y,z],[X,y,z],[X,Y,Z],[x,Y,Z],DARKWOOD,0);
+  }else b.box(0,-.421,.128,.882,.139,.207,plank,0);
+  tube(b,[-.22,-.305,.074],[-.234,.288,.072],.035,.031,5,OAK,ENDGRAIN,0);
+  b.box(-.234,.267,.069,.255,.114,.104,IRON,1);
+  tube(b,[.161,-.335,.069],[.264,.301,.067],.028,.026,5,OAK,ENDGRAIN,0);
+  b.box(.264,.288,.069,.183,v===0?.075:.121,.086,PITTED,1);
+}
 function mine(b:MedievalWorldPropBuilder,kind:MedievalWorldPropKind,v:number){
   const plank=v===0?OAK:DARKWOOD;
   switch(kind){
@@ -178,13 +202,8 @@ function mine(b:MedievalWorldPropBuilder,kind:MedievalWorldPropKind,v:number){
       break;
     }
     case "mine-tool-rack":
-      for(const s of [-1,1])b.box(s*.405,-.038,.201,.119,.924,.105,DARKWOOD,0);
-      b.box(0,.169,.188,.865,.147,.083,plank,0);
-      b.box(0,-.421,.128,.882,.139,.207,plank,0);
-      tube(b,[-.22,-.305,.074],[-.234,.288,.072],.035,.031,5,OAK,ENDGRAIN,0);
-      b.box(-.234,.267,.069,.255,.114,.104,IRON,1);
-      tube(b,[.161,-.335,.069],[.264,.301,.067],.028,.026,5,OAK,ENDGRAIN,0);
-      b.box(.264,.288,.069,.183,v===0?.075:.121,.086,PITTED,1);
+    case "mine-tool-rack-grade18":
+      toolRack(b,v,plank,kind===MOSS_GRADE_RACK.model);
       break;
     case "mine-ore-crate":
       b.box(0,-.422,0,.866,.156,.877,DARKWOOD,0);

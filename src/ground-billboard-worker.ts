@@ -8,6 +8,7 @@ import {billboardGuardRadius,paletteBillboardRoots,wideGrassGuardRadius,type Bil
 import {tileForPosition,type Tile} from "./world.ts";
 import {tilePatchOrigin} from "./render-frame.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M,positionToEnu,sourceToLonLat} from "./planet.ts";
+import {createForestBillboardWorkerCache,type ForestBillboardWork,type ForestBillboardReply} from "./forest-billboard-work.ts";
 
 export type GroundBillboardResult=ReturnType<typeof paletteBillboardRoots>;
 export type GroundBillboardRequest=Readonly<{id:number;serial:number;tile:Tile;terrain:BillboardGround}>;
@@ -39,9 +40,23 @@ function build(q:GroundBillboardRequest):GroundBillboardResult|null{
   return [enu.east/M,-enu.north/M];
  },M);
 }
-self.onmessage=(event:MessageEvent<GroundBillboardRequest>)=>{
+const forestCache=createForestBillboardWorkerCache(WORLD_SEED);
+let forestSources:Promise<Parameters<typeof forestCache.run>[1]>|undefined;
+function nativeForestSources(){
+ return forestSources??=Promise.all([import("./forest-dressing-native.ts"),import("./forest-cover.ts")])
+  .then(([native,{forestCoverForTile}])=>({capture:native.captureNativeForestShrubs,plan:native.planNativeForestThemedDressing,
+    targetHasTree:tile=>forestCoverForTile(tile).patches.length>0}));
+}
+self.onmessage=async(event:MessageEvent<GroundBillboardRequest|ForestBillboardWork>)=>{
  const q=event.data;
+ if("kind" in q){
+  try{self.postMessage(forestCache.run(q,await nativeForestSources()));}
+  catch{self.postMessage({kind:"forest",id:q.id,seed:WORLD_SEED,key:q.tile.key,serial:q.serial,stamp:q.stamp,
+    status:"unavailable"} satisfies ForestBillboardReply);}
+  return;
+ }
  let result:GroundBillboardResult|null;
  try{result=build(q);}catch{result=null;}
+ if(result)forestCache.remember(WORLD_SEED,q,result.roots);
  self.postMessage({id:q.id,serial:q.serial,seed:WORLD_SEED,key:q.tile.key,result} satisfies GroundBillboardReply);
 };

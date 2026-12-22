@@ -1,7 +1,8 @@
 import type {CaveMouthFootprint} from "./cave-mouth-approach.ts";
 import {planCaveInterior, type CaveInteriorPlan} from "./cave-room-plan.ts";
 import {planMineInterior} from "./mine-route-plan.ts";
-import {MEDIEVAL_WORLD_PROP_RECIPES, type MedievalWorldPropKind} from "./medieval-world-prop-recipes.ts";
+import {MEDIEVAL_WORLD_PROP_RECIPES,medievalWorldPropVariant,type MedievalWorldPropKind} from "./medieval-world-prop-recipes.ts";
+import {fitMossGradeRack,MOSS_GRADE_RACK} from "./mine-grade-rack.ts";
 import {planWorldPropOwner, type WorldPropAnchor, type WorldPropKind, type WorldPropRecipe} from "./world-prop-placement.ts";
 
 export const UNDERGROUND_DRESSING_ZONE_LIMIT=3;
@@ -35,7 +36,7 @@ const MODELS={
   "wood-support-offcut":"mine-workbench", "debris-pile":"mine-tailings",
 } as const satisfies Partial<Record<WorldPropKind,MedievalWorldPropKind>>;
 type Kind=keyof typeof MODELS;
-type Model=typeof MODELS[Kind];
+type Model=typeof MODELS[Kind]|typeof MOSS_GRADE_RACK.model;
 export type UndergroundDressingReceipt=Readonly<{
   id:string;anchorKey:string;interiorId:string;sectionId:string;theme:"cave-natural"|"mine-worked";
   model:Model;variant:number;x:number;z:number;floorYM:number;yaw:number;
@@ -100,12 +101,6 @@ export function planUndergroundThemedDressing(input:UndergroundDressingInput):re
   const minDepth=Math.max(ENTRY_DEPTH_M,mouth.approachDepthM+2.50);
   const exclusions=keepouts.rects.map(q=>({x0:q.x0-MAX_PATH_PAD_M,z0:q.z0-MAX_PATH_PAD_M,
     x1:q.x1+MAX_PATH_PAD_M,z1:q.z1+MAX_PATH_PAD_M}));
-  for(const brace of mine?.braces??[]){
-    const w=brace.clearHalfWidthM;
-    for(const x of [-w-.095,w+.095])
-      exclusions.push({x0:x-.095-MAX_PATH_PAD_M,z0:brace.z-.10-MAX_PATH_PAD_M,
-        x1:x+.095+MAX_PATH_PAD_M,z1:brace.z+.10+MAX_PATH_PAD_M});
-  }
 
   const floors=new Map<string,Floor|undefined>();
   function floorAt(x:number,z:number){
@@ -151,9 +146,32 @@ export function planUndergroundThemedDressing(input:UndergroundDressingInput):re
     }
   }
   const owner=JSON.stringify([mouth.interiorId,room.id]);
-  return planWorldPropOwner({seed,owner,ownerBounds:{x0:cx-r,z0:Math.max(cz-r,minDepth),x1:cx+r,z1:cz+r},
+  const placed=planWorldPropOwner({seed,owner,ownerBounds:{x0:cx-r,z0:Math.max(cz-r,minDepth),x1:cx+r,z1:cz+r},
     anchors,limit:UNDERGROUND_DRESSING_ZONE_LIMIT,exclusions,recipes,
     ground(x,z){const floor=floorAt(x,z);if(floor)return {y:floor.heightM,slope:floor.slope,wet:false};},
-  }).map(p=>({id:p.id,anchorKey:p.anchorKey,interiorId:mouth.interiorId,sectionId:room.id,theme,
+  });
+  const rows:UndergroundDressingReceipt[]=placed.map(p=>({id:p.id,anchorKey:p.anchorKey,interiorId:mouth.interiorId,sectionId:room.id,theme,
     model:MODELS[p.kind as Kind],variant:p.variant,x:p.x,z:p.z,floorYM:p.y,yaw:p.yaw}));
+  const pilot=MOSS_GRADE_RACK,{x,z,model}=pilot;
+  if(!mine||seed!==pilot.seed||mouth.interiorId!==pilot.interiorId||
+     cx!==0||Math.abs(cz-25.8)>1e-8||r!==3.5||room.clearanceM!==3.75||Math.abs(heading)>1e-8||
+     !keepouts.rects.some(q=>q.kind==="portal")||keepouts.rects.filter(q=>q.kind==="rail").length<2||
+     keepouts.rects.filter(q=>q.kind==="structure").length<6)return rows;
+  const {minPathBufferM}=MEDIEVAL_WORLD_PROP_RECIPES[model];
+  const radius=Math.hypot(pilot.widthM/2+.08,pilot.depthM/2+.08);
+  // Same route/rim/fixture guards as ordinary dressing, preserving *all*
+  // admitted placements during overlap checking. Never evict an obstacle.
+  if(!clearance(x,z,radius,minPathBufferM)||placed.some(p=>hitsRect(x,z,radius,p.bounds)))return rows;
+  const support=fitMossGradeRack(room.id,floorAt);
+  if(!support)return rows;
+  if(rows.length>=UNDERGROUND_DRESSING_ZONE_LIMIT){
+    const i=rows.map(p=>p.model).lastIndexOf("mine-tailings");
+    if(i<0)return rows; // Do not replace a non-tailings authored dressing item.
+    rows.splice(i,1);
+  }
+  const key=room.id+"/surveyed-tool-rack-grade18-v1";
+  rows.push({id:JSON.stringify([seed,owner,"theme-prop-v1",key]),anchorKey:key,interiorId:mouth.interiorId,
+    sectionId:room.id,theme:"mine-worked",model,variant:medievalWorldPropVariant(seed,owner,key,model),
+    x,z,floorYM:support.floorYM,yaw:0});
+  return rows;
 }

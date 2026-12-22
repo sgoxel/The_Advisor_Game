@@ -89,6 +89,8 @@ export type TileGeometry = {
   chimneyMouths?: ChimneyMouth[];
   fieldCropFields?: Float64Array;
   marketDressing?:readonly import("./bazaar-themed-dressing.ts").MarketDressingReceipt[];
+  poiDressing?:readonly import("./poi-dressing-native-adapter.ts").PoiDressingStreamReceipt[];
+  streetDressing?:readonly import("./street-themed-dressing.ts").StreetDressingReceipt[];
 };
 /** One rendered building's own window glow plus the facts needed to decide occupancy. */
 export type NightGlowBuilding = {
