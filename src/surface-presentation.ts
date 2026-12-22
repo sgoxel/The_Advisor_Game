@@ -1,5 +1,5 @@
 import * as pc from "playcanvas";
-import { PLANET_RADIUS } from "./planet.ts";
+import { CANONICAL_METRES_PER_SOURCE_UNIT, PLANET_RADIUS } from "./planet.ts";
 import { LON_SEGMENTS, LAT_SEGMENTS } from "./globe-view.ts";
 import { LIT_DIFFUSE_GLSL, LIT_DIFFUSE_WGSL, LIT_NORMAL_GLSL, LIT_NORMAL_WGSL, LIT_SPECULAR_GLSL, LIT_SPECULAR_WGSL, TERRAIN_APPLY_SHADOW_GLSL, TERRAIN_APPLY_SHADOW_WGSL, TERRAIN_SAVE_COLOR_GLSL, TERRAIN_SAVE_COLOR_WGSL, surfaceDetailChunks, type SurfaceDetailMode } from "./surface-detail.ts";
 
@@ -39,7 +39,8 @@ export function installFoliageSway(material: pc.StandardMaterial) {
   material.name = "Foliage breeze surface";
   material.setAttribute("vertex_leafSway", pc.SEMANTIC_ATTR8);
   material.setParameter("leafSwayPhase", 0);
-  material.setParameter("leafSwayLean", new Float32Array([0.11, 0, 0.05]));
+  // Physical lean, not 0.11/0.05 terrain source units (about 2.7 m at peak).
+  material.setParameter("leafSwayLean", new Float32Array([0.11 / CANONICAL_METRES_PER_SOURCE_UNIT, 0, 0.05 / CANONICAL_METRES_PER_SOURCE_UNIT]));
   material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("litUserDeclarationVS",
     "attribute float vertex_leafSway; uniform float leafSwayPhase; uniform vec3 leafSwayLean;");
   material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("litUserMainEndVS", `
@@ -48,7 +49,9 @@ export function installFoliageSway(material: pc.StandardMaterial) {
       float gust = sin(leafSwayPhase + vertex_position.x * 0.11 + vertex_position.z * 0.17)
                  + 0.45 * sin(leafSwayPhase * 1.7 - vertex_position.z * 0.23);
       vec3 sway = leafSwayLean * (gust * vertex_leafSway);
-      gl_Position.xyz += (matrix_viewProjection * vec4(sway, 0.0)).xyz;
+      // A world move changes projected W as well as XYZ. Dropping W can
+      // clip the top of a nearby tree against the far plane in perspective.
+      gl_Position += matrix_viewProjection * vec4(sway, 0.0);
     }
   `);
   material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("litUserDeclarationVS",
@@ -58,7 +61,7 @@ export function installFoliageSway(material: pc.StandardMaterial) {
       let gust = sin(uniform.leafSwayPhase + input.vertex_position.x * 0.11 + input.vertex_position.z * 0.17)
                + 0.45 * sin(uniform.leafSwayPhase * 1.7 - input.vertex_position.z * 0.23);
       let sway = uniform.leafSwayLean * (gust * input.vertex_leafSway);
-      output.position = vec4f(output.position.xyz + (uniform.matrix_viewProjection * vec4f(sway, 0.0)).xyz, output.position.w);
+      output.position = output.position + uniform.matrix_viewProjection * vec4f(sway, 0.0);
     }
   `);
 }
