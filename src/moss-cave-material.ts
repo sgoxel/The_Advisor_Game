@@ -14,8 +14,8 @@ export function installMossCaveMaterial(m:pc.StandardMaterial){
     const C=m.getShaderChunks(w?pc.SHADERLANGUAGE_WGSL:pc.SHADERLANGUAGE_GLSL);
     const V=w?"vec3f":"vec3",D=w?"let":"float",VDecl=w?"let":"vec3",dx=w?"dpdx":"dFdx",dy=w?"dpdy":"dFdy",origin=w?"uniform.mossStoneOrigin":"mossStoneOrigin";
     const decl=w
-      ?"uniform mossStoneOrigin: vec3f; var<private> sdMul: vec3f = vec3f(1.0); var<private> sdGrad: vec3f = vec3f(0.0);"
-      :"uniform vec3 mossStoneOrigin; vec3 sdMul = vec3(1.0); vec3 sdGrad = vec3(0.0);";
+      ?"uniform mossStoneOrigin: vec3f; var<private> sdMul: vec3f = vec3f(1.0); var<private> sdGrad: vec3f = vec3f(0.0); var<private> mossBounceShade: f32 = 1.0;"
+      :"uniform vec3 mossStoneOrigin; vec3 sdMul = vec3(1.0); vec3 sdGrad = vec3(0.0); float mossBounceShade = 1.0;";
     const fn=(name:string)=>w?`fn ${name}(p: vec3f) -> f32`:`float ${name}(vec3 p)`;
     C.set("litUserDeclarationPS",decl+`
       ${fn("mossHash")} {
@@ -54,6 +54,7 @@ export function installMossCaveMaterial(m:pc.StandardMaterial){
         ${VDecl} uy = cross(geomN,rx);
         ${D} det = dot(rx,ux);
         sdGrad = sign(det)*(${dx}(h)*ux+${dy}(h)*uy)/max(abs(det),1e-9);
+        mossBounceShade = 0.58+min(0.73,0.42*abs(geomN.x)+0.30*abs(geomN.y)+0.21*coarse);
       }
       #endif
     `);
@@ -65,7 +66,7 @@ export function installMossCaveMaterial(m:pc.StandardMaterial){
         ${D} stone = step(0.498,alpha);
         ${D} bounce = clamp((255.0*alpha-128.0)/127.0,0.0,1.0)*stone;
         ${D} flame = 1.0-step(0.1,alpha);
-        dEmission = sdMul * (stone*${V}(0.016,0.014,0.011) + bounce*${V}(0.24,0.119,0.044)) +
+        dEmission = sdMul * (stone*${V}(0.023,0.020,0.016)*mossBounceShade + bounce*${V}(0.24,0.119,0.044)) +
           flame*vVertexColor.rgb*${V}(0.90,0.76,0.45);
       }
     `);

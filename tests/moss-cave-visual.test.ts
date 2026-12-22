@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {buildSunkenStairShell,planSunkenStairInterior} from "../src/sunken-stair-plan.ts";
 import {SUNKEN_STAIR_VERSION} from "../src/sunken-stair-approach.ts";
 
-import {MOSS_TORCH,mossTorchDecoration,mossTorchEnergy} from "../src/moss-cave-visual.ts";
+import {MOSS_TORCH,mossTorchDecoration,mossTorchEnergy,mossNaturalRibs} from "../src/moss-cave-visual.ts";
 
 const moss="ADVISOR-0126-ALDERWICK/WILDERNESS/830/31/2";
 test("Moss visual pilot changes only deep upper rock geometry, with identical floor triangles and triangle count",()=>{
@@ -24,13 +24,18 @@ test("Moss visual pilot changes only deep upper rock geometry, with identical fl
   let changed=0,crownCorners=0,roundedShoulders=0;
   for(let i=0;i<rendered.length;i+=3){
     const horizontal=Math.hypot(rendered[i]-original[i],rendered[i+2]-original[i+2]);
-    if(original[i+2]<=18||supportVertices.has(i/3))assert.equal(horizontal,0);
-    if(horizontal){++crownCorners;assert.ok(horizontal<=.35001);}
+    if(original[i+2]<=14||supportVertices.has(i/3))assert.equal(horizontal,0);
+    if(horizontal){++crownCorners;assert.ok(horizontal<=.39001);}
     const delta=rendered[i+1]-original[i+1];
     if(original[i+2]<=12||supportVertices.has(i/3))assert.equal(delta,0);
     if(delta<-.24)++roundedShoulders;
-    if(delta){++changed;assert.ok(delta<0&&delta>=-.86001);}
+    if(delta){++changed;assert.ok(delta<0&&delta>=-1.80001);}
   }
+  const hall=plan.rooms.find(r=>r.role==="hall");assert.ok(hall);
+  const [a,b]=hall.point,R=hall.radiusM;
+  assert.equal(mossNaturalRibs(a,b,a,b,R),0);
+  assert.ok(mossNaturalRibs(a-R*.47,b-R*.46,a,b,R)>.80);
+  assert.ok(mossNaturalRibs(a+R*.42,b+R*.52,a,b,R)>.60);
   assert.ok(changed>50);assert.ok(crownCorners>20);assert.ok(roundedShoulders>20);
   assert.notDeepEqual(actual.geometry.colors,control.geometry.colors);
   assert.deepEqual(buildSunkenStairShell(plan,all)?.geometry,actual.geometry);

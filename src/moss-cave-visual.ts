@@ -81,7 +81,7 @@ export function mossWallCrownOffset(x:number,z:number,distance:(x:number,z:numbe
   const dx=distance(x+eps,z)-distance(x-eps,z),dz=distance(x,z+eps)-distance(x,z-eps),len=Math.hypot(dx,dz);
   if(!Number.isFinite(edge)||!(len>.008))return [0,0];
   const rough=.09*Math.sin(z*.87+x*.47)+.045*Math.sin(z*1.69-x*.91);
-  const amount=Math.max(-.35,Math.min(.35,-edge*.83+rough))*smooth((z-18)/4);
+  const amount=Math.max(-.39,Math.min(.39,-edge*.89+rough))*smooth((z-14)/6);
   return [dx/len*amount,dz/len*amount];
 }
 
@@ -91,4 +91,15 @@ export function mossVaultShoulder(edgeDistance:number,x:number,z:number){
   const shoulder=1-smooth(Math.max(0,-edgeDistance)/1.55);
   const wave=.64+.36*(.5+.5*Math.sin(z*.66+x*.51));
   return -.68*shoulder*wave*smooth((z-18)/6);
+}
+
+/** Two unequal eroded roof ribs anchored to the generated natural hall.
+ * Their round support kernels remove the box silhouette without another
+ * wall mesh or obstacle: only existing crown vertices are displaced. */
+export function mossNaturalRibs(x:number,z:number,centerX:number,centerZ:number,radius:number){
+  const falloff=(dx:number,dz:number,w:number,d:number)=>smooth(1-Math.hypot(dx/w,dz/d));
+  const w=radius*.32,d=radius*.51;
+  const ridgeA=falloff(x-centerX+radius*.47,z-centerZ+radius*.46,w,d);
+  const ridgeB=falloff(x-centerX-radius*.42,z-centerZ-radius*.52,w*.78,d*.71);
+  return Math.max(ridgeA*.94,ridgeB*.68);
 }

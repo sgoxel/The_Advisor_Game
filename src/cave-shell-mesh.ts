@@ -1,4 +1,4 @@
-import { mossRockTone, mossRoofRelief, isMossVisualPilot, mossTorchEnergy, MOSS_TORCH, mossWallCrownOffset, mossVaultShoulder } from "./moss-cave-visual.ts";
+import { mossRockTone, mossRoofRelief, isMossVisualPilot, mossTorchEnergy, MOSS_TORCH, mossWallCrownOffset, mossVaultShoulder, mossNaturalRibs } from "./moss-cave-visual.ts";
 import type {Geometry,StructureSurfaceRange} from "./geometry-core.ts";
 import {caveFloorAtDepth as floor,CAVE_FLOOR_GRADE,type CaveInteriorPlan,type CaveRoom,type CaveLink} from "./cave-room-plan.ts";
 
@@ -88,9 +88,10 @@ export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly s
   const crownOffsets=new Map<string,readonly [number,number]>();
   const crown=(x:number,z:number,base:number):Point=>{
     const h=ceiling(x,z,base);
-    if(!visualPilot||z<=18)return [x,h,z];
+    if(!visualPilot||z<=14)return [x,h,z];
     const edge=nearestBoundary(x,z,true);
-    const vault=Math.max(base+2.32,h+mossVaultShoulder(edge,x,z));
+    const ribs=halls.reduce((v,r)=>Math.max(v,mossNaturalRibs(x,z,r.point[0],r.point[1],r.radiusM)),0);
+    const vault=Math.max(base+2.32,h+mossVaultShoulder(edge,x,z)-ribs);
     const k=key(x,z);
     let d=crownOffsets.get(k);
     if(!d){
