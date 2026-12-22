@@ -6,6 +6,7 @@ import type { ResidenceInteriorSource } from "./residence-interior-source.ts";
 import { planResidenceShell } from "./residence-shell.ts";
 import { buildResidenceShellMesh } from "./residence-shell-mesh.ts";
 import { planMillwellLivedIn } from "./residence-lived-in-plan.ts";
+import { planMillwellPhysicsProps } from "./prop-physics-pilot.ts";
 import type { Tile } from "./world.ts";
 
 /** Renderer packet is relative to the owning exterior tile, not the moving
@@ -13,7 +14,7 @@ import type { Tile } from "./world.ts";
 export function buildResidenceTileShell(
   tile:Tile, campaignSeed:string, source:ResidenceInteriorSource,
   seam:Readonly<{outsideY:number;insideY:number}>,
-  options:Readonly<{groundFloorRenderLiftM?:number}>={},
+  options:Readonly<{groundFloorRenderLiftM?:number;preparePhysicsProps?:boolean}>={},
 ) {
   if(![tile.minX,tile.minZ,tile.size].every(Number.isFinite)||tile.size<=0||tile.size>8)return;
   const plan=buildResidenceEntryPlan(campaignSeed,source);
@@ -26,7 +27,11 @@ export function buildResidenceTileShell(
   if(!placement)return;
   const shell=planResidenceShell(plan,source.authoredStoreys??1,source.authoredWallHeightM??2.8,{homeId:source.interiorId,roomCount:source.authoredRoomCount});
   if(!shell)return;
-  const mesh=buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,source.hasWindowOpenings===true,planMillwellLivedIn(campaignSeed,source,plan,shell.roomPlan));
+  const livedIn=planMillwellLivedIn(campaignSeed,source,plan,shell.roomPlan);
+  const mesh=buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,source.hasWindowOpenings===true,livedIn);
   if(!mesh)return;
-  return {portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor};
+  // Descriptor-only. Exact tile and seam stay the authority; rendering and
+  // collision are not swapped here, and no module/asset is requested.
+  const physicsProps=options.preparePhysicsProps?planMillwellPhysicsProps(campaignSeed,source.interiorId,livedIn):undefined;
+  return {portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor,physicsProps,livedIn};
 }

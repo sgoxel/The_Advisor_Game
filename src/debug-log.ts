@@ -11,6 +11,12 @@ const LABELS = {
   "runtime-error": ["ERROR", "Browser runtime error"],
   "promise-error": ["ERROR", "Unhandled operation failed"],
   "startup-error": ["ERROR", "Startup failed"],
+  "physics-room-ready": ["INFO", "Millwell object physics ready to try"],
+  "physics-push": ["INFO", "Object push applied"],
+  "physics-toss": ["INFO", "Object toss applied"],
+  "physics-unavailable": ["WARN", "Object physics could not start"],
+  "physics-field-complete": ["INFO", "320-prop field sample completed"],
+  "physics-field-invalid": ["WARN", "Physics field sample interrupted"],
 } as const;
 
 type EventCode = keyof typeof LABELS;

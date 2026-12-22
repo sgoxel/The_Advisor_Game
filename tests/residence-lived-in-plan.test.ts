@@ -3,6 +3,8 @@ import test from "node:test";
 import {residenceInteriorSource} from "../src/residence-interior-source.ts";
 import {buildResidenceEntryPlan} from "../src/residence-entry-plan.ts";
 import {planResidenceShell} from "../src/residence-shell.ts";
+import {buildResidenceTileShell} from "../src/residence-tile-shell.ts";
+import type {Tile} from "../src/world.ts";
 import {buildResidenceShellMesh} from "../src/residence-shell-mesh.ts";
 import {MILLWELL_PILOT_ID,MILLWELL_PILOT_SEED,planMillwellLivedIn,residenceCondition} from "../src/residence-lived-in-plan.ts";
 
@@ -40,4 +42,24 @@ test("measured Millwell case places a separated table and stool off the entrance
   const start=plain.geometry.indices.length;
   assert.equal(new Set(lived.geometry.indices.slice(start,start+120*3)).size,240);
   assert.ok(lived.geometry.indices.length>start+120*3 && lived.geometry.indices.length-start < 225*3);
+});
+
+test("the measured Millwell tile emits ownership-ready prop descriptors without changing the house packet",()=>{
+ const source=residenceInteriorSource(measured,8);
+ assert.ok(source);
+ const tile={key:"fixture-millwell",minX:Math.floor(measured.x/2)*2,minZ:Math.floor(measured.z/2)*2,size:2} as Tile;
+ const seam={outsideY:measured.y,insideY:measured.y};
+ const plain=buildResidenceTileShell(tile,MILLWELL_PILOT_SEED,source,seam);
+ const pilot=buildResidenceTileShell(tile,MILLWELL_PILOT_SEED,source,seam,{preparePhysicsProps:true});
+ assert.ok(plain&&pilot);
+ assert.equal(plain.physicsProps,undefined);
+ assert.equal(pilot.physicsProps?.length,4);
+ assert.deepEqual(pilot.mesh,plain.mesh);
+ assert.deepEqual(pilot.floor,plain.floor);
+ for(const prop of pilot.physicsProps??[]){
+   const [x,y,z]=prop.centreM, world=pilot.placement.toWorld(x,z,y);
+   const round=pilot.placement.fromWorld(world);
+   assert.ok(Math.abs(x-round.acrossM)<1e-7&&Math.abs(z-round.inwardM)<1e-7&&Math.abs(y-round.aboveFloorM)<1e-7);
+ }
+ assert.equal(buildResidenceTileShell(tile,MILLWELL_PILOT_SEED,source,{...seam,insideY:seam.insideY+.05},{preparePhysicsProps:true}),undefined);
 });

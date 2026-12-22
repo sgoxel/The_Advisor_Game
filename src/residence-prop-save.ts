@@ -1,0 +1,56 @@
+import type {ResidencePhysicsProp} from "./prop-physics-pilot.ts";
+import {PROP_PHYSICS_PROFILES as profiles,type PropVec3} from "./prop-physics-profile.ts";
+
+export type PilotFracture=Readonly<{centreM:PropVec3;pieces:number}>;
+export type PilotSaveScope=Readonly<{
+ campaign:string;seed:string;interior:string;
+ specs:readonly ResidencePhysicsProp[];halfWidthM:number;nearM:number;farM:number;
+}>;
+type PilotStorage=Pick<Storage,"getItem"|"setItem">;
+const VERSION=1,MAX_BYTES=4096,MAX_BROKEN=4;
+const storeKey=(s:PilotSaveScope)=>["advisor.residence-physics.v1",s.campaign,s.interior].map(encodeURIComponent).join(":");
+function record(x:unknown):x is Record<string,unknown>{
+ return !!x&&typeof x==="object"&&!Array.isArray(x);
+}
+function boundedCentre(p:unknown,s:PilotSaveScope):p is PropVec3{
+ if(!Array.isArray(p)||p.length!==3||!p.every(i=>typeof i==="number"&&Number.isFinite(i)))return false;
+ const [x,y,z]=p;
+ return Math.abs(x)<=s.halfWidthM&&y>=0&&y<=2.55&&z>=s.nearM&&z<=s.farM;
+}
+function decode(raw:string,scope:PilotSaveScope):Map<string,PilotFracture>|undefined{
+ if(!scope.campaign||!scope.seed||!scope.interior||raw.length>MAX_BYTES)return;
+ let data:unknown;
+ try{data=JSON.parse(raw);}catch{return;}
+ if(!record(data)||data.version!==VERSION||data.campaign!==scope.campaign||
+    data.seed!==scope.seed||data.interior!==scope.interior||!Array.isArray(data.broken)||
+    data.broken.length>MAX_BROKEN)return;
+ const allowed=new Map(scope.specs.map(s=>[s.id,profiles[s.profile].durability]));
+ const map=new Map<string,PilotFracture>();
+ let pieces=0;
+ for(const item of data.broken){
+  if(!record(item)||typeof item.id!=="string"||map.has(item.id)||!boundedCentre(item.centreM,scope))return;
+  const expected=allowed.get(item.id)?.pieces;
+  if(expected===undefined||item.pieces!==expected||(pieces+=expected)>4)return;
+  map.set(item.id,{centreM:item.centreM,pieces:expected});
+ }
+ return map;
+}
+export function readPilotFractures(storage:PilotStorage|undefined,scope:PilotSaveScope){
+ try {
+  const raw=storage?.getItem(storeKey(scope));
+  return raw?decode(raw,scope)??new Map<string,PilotFracture>():new Map<string,PilotFracture>();
+ }catch{return new Map<string,PilotFracture>();}
+}
+export function writePilotFractures(storage:PilotStorage|undefined,scope:PilotSaveScope,values:ReadonlyMap<string,PilotFracture>){
+ if(!storage||values.size>MAX_BROKEN)return false;
+ try{
+  const {campaign,seed,interior}=scope;
+  const broken=[...values].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([id,v])=>({id,centreM:v.centreM,pieces:v.pieces}));
+  const raw=JSON.stringify({version:VERSION,campaign,seed,interior,broken});
+  if(!decode(raw,scope))return false;
+  const key=storeKey(scope);
+  // A single tiny snapshot; no crumb trail, scene state or fragment objects.
+  storage.setItem(key,raw);
+  return storage.getItem(key)===raw;
+ }catch{return false;}
+}
