@@ -7,11 +7,13 @@ import {inspectionTile} from "./inspection-view.ts";
 import {captureInspectionTileSource} from "./inspection-detail-cache.ts";
 import {buildInspectionNativeIndex} from "./inspection-native-index.ts";
 import {buildCaveTerrainVariant} from "./cave-terrain-variant.ts";
-import {withoutCaveLeaf} from "./cave-open-packet.ts";
+import {withoutCaveLeaf,type UndergroundMouthKind} from "./cave-open-packet.ts";
 import {buildCaveShell} from "./cave-shell-mesh.ts";
+import {isMossVisualPilot,MOSS_TORCH,mossTorchDecoration} from "./moss-cave-visual.ts";
 import {buildCaveContact} from "./cave-shell-contact.ts";
 import {nearbyCaveSections,type CaveInteriorPlan} from "./cave-room-plan.ts";
 import type {CaveMouthReceipt,CaveMouthFootprint} from "./cave-mouth-approach.ts";
+import {SUNKEN_STAIR_APERTURE_DEPTH_M} from "./sunken-stair-approach.ts";
 import type {InspectionPoint} from "./inspection-locomotion.ts";
 
 export function cavePortalFrame(mouth:CaveMouthReceipt,frame:LocalRenderFrame){
@@ -37,13 +39,16 @@ export function caveMouthFootprint(receipt:CaveMouthReceipt):CaveMouthFootprint 
 export function prepareCaveMouthPacket(
   tile:Tile,data:TileGeometry,originalTopVertices:number,mouth:CaveMouthReceipt,
   plan:CaveInteriorPlan,sessionFrame:LocalRenderFrame,
-  kind:"cave"|"mine"="cave",createSection=buildCaveShell,
+  kind:UndergroundMouthKind="cave",createSection=buildCaveShell,
 ){
   if(tile.size!==2||tile.key!==mouth.tileKey||plan.interiorId!==mouth.interiorId)return;
   const tileFrame=cavePortalFrame(mouth,new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2)),
     movement=cavePortalFrame(mouth,sessionFrame);
   if(!tileFrame||!movement)return;
-  const opening={halfWidth:Math.min(mouth.widthM*.5-.10,1.55),depth:3.6,clearance:Math.min(mouth.heightM-.35,2.45)};
+  // Only the dedicated stepped shaft extends the local aperture until the
+  // load-bearing tunnel ceiling is below the outside ground.
+  const opening={halfWidth:Math.min(mouth.widthM*.5-.10,1.55),depth:kind==="sunken-stair"?SUNKEN_STAIR_APERTURE_DEPTH_M:3.6,
+    clearance:Math.min(mouth.heightM-.35,2.45),...(kind==="sunken-stair"?{profile:"sunken-stair" as const}:{})};
   // This first installation is atomic for one source owner. Refuse a
   // partial aperture spanning a different patch or a steep/invalid seam.
   for(const x of [-opening.halfWidth,0,opening.halfWidth])
@@ -67,7 +72,9 @@ export function prepareCaveMouthPacket(
     const shell=createSection(plan,ids);
     const contact=shell&&buildCaveContact(shell,movement);
     if(!shell||!contact)return;
-    const source=shell.geometry;
+    const torchGround=isMossVisualPilot(plan.interiorId,kind==="sunken-stair")?
+      shell.ground(MOSS_TORCH.x,MOSS_TORCH.z,plan.interiorId):undefined;
+    const source=torchGround?mossTorchDecoration(shell.geometry,torchGround.heightM+MOSS_TORCH.aboveFloor):shell.geometry;
     const pos=new Float32Array(source.positions.length),norm=new Float32Array(source.normals.length);
     for(let i=0;i<pos.length;i+=3){
       const p=tileFrame.project(source.positions[i],source.positions[i+2],source.positions[i+1]);

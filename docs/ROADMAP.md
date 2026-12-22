@@ -252,6 +252,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 #### [WP-S010-005-007 — Load a seeded mine interior through a normally closed FPS door](https://github.com/sgoxel/The_Advisor_Game/issues/1007)
 
+#### [WP-S010-005-008 — Lead existing Sunken Stair entrances into large connected caves](https://github.com/sgoxel/The_Advisor_Game/issues/1013)
+
 #### [WP-S010-005-011 — Show real residential windows from inside thick walls and admit daylight](https://github.com/sgoxel/The_Advisor_Game/issues/1194)
 
 #### [WP-S010-005-012 — Make enclosed interiors visually legible: pilot in Moss Sunken Stair](https://github.com/sgoxel/The_Advisor_Game/issues/1198)

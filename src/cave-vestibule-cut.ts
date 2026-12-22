@@ -3,7 +3,7 @@ import {CAVE_FLOOR_GRADE} from "./cave-room-plan.ts";
 export type PortalPoint=Readonly<{x:number;inward:number;y:number}>;
 type Weights=readonly [number,number,number];
 export type CaveClipVertex=PortalPoint & Readonly<{weights:Weights}>;
-export type CaveCutVolume=Readonly<{halfWidth:number;depth:number;clearance:number}>;
+export type CaveCutVolume=Readonly<{halfWidth:number;depth:number;clearance:number;profile?:"sunken-stair"}>;
 
 const basis=[[1,0,0],[0,1,0],[0,0,1]] as const;
 const mix=(a:CaveClipVertex,b:CaveClipVertex,t:number):CaveClipVertex=>({
@@ -26,7 +26,7 @@ export function cutCaveVestibule(
   input:readonly [PortalPoint,PortalPoint,PortalPoint],v:CaveCutVolume,
 ):readonly (readonly CaveClipVertex[])[]|undefined {
   if(![v.halfWidth,v.depth,v.clearance,...input.flatMap(p=>[p.x,p.inward,p.y])].every(Number.isFinite)||
-     v.halfWidth<=0||v.halfWidth>2.5||v.depth<=0||v.depth>6||v.clearance<1.8||v.clearance>3.5)return;
+     v.halfWidth<=0||v.halfWidth>2.5||v.depth<=0||v.depth>(v.profile==="sunken-stair"?7.5:6)||v.clearance<1.8||v.clearance>3.5)return;
   const planes:Array<(p:PortalPoint)=>number>=[p=>p.x+v.halfWidth,p=>v.halfWidth-p.x,
     p=>p.inward,p=>v.depth-p.inward,
     p=>p.y+CAVE_FLOOR_GRADE*p.inward,

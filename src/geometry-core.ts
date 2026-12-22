@@ -58,6 +58,7 @@ export type TileGeometry = {
   caveMouthReceipts?: readonly import("./cave-mouth-approach.ts").CaveMouthReceipt[];
   /** Exact door index spans only; mine rail tops remain separate detail. */
   mineMouthReceipts?: readonly import("./cave-mouth-approach.ts").CaveMouthReceipt[];
+  sunkenStairMouthReceipts?: readonly import("./cave-mouth-approach.ts").CaveMouthReceipt[];
   /** Extra canonical homes drawn only at High in first person. */
   fpsDistantHomes?: Geometry;
   /** Sparse canonical forest crowns, visible only in High FPS. */

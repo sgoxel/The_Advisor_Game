@@ -16,7 +16,7 @@ const overlaps=(a:InspectionBounds,b:InspectionBounds)=>
 export function buildCaveContact(shell:Shell,frame:Frame){
   const {positions,indices}=shell.geometry,solids:InspectionSolid[]=[];
   const v=(i:number)=>frame.project(positions[i*3],positions[i*3+2],positions[i*3+1]);
-  let floorRange=0;
+  let floorRange=0,riserRange=0;
   for(let i=0;i<indices.length;i+=3){
     // Up-facing floor is resolved with one supported step, as in ordinary
     // terrain; treating the neighbouring upslope triangle as a wall would
@@ -24,6 +24,11 @@ export function buildCaveContact(shell:Shell,frame:Frame){
     while(shell.supports[floorRange]&&i>=shell.supports[floorRange][1])floorRange++;
     const support=shell.supports[floorRange];
     if(support&&i>=support[0]&&i<support[1])continue;
+    while(shell.stepRisers[riserRange]&&i>=shell.stepRisers[riserRange][1])riserRange++;
+    const riser=shell.stepRisers[riserRange];
+    // The real upper tread is authoritative; an authored riser that is
+    // within the ordinary step limit is not an independent vertical wall.
+    if(riser&&i>=riser[0]&&i<riser[1])continue;
     const [a,b,c]=[v(indices[i]),v(indices[i+1]),v(indices[i+2])];
     if(![a,b,c].every(p=>[p.x,p.y,p.z].every(Number.isFinite)))return;
     solids.push({triangle:[a,b,c],

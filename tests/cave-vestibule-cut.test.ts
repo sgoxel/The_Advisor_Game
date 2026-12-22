@@ -24,3 +24,15 @@ test("one inside triangle is cut, touching outside and below-floor triangles rem
   assert.equal(cutCaveVestibule([local(-1,-1),local(1,-1),local(0,0)],hole),undefined);
   assert.equal(cutCaveVestibule([local(-1,1,-3),local(1,1,-3),local(0,2,-3)],hole),undefined);
 });
+import {SUNKEN_STAIR_APERTURE_DEPTH_M} from "../src/sunken-stair-approach.ts";
+import {sunkenStairFloor} from "../src/sunken-stair-plan.ts";
+test("the bounded Sunken Stair cut clears the sightline until its ceiling is below the courtyard",()=>{
+ const turf=({x,inward}:{x:number;inward:number})=>({x,inward,y:0});
+ const falseHorizon=[turf({x:-.7,inward:7.13}),turf({x:.7,inward:7.13}),turf({x:0,inward:7.29})] as const;
+ const outside=[turf({x:-.7,inward:7.4}),turf({x:.7,inward:7.4}),turf({x:0,inward:7.48})] as const;
+ const shaft={halfWidth:1.55,depth:SUNKEN_STAIR_APERTURE_DEPTH_M,clearance:2.45};
+ assert.equal(cutCaveVestibule(falseHorizon,shaft),undefined,"ordinary cave cannot enlarge its cut");
+ assert.deepEqual(cutCaveVestibule(falseHorizon,{...shaft,profile:"sunken-stair"}),[]);
+ assert.equal(cutCaveVestibule(outside,{...shaft,profile:"sunken-stair"}),undefined,"courtyard beyond the shaft is preserved");
+ assert.ok(sunkenStairFloor(SUNKEN_STAIR_APERTURE_DEPTH_M)!+2.45<-.1);
+});
