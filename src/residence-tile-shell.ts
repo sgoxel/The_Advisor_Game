@@ -33,5 +33,5 @@ export function buildResidenceTileShell(
   // Descriptor-only. Exact tile and seam stay the authority; rendering and
   // collision are not swapped here, and no module/asset is requested.
   const physicsProps=options.preparePhysicsProps?planMillwellPhysicsProps(campaignSeed,source.interiorId,livedIn):undefined;
-  return {portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor,physicsProps};
+  return {portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor,physicsProps,livedIn};
 }
