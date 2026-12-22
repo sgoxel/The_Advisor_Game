@@ -57,7 +57,7 @@ import {inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionNearCandi
 import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
 import {captureInspectionTileSource,createInspectionDetailCache,type InspectionTileSource} from "./inspection-detail-cache.ts";
 import {urgentTerrainTrimPressure} from "./urgent-terrain-pressure.ts";
-import type {createGroundBillboardDriver,BillboardInput} from "./grass-preview-driver.ts";
+import type {createGroundBillboardDriver,BillboardInput,ForestBillboardDemand} from "./grass-preview-driver.ts";
 // Opt-in only; an ordinary Pages visit still uses the original grass renderer and lens.
 const grassPreview=new URLSearchParams(location.search).get("grassPrototype")==="120";
 import {windPhase} from "./wind.ts";
@@ -5287,6 +5287,42 @@ async function start() {
   let groundBillboards:ReturnType<typeof createGroundBillboardDriver>|undefined, groundBillboardRequested=false;
   let fieldCrops:ReturnType<typeof createFieldCropScene>|undefined,cropRequested=false,cropTiles:CropTile[]=[],cropKey="";
   let themedExteriorKey="";
+  let forestCentreKey="",forestHalo:readonly Tile[]=[],forestDemand:ForestBillboardDemand|undefined,nextForestSurvey=0;
+  function updateForestDemand(){
+    const view=inspection;
+    if(!view||!layers.nature||deepSurfacePaused||residenceOpenDraw||caveDraw?.motion?.currentSide()==="underground"){
+      forestDemand=undefined;nextForestSurvey=0;return;
+    }
+    const now=performance.now();
+    if(now<nextForestSurvey)return forestDemand;
+    nextForestSurvey=now+160;
+    const focus=inspectionViewPoint(view.frame,view.pose),centre=inspectionTile(focus.x,focus.z);
+    if(!centre){forestDemand=undefined;return;}
+    if(centre.key!==forestCentreKey){
+      forestCentreKey=centre.key;
+      const cells:Tile[]=[];
+      for(let z=-2;z<=2;z++)for(let x=-2;x<=2;x++){
+        const t=inspectionTile(wrapX(centre.minX+2*x+1),centre.minZ+2*z+1);
+        if(t)cells.push(t);
+      }
+      forestHalo=cells;
+    }
+    const installed=forestHalo.flatMap(tile=>{
+      const owner=tileCache.get(tile.key);
+      return owner?.workerSeed===WORLD_SEED&&owner.billboardInput&&owner.tile.size===2?
+        [{tile:owner.tile,serial:owner.serial}]:[];
+    });
+    const targets=installed.filter(({tile})=>{
+      const owner=tileCache.get(tile.key);
+      return owner?.entity.enabled&&(owner.fpsForest||owner.entity.findByName("fpsMidNature"))&&
+        Math.abs(wrapX(tile.minX-centre.minX))<=2&&Math.abs(tile.minZ-centre.minZ)<=2;
+    }).sort((a,b)=>{
+      const dist=(t:Tile)=>Math.hypot(wrapX(t.minX-centre.minX),t.minZ-centre.minZ);
+      return dist(a.tile)-dist(b.tile)||compareText(a.tile.key,b.tile.key);
+    }).slice(0,9);
+    forestDemand=targets.length?{installed,targets}:undefined;
+    return forestDemand;
+  }
   let exteriorThemedSources:readonly ThemedWorldSource[]=[];
   const allowMarketDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("market-dressing")!=="off";
   let themedScene:ReturnType<typeof createThemedWorldScene>|undefined,themedRequested=false;
@@ -5325,11 +5361,13 @@ async function start() {
     return draw.themed;
   }
   function updateThemedExterior(enabled:boolean){
+    const forestFor=(t:CachedTile)=>layers.nature?groundBillboards?.forestReceipts(t.tile.key,t.serial):undefined;
     const key=enabled?activeKeys.map(k=>{
       const t=tileCache.get(k);
       return t?.entity.enabled&&t.workerSeed===WORLD_SEED&&
-        ((allowMarketDressing&&t.marketDressing?.length)||t.poiDressing?.length||t.streetDressing?.length)?t.serial:0;
-    }).filter(v=>v!==0).join(","):"";
+                ((allowMarketDressing&&t.marketDressing?.length)||t.poiDressing?.length||t.streetDressing?.length||forestFor(t)?.length)?
+          t.serial+":"+(forestFor(t)?.length??0):"";
+    }).filter(Boolean).join(","):"";
     if(themedExteriorKey===key)return exteriorThemedSources;
     themedExteriorKey=key;
     exteriorThemedSources=key?activeKeys.flatMap(k=>{
@@ -5339,6 +5377,10 @@ async function start() {
         ...(allowMarketDressing?t.marketDressing??[]:[]).map(row=>({
           id:row.id,art:{family:"market" as const,kind:row.kind,variant:row.variant},
           x:row.x,z:row.z,y:row.y+marketPropRecipe(row.kind,row.variant).sizeM[1]*.5,yaw:row.yaw,
+        })),
+        ...(forestFor(t)??[]).map(row=>({
+          id:row.id,art:{family:"natural" as const,kind:row.model,variant:row.variant},x:row.x,z:row.z,
+          y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[row.model].heightM*.5,yaw:row.yaw,
         })),
         ...(t.streetDressing??[]).map(row=>({
           id:row.id,art:row.model,x:row.x,z:row.z,
@@ -5451,7 +5493,7 @@ async function start() {
         groundBillboards=createGroundBillboardDriver(app,flatRoot,renderFrame,grassPreview);
       }).catch(error=>console.warn("Decorative vegetation could not be displayed",error));
     }
-    groundBillboards?.update(spritesVisible,billboardTiles,camera,performance.now()/1000,daylightTintUniform,inspection?inspectionViewPoint(inspection.frame,inspection.pose):{x:view.x,z:view.z},grassMoon);
+    groundBillboards?.update(spritesVisible,billboardTiles,camera,performance.now()/1000,daylightTintUniform,inspection?inspectionViewPoint(inspection.frame,inspection.pose):{x:view.x,z:view.z},grassMoon,updateForestDemand());
     const cropsVisible=!deepSurfacePaused&&ready&&projectionTransition<=.001&&!bridgeInspectionAngle&&
       tileLayerVisible("detail")&&rabbitHalfHeightM<=FIELD_CROP_CLOSE_M;
     const cropTileKey=cropsVisible?activeKeys.map(k=>{const t=tileCache.get(k);return t?.entity.enabled&&t.fieldCropFields?t.serial:0;})
