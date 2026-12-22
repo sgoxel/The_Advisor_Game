@@ -97,8 +97,9 @@ export type GeometryBufferSet = Record<
 export function estimateGeometryBytes(data: object): number {
   const cropFields=(data as {fieldCropFields?:Float64Array}).fieldCropFields;
   let bytes = cropFields?.byteLength ?? 0;
-  // Skip the per-building window-glow table: it is a list, not one buffer set.
-  for (const geometry of Object.values(data) as Partial<GeometryBufferSet[string]>[]) {
+  const glow=(data as {nightGlowByBuilding?:readonly {geometry:GeometryBufferSet[string];interiorGeometry?:GeometryBufferSet[string]}[]}).nightGlowByBuilding;
+  const staged=glow?.flatMap(g=>g.interiorGeometry?[g.geometry,g.interiorGeometry]:[g.geometry])??[];
+  for (const geometry of [...Object.values(data),...staged] as Partial<GeometryBufferSet[string]>[]) {
     if (!geometry?.positions || !ArrayBuffer.isView(geometry.positions)) continue;
     bytes += geometry.positions.byteLength;
     bytes += geometry.normals?.byteLength ?? 0;

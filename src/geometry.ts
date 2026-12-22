@@ -7,7 +7,7 @@ import {FIELD_CROP_ROW_TOP_M,FIELD_CROP_STRIDE,FIELD_CROP_TILE_LIMIT,fieldCropRe
 import {BUTCHER_ROOF,INN_ROOF} from "./inn-roof-layout.ts";
 import {residentialChimney,residentialChimneyMouth,type ChimneyMouth} from "./chimney-smoke.ts";
 import { buildWindowWallFaces, residenceWindowPlan } from "./residence-window-plan.ts";
-import { facadeWindows } from "./street-lighting.ts";
+import { FACADE_WINDOW_OUTSET_M,facadeWindows } from "./street-lighting.ts";
 import { residenceInteriorSource, type ResidenceInteriorSource } from "./residence-interior-source.ts";
 export * from "./geometry-core.ts";
 
@@ -1369,7 +1369,7 @@ function addOpenGateLeaves(f: Frame, width: number, inward: -1 | 1, swing: numbe
 type LayerBuilders = { structures: Builder; nature: Builder; detail: Builder; closeDetail: Builder; nightGlow: Builder; lampPools: Builder; streetTrees: Builder; residenceGlass: Builder };
 
 /** Draws one feature into the builders (already placed at the feature origin). */
-function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void, closedResidenceLeaf?: (range: StructureSurfaceRange) => void, residence?: ResidenceInteriorSource) {
+function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void, closedResidenceLeaf?: (range: StructureSurfaceRange) => void, residence?: ResidenceInteriorSource, windowSpill?: Builder) {
   const { structures, nature, detail, closeDetail, nightGlow, lampPools } = layers, close = tileSize <= 8;
   const x = 0, z = 0, y = 0, yaw = feature.yawRad || 0,
     width = feature.widthM ?? feature.footprintWidth ?? 8, depth = feature.depthM ?? feature.footprintDepth ?? 8, variant = feature.variant || 0;
@@ -1402,13 +1402,25 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       const edge=(left:number,bottom:number,right:number,top:number)=>
         glow.quad(q(left,bottom),q(right,bottom),q(right,top),q(left,top),tint);
       const half=window.width/2, bottom=window.y, top=window.y+window.height;
-      // Keep an occupied room recognizable outside without painting an
-      // additive amber sheet over the actual view through the new glazing.
-      if(open){
-        const rim=.026;
-        edge(-half,bottom,half,bottom+rim);edge(-half,top-rim,half,top);
-        edge(-half,bottom+rim,-half+rim,top-rim);edge(half-rim,bottom+rim,half,top-rim);
-      }else edge(-half,bottom,half,top);
+      edge(-half,bottom,half,top);
+      if(open&&windowSpill){
+        const point=(x:number,y:number,d:number):Point=>{
+          const w=offsetLocal(p.x,p.z,angle,x,d-FACADE_WINDOW_OUTSET_M);return [w.x,y,w.z];
+        };
+        // Brightest inside of the aperture, zero at its edges, plus a
+        // short diffused wedge. Never draw an emissive perimeter.
+        const dark:RGB=[0,0,0],warm:RGB=[114,63,22],ray:RGB=[45,24,8];
+        const xx=Math.max(.04,half-.045),y0=bottom+.045,y1=top-.045;
+        const center=point(0,(y0+y1)*.5,-.10);
+        const ring=[point(-xx,y0,-.10),point(xx,y0,-.10),point(xx,y1,-.10),point(-xx,y1,-.10)];
+        for(let i=0;i<4;i++)windowSpill.triangleGradient(center,ring[i]!,ring[(i+1)%4]!,warm,dark,dark);
+        const spillCentre=point(0,bottom-.04,.37);
+        const spillEdge=(i:number):Point=>{
+          const theta=i*Math.PI/6,d=.37+.65*Math.sin(theta);
+          return point(Math.cos(theta)*xx*.98,Math.max(.11,bottom+.12-.39*d),d);
+        };
+        for(let i=0;i<12;i++)windowSpill.triangleGradient(spillCentre,spillEdge(i),spillEdge(i+1),ray,dark,dark);
+      }
     }
   }
   if(feature.kind==='street-lamp'){
@@ -1741,12 +1753,13 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
  * Test hook: builds one feature into fresh builders with an identity origin, so physical features
  * come back in local metres (x/z centred on the feature, y = 0 at its ground).
  */
-export function buildPropForTest(feature: any, tileSize = 8): Record<keyof LayerBuilders, Geometry> {
+export function buildPropForTest(feature: any, tileSize = 8): Record<keyof LayerBuilders | "windowSpill", Geometry> {
   const layers: LayerBuilders = { structures: new Builder(), nature: new Builder(), detail: new Builder(), closeDetail: new Builder(), nightGlow: new Builder(), lampPools: new Builder(), streetTrees: new Builder(), residenceGlass: new Builder() };
-  drawFeature(feature, tileSize, layers, undefined, undefined, undefined, residenceInteriorSource(feature,tileSize));
+  const windowSpill=new Builder();
+  drawFeature(feature, tileSize, layers, undefined, undefined, undefined, residenceInteriorSource(feature,tileSize),windowSpill);
   return {
     structures: layers.structures.finish(), nature: layers.nature.finish(), detail: layers.detail.finish(),
-    closeDetail: layers.closeDetail.finish(), nightGlow: layers.nightGlow.finish(), lampPools: layers.lampPools.finish(), streetTrees: layers.streetTrees.finish(), residenceGlass: layers.residenceGlass.finish(),
+    closeDetail: layers.closeDetail.finish(), nightGlow: layers.nightGlow.finish(), lampPools: layers.lampPools.finish(), streetTrees: layers.streetTrees.finish(), residenceGlass: layers.residenceGlass.finish(), windowSpill:windowSpill.finish(),
   };
 }
 
@@ -1762,7 +1775,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     streetlampPools:StreetlampPoolAnchor[]=[],
     fieldCropFields:number[]=[],
     inspectionGroundOverlays:StructureSurfaceRange[]=[],
-    windowGlows = new Map<string, { builder: Builder; building: Omit<NightGlowBuilding, "geometry"> }>();
+    windowGlows = new Map<string, { builder: Builder; spill?: Builder; building: Omit<NightGlowBuilding, "geometry"|"interiorGeometry"> }>();
   const fpsDistantHomes = new Builder();
   const roadside: Parameters<typeof buildFpsLeafyRoadside>[1][number][]=[];
   const interiorSources: ResidenceInteriorSource[] | undefined =
@@ -1781,12 +1794,16 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     if(options.fpsFoliage && feature.kind==="roadside-tree") roadside.push(feature);
     const physical = feature.widthM !== undefined || feature.kind === "roadside-tree";
     for (const builder of all) builder.placeAt(feature.x - originX, elevationToRenderY(feature.y), feature.z - originZ, feature.z, physical);
-    let windowGlow: Builder | undefined;
+    let windowGlow: Builder | undefined, windowSpill: Builder | undefined;
     if (tile.size <= 8 && ["residence", "service", "keep", "guard-post"].includes(feature.kind) && feature.code) {
       windowGlow = new Builder();
       windowGlow.placeAt(feature.x - originX, elevationToRenderY(feature.y), feature.z - originZ, feature.z, true);
+      if(feature.kind==="residence"){
+        windowSpill=new Builder();
+        windowSpill.placeAt(feature.x-originX,elevationToRenderY(feature.y),feature.z-originZ,feature.z,true);
+      }
       windowGlows.set(feature.code, {
-        builder: windowGlow,
+        builder: windowGlow,spill:windowSpill,
         building: {
           code: feature.code, kind: feature.kind, service: feature.service, ownerId: feature.ownerId,
           x: feature.x, z: feature.z,
@@ -1811,7 +1828,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       source&&interiorSources ? ([start, end]) => {
         const base = result.detail.indices.length;
         interiorSources?.push({ ...source, closedLeafDetailRange: [base + start, base + end] });
-      } : undefined, source);
+      } : undefined, source, windowSpill);
     if(feature.kind==="street-lamp"&&layers.lampPools.i.length>poolStart)
       streetlampPools.push({code:feature.code,x:feature.x,z:feature.z,y:feature.y,yaw:feature.yawRad,start:poolStart,end:layers.lampPools.i.length});
     if (tile.size <= 8 && layers.structures.i.length > start &&
@@ -1838,7 +1855,11 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       chimneyMouths,
       ...(fieldCropFields.length?{fieldCropFields:Float64Array.from(fieldCropFields)}:{}),
       nightGlowByBuilding: [...windowGlows.values()]
-        .map(({ builder, building }) => ({ ...building, geometry: builder.finish() }))
+        .map(({ builder, spill, building }):NightGlowBuilding => {
+          const interiorGeometry=spill?.finish();
+          return {...building,geometry:builder.finish(),
+            ...(interiorGeometry?.positions.length?{interiorGeometry}:{})};
+        })
         .filter((entry) => entry.geometry.positions.length > 0),
     }:{}),
   };

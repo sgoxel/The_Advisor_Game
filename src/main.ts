@@ -65,7 +65,7 @@ import { debugLog } from "./debug-log.ts";
 import { debugMode, inspectDoorMode, holdTemporaryDoor } from "./debug-mode.ts";
 import { emptyInventory, itemsHeldBy, parseInventory, seededItems, serializeInventory, type InventoryState } from "./inventory.ts";
 import { performItemTransfer } from "./item-transfer.ts";
-import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, type LitBuilding } from "./night-lighting.ts";
+import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, occupiedWindowGeometry, occupiedWindowTileKey, type LitBuilding } from "./night-lighting.ts";
 import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentMayTakeIdleWorker, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentStationaryPartialCarryover, selectedResidentVisibleInView, selectedResidentCurrentCarryover, inspectedResidentSource, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentGateWatchFocus, residentSnapshotDisplayTick, RESIDENT_SNAPSHOT_MAX_LAG_TICKS, RESIDENT_ACTOR_SCAN_BUDGET, RESIDENT_ACTOR_FIRST_LOOK_BUDGET, activeResidentWorkers, type ResidentQuery, type ResidentQueryJob, type ResidentQueryResult } from "./resident-query.ts";
 import { TIME_SCALE } from "./clock.ts";
 import { createWildernessOverlay } from "./wilderness-overlay.ts";
@@ -506,6 +506,7 @@ function retainWolfPrepared(next:(typeof uploads)[number],worldEpoch:string){
 const buildingGlowTiles = new Map<string, {
   buildings: readonly import("./geometry-core.ts").NightGlowBuilding[];
   entity: pc.Entity;
+  meshKey?: string;
 }>();
 let buildingGlowKey = "";
 /**
@@ -530,15 +531,23 @@ function refreshBuildingGlow(tick: number, force = false) {
   }
   // The actor query prioritizes people outside. Resolve each visible house’s
   // owner at the current Simulation tick, including accepted journeys.
+  const activeInterior=residenceDraw?.entity.enabled&&tileCache.get(residenceDraw.key)?.serial===residenceDraw.serial
+    ? residenceDraw.id : undefined;
   const lit = litBuildingCodes(residents, all, visible, code => simulation.projectedResidentByCode(code, tick)),
-    key = `${night ? "n" : "d"}/${visible ? "v" : "h"}/${buildingGlowTiles.size}/${[...buildingGlowTiles.keys()].join(",")}/${litSetKey(lit)}`;
+    key = `${night ? "n" : "d"}/${visible ? "v" : "h"}/${buildingGlowTiles.size}/${[...buildingGlowTiles.keys()].join(",")}/${litSetKey(lit)}/${activeInterior??""}`;
   if (key === buildingGlowKey) return;
   buildingGlowKey = key;
   let rendered = 0;
   for (const [jobKey, tile] of buildingGlowTiles) {
     if (!tile.entity.enabled && !tile.entity.parent) { buildingGlowTiles.delete(jobKey); continue; }
+    const meshKey=occupiedWindowTileKey(tile.buildings,lit,activeInterior);
+    if(tile.meshKey===meshKey){if(tile.entity.enabled)rendered++;continue;}
+    tile.meshKey=meshKey;
     const merged = mergeGlowGeometry(
-      tile.buildings.filter((building) => lit.has(building.code)).map((building) => building.geometry));
+      tile.buildings.flatMap(building=>{
+        const selected=occupiedWindowGeometry(building,lit,activeInterior);
+        return selected?[selected]:[];
+      }));
     if (!merged) { tile.entity.enabled = false; continue; }
     rendered++;
     const mesh = new pc.Mesh(app.graphicsDevice);
@@ -551,14 +560,19 @@ function refreshBuildingGlow(tick: number, force = false) {
     tile.entity.enabled = true;
   }
   buildingGlowStats = { lit: lit.size, rendered, tiles: buildingGlowTiles.size, night, codes: [...lit].sort() };
+  const currentModes=new Set<string>();
+  if(activeInterior)for(const tile of buildingGlowTiles.values()){
+    if(tile.buildings.some(b=>b.code===activeInterior&&b.interiorGeometry))currentModes.add(activeInterior);
+  }
   buildingGlowEvidence = all.filter((building) => lit.has(building.code))
-    .map((building) => ({ code: building.code, kind: building.kind, x: building.x, z: building.z }));
+    .map((building) => ({ code: building.code, kind: building.kind, x: building.x, z: building.z,
+      mode: currentModes.has(building.code) ? "spill" : "solid" }));
 }
 let lastBuildingGlowCheck = 0;
 /** Read-only evidence counters for the current gated window glow. */
 let buildingGlowStats = { lit: 0, rendered: 0, tiles: 0, night: false, codes: [] as string[] };
 /** Read-only list of currently lit buildings (code + canonical source point). */
-let buildingGlowEvidence: { code: string; kind: string; x: number; z: number }[] = [];
+let buildingGlowEvidence: { code: string; kind: string; x: number; z: number; mode: "spill"|"solid" }[] = [];
 let revision = 0,
   inFlight = 0,
   selectionDirty = true,
