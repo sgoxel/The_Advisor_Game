@@ -1306,7 +1306,11 @@ function addWalkableBazaarPlatform(f: Frame, site: {x:number;z:number;y:number;c
   flat(-halfDepth,lowZ);flat(highZ,halfDepth);
   tag(()=>flat(lowZ,highZ));
   for(const {side,a,lo,hi} of approaches) {
-    const seam=side*edge, outerLo=pt(f,a,lo+.002,lowZ), outerHi=pt(f,a,hi+.002,highZ),
+    // Continue the same sloped face a little below grade. Terrain then meets
+    // it continuously, instead of presenting a tiny first-contact lip that
+    // can stop fine swept walking before the player's feet can rise.
+    const toeBurial=.026;
+    const seam=side*edge, outerLo=pt(f,a,lo-toeBurial,lowZ), outerHi=pt(f,a,hi-toeBurial,highZ),
       innerLo=pt(f,seam,top,lowZ), innerHi=pt(f,seam,top,highZ),
       mid=pt(f,(a+seam)/2,Math.min(lo,hi)-.1,center);
     tag(()=>polygon(f.b,[outerLo,innerLo,innerHi,outerHi],mid,apron));
