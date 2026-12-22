@@ -2446,7 +2446,14 @@ function syncSunkenSkirtPresentation(){
       mossCaveMaterial.setParameter("mossStoneOrigin",mossStoneOrigin);
     }
   }
-  const active=current?.target.kind==="sunken-stair"&&current.open&&current.motion?.currentSide()==="underground"?current:undefined;
+  // An opened stair is visible from its own threshold, before signed entry
+  // switches collision ownership. Hide this cave's below-ground skirt for
+  // that small framed threshold too; never extend the rule to outdoor tops.
+  const stairPose=current&&inspection?.pose.feet?current.packet.local(inspection.pose.feet):undefined;
+  const atOpenedThreshold=stairPose&&stairPose.inwardM>=-1.95&&stairPose.inwardM<.25&&
+    Math.abs(stairPose.acrossM)<=(current?.target.receipt.widthM??0)*.55;
+  const active=current?.target.kind==="sunken-stair"&&current.open&&
+    (current.motion?.currentSide()==="underground"||atOpenedThreshold)?current:undefined;
   const revision=renderFrame.stats.rebases;
   if(active===stairSkirtDraw&&(!active||revision===stairSkirtRebase))return;
   stairSkirtDraw=active;stairSkirtRebase=revision;
