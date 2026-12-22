@@ -9,7 +9,7 @@ const cases={
   cave:{x:-38502.90381362124,z:11674.334526029348,id:"ADVISOR-0126-KERRAN/COUNTRYSIDE/-151/45/0/ENTRANCE",
     seed:"ADVISOR-0126-KERRAN",section:"HALL",models:["cave-flowstone","cave-scree","cave-scree"]},
   mine:{x:-48508.49072508867,z:11652.718504769502,id:"ADVISOR-0126-ALDERWICK/COUNTRYSIDE/-190/45/0/ENTRANCE",
-    seed:"ADVISOR-0126-ALDERWICK",section:"WORK",models:["mine-tailings","mine-tailings","mine-tailings"]},
+    seed:"ADVISOR-0126-ALDERWICK",section:"WORK",models:["mine-tailings","mine-tailings","mine-tool-rack-grade18"]},
 } as const;
 const empty=():Geometry=>({positions:new Float32Array(),normals:new Float32Array(),colors:new Uint8Array(),indices:new Uint32Array()});
 
@@ -36,12 +36,13 @@ if(isMainThread){
     {convertTileGeometryToEnu,LocalRenderFrame},{inspectionTile},{caveMouthFootprint,cavePortalFrame,prepareCaveMouthPacket},
     {planCaveInterior,nearbyCaveSections},{planMineInterior},{buildMineShell,readStockMineTimber},
     {caveNativeDressingKeepouts},{CANONICAL_METRES_PER_SOURCE_UNIT:SCALE},{planUndergroundThemedDressing},
+    {MOSS_GRADE_RACK,fitMossGradeRack},
   ]=await Promise.all([
     import("../src/geometry-core.ts"),import("../src/natural-surface-mesh.ts"),import("../src/surface-refinement.ts"),
     import("../src/wilderness-geometry.ts"),import("../src/render-frame.ts"),import("../src/inspection-view.ts"),
     import("../src/cave-runtime-packet.ts"),import("../src/cave-room-plan.ts"),import("../src/mine-route-plan.ts"),
     import("../src/mine-shell-geometry.ts"),import("../src/cave-dressing-runtime-source.ts"),import("../src/planet.ts"),
-    import("../src/underground-themed-dressing.ts"),
+    import("../src/underground-themed-dressing.ts"),import("../src/mine-grade-rack.ts"),
   ]);
   const tile=inspectionTile(site.x,site.z)!;assert.ok(tile);
   const frame=new LocalRenderFrame(site.x,site.z);
@@ -99,6 +100,25 @@ if(isMainThread){
       outsideSurfaceKey:tile.key,serial:15,ground:section.localGround},
     keepouts:{interiorId:mouth.interiorId,sectionId:room.id,serial:15,complete:true,rects:native.rects}});
   if(mine){
+    const rack=raw.find(p=>p.model===MOSS_GRADE_RACK.model);assert.ok(rack);
+    let contacts=0;
+    const fit=fitMossGradeRack(room.id,(x,z)=>{contacts++;return section.localGround(x,z,mouth.interiorId);});
+    assert.ok(fit);assert.equal(contacts,25);assert.ok(Math.abs(fit.grade-.18)<1e-8);
+    assert.equal(rack.x,MOSS_GRADE_RACK.x);assert.equal(rack.z,MOSS_GRADE_RACK.z);
+    assert.equal(rack.floorYM,fit.floorYM);assert.equal(rack.yaw,0);
+    const radius=Math.hypot(MOSS_GRADE_RACK.widthM/2+.08,MOSS_GRADE_RACK.depthM/2+.08);
+    const rim=Math.hypot(rack.x-room.point[0],rack.z-room.point[1]);
+    // WORK's incoming straight haul link ends at the chamber centre.
+    assert.ok(rim-radius-2.85/2>=.55);
+    assert.ok(room.radiusM-.12-rim-radius>=.12);
+    assert.ok(native.rects.every(q=>rack.x+radius<=q.x0-.65||rack.x-radius>=q.x1+.65||
+      rack.z+radius<=q.z0-.65||rack.z-radius>=q.z1+.65));
+    const ordinary=prepared.dressing(site.seed,section,{...commit,fixtures:{...commit.fixtures,rects:[
+      {kind:"light",x0:rack.x-.02,z0:rack.z-.02,x1:rack.x+.02,z1:rack.z+.02},
+    ]}});
+    assert.ok(!ordinary.some(p=>p.model===MOSS_GRADE_RACK.model));
+    assert.deepEqual(ordinary.map(r=>r.model),["mine-tailings","mine-tailings","mine-tailings"]);
+    assert.deepEqual(ordinary.slice(0,2),rows.slice(0,2));
     const stock=buildMineShell(mine,ids)!;
     assert.deepEqual(native.timber,readStockMineTimber(stock));
     assert.equal(readStockMineTimber({...stock}),undefined);
@@ -131,7 +151,11 @@ if(isMainThread){
     const q=raw.find(source=>source.id===p.id);assert.ok(q);
     assert.deepEqual({x:p.x,z:p.z},prepared.movement.toSource(q.x,q.z));
     assert.equal(p.y,mouth.thresholdHeightM+q.floorYM);assert.equal(p.yaw,q.yaw-mouth.yawRad);
-    const e=frame.sourceToRender(p.x,p.z);
+    // The rack's art datum is its measured *downhill* edge, not its x/z
+    // centre. Ordinary floor-mounted models still use the centre point.
+    const datum=q.model===MOSS_GRADE_RACK.model?
+      prepared.movement.toSource(q.x,q.z+MOSS_GRADE_RACK.depthM/2):p;
+    const e=frame.sourceToRender(datum.x,datum.z);
     const actual=section.contact.ground(e.x*SCALE,e.z*SCALE,mouth.interiorId,p.y+.02);
     // The canonical x/z round trip goes through a nonlinear ENU projection,
     // so compare the authoritative floor with an explicit sub-mm tolerance.

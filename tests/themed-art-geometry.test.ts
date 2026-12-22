@@ -13,7 +13,7 @@ test("every published recipe shape fits one small atlas mesh and carries consist
   ...(Object.keys(MEDIEVAL_WORLD_PROP_RECIPES) as MedievalWorldPropKind[]).flatMap(kind=>Array.from({length:MEDIEVAL_WORLD_PROP_RECIPES[kind].variants},(_,variant)=>({family:"natural" as const,kind,variant}))),
   ...(Object.keys(MEDIEVAL_POI_DRESSING_ART) as MedievalPoiDressingKind[]).flatMap(kind=>[0,1].map(variant=>({family:"poi" as const,kind,variant}))),
  ];
- assert.equal(keys.length,85);assert.equal(new Set(keys.map(themedArtId)).size,85);
+ assert.equal(keys.length,87);assert.equal(new Set(keys.map(themedArtId)).size,87);
  for(const key of keys){
   const geo=themedArtGeometry(key);assert(geo,themedArtId(key));
   const n=geo.triangles*3;
