@@ -5,6 +5,7 @@ import { placeResidenceEntry } from "./residence-entry-placement.ts";
 import type { ResidenceInteriorSource } from "./residence-interior-source.ts";
 import { planResidenceShell } from "./residence-shell.ts";
 import { buildResidenceShellMesh } from "./residence-shell-mesh.ts";
+import { planMillwellLivedIn } from "./residence-lived-in-plan.ts";
 import type { Tile } from "./world.ts";
 
 /** Renderer packet is relative to the owning exterior tile, not the moving
@@ -25,7 +26,7 @@ export function buildResidenceTileShell(
   if(!placement)return;
   const shell=planResidenceShell(plan,source.authoredStoreys??1,source.authoredWallHeightM??2.8,{homeId:source.interiorId,roomCount:source.authoredRoomCount});
   if(!shell)return;
-  const mesh=buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,source.hasWindowOpenings===true);
+  const mesh=buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,source.hasWindowOpenings===true,planMillwellLivedIn(campaignSeed,source,plan,shell.roomPlan));
   if(!mesh)return;
   return {portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor};
 }
