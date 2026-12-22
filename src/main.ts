@@ -2166,7 +2166,10 @@ function updateResidenceRoomHinges(view:InspectionSession,dt:number,keys?:Inspec
     }
     if(Math.abs(p.aboveFloorM)>.35)continue;
     const next=advanceRoomHinge(h.state,dt,{across:p.acrossM-h.left,depth:p.inwardM-h.depth,
-      dx:(probe.acrossM-p.acrossM)*10,dz:(probe.inwardM-p.inwardM)*10,radius:INSPECTION_BODY.radiusM},h.width);
+      dx:(probe.acrossM-p.acrossM)*10,dz:(probe.inwardM-p.inwardM)*10,
+      // The existing swept body is a horizontal square; its projection
+      // onto a rotated leaf can reach sqrt(2) times the half width.
+      radius:INSPECTION_BODY.radiusM*Math.SQRT2},h.width);
     if(next.angle!==h.state.angle)h.entity.setLocalEulerAngles(0,next.angle,0);
     h.state=next;
   }

@@ -30,3 +30,9 @@ test("a capsule in the door sweep pauses the hinge instead of entering it",()=>{
  const p={across:.65,depth:.29,dx:0,dz:0,radius:.26};
  assert.equal(advanceRoomHinge(h,.04,p,1).angle,0);
 });
+
+test("conservative swept square can trigger a leaf push before its diagonal is blocked",()=>{
+ const t=86*Math.PI/180,c=Math.cos(t),s=Math.sin(t);
+ const p={across:.64*c+.391*s,depth:.64*s-.391*c,dx:-1,dz:0,radius:.26*Math.SQRT2};
+ assert(advanceRoomHinge({angle:86,target:86},1/60,p,1).angle>86);
+});

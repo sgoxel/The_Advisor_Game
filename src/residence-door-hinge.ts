@@ -26,7 +26,7 @@ export function advanceRoomHinge(state:RoomHinge,seconds:number,
   let target=state.target;
   const push=sign*(player.dx*old.tx+player.dz*old.tz);
   if(Math.abs(state.angle)>=ROOM_HINGE_OPEN_DEG-1 && old.lever>=.17 && push>.12 &&
-      old.gap<=player.radius+.10){
+      old.gap<=player.radius+.065){
     target=sign*Math.min(ROOM_HINGE_LIMIT_DEG,Math.max(Math.abs(target),Math.abs(state.angle)+push*dt*116));
   }
   const speed=Math.abs(state.angle)<ROOM_HINGE_OPEN_DEG?ROOM_HINGE_OPEN_DEG/ROOM_HINGE_OPEN_SECONDS:116;
