@@ -18,13 +18,13 @@ if(isMainThread){
     test("installed "+kind+" packet exposes exact loaded floor and only live section dressing",async t=>{
       // Each actual seed resolves at module startup, as in a game tab.
       const w=new Worker(new URL(import.meta.url),{workerData:kind});
-      const result=await new Promise<{kind:Kind;models:string[];rails:number}>((resolve,reject)=>{
+      const result=await new Promise<{kind:Kind;models:string[];rails:number;timber:number}>((resolve,reject)=>{
         w.once("error",reject);
         w.once("message",resolve);
         w.once("exit",code=>{if(code!==0)reject(Error("native test worker exit "+code));});
       });
       assert.equal(result.kind,kind);assert.deepEqual(result.models,cases[kind].models);
-      if(kind==="mine")assert.ok(result.rails>=2);
+      if(kind==="mine"){assert.ok(result.rails>=2);assert.equal(result.timber,6);}
       t.diagnostic(JSON.stringify(result));
     });
   }
@@ -34,7 +34,7 @@ if(isMainThread){
   const [
     {buildTile},{rebuildNaturalSurface},{refineTileSurfacePresentation},{appendWildernessGeometry},
     {convertTileGeometryToEnu,LocalRenderFrame},{inspectionTile},{caveMouthFootprint,cavePortalFrame,prepareCaveMouthPacket},
-    {planCaveInterior,nearbyCaveSections},{planMineInterior},{buildMineShell},
+    {planCaveInterior,nearbyCaveSections},{planMineInterior},{buildMineShell,readStockMineTimber},
     {caveNativeDressingKeepouts},{CANONICAL_METRES_PER_SOURCE_UNIT:SCALE},{planUndergroundThemedDressing},
   ]=await Promise.all([
     import("../src/geometry-core.ts"),import("../src/natural-surface-mesh.ts"),import("../src/surface-refinement.ts"),
@@ -64,6 +64,9 @@ if(isMainThread){
   assert.equal(section.localGround(room.point[0],room.point[1],"other-owner"),undefined);
   assert.equal(prepared.first.localGround(room.point[0],room.point[1],mouth.interiorId),undefined);
   assert.ok(prepared.first.localGround(0,.32,mouth.interiorId));
+  const native=section.nativeFixtures;assert.ok(native);
+  assert.equal(native.shell,kind==="mine"?"stock-mine":"stock-cave");
+  assert.equal(native.stockLights,"none");assert.equal(prepared.first.nativeFixtures?.timber.length,0);
 
   const commit:CaveDressingCommit={interiorId:mouth.interiorId,outsideSurfaceKey:tile.key,
     ownerSerial:92,displaySerial:92,collisionSerial:92,nativeSerial:15,
@@ -94,7 +97,36 @@ if(isMainThread){
   const raw=planUndergroundThemedDressing({seed:site.seed,kind,mouth:foot,
     native:{kind:"installed-underground-section",interiorId:mouth.interiorId,sectionId:room.id,
       outsideSurfaceKey:tile.key,serial:15,ground:section.localGround},
-    keepouts:{interiorId:mouth.interiorId,sectionId:room.id,serial:15,complete:true,rects:keepouts}});
+    keepouts:{interiorId:mouth.interiorId,sectionId:room.id,serial:15,complete:true,rects:native.rects}});
+  if(mine){
+    const stock=buildMineShell(mine,ids)!;
+    assert.deepEqual(native.timber,readStockMineTimber(stock));
+    assert.equal(readStockMineTimber({...stock}),undefined);
+    assert.equal(native.timber.length,stock.braces.length*3);
+    assert.ok(native.timber.every(box=>ids.includes(box.sectionId)));
+    // The exact final six-quad beam vertices, not reconstructed plan dimensions.
+    const vertices=stock.geometry.positions,beamFloats=24*3,start=vertices.length-native.timber.length*beamFloats;
+    for(const [i,box] of native.timber.entries()){
+      const beam=vertices.slice(start+i*beamFloats,start+(i+1)*beamFloats);
+      for(const [axis,lo,hi] of [[0,box.x0,box.x1],[1,box.y0,box.y1],[2,box.z0,box.z1]]){
+        const coords=beam.filter((_,j)=>j%3===axis);assert.equal(Math.min(...coords),lo);assert.equal(Math.max(...coords),hi);
+      }
+    }
+    const clone=prepareCaveMouthPacket(tile,data,natural.replaced?natural.surfaceVertices:0,mouth,plan,frame,kind,
+      (_plan,loaded)=>{const built=buildMineShell(mine,loaded);return built?{...built}:undefined;});
+    assert.ok(clone);const custom=clone.section(ids);assert.ok(custom);
+    assert.equal(custom.nativeFixtures,undefined);assert.deepEqual(clone.dressing(site.seed,custom,commit),[]);
+    // A real installed frame in the previously clear rim invalidates its
+    // old placement even though the seed's canonical mine plan is unchanged.
+    const p=raw[0];assert.ok(p&&Math.abs(p.x)>.2);
+    const bracedMine={...mine,braces:[...mine.braces,{...mine.braces[0],id:"installed-work-brace",
+      section:room.id,z:p.z,clearHalfWidthM:Math.abs(p.x)-.095}]};
+    const revised=prepareCaveMouthPacket(tile,data,natural.replaced?natural.surfaceVertices:0,mouth,plan,frame,kind,
+      (_plan,loaded)=>buildMineShell(bracedMine,loaded));
+    assert.ok(revised);const revisedSection=revised.section(ids);assert.ok(revisedSection);
+    assert.equal(revisedSection.nativeFixtures?.timber.length,native.timber.length+3);
+    assert.ok(!revised.dressing(site.seed,revisedSection,commit).some(q=>q.id===p.id));
+  }else assert.equal(native.timber.length,0);
   for(const p of rows){
     const q=raw.find(source=>source.id===p.id);assert.ok(q);
     assert.deepEqual({x:p.x,z:p.z},prepared.movement.toSource(q.x,q.z));
@@ -110,5 +142,5 @@ if(isMainThread){
     {kind:"light",x0:x-room.radiusM,z0:z-room.radiusM,x1:x+room.radiusM,z1:z+room.radiusM},
   ]}}),[]);
   assert.deepEqual(section.localGround(x,z,mouth.interiorId),before);
-  parentPort!.postMessage({kind,models:rows.map(p=>p.model).sort(),rails:rails.length});
+  parentPort!.postMessage({kind,models:rows.map(p=>p.model).sort(),rails:rails.length,timber:native.timber.length});
 }

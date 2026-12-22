@@ -100,12 +100,6 @@ export function planUndergroundThemedDressing(input:UndergroundDressingInput):re
   const minDepth=Math.max(ENTRY_DEPTH_M,mouth.approachDepthM+2.50);
   const exclusions=keepouts.rects.map(q=>({x0:q.x0-MAX_PATH_PAD_M,z0:q.z0-MAX_PATH_PAD_M,
     x1:q.x1+MAX_PATH_PAD_M,z1:q.z1+MAX_PATH_PAD_M}));
-  for(const brace of mine?.braces??[]){
-    const w=brace.clearHalfWidthM;
-    for(const x of [-w-.095,w+.095])
-      exclusions.push({x0:x-.095-MAX_PATH_PAD_M,z0:brace.z-.10-MAX_PATH_PAD_M,
-        x1:x+.095+MAX_PATH_PAD_M,z1:brace.z+.10+MAX_PATH_PAD_M});
-  }
 
   const floors=new Map<string,Floor|undefined>();
   function floorAt(x:number,z:number){

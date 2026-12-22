@@ -2,6 +2,7 @@ import type {Geometry,StructureSurfaceRange,TileGeometry} from "./geometry-core.
 import type {CaveMouthReceipt} from "./cave-mouth-approach.ts";
 import type {UndergroundMouthKind} from "./cave-open-packet.ts";
 import type {UndergroundDressingKeepout,UndergroundDressingReceipt} from "./underground-themed-dressing.ts";
+import type {MineTimberBox} from "./mine-shell-geometry.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE} from "./planet.ts";
 
 type PortalLocal=(x:number,z:number)=>Readonly<{acrossM:number;inwardM:number}>;
@@ -22,6 +23,14 @@ export type CaveDressingCommit=Readonly<{
 }>;
 export type CaveDressingWorldReceipt=Omit<UndergroundDressingReceipt,"floorYM">&Readonly<{
   y:number;
+}>;
+export type CaveDressingNativeFixtures=Readonly<{
+  shell:"stock-cave"|"stock-mine";
+  /** No intrinsic fixture in this stock mesh; still collect any lights
+   * installed by an outside runtime owner under the current nativeSerial. */
+  stockLights:"none";
+  timber:readonly MineTimberBox[];
+  rects:readonly UndergroundDressingKeepout[];
 }>;
 
 const SAFE_NO_CAVE_PROPS:readonly CaveDressingWorldReceipt[]=Object.freeze([]);
@@ -64,6 +73,19 @@ export function caveNativeDressingKeepouts(kind:UndergroundMouthKind,data:TileGe
     ...rails,...stairs,
   ];
   return boxes;
+}
+export function certifyCaveDressingNativeFixtures(shell:CaveDressingNativeFixtures["shell"],
+  roster:readonly string[],mouthFixtures:readonly UndergroundDressingKeepout[],
+  timber:readonly MineTimberBox[]):CaveDressingNativeFixtures|undefined {
+  if(timber.length>24||timber.length%3||mouthFixtures.length+timber.length>32||
+     timber.some(q=>!roster.includes(q.sectionId)||!q.frameId||
+       ![q.x0,q.y0,q.z0,q.x1,q.y1,q.z1].every(Number.isFinite)||q.x0>=q.x1||q.y0>=q.y1||q.z0>=q.z1))return;
+  // Conservatively reserve the real footprint of each member, including
+  // the overhead crosspiece; supports near a work rim are not decorative.
+  const rects:UndergroundDressingKeepout[]=[...mouthFixtures,...timber.map(q=>({
+    kind:"structure" as const,x0:q.x0,z0:q.z0,x1:q.x1,z1:q.z1,
+  }))];
+  return Object.freeze({shell,stockLights:"none",timber,rects:Object.freeze(rects.map(q=>Object.freeze(q)))});
 }
 export function matchesCaveDressingCommit(mouth:CaveMouthReceipt,commit:CaveDressingCommit,
     loadedSectionKey:string, sectionIds:readonly string[]){

@@ -4,7 +4,7 @@ import type {CaveMouthFootprint} from "../src/cave-mouth-approach.ts";
 import {planCaveInterior} from "../src/cave-room-plan.ts";
 import {buildCaveShell} from "../src/cave-shell-mesh.ts";
 import {planMineInterior} from "../src/mine-route-plan.ts";
-import {buildMineShell} from "../src/mine-shell-geometry.ts";
+import {buildMineShell,readStockMineTimber} from "../src/mine-shell-geometry.ts";
 import {MEDIEVAL_WORLD_PROP_RECIPES} from "../src/medieval-world-prop-recipes.ts";
 import {planUndergroundThemedDressing,UNDERGROUND_DRESSING_ZONE_LIMIT,type UndergroundDressingInput} from "../src/underground-themed-dressing.ts";
 
@@ -55,10 +55,13 @@ test("same-serial rails, lights, stairs and path exclusions clear rim footprints
 test("worked mine uses its own active work zone and declines flat-only art on the unaltered grade",()=>{
   const seed="WORK-MINE",plan=planMineInterior(seed,MOUTH)!;
   const shell=buildMineShell(plan,plan.shell.rooms.map(p=>p.id))!;
+  const timber=readStockMineTimber(shell)!;
+  assert.equal(timber.length,plan.braces.length*3);
   const make=(sectionId:string):UndergroundDressingInput=>({seed,kind:"mine",mouth:MOUTH,
     native:{kind:"installed-underground-section",interiorId:MOUTH.interiorId,outsideSurfaceKey:MOUTH.outsideSurfaceKey,
       sectionId,serial:19,ground:shell.ground},
-    keepouts:{interiorId:MOUTH.interiorId,sectionId,serial:19,complete:true,rects:[]}});
+    keepouts:{interiorId:MOUTH.interiorId,sectionId,serial:19,complete:true,
+      rects:timber.map(q=>({kind:"structure",x0:q.x0,x1:q.x1,z0:q.z0,z1:q.z1}))}});
   const work=planUndergroundThemedDressing(make(plan.workChamber));
   assert.ok(work.length>0&&work.length<=UNDERGROUND_DRESSING_ZONE_LIMIT);
   for(const p of work){

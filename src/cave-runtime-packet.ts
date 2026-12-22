@@ -9,6 +9,7 @@ import {buildInspectionNativeIndex} from "./inspection-native-index.ts";
 import {buildCaveTerrainVariant} from "./cave-terrain-variant.ts";
 import {withoutCaveLeaf,type UndergroundMouthKind} from "./cave-open-packet.ts";
 import {buildCaveShell} from "./cave-shell-mesh.ts";
+import {readStockMineTimber} from "./mine-shell-geometry.ts";
 import {isMossVisualPilot,MOSS_TORCH,mossTorchDecoration} from "./moss-cave-visual.ts";
 import {buildCaveContact} from "./cave-shell-contact.ts";
 import {nearbyCaveSections,type CaveInteriorPlan} from "./cave-room-plan.ts";
@@ -16,8 +17,8 @@ import type {CaveMouthReceipt,CaveMouthFootprint} from "./cave-mouth-approach.ts
 import {SUNKEN_STAIR_APERTURE_DEPTH_M} from "./sunken-stair-approach.ts";
 import type {InspectionPoint} from "./inspection-locomotion.ts";
 import {planUndergroundThemedDressing} from "./underground-themed-dressing.ts";
-import {caveNativeDressingKeepouts,caveDressingToWorld,matchesCaveDressingCommit,noCaveDressingReceipts,
-  type CaveDressingCommit} from "./cave-dressing-runtime-source.ts";
+import {caveNativeDressingKeepouts,caveDressingToWorld,certifyCaveDressingNativeFixtures,matchesCaveDressingCommit,
+  noCaveDressingReceipts,type CaveDressingCommit,type CaveDressingNativeFixtures} from "./cave-dressing-runtime-source.ts";
 
 export function cavePortalFrame(mouth:CaveMouthReceipt,frame:LocalRenderFrame){
   const {sourceX,sourceZ,yawRad,thresholdHeightM}=mouth;
@@ -73,7 +74,7 @@ export function prepareCaveMouthPacket(
   if(!collision)return;
   const initial=nearbyCaveSections(plan,plan.entranceId);
   const nativeKeepouts=caveNativeDressingKeepouts(kind,opened,tileFrame.local,opening);
-  const authoredSections=new WeakSet<object>();
+  const authoredSections=new WeakMap<object,CaveDressingNativeFixtures>();
   const section=(ids:readonly string[])=>{
     const shell=createSection(plan,ids);
     const contact=shell&&buildCaveContact(shell,movement);
@@ -92,29 +93,31 @@ export function prepareCaveMouthPacket(
       norm.set(d.map(q=>q/len),i);
     }
     const loadedSectionIds=Object.freeze([...new Set(ids)].sort());
+    // Only supported stock shell producers can certify their fixtures. An
+    // override, stepped shell or shell with an injected light is not safe.
+    const timber=kind==="mine"?readStockMineTimber(shell):undefined;
+    const shellKind=kind==="cave"&&createSection===buildCaveShell?"stock-cave":timber?"stock-mine":undefined;
+    const nativeFixtures=shellKind&&nativeKeepouts&&!torchGround&&loadedSectionIds.length===ids.length&&
+      loadedSectionIds.every(id=>plan.rooms.some(r=>r.id===id))?
+      certifyCaveDressingNativeFixtures(shellKind,loadedSectionIds,nativeKeepouts,timber??[]):undefined;
     const result={contact,geometry:{...source,positions:pos,normals:norm},localGround:shell.ground,
-      loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|")};
-    // Only currently supported stock shell families can supply this dressing
-    // authority. Mine's existing native shell identifies its authored frames.
-    // An unrecognised override or the stepped dungeon still walks unchanged.
-    if((kind==="cave"&&createSection===buildCaveShell||
-        kind==="mine"&&"braces" in shell&&Array.isArray(shell.braces))&&
-       loadedSectionIds.length===ids.length&&loadedSectionIds.every(id=>plan.rooms.some(r=>r.id===id)))
-      authoredSections.add(result);
+      loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|"),nativeFixtures};
+    if(nativeFixtures)authoredSections.set(result,nativeFixtures);
     return result;
   };
   const first=section(initial);
   if(!first)return;
   const local=(p:InspectionPoint)=>({...movement.local(p.x,p.z),feetHeightM:p.y});
   function dressing(seed:string,installed:NonNullable<ReturnType<typeof section>>,commit:CaveDressingCommit){
-    if(!nativeKeepouts||kind==="sunken-stair"||!authoredSections.has(installed)||
+    const nativeFixtures=authoredSections.get(installed);
+    if(!nativeFixtures||kind==="sunken-stair"||
        !matchesCaveDressingCommit(mouth,commit,installed.loadedSectionKey,installed.loadedSectionIds))
       return noCaveDressingReceipts();
     const rows=planUndergroundThemedDressing({seed,kind,mouth:caveMouthFootprint(mouth),
       native:{kind:"installed-underground-section",interiorId:mouth.interiorId,sectionId:commit.sectionId,
         outsideSurfaceKey:mouth.tileKey,serial:commit.nativeSerial,ground:installed.localGround},
       keepouts:{interiorId:mouth.interiorId,sectionId:commit.sectionId,serial:commit.nativeSerial,complete:true,
-        rects:[...nativeKeepouts,...commit.fixtures.rects]}});
+        rects:[...nativeFixtures.rects,...commit.fixtures.rects]}});
     return rows.length?rows.map(row=>caveDressingToWorld(mouth,toDressingSource,row)):noCaveDressingReceipts();
   }
   return {collision,terrain:opened.terrain,structures:opened.structures,first,section,local,movement,initial,dressing,
