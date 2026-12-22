@@ -560,14 +560,19 @@ function refreshBuildingGlow(tick: number, force = false) {
     tile.entity.enabled = true;
   }
   buildingGlowStats = { lit: lit.size, rendered, tiles: buildingGlowTiles.size, night, codes: [...lit].sort() };
+  const currentModes=new Set<string>();
+  if(activeInterior)for(const tile of buildingGlowTiles.values()){
+    if(tile.buildings.some(b=>b.code===activeInterior&&b.interiorGeometry))currentModes.add(activeInterior);
+  }
   buildingGlowEvidence = all.filter((building) => lit.has(building.code))
-    .map((building) => ({ code: building.code, kind: building.kind, x: building.x, z: building.z }));
+    .map((building) => ({ code: building.code, kind: building.kind, x: building.x, z: building.z,
+      mode: currentModes.has(building.code) ? "spill" : "solid" }));
 }
 let lastBuildingGlowCheck = 0;
 /** Read-only evidence counters for the current gated window glow. */
 let buildingGlowStats = { lit: 0, rendered: 0, tiles: 0, night: false, codes: [] as string[] };
 /** Read-only list of currently lit buildings (code + canonical source point). */
-let buildingGlowEvidence: { code: string; kind: string; x: number; z: number }[] = [];
+let buildingGlowEvidence: { code: string; kind: string; x: number; z: number; mode: "spill"|"solid" }[] = [];
 let revision = 0,
   inFlight = 0,
   selectionDirty = true,
