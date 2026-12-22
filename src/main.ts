@@ -448,6 +448,7 @@ const tileCache = new Map<string, CachedTile>();
 const residenceLocalEvidence = location.hostname === "localhost" || location.hostname === "127.0.0.1";
 const residencePropPilotEvidence=residenceLocalEvidence&&new URLSearchParams(location.search).get("props-pilot")==="1";
 let activePropsPilot:{id:string;serial:number;pilot:PropsPilot}|undefined;
+let lastPilotPushProbe:unknown;
 // Only read-only camera inspection is exposed here. Authoritative
 // passage for a resident remains separate from presentation.
 let residenceCameraGrant: {source:ResidenceInteriorSource;actor:string|undefined;
@@ -2294,13 +2295,26 @@ function pushNearbyPilotProp():boolean {
   };
   const p=local(0),q=local(1),dx=q.acrossM-p.acrossM,dz=q.inwardM-p.inwardM;
   let best:{id:string;distance:number}|undefined;
+  const attempts:Array<{slot:string;distance:number;facing:number;clear?:boolean;reachGap?:number}>=[];
+  lastPilotPushProbe={across:p.acrossM,depth:p.inwardM,dx,dz,attempts};
   for(const [id,o] of active.pilot.visual){
     const [x,y,z]=o.centreM,a=x-p.acrossM,b=z-p.inwardM,d=Math.hypot(a,b);
-    if(d>1.95||d<.1||dx*a+dz*b<d*.55||Math.abs(y-p.aboveFloorM)>1.6||best&&d>=best.distance)continue;
-    const probe=draw.placement.toWorld(p.acrossM+a*(1-(o.radiusM+.30)/Math.max(.3,d)),
-      p.inwardM+b*(1-(o.radiusM+.30)/Math.max(.3,d)),p.aboveFloorM);
-    const r=v.frame.sourceToRender(probe.x,probe.z,probe.y),scale=CANONICAL_METRES_PER_SOURCE_UNIT;
-    if(d>o.radiusM+.33&&v.world.clear(v.pose.feet,{x:r.x*scale,y:probe.y,z:r.z*scale},INSPECTION_BODY)!==true)continue;
+    const attempt:{slot:string;distance:number;facing:number;clear?:boolean;reachGap?:number}=
+      {slot:o.spec.slot,distance:d,facing:dx*a+dz*b};
+    attempts.push(attempt);
+    if(d>1.95||d<.1||attempt.facing<d*.55||Math.abs(y-p.aboveFloorM)>1.6||best&&d>=best.distance)continue;
+    // Check a thin, chest-height reach instead of sweeping the walking body
+    // into the very collider we are trying to touch. Stop before the target's
+    // conservative world-aligned bounds; intervening walls remain blockers.
+    const scale=CANONICAL_METRES_PER_SOURCE_UNIT;
+    const allowance=o.radiusM*Math.SQRT2+.07;
+    const fraction=Math.max(0,1-allowance/d);
+    const probe=draw.placement.toWorld(p.acrossM+a*fraction,p.inwardM+b*fraction,p.aboveFloorM+.20);
+    const r=v.frame.sourceToRender(probe.x,probe.z,probe.y);
+    const nearBody={x:v.pose.feet.x,y:v.pose.feet.y+.20,z:v.pose.feet.z};
+    attempt.reachGap=allowance;
+    attempt.clear=v.world.clear(nearBody,{x:r.x*scale,y:probe.y,z:r.z*scale},{...INSPECTION_BODY,radiusM:.035,heightM:.08})===true;
+    if(!attempt.clear)continue;
     best={id,distance:d};
   }
   if(!best)return false;
@@ -6177,6 +6191,7 @@ async function start() {
         cameraAccess:residenceCameraGrant?.result??null,
         currentFrameUploads:uploadsThisFrame,
         physicsPilot:residencePropPilotEvidence?activePropsPilot?.pilot.report():undefined,
+        physicsReach:residencePropPilotEvidence?lastPilotPushProbe:undefined,
         opened:residenceOpenDraw?{id:residenceOpenDraw.id,key:residenceOpenDraw.key,serial:residenceOpenDraw.serial,clippedRoadTriangles:residenceOpenDraw.road?.triCount??0}:null,
         draw:residenceDraw?{id:residenceDraw.id,key:residenceDraw.key,
           serial:residenceDraw.serial,bytes:residenceDraw.bytes}:null,
