@@ -1,20 +1,21 @@
 import {makeBillboardPlacementGuard} from "./billboard-placement-guard.ts";
 import {climateSampleAt} from "./climate.ts";
 import {forestCoverForTile} from "./forest-cover.ts";
+import {canonicalForestDressingTile,nativeForestDressingHalo} from "./forest-dressing-halo.ts";
 import {FOREST_DRESSING_MIN_INPUT_HALO_M,FOREST_DRESSING_SURFACE_CHECK_LIMIT,planForestThemedDressing,type ForestDressingInput,
   type ForestDressingReceipt} from "./forest-themed-dressing.ts";
 import {forestTextureFor} from "./forest-texture.ts";
 import {billboardGuardRadius} from "./ground-billboard-data.ts";
 import {heroGroundCoverForTile,type HeroGroundCover} from "./hero-ground-cover.ts";
-import {sourceToLonLat,SOURCE_PRESENTATION_POLE_DISTANCE,SOURCE_PRESENTATION_WIDTH,wrapSourceX} from "./planet.ts";
+import {sourceToLonLat,wrapSourceX} from "./planet.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {nearbyCriticalSites} from "./sites.ts";
 import {vegetationForTile} from "./vegetation.ts";
-import {finalSurfaceAt,finalSurfaceLocalSlopeAt,tileForPosition,WORLD_SEED,type Tile} from "./world.ts";
+import {finalSurfaceAt,finalSurfaceLocalSlopeAt,WORLD_SEED,type Tile} from "./world.ts";
 
-const TILE_SIZE=2,TILE_LEVEL=17,MAX_HALO_OWNERS=9;
+export {nativeForestDressingHalo} from "./forest-dressing-halo.ts";
+const MAX_HALO_OWNERS=9;
 const MAX_SPRITES=720; // The native ground-billboard worker bounds this same ordered root list.
-const HALF_WORLD=SOURCE_PRESENTATION_WIDTH*.5;
 const EMPTY:readonly ForestDressingReceipt[]=Object.freeze([]);
 type Rect=Readonly<{x0:number;x1:number;z0:number;z1:number}>;
 type Blocker=NonNullable<ForestDressingInput["blockers"]>[number];
@@ -31,41 +32,14 @@ export type ForestDressingNativeSource=Readonly<{
   billboards(tile:Tile,serial:number):ForestDressingBillboardSnapshot|undefined;
 }>;
 
-function canonical(tile:Tile){
-  if(tile.level!==TILE_LEVEL||tile.size!==TILE_SIZE||!Number.isSafeInteger(tile.minX)||!Number.isSafeInteger(tile.minZ)||
-     tile.minX< -HALF_WORLD||tile.minX+TILE_SIZE>HALF_WORLD||tile.minZ< -SOURCE_PRESENTATION_POLE_DISTANCE||
-     tile.minZ+TILE_SIZE>SOURCE_PRESENTATION_POLE_DISTANCE)return;
-  const exact=tileForPosition(tile.minX+1,tile.minZ+1);
-  if(exact.key===tile.key&&exact.x===tile.x&&exact.z===tile.z)return exact;
-}
 const xyIn=(p:{x:number;z:number},b:Rect)=>p.x>=b.x0&&p.x<b.x1&&p.z>=b.z0&&p.z<b.z1;
-const tileBounds=(t:Tile):Rect=>({x0:t.minX,x1:t.minX+TILE_SIZE,z0:t.minZ,z1:t.minZ+TILE_SIZE});
-
-/** Source bounds use the widest inverse metre scale over the entire padded
- * latitude interval. A seam is wrapped by canonical tile identity, not
- * clamped away. Fail closed if the 3 m extent would be unbounded/past a pole. */
-export function nativeForestDressingHalo(tile:Tile){
-  const t=canonical(tile);
-  if(!t)return;
-  const m=FOREST_DRESSING_MIN_INPUT_HALO_M,zPad=m*sourceUnitsPerMetreAt(t.minZ).z;
-  const z0=t.minZ-zPad,z1=t.minZ+t.size+zPad;
-  if(z0< -SOURCE_PRESENTATION_POLE_DISTANCE||z1> SOURCE_PRESENTATION_POLE_DISTANCE)return;
-  const xPad=m*Math.max(sourceUnitsPerMetreAt(z0).x,sourceUnitsPerMetreAt(z1).x);
-  if(xPad>=TILE_SIZE||zPad>=TILE_SIZE)return;
-  const bounds={x0:t.minX-xPad,x1:t.minX+t.size+xPad,z0,z1};
-  const tiles:Tile[]=[t];
-  for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){
-    if(i===0&&j===0)continue;
-    tiles.push(tileForPosition(wrapSourceX(t.minX+i*TILE_SIZE+1),t.minZ+j*TILE_SIZE+1));
-  }
-  return {bounds,tiles};
-}
+const tileBounds=(t:Tile):Rect=>({x0:t.minX,x1:t.minX+t.size,z0:t.minZ,z1:t.minZ+t.size});
 
 /** Same bounded native shrub placement as the billboard worker, without
  * grass palettes or GPU work. Intended for worker/CPU fixtures, not live
  * synchronous render frames; live assembly consumes the prior native reply. */
 export function captureNativeForestShrubs(tile:Tile,serial:number):ForestDressingBillboardSnapshot|undefined {
-  const t=canonical(tile);
+  const t=canonicalForestDressingTile(tile);
   if(!t||!Number.isSafeInteger(serial)||serial<=0)return;
   const guard=makeBillboardPlacementGuard(t);
   const {plants}=heroGroundCoverForTile(t,undefined,guard.blocked,guard.settlementCoverAt);
