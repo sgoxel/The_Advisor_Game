@@ -1,3 +1,5 @@
+import {ASH_DUNGEON_ID,planAshDungeonDressing} from "./ash-dungeon-dressing.ts";
+import {buildSunkenStairShell} from "./sunken-stair-plan.ts";
 import type {TileGeometry} from "./geometry-core.ts";
 import type {Tile} from "./world.ts";
 import {LocalRenderFrame} from "./render-frame.ts";
@@ -14,7 +16,7 @@ import {isMossVisualPilot,MOSS_TORCH,mossTorchDecoration} from "./moss-cave-visu
 import {buildCaveContact} from "./cave-shell-contact.ts";
 import {nearbyCaveSections,type CaveInteriorPlan} from "./cave-room-plan.ts";
 import type {CaveMouthReceipt,CaveMouthFootprint} from "./cave-mouth-approach.ts";
-import {SUNKEN_STAIR_APERTURE_DEPTH_M} from "./sunken-stair-approach.ts";
+import {SUNKEN_STAIR_APERTURE_DEPTH_M,SUNKEN_STAIR_VERSION} from "./sunken-stair-approach.ts";
 import type {InspectionPoint} from "./inspection-locomotion.ts";
 import {planUndergroundThemedDressing} from "./underground-themed-dressing.ts";
 import {caveNativeDressingKeepouts,caveDressingToWorld,certifyCaveDressingNativeFixtures,matchesCaveDressingCommit,
@@ -49,7 +51,7 @@ export function prepareCaveMouthPacket(
   const tileFrame=cavePortalFrame(mouth,new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2)),
     movement=cavePortalFrame(mouth,sessionFrame);
   if(!tileFrame||!movement)return;
-  const toDressingSource=movement.toSource;
+  const portalMovement=movement,toDressingSource=portalMovement.toSource;
   // Only the dedicated stepped shaft extends the local aperture until the
   // load-bearing tunnel ceiling is below the outside ground.
   const opening={halfWidth:Math.min(mouth.widthM*.5-.10,1.55),depth:kind==="sunken-stair"?SUNKEN_STAIR_APERTURE_DEPTH_M:3.6,
@@ -75,6 +77,7 @@ export function prepareCaveMouthPacket(
   const initial=nearbyCaveSections(plan,plan.entranceId);
   const nativeKeepouts=caveNativeDressingKeepouts(kind,opened,tileFrame.local,opening);
   const authoredSections=new WeakMap<object,CaveDressingNativeFixtures>();
+  const stockAshSections=new WeakSet<object>();
   const section=(ids:readonly string[])=>{
     const shell=createSection(plan,ids);
     const contact=shell&&buildCaveContact(shell,movement);
@@ -103,6 +106,10 @@ export function prepareCaveMouthPacket(
     const result={contact,geometry:{...source,positions:pos,normals:norm},localGround:shell.ground,
       loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|"),nativeFixtures};
     if(nativeFixtures)authoredSections.set(result,nativeFixtures);
+    if(kind==="sunken-stair"&&createSection===buildSunkenStairShell&&
+       plan.recipeVersion===SUNKEN_STAIR_VERSION&&mouth.interiorId===ASH_DUNGEON_ID&&!torchGround&&
+       loadedSectionIds.length===ids.length&&loadedSectionIds.every(id=>plan.rooms.some(r=>r.id===id)))
+      stockAshSections.add(result);
     return result;
   };
   const first=section(initial);
@@ -120,6 +127,13 @@ export function prepareCaveMouthPacket(
         rects:[...nativeFixtures.rects,...commit.fixtures.rects]}});
     return rows.length?rows.map(row=>caveDressingToWorld(mouth,toDressingSource,row)):noCaveDressingReceipts();
   }
-  return {collision,terrain:opened.terrain,structures:opened.structures,first,section,local,movement,initial,dressing,
+  function ashDressing(seed:string,installed:NonNullable<ReturnType<typeof section>>,commit:CaveDressingCommit){
+    if(!stockAshSections.has(installed))return [];
+    return planAshDungeonDressing(seed,mouth,{stockShell:SUNKEN_STAIR_VERSION,
+      loadedSectionIds:installed.loadedSectionIds,loadedSectionKey:installed.loadedSectionKey,
+      localGround:installed.localGround,activeSolids:installed.contact.solids},commit,portalMovement);
+  }
+
+  return {collision,terrain:opened.terrain,structures:opened.structures,first,section,local,movement,initial,dressing,ashDressing,
     indexBytes:collision.estimatedBytes};
 }
