@@ -68,6 +68,10 @@ export type TileGeometry = {
   inspectionGroundOverlays?: readonly StructureSurfaceRange[];
   /** Cosmetic bazaar paving above the actual close-detail platform footing. */
   inspectionCloseGroundOverlays?: readonly StructureSurfaceRange[];
+  /** Render-only Ring-0/14 petals substitute a bounded span. These indices
+   * refer to the original vertices still in the same close-detail packet. */
+  inspectionRing14Contact?:Readonly<{start:number;end:number;stock:Uint32Array;firstArtVertex:number;
+    owner:Readonly<{x:number;y:number;z:number;yawRad:number}>}>;
   /** Base fine-mesh tops, excluding interleaved skirts and later water underlay. */
   inspectionTerrainTops?: readonly StructureSurfaceRange[];
   /** Top faces of explicitly authored outdoor steps and aprons in structures. */
