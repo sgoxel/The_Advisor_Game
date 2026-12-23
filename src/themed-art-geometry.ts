@@ -1,3 +1,4 @@
+import {buildHouseholdFrontageArt,HOUSEHOLD_FRONTAGE_ART,type HouseholdFrontageArt} from "./household-frontage-art.ts";
 import {buildMarketProp,marketPropRecipe,MARKET_PROP_KINDS,type MarketPropKind} from "./market-prop-art.ts";
 import {buildResidenceDressing,residenceDressingRecipe,RESIDENCE_DRESSING_KINDS,type ResidenceDressingKind} from "./residence-dressing-art.ts";
 import {buildMedievalWorldProp,MEDIEVAL_WORLD_PROP_RECIPES,type MedievalWorldPropKind} from "./medieval-world-prop-recipes.ts";
@@ -7,7 +8,7 @@ import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
 type XYZ=readonly [number,number,number];
 type Band=0|1|2;
 type Builder={quad(a:XYZ,b:XYZ,c:XYZ,d:XYZ,rgb:XYZ,band?:Band):void;box(x:number,y:number,z:number,w:number,h:number,d:number,rgb:XYZ,band?:Band):void};
-export type ThemedArtKey=
+export type ThemedArtKey= HouseholdFrontageArt|
  {family:"market";kind:MarketPropKind;variant:0|1}|
  {family:"medieval";kind:"barrel"|"wash-basin";variant:0|1}|
  {family:"residence";kind:ResidenceDressingKind;variant:0|1}|
@@ -48,6 +49,11 @@ export function themedArtGeometry(art:ThemedArtKey){
   if(!RESIDENCE_DRESSING_KINDS.includes(art.kind)||art.variant>1)return undefined;
   const r=residenceDressingRecipe(art.kind,variant===0?"maintained":"worn");
   sizeM=r.sizeM;maxTriangles=r.maxTriangles;emit=b=>buildResidenceDressing(b,r);break;
+ }
+ case "household-frontage":{
+  if(art.variant>1||!Object.hasOwn(HOUSEHOLD_FRONTAGE_ART,art.kind))return undefined;
+  const r=HOUSEHOLD_FRONTAGE_ART[art.kind];
+  sizeM=r.sizeM;maxTriangles=r.maxTriangles;emit=b=>buildHouseholdFrontageArt(b,art.kind,art.variant);break;
  }
  case "natural":{
   if(!Object.hasOwn(MEDIEVAL_WORLD_PROP_RECIPES,art.kind))return undefined;

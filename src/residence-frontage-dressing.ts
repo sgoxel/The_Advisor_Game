@@ -1,3 +1,4 @@
+import {householdFrontageArt} from "./household-frontage-art.ts";
 import {places,roadDistanceAt,roads} from "./geography.ts";
 import {marketPropRecipe} from "./market-prop-art.ts";
 import {MEDIEVAL_POI_DRESSING_ART} from "./medieval-poi-dressing-art.ts";
@@ -207,8 +208,9 @@ export function nativeResidenceFrontage(input:FrontageOptions&Readonly<{tile:Til
       workerSeed==="ADVISOR-0126-KERRAN"&&mark.place.id==="0/0/0/0"&&
       home.ownerId===mark.place.code+"/RESIDENT/56"&&
       sizeM.every((m,i)=>m===GLAZED_BASIN_ART_SIZE_M[i]);
+     // New silhouettes replace only the visible art of an already proven slot.
      const art:ThemedArtKey=millBasin?{family:"medieval",kind:"wash-basin",variant}:
-      {family:r.family,kind:r.kind,variant} as ThemedArtKey;
+      householdFrontageArt(model,sizeM,variant)??({family:r.family,kind:r.kind,variant} as ThemedArtKey);
      output.push({...p,id:JSON.stringify([WORLD_SEED,home.code,"frontage-v1",slot]),ownerCode:home.code,residentId:home.ownerId!,
       routeCode:path.code,tileKey:tile.key,ownerTileKey:tileForPosition(home.x,home.z).key,routeTileKey:tileForPosition(path.x,path.z).key,
       workerSeed,slot,model,art,
