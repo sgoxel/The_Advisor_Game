@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
+import { assessSiteIdle, collectSiteIdleFrames } from "./site-idle-receipt.js";
 
 for (const viewport of [
   { name: "desktop", width: 1440, height: 900 },
@@ -110,30 +111,16 @@ for (const viewport of [
     expect(discovery.overlapsPoliticalLabel, JSON.stringify(discovery.overlapDetail)).toBe(false);
     expect(discovery.accessLines).toBeGreaterThan(0);
     expect(discovery.offscreenAccessJunctions).toBe(0);
-    await page.waitForTimeout(150);
-    const idleBefore = await page.evaluate(() => ({
-      placement: window.advisorSites.state.placementPassCount,
-      measured: window.advisorSites.state.obstacleMeasureCount,
-      nearbyQueries: window.advisorSites.state.nearbyQueryCount,
-      view: [window.advisorWorld.state.view.x, window.advisorWorld.state.view.z,
-        window.advisorWorld.state.view.halfHeight, window.advisorWorld.state.view.aspect],
-      revision: window.politicalAtlas.state.labelLayoutRevision,
-    }));
-    await page.waitForTimeout(160);
-    const idleAfter = await page.evaluate(() => ({
-      placement: window.advisorSites.state.placementPassCount,
-      measured: window.advisorSites.state.obstacleMeasureCount,
-      nearbyQueries: window.advisorSites.state.nearbyQueryCount,
-      view: [window.advisorWorld.state.view.x, window.advisorWorld.state.view.z,
-        window.advisorWorld.state.view.halfHeight, window.advisorWorld.state.view.aspect],
-      revision: window.politicalAtlas.state.labelLayoutRevision,
-    }));
-    if (idleBefore.revision === idleAfter.revision &&
-        JSON.stringify(idleBefore.view) === JSON.stringify(idleAfter.view)) {
-      expect(idleAfter.placement).toBe(idleBefore.placement);
-      expect(idleAfter.measured).toBe(idleBefore.measured);
-      expect(idleAfter.nearbyQueries).toBe(idleBefore.nearbyQueries);
-    }
+    // Keep the settled-discovery preconditions above. Later background tile
+    // work is logged but does not define a site-layout change unless it alters
+    // a measured input. A missing stable window now fails instead of skipping.
+    const idleFrames = await page.evaluate(collectSiteIdleFrames, target.code);
+    const idleReceipt = assessSiteIdle(idleFrames);
+    await mkdir("test-results", { recursive: true });
+    const receiptPath = "test-results/site-idle-" + viewport.name + ".json";
+    await writeFile(receiptPath, JSON.stringify({ idleReceipt, idleFrames }, null, 2));
+    await testInfo.attach("site-idle-layout", { path: receiptPath, contentType: "application/json" });
+    expect(idleReceipt.ok, JSON.stringify(idleReceipt)).toBe(true);
 
     await page.selectOption("#map-scale", "100");
     await page.waitForFunction(
