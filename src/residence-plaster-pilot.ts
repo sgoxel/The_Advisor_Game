@@ -88,6 +88,14 @@ export function hearthbrookPlasterGeometry(tile:Tile,source:ResidenceInteriorSou
  return {...g,uvs};
 }
 
+/** Do not start even a module request before admission. Imports cannot be
+ * cancelled; an old room/actor/device never obtains the settled module. */
+export async function loadPlasterModuleIfCurrent<T>(current:()=>boolean,load:()=>Promise<T>):Promise<T|undefined>{
+ if(!current())return;
+ const module=await load();
+ return current()?module:undefined;
+}
+
 /** One inflight/ready resource per app. Never publish or retain a late decode
  * when the renderer resets or the originally admitted entity has gone. */
 export function createPlasterResourceCache<T>(
