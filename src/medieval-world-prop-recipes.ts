@@ -110,13 +110,15 @@ function frond(b:MedievalWorldPropBuilder,a:number,h:number,r:number,tint:Colour
   }
 }
 const LICHEN:Colour=[126,139,80], WET_MOSS:Colour=[88,109,64], LIGHT_SPLIT:Colour=[205,161,106],
-  ROTTEN_CORE:Colour=[115,81,53], SHELF_CAP:Colour=[192,147,81], SHELF_PALE:Colour=[218,176,102],
-  SHELF_GILLS:Colour=[162,126,79], SHELF_RIM:Colour=[151,101,54];
+  HONEY_WOOD:Colour=[192,126,73], BARE_BARK:Colour=[149,103,66], FRESH_SHARD:Colour=[225,173,107],
+  ROTTEN_CORE:Colour=[115,81,53], SHELF_CAP:Colour=[206,139,70], SHELF_PALE:Colour=[232,187,116],
+  SHELF_GILLS:Colour=[175,131,80], SHELF_RIM:Colour=[135,77,48];
 
 // 9 + 6 tris, replacing only the three inner root caps. Backs extend inside
 // the trunk; all visible shelf faces, including their undersides, are covered.
 function stumpShelf(b:MedievalWorldPropBuilder,side:1|-1,y:number,z:number,tapered:boolean){
-  const near=side===1?.14:-.245,far=side===1?.302:-.371;
+  // Sink the backs further into the narrower shoulder than the old low shelves.
+  const near=side===1?.097:-.198,far=side===1?.302:-.371;
   const outline=tapered?
     [[near,-.128],[far-.018*side,-.097],[far,.075],[near,.122]]:
     [[near,-.093],[far,.004],[near,.104]];
@@ -142,10 +144,11 @@ function forest(b:MedievalWorldPropBuilder,kind:MedievalWorldPropKind,v:number){
         // The same trunk retains the exact lowest vertex; reshape its two
         // forks into separated, raised broken ends without widening the reserve.
         tube(b,[-.414,y,-.099],[.42-.016*v,-.265,.16],.185,.053,7,BARK,LIGHT_SPLIT,0,
-          {bark:i=>i===1||i===2?LICHEN:i===3?WET_MOSS:BARK});
+          {bark:i=>i===1?LICHEN:i===2?HONEY_WOOD:i===3?BARE_BARK:BARK});
         tube(b,[-.153,-.269,-.035],[.207,.05,-.372],.078,.026,5,DARKWOOD,LIGHT_SPLIT,0);
-        tube(b,[.061,-.235,.068],[.306,.195,.306],.070,.053,5,BARK,LIGHT_SPLIT,0,
-          {splitTip:[0,-.008,-.028,-.061,-.036],tipDepth:.022,bark:i=>i===2?WET_MOSS:BARK});
+        // Give the exposed fork a wider, raised warm splinter above ground cover.
+        tube(b,[.061,-.235,.068],[.307,.331,.298],.070,.069,5,BARE_BARK,FRESH_SHARD,0,
+          {splitTip:[0,-.008,-.020,-.059,-.030],tipDepth:.025,bark:i=>i===1||i===2?HONEY_WOOD:BARE_BARK});
         break;
       }
       tube(b,[-.414,y,-.099*s],[.42-.016*v,-.265,.16*s],.185,.053,7,BARK,ENDGRAIN,0);
@@ -157,14 +160,14 @@ function forest(b:MedievalWorldPropBuilder,kind:MedievalWorldPropKind,v:number){
       const rotten=v===1;
       tube(b,[-.048,-.5,.015],[-.048,.408-v*.075,.015],.289,.202,8,BARK,ENDGRAIN,0,
         rotten?{splitTip:[0,-.018,-.113,-.135,-.047,-.008,-.061,-.155],tipDepth:.15,
-          bark:i=>i===2||i===3?WET_MOSS:i===6?LICHEN:BARK,endgrain:i=>i%3===0?ROTTEN_CORE:LIGHT_SPLIT}:undefined);
+          bark:i=>i===2?WET_MOSS:i===6?LICHEN:i===3||i===7?BARE_BARK:BARK,endgrain:i=>i%3===0?ROTTEN_CORE:LIGHT_SPLIT}:undefined);
       for(let i=0;i<3;i++){
         const a=(i+v*.37)*2*Math.PI/3;
         // Inner cap sits entirely inside the enclosing trunk.
         tube(b,[-.04,-.36,.01],[Math.cos(a)*.4,-.454,Math.sin(a)*.38],.096,.035,5,DARKWOOD,ENDGRAIN,0,
           rotten?{buriedBase:true}:undefined);
       }
-      if(rotten){stumpShelf(b,1,.055,.013,true);stumpShelf(b,-1,-.13,-.035,false);}
+      if(rotten){stumpShelf(b,1,.245,.087,true);stumpShelf(b,-1,.205,-.035,false);}
       break;
     }
     case "forest-fern":

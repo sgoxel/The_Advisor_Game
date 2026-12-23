@@ -27,7 +27,7 @@ test("lichen fork and bracket-fungus stump keep exact existing mesh budgets and 
  ]);
  assert.deepEqual(b[0],[-.4694761406043321,.4042876831431849]);
  assert(b[2][0]>=-.4066854017802965&&b[2][1]<=.36572200226758056);
- assert(b[1][1]>.17&&b[1][1]<=.5,"one fork visibly rises, inside old nominal height");
+ assert(b[1][1]>.30&&b[1][1]<=.5,"raised split clears more grass inside old nominal height");
  for(const g of [branch,stump]){
   const count=g.triangles*3;
   assert.equal(g.uvs.length,count*2);assert.equal(g.normals.length,count*3);assert.equal(g.colors.length,count*4);
@@ -37,12 +37,15 @@ test("lichen fork and bracket-fungus stump keep exact existing mesh budgets and 
  }
 });
 
-test("upward lichen, two cut forks, an uneven recessed stump top and two attached shelves are genuine mesh features",()=>{
+test("lichen stays localized to one upper facet and raised shoulders expose two warm connected fungi",()=>{
  const branch=art("fallen-branch",2),stump=art("rotting-stump",1);
  const vertices=points(branch.positions),normals=points(branch.normals);
  assert(vertices.some((_,i)=>rgbAt(branch.colors,i)==="126,139,80"&&normals[i][1]>.5),"lichen colors an upper face");
- const tip=vertices.filter(([,y],i)=>rgbAt(branch.colors,i)==="205,161,106"&&y>.035);
- assert(tip.some(([,y,z])=>y>.14&&z>.25)&&tip.some(([,y,z])=>y<.09&&z<-.34),"two distinct broken exposed ends");
+ assert.equal(vertices.filter((_,i)=>rgbAt(branch.colors,i)==="126,139,80").length,6,"not a solid olive surface");
+ const highTip=vertices.filter(([,y],i)=>rgbAt(branch.colors,i)==="225,173,107"&&y>.285);
+ assert(highTip.some(([,y,z])=>y>.31&&z>.25),"warm broken tip above grass");
+ assert(vertices.some(([,y,z],i)=>rgbAt(branch.colors,i)==="205,161,106"&&y>.035&&y<.09&&z<-.34),"different low fork end");
+ assert(vertices.some(([,y],i)=>rgbAt(branch.colors,i)==="192,126,73"&&y>.26),"honey-colored facet is not just the cut end");
  const top=points(stump.positions.slice(0,32*9));
  const rim=top.filter(([x,y,z])=>y>.16&&Math.hypot(x+.048,z-.015)>.18);
  assert(rim.length>12&&Math.max(...rim.map(p=>p[1]))-Math.min(...rim.map(p=>p[1]))>.145);
@@ -50,10 +53,28 @@ test("upward lichen, two cut forks, an uneven recessed stump top and two attache
  // The lobe top is colored differently and spans from intact bark interior to
  // its exposed edge. Both orientations have actual upward-facing triangles.
  const shelf=points(stump.positions),sNormals=points(stump.normals);
- const cap=shelf.filter((_,i)=>["192,147,81","218,176,102"].includes(rgbAt(stump.colors,i))&&sNormals[i][1]>.4);
- assert(cap.some(([x])=>x>.29)&&cap.some(([x])=>x<-.36));
- assert(cap.some(([x])=>x===.14)&&cap.some(([x])=>x===-.245),"both lobes touch host wood");
- assert(!shelf.some((p,i)=>rgbAt(stump.colors,i)==="218,176,102"&&p[1]<-.21));
+ const cap=shelf.filter((_,i)=>["206,139,70","232,187,116"].includes(rgbAt(stump.colors,i))&&sNormals[i][1]>.4);
+ assert(cap.some(([x,y])=>x>.29&&y>.27)&&cap.some(([x,y])=>x<-.36&&y>.23));
+ assert(cap.every(([,y])=>y>=.20),"both caps sit at the shoulder, not down in grass");
+ // Probe real closed stump triangles, not a declared envelope. Shoot a
+ // horizontal +x ray through a point on each attached bracket's back edge.
+ const insideOnRay=(mesh:number[][],point:number[],side:1|-1=1)=>{
+  const [X,Y,Z]=point,hits:number[]=[];
+  for(let i=0;i<mesh.length;i+=3){
+   const [a,b,c]=mesh.slice(i,i+3), y1=b[1]-a[1],z1=b[2]-a[2],y2=c[1]-a[1],z2=c[2]-a[2];
+   const d=y1*z2-z1*y2;if(Math.abs(d)<1e-9)continue;
+   const j=((Y-a[1])*z2-(Z-a[2])*y2)/d,k=(y1*(Z-a[2])-z1*(Y-a[1]))/d;
+   if(j<0||k<0||j+k>1)continue;
+   const x=a[0]+j*(b[0]-a[0])+k*(c[0]-a[0]);
+   if(side*(x-X)>0&&!hits.some(h=>Math.abs(h-x)<1e-7))hits.push(x);
+  }
+  return hits.length%2===1;
+ };
+ const right=shelf.slice(-45,-18),left=shelf.slice(-18);
+ for(const p of [[.103,.237,.095],[.105,.235,.105]])
+   assert(insideOnRay(top,p)&&insideOnRay(right,p),"right shelf penetrates the real timber and closes outward");
+ for(const p of [[-.201,.202,-.030],[-.204,.20,-.020]])
+   assert(insideOnRay(top,p)&&insideOnRay(left,p,-1),"left shelf penetrates the real timber and closes outward");
 });
 
 test("all other forest appearances remain byte-for-byte the predecessor meshes",()=>{
