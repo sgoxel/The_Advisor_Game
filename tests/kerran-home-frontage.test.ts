@@ -46,6 +46,23 @@ test("Kerran worker geometry emits only native start-village residential frontag
  assert.deepEqual(rows.map(r=>[r.slot,r.model,r.art.variant,r.season]),[
    ["left/0.62","water-barrel",1,"winter"],["left/1.54","glazed-basin",0,"winter"],
  ]);
+ assert.deepEqual(rows.map(r=>r.art),[
+   {family:"medieval",kind:"barrel",variant:1},{family:"medieval",kind:"wash-basin",variant:0},
+ ]);
+ const basin=rows[1];
+ assert.deepEqual(JSON.parse(basin.id),[seed,home.code,"frontage-v1","left/1.54"]);
+ assert.equal(basin.physics,"static-dressing");assert.deepEqual(basin.sizeM,[.28,.17,.25]);
+ assert.equal(basin.y,basin.anchorYM+.17/2);
+ assert.equal(basin.yaw,home.yawRad);
+ const anchor=local(basin,{x:home.entranceX!,z:home.entranceZ!},basin.yaw);
+ assert(Math.abs(anchor.x-(-home.widthM!/2+1.54))<1e-7&&Math.abs(anchor.z-.405)<1e-7,"exact unaltered stock placement");
+ const {x:sx,z:sz}=sourceUnitsPerMetreAt(home.entranceZ!);
+ const c=Math.cos(basin.yaw),s=Math.sin(basin.yaw);
+ for(const a of [-.14,0,.14])for(const b of [-.125,0,.125]){
+  const support=finalSurfaceAt(wrapSourceX(basin.x+(a*c+b*s)*sx),basin.z+(-a*s+b*c)*sz);
+  assert(support.walkable&&support.water.kind==="none"&&support.deckHeight===null&&support.traversal==="open");
+  assert.equal(support.reservedUse,start.code);assert(Math.abs(support.groundHeight-basin.anchorYM)<=.008);
+ }
  assert.equal(home.entranceX,-30821.997139983414);assert.equal(home.entranceZ,14960.439718018326);
  const nativeOwner=buildTile(centre,{skipBaseTerrain:true,includeResidenceInteriorSources:true});
  assert(nativeOwner.residenceInteriorSources?.some(q=>q.interiorId===home.code&&q.closedLeafDetailRange));
@@ -82,6 +99,8 @@ test("keeps same-seed order, patch ownership, owner/tile caps and the adjacent S
  const owners=new Map<string,number>();
  for(const row of rows)owners.set(row.ownerCode,(owners.get(row.ownerCode)??0)+1);
  assert([...owners.values()].every(n=>n<=3));
+ assert.deepEqual(rows.filter(p=>p.art.kind==="wash-basin").map(p=>[p.ownerCode,p.slot]),[[home.code,"left/1.54"]]);
+ assert(rows.filter(p=>p.model==="glazed-basin"&&p.ownerCode!==home.code).every(p=>p.art.family==="poi"&&p.art.kind==="offering-vessel"));
  assert(rows.every(r=>r.residentId.startsWith(start.code+"/RESIDENT/")));
  assert.deepEqual(closedHomeFrontageForTile(tileForPosition(target.x,target.z,16)),[]);
  assert.deepEqual(closedHomeFrontageForTile({...tile,key:"wrong"}),[]);
