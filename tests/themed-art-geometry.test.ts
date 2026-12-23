@@ -5,15 +5,17 @@ import {MARKET_PROP_KINDS} from "../src/market-prop-art.ts";
 import {buildResidenceDressing,residenceDressingRecipe,RESIDENCE_DRESSING_KINDS} from "../src/residence-dressing-art.ts";
 import {MEDIEVAL_WORLD_PROP_RECIPES,type MedievalWorldPropKind} from "../src/medieval-world-prop-recipes.ts";
 import {MEDIEVAL_POI_DRESSING_ART,type MedievalPoiDressingKind} from "../src/medieval-poi-dressing-art.ts";
+import {PROP_PHYSICS_PROFILES} from "../src/prop-physics-profile.ts";
 test("every published recipe shape fits one small atlas mesh and carries consistent vertex data",()=>{
  const keys:ThemedArtKey[]=[
   {family:"medieval",kind:"barrel",variant:0},{family:"medieval",kind:"barrel",variant:1},
+  {family:"medieval",kind:"wash-basin",variant:0},{family:"medieval",kind:"wash-basin",variant:1},
   ...MARKET_PROP_KINDS.flatMap(kind=>([0,1] as const).map(variant=>({family:"market" as const,kind,variant}))),
   ...RESIDENCE_DRESSING_KINDS.flatMap(kind=>([0,1] as const).map(variant=>({family:"residence" as const,kind,variant}))),
   ...(Object.keys(MEDIEVAL_WORLD_PROP_RECIPES) as MedievalWorldPropKind[]).flatMap(kind=>Array.from({length:MEDIEVAL_WORLD_PROP_RECIPES[kind].variants},(_,variant)=>({family:"natural" as const,kind,variant}))),
   ...(Object.keys(MEDIEVAL_POI_DRESSING_ART) as MedievalPoiDressingKind[]).flatMap(kind=>[0,1].map(variant=>({family:"poi" as const,kind,variant}))),
  ];
- assert.equal(keys.length,99);assert.equal(new Set(keys.map(themedArtId)).size,99);
+ assert.equal(keys.length,101);assert.equal(new Set(keys.map(themedArtId)).size,101);
  for(const key of keys){
   const geo=themedArtGeometry(key);assert(geo,themedArtId(key));
   const n=geo.triangles*3;
@@ -24,6 +26,27 @@ test("every published recipe shape fits one small atlas mesh and carries consist
  }
  assert.equal(themedArtGeometry({family:"natural",kind:"rotting-stump",variant:2}),undefined);
  assert.equal(themedArtGeometry({family:"poi",kind:"broken-column",variant:-1}),undefined);
+});
+
+test("domestic basin has a wide open ceramic mouth and flat supported foot inside the old decorative envelope",()=>{
+ assert.deepEqual(PROP_PHYSICS_PROFILES.bowl.sizeM,[.25,.11,.25]);
+ assert.equal(PROP_PHYSICS_PROFILES.bowl.body,"dynamic");
+ for(const variant of [0,1] as const){
+  const art=themedArtGeometry({family:"medieval",kind:"wash-basin",variant});
+  const shrine=themedArtGeometry({family:"poi",kind:"offering-vessel",variant});
+  assert(art&&shrine);
+  assert.deepEqual(art.sizeM,[.28,.17,.25]);
+  assert.deepEqual(art.sizeM,shrine.sizeM);
+  assert.equal(art.triangles,variant===0?260:224);assert.equal(shrine.triangles,260);
+  assert(art.uvs.filter((_,i)=>i%2===0).every(u=>u>2/3),"ceramic area of shared colour and normal atlas");
+  const positions=(g:typeof art)=>Array.from({length:g.positions.length/3},(_,i)=>g.positions.slice(i*3,i*3+3));
+  const p=positions(art),v=positions(shrine),mouth=(q:number[][])=>q.filter(([,y])=>y===.5).map(([x,,z])=>Math.hypot(x,z));
+  assert(p.some(([x,y,z])=>Math.abs(y+.5)<1e-10&&Math.hypot(x,z)>.14),"flat solid foot");
+  assert(p.some(([x,y,z])=>y>-.3&&y<-.2&&Math.hypot(x,z)<.005),"open inner well reaches near the bottom");
+  const inner=Math.min(...mouth(p)),oldInner=Math.min(...mouth(v));
+  assert(inner>=.399&&oldInner<.26&&inner-oldInner>.13,"wide unfilled rim, not the shrine's narrow neck");
+  assert(Math.max(...p.map(([x,,z])=>Math.hypot(x,z)))<=.5);
+ }
 });
 
 test("the rack ladle's iron neck intersects the handle and the actual bowl rim in both palettes",()=>{

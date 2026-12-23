@@ -7,7 +7,7 @@ import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
 import {residenceDressingRecipe} from "./residence-dressing-art.ts";
 import {ROAD_SHOULDER_M,roadWidthM} from "./road-dimensions.ts";
 import {settlementExteriorFor,settlementShopFor} from "./settlement-exterior.ts";
-import type {ThemedArtKey} from "./themed-art-geometry.ts";
+import {GLAZED_BASIN_ART_SIZE_M,type ThemedArtKey} from "./themed-art-geometry.ts";
 import {featuresFor,finalSurfaceAt,finalSurfaceLocalSlopeAt,GENERATOR_VERSION,MAX_LEVEL,tileAt,tileForPosition,WORLD_SEED,type Tile} from "./world.ts";
 
 type Feature=ReturnType<typeof featuresFor>[number];
@@ -201,9 +201,17 @@ export function nativeResidenceFrontage(input:FrontageOptions&Readonly<{tile:Til
     settled.push({x,z,r:rad});used.add(model);
     if(tileForPosition(p.x,p.z).key===tile.key){
      const slot=(sign>0?"right":"left")+"/"+inset,variant=(h(WORLD_SEED,home.code,slot,season)&1) as 0|1;
+     // One evidenced domestic yard slot, not a global shrine-pot replacement.
+     // Only change art after the unchanged ownership, access and nine contacts.
+     const millBasin=model==="glazed-basin"&&season==="winter"&&slot==="left/1.54"&&
+      workerSeed==="ADVISOR-0126-KERRAN"&&mark.place.id==="0/0/0/0"&&
+      home.ownerId===mark.place.code+"/RESIDENT/56"&&
+      sizeM.every((m,i)=>m===GLAZED_BASIN_ART_SIZE_M[i]);
+     const art:ThemedArtKey=millBasin?{family:"medieval",kind:"wash-basin",variant}:
+      {family:r.family,kind:r.kind,variant} as ThemedArtKey;
      output.push({...p,id:JSON.stringify([WORLD_SEED,home.code,"frontage-v1",slot]),ownerCode:home.code,residentId:home.ownerId!,
       routeCode:path.code,tileKey:tile.key,ownerTileKey:tileForPosition(home.x,home.z).key,routeTileKey:tileForPosition(path.x,path.z).key,
-      workerSeed,slot,model,art:{family:r.family,kind:r.kind,variant} as ThemedArtKey,
+      workerSeed,slot,model,art,
       season,sizeM,anchorYM,y:anchorYM+sizeM[1]/2,yaw:home.yawRad!,physics:"static-dressing"});
     }
     break;

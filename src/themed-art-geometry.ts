@@ -9,11 +9,13 @@ type Band=0|1|2;
 type Builder={quad(a:XYZ,b:XYZ,c:XYZ,d:XYZ,rgb:XYZ,band?:Band):void;box(x:number,y:number,z:number,w:number,h:number,d:number,rgb:XYZ,band?:Band):void};
 export type ThemedArtKey=
  {family:"market";kind:MarketPropKind;variant:0|1}|
- {family:"medieval";kind:"barrel";variant:0|1}|
+ {family:"medieval";kind:"barrel"|"wash-basin";variant:0|1}|
  {family:"residence";kind:ResidenceDressingKind;variant:0|1}|
  {family:"natural";kind:MedievalWorldPropKind;variant:number}|
  {family:"poi";kind:MedievalPoiDressingKind;variant:number};
 const WORLD_MAX_TRIANGLES=384;
+/** The exterior household basin is decorative, not the dynamic bowl profile. */
+export const GLAZED_BASIN_ART_SIZE_M=[.28,.17,.25] as const;
 export const themedArtId=(art:ThemedArtKey)=>art.family+"/"+art.kind+"/"+art.variant;
 export function themedArtGeometry(art:ThemedArtKey){
  const {variant}=art;
@@ -26,8 +28,10 @@ export function themedArtGeometry(art:ThemedArtKey){
   sizeM=r.sizeM;maxTriangles=r.maxTriangles;emit=b=>buildMarketProp(b,r);break;
  }
  case "medieval":{
-  if(art.kind!=="barrel"||art.variant>1)return undefined;
-  sizeM=PROP_PHYSICS_PROFILES.barrel.sizeM;maxTriangles=WORLD_MAX_TRIANGLES;
+  if((art.kind!=="barrel"&&art.kind!=="wash-basin")||art.variant>1)return undefined;
+  const bowl=art.kind==="wash-basin";
+  sizeM=bowl?GLAZED_BASIN_ART_SIZE_M:PROP_PHYSICS_PROFILES.barrel.sizeM;
+  maxTriangles=bowl?260:WORLD_MAX_TRIANGLES;
   emit=b=>buildMedievalVesselVariant({...b,pot(rings,sides,material){
    const ring=(j:number,i:number):XYZ=>{
     const a=i*2*Math.PI/sides,[y,r]=rings[j];
@@ -35,10 +39,10 @@ export function themedArtGeometry(art:ThemedArtKey){
    };
    for(let j=0;j+1<rings.length;j++)for(let i=0;i<sides;i++){
     const [col,band]=material(i,j);
-    if(band!==0&&band!==1&&band!==2)throw new RangeError("Unmapped barrel material band");
+    if(band!==0&&band!==1&&band!==2)throw new RangeError("Unmapped themed vessel material band");
     b.quad(ring(j,i+1),ring(j,i),ring(j+1,i),ring(j+1,i+1),col,band);
    }
-  }},art.kind,variant);break;
+  }},bowl?"bowl":"barrel",variant);break;
  }
  case "residence":{
   if(!RESIDENCE_DRESSING_KINDS.includes(art.kind)||art.variant>1)return undefined;
