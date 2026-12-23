@@ -1,4 +1,4 @@
-import {isOakfieldGarden,paintOakfieldGardenRowTop,STOCK_GARDEN_ROW_RGB} from "./stock-garden-rows.ts";
+import {isOakfieldGarden,paintOakfieldGardenRowTop,oakfieldLeafClusters,OAKFIELD_GARDEN_TILE,GARDEN_CROP_FRACTION,GARDEN_CROP_WIDTH_M,STOCK_GARDEN_ROW_RGB} from "./stock-garden-rows.ts";
 import {WORLD_SEED} from "./config.ts";
 import {marketDressingReceipts,type MarketDressingReceipt} from "./bazaar-themed-dressing.ts";
 import {nativeMarketFinish,MERCHANT_SIGN_SURVEY_M} from "./bazaar-shade-pocket.ts";
@@ -1453,7 +1453,7 @@ type LayerBuilders = { structures: Builder; nature: Builder; detail: Builder; cl
 type MarketNativeRanges = {paving(start:number,end:number):void; tread?(start:number,end:number):void; rearDeck?(start:number,end:number):void};
 
 /** Draws one feature into the builders (already placed at the feature origin). */
-function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void, closedResidenceLeaf?: (range: StructureSurfaceRange) => void, residence?: ResidenceInteriorSource, market?: MarketNativeRanges, windowSpill?: Builder) {
+function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void, closedResidenceLeaf?: (range: StructureSurfaceRange) => void, residence?: ResidenceInteriorSource, market?: MarketNativeRanges, windowSpill?: Builder, nativeGardenOnlyTile = false) {
   const { structures, nature, detail, closeDetail, nightGlow, lampPools } = layers, close = tileSize <= 8;
   const x = 0, z = 0, y = 0, yaw = feature.yawRad || 0,
     width = feature.widthM ?? feature.footprintWidth ?? 8, depth = feature.depthM ?? feature.footprintDepth ?? 8, variant = feature.variant || 0;
@@ -1766,12 +1766,26 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
     structures.boxYaw(x, y + .02, z, width, .08, depth, yaw, color(117, 132, 71));
     if (tileSize <= 64) {
       const cultivated=isOakfieldGarden(feature);
+      let everyStockRow=cultivated;
       for (const [i,lx] of [-width * .28, 0, width * .28].entries()) {
         const row = offsetLocal(x, z, yaw, lx, 0), first=detail.i.length;
-        detail.boxYaw(row.x, y + .12, row.z, .42, .3, depth * .72, yaw, STOCK_GARDEN_ROW_RGB);
-        if(cultivated)paintOakfieldGardenRowTop(detail,first,feature.variant,i);
+        detail.boxYaw(row.x, y + .12, row.z, GARDEN_CROP_WIDTH_M, .3, depth * GARDEN_CROP_FRACTION, yaw, STOCK_GARDEN_ROW_RGB);
+        if(cultivated&&!paintOakfieldGardenRowTop(detail,first,feature.variant,i))everyStockRow=false;
       }
       for (const lz of [-depth / 2, depth / 2]) { const fence = offsetLocal(x, z, yaw, 0, lz); detail.boxYaw(fence.x, y + .1, fence.z, width, .18, .16, yaw, color(92, 68, 45)); }
+      // Use the existing opaque structures draw and the existing render-only
+      // mask. A crop top never becomes a stair, ground sample or obstacle.
+      if(nativeGardenOnlyTile&&groundOverlay&&everyStockRow){
+        const start=structures.i.length;
+        const at=([a,h,b]:readonly [number,number,number]):Point=>{
+          const p=offsetLocal(x,z,yaw,a,b);
+          return [p.x,y+h,p.z];
+        };
+        for(const {faces} of oakfieldLeafClusters(feature.variant,width,depth)){
+          for(const {points:[a,b,c],colours} of faces)structures.triangleGradient(at(a),at(b),at(c),...colours);
+        }
+        if(structures.i.length>start)groundOverlay(start,structures.i.length);
+      }
     }
   } else if (feature.kind === "field") {
     // Farmland in physical metres: a tilled plot, crop rows along its depth, a low rail fence.
@@ -1945,7 +1959,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
           const base=result.structures.indices.length;
           inspectionStairTreads.push([base+a,base+b]);
         }:undefined,
-      }:undefined, windowSpill);
+      }:undefined, windowSpill, tile.key===OAKFIELD_GARDEN_TILE&&tile.level===17&&tile.size===2&&stockFeatures.length===1);
     if(city&&feature.kind==="park"&&feature.label==="square"&&feature.widthM!==undefined&&feature.depthM!==undefined){
       civicDressing.push(...nativeTownSquareDressing({seed:WORLD_SEED,plan:city.plan,feature,tile,
         program:squareProgramFor(feature.variant,feature.widthM,feature.depthM,feature.parkShape),
