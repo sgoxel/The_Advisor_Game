@@ -307,6 +307,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-026 — Make the existing market platform aisle walkable](https://github.com/sgoxel/The_Advisor_Game/issues/1227)
 
+#### [WP-S010-005-027 — Make the Falconcross Town Square west slab approach walkable](https://github.com/sgoxel/The_Advisor_Game/issues/1266)
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior
