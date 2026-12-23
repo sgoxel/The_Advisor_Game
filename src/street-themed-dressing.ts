@@ -1,5 +1,6 @@
 import { roadDistanceAt, type Road } from "./geography.ts";
 import { marketPropRecipe, type MarketPropKind } from "./market-prop-art.ts";
+import { MEDIEVAL_WORLD_PROP_RECIPES } from "./medieval-world-prop-recipes.ts";
 import { CANONICAL_METRES_PER_SOURCE_UNIT as M, wrapSourceX } from "./planet.ts";
 import { metresToSource, sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { PROP_PHYSICS_PROFILES } from "./prop-physics-profile.ts";
@@ -12,7 +13,19 @@ type Feature=ReturnType<typeof featuresFor>[number];
 type TileExtent=Pick<Tile,"key"|"minX"|"minZ"|"size">;
 type Point=Readonly<{x:number;z:number}>;
 type SupportedService="blacksmith"|"butcher";
-type Model=Readonly<{family:"market";kind:MarketPropKind;variant:0|1}|{family:"medieval";kind:"barrel";variant:0|1}>;
+type Model=Readonly<
+ {family:"market";kind:MarketPropKind;variant:0|1}|
+ {family:"medieval";kind:"barrel";variant:0|1}|
+ {family:"natural";kind:"mine-ore-crate";variant:0|1}>;
+const FORGE_ORE="mine-ore-crate",FORGE_SLOT="verge/left/0/delivery-crate";
+const ore=MEDIEVAL_WORLD_PROP_RECIPES[FORGE_ORE];
+export function streetDressingModelSize(art:Model):readonly [number,number,number]{
+ switch(art.family){
+  case "market":return marketPropRecipe(art.kind,art.variant).sizeM;
+  case "medieval":return PROP_PHYSICS_PROFILES.barrel.sizeM;
+  case "natural":return [ore.footprintM[0],ore.heightM,ore.footprintM[1]];
+ }
+}
 export type StreetDressingReceipt=Readonly<Point & {id:string;ownerCode:string;routeCode:string;kind:WorldPropKind;
  model:Model; y:number; yaw:number; physics:"static-dressing"}>;
 export type StreetDressingInput=Readonly<{
@@ -155,6 +168,32 @@ export function streetDressingReceipts(input:StreetDressingInput):readonly Stree
  const placed=planWorldPropOwner({seed,owner:ownerCode,anchors,recipes,limit:CAP,ground,
   ownerBounds:{x0:-anchorSpan,z0:0,x1:anchorSpan,z1:pathLength},
   exclusions:[{x0:-.96,z0:0,x1:.96,z1:pathLength}]});
- return placed.map(row=>({...local.source(row.x,row.z),id:row.id,ownerCode,routeCode,kind:row.kind,
-  model:model(row.kind as SupportedKind,row.variant as 0|1),y:row.y,yaw:route.yawRad!,physics:"static-dressing"}));
+ // Replace one visual only after the entire original frontage passes.
+ const forge=possible==="blacksmith"?plan.plots.find(p=>p.kind==="service"&&p.service==="blacksmith"&&
+  ownerCode===`${seed}/${GENERATOR_VERSION}/F/${plan.placeId}/${p.id}`):undefined;
+ const nativeForge=!!forge?.ownerId&&forge.ownerId.startsWith(plan.placeCode+"/RESIDENT/")&&
+   f.ownerId===forge.ownerId&&route.ownerId===forge.ownerId&&placed.length===CAP&&
+   new Set(placed.map(p=>p.kind)).size===CAP;
+ const usesOre=(row:typeof placed[number])=>{
+  if(!nativeForge||row.anchorKey!==FORGE_SLOT||row.kind!=="delivery-crate"||row.yaw!==0||
+    !Number.isInteger(row.variant)||row.variant<0||row.variant>=ore.variants)return false;
+  const source=recipes["delivery-crate"],[w,d]=ore.footprintM;
+  if(w>source.width||d>source.depth||ore.heightM>marketPropRecipe("stacked-goods",0).sizeM[1])return false;
+  const hx=w*.5+.08,hz=d*.5+.08;
+  // Stay inside the stock reservation and require five fresh contacts for
+  // the smaller solid bottom. Failure does not remove the stock crate.
+  if(row.x-hx<row.bounds.x0||row.x+hx>row.bounds.x1||row.z-hz<row.bounds.z0||row.z+hz>row.bounds.z1||
+    Math.abs(row.x)-hx<.96||row.z-hz<=0||row.z+hz>=pathLength)return false;
+  const maxSlope=Math.min(.04,Math.tan(ore.maxSlopeDeg*Math.PI/180));
+  return [[0,0],[-hx,-hz],[-hx,hz],[hx,-hz],[hx,hz]].every(([x,z])=>{
+   const p=ground(row.x+x,row.z+z);
+   return !!p&&p.slope>=0&&p.slope<=maxSlope&&Math.abs(p.y-row.y)<=.008;
+  });
+ };
+ return placed.map(row=>{
+  const variant=row.variant as 0|1;
+  const visual:Model=usesOre(row)?{family:"natural",kind:FORGE_ORE,variant}:model(row.kind as SupportedKind,variant);
+  return {...local.source(row.x,row.z),id:row.id,ownerCode,routeCode,kind:row.kind,
+   model:visual,y:row.y,yaw:route.yawRad!,physics:"static-dressing"};
+ });
 }
