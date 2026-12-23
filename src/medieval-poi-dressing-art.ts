@@ -90,6 +90,91 @@ function lin(g:MedievalWorldPropBuilder,x0:number,y0:number,x1:number,y1:number,
   g.quad([x0-dx,y0-dy,z],[x0+dx,y0+dy,z],[x1+dx,y1+dy,z],[x1-dx,y1-dy,z],t,u);
 }
 
+/** A surviving curved archivolt with a genuine open cut, not a raised
+ * rectangle stuck to a boulder. The stepped fracture runs around the rim,
+ * and the moulded groove reads from either exterior side of the ruin. */
+function carvedArchRim(g:MedievalWorldPropBuilder){
+  type XY=readonly [number,number];
+  // Preserve variant 1's pre-existing normalized extreme vertices, and its
+  // bottom exactly at the recipe's ground contact.
+  const X=-.4135324851720101,U=.3085045724658755,B=-.34934644186448666,F=.39934644186448665;
+  const outer:readonly XY[]=[[X,-.50],[X,-.25],[-.37,-.023],[-.23,.174],[-.064,.28],[.107,.256],[U,.110],[.24,.015]];
+  const inner:readonly XY[]=[[-.214,-.50],[-.207,-.285],[-.158,-.109],[-.079,.017],[.014,.077],[.105,.070],[.171,-.031],[.147,-.073]];
+  const at=(p:XY,z:number):V=>[p[0],p[1],z];
+  const between=(i:number,t:number,z:number):V=>[
+    inner[i][0]+(outer[i][0]-inner[i][0])*t,inner[i][1]+(outer[i][1]-inner[i][1])*t,z,
+  ];
+  const front=F-.018,back=B+.018;
+  for(let i=0;i+1<outer.length;i++){
+    const j=i+1,t=i===outer.length-2?old:i%3===0?lime:pale;
+    g.quad(at(outer[i],front),at(inner[i],front),at(inner[j],front),at(outer[j],front),t,STONE);
+    g.quad(at(inner[i],back),at(outer[i],back),at(outer[j],back),at(inner[j],back),t,STONE);
+    g.quad(at(outer[i],back),at(outer[i],front),at(outer[j],front),at(outer[j],back),i===5?moss:old,STONE);
+    g.quad(at(inner[i],front),at(inner[i],back),at(inner[j],back),at(inner[j],front),dark,STONE);
+    // A broad double-sided groove follows the surviving curve. Break the
+    // rim before the exposed fracture rather than drawing a full arch.
+    if(i!==outer.length-2){
+      g.quad(between(i,.43,F),between(i,.25,F),between(j,.25,F),between(j,.43,F),dark,STONE);
+      g.quad(between(i,.54,F),between(i,.43,F),between(j,.43,F),between(j,.54,F),lime,STONE);
+      g.quad(between(i,.25,B),between(i,.43,B),between(j,.43,B),between(j,.25,B),dark,STONE);
+      g.quad(between(i,.43,B),between(i,.54,B),between(j,.54,B),between(j,.43,B),lime,STONE);
+    }
+  }
+  g.quad(at(inner[0],front),at(outer[0],front),at(outer[0],back),at(inner[0],back),old,STONE);
+  const j=outer.length-1;
+  const end:V=[.22,-.035,.021];
+  tri(g,at(outer[j],front),at(inner[j],front),end,lime,STONE);
+  tri(g,at(inner[j],front),at(inner[j],back),end,dark,STONE);
+  tri(g,at(inner[j],back),at(outer[j],back),end,pale,STONE);
+  tri(g,at(outer[j],back),at(outer[j],front),end,old,STONE);
+}
+
+/** A low beam with long straight moulding edges and a jagged break across
+ * its section. The separated wedge makes the snap legible from ground
+ * level; no circular cross-section or replacement column. */
+function snappedLintel(g:MedievalWorldPropBuilder){
+  const X=-.46624750007502613,U=.4845075634620687,B=-.3509862294253693,F=.3652915702542964,H=.31999999999999995;
+  const left:readonly V[]=[
+    [X,-.5,-.23],[X,-.5,.25],[X,-.34,F],[X,.16,.348],
+    [X,H,.21],[X,H,-.23],[X,.17,B],[X,-.36,-.334],
+  ];
+  const broken:readonly V[]=[
+    [.21,-.5,-.25],[.254,-.5,.21],[.204,-.32,F],[.075,-.101,.348],
+    [.026,.23,.19],[.112,H,-.21],[.018,.092,B],[.13,-.29,-.334],
+  ];
+  // Rings use Y/Z section order; both ends are cut rather than a lathe.
+  const cladding=[old,moss,pale,lime,pale,old,dark,old] as const;
+  const fracture=[old,dark,pale,old,lime,dark,old,pale] as const;
+  const end:V=[.135,-.11,.0],base:V=[X+.071,-.07,0];
+  for(let i=0;i<left.length;i++){
+    const j=(i+1)%left.length;
+    g.quad(left[j],left[i],broken[i],broken[j],cladding[i],STONE);
+    tri(g,left[i],left[j],base,old,STONE);
+    tri(g,broken[j],broken[i],end,fracture[i],STONE);
+  }
+  // Broad unbroken straight measures on both long faces make the beam read
+  // as moulded architectural stone even when its jagged end is partly hidden.
+  const forward=(y:number)=>F+(.348-F)*(y+.34)/.50+.002;
+  const rear=(y:number)=>B+(-.334-B)*(.17-y)/.53-.002;
+  for(const [a,b,right,t] of [[-.269,-.187,.132,dark],[-.187,-.151,.120,lime],[-.038,.003,.055,old]] as const){
+    g.quad([-.411,a,forward(a)],[right,a,forward(a)],[right,b,forward(b)],[-.411,b,forward(b)],t,STONE);
+    g.quad([right,a,rear(a)],[-.411,a,rear(a)],[-.411,b,rear(b)],[right,b,rear(b)],t,STONE);
+  }
+  // The original Westwatch arrival looks nearly along the beam axis.
+  // Carry the cut profile across that end too: three wide, straight
+  // stone courses bridge a shallow recessed end face, not a painted disk.
+  const face=X+.003;
+  for(const [y0,y1,z0,z1,t] of [
+    [-.264,-.197,-.244,.247,dark],[-.197,-.153,-.234,.236,lime],
+    [-.117,-.078,-.218,.214,pale],[.035,.10,-.201,.195,old],
+  ] as const) g.quad([face,y0,z0],[face,y0,z1],[face,y1,z1],[face,y1,z0],t,STONE);
+  const chip:readonly V[]=[[.328,-.5,-.119],[U,-.5,-.07],[U,-.5,.142],[.35,-.5,.177],
+    [.352,-.241,-.086],[.468,-.386,-.03],[.441,-.313,.124],[.327,-.155,.112]];
+  g.quad(chip[0],chip[1],chip[2],chip[3],old,STONE);
+  g.quad(chip[7],chip[6],chip[5],chip[4],pale,STONE);
+  for(let i=0;i<4;i++){const j=(i+1)%4;g.quad(chip[j],chip[i],chip[i+4],chip[j+4],i===3?lime:old,STONE);}
+}
+
 function ruined(g:MedievalWorldPropBuilder,kind:MedievalPoiDressingKind,v:number){
   switch(kind){
     case "broken-column":
@@ -110,6 +195,7 @@ function ruined(g:MedievalWorldPropBuilder,kind:MedievalPoiDressingKind,v:number
       ] as const)chipBlock(g,x,y,z,w,h,d,a,v,v===1?old:pale);
       break;
     case "carved-fragment":
+      if(v===1){carvedArchRim(g);return;}
       chipBlock(g,-.05,-.5,.025,.68,.78,.70,-.12,v,old);
       g.box(-.118,-.038,.349,.42,.364,.041,pale,STONE);
       lin(g,-.261,-.12,-.092,.127,.371,.036,dark,STONE);
@@ -117,6 +203,7 @@ function ruined(g:MedievalWorldPropBuilder,kind:MedievalPoiDressingKind,v:number
       lin(g,-.19,-.072,-.078,.078,.372,.023,lime,STONE);
       break;
     case "broken-lintel":
+      if(v===1){snappedLintel(g);return;}
       chipBlock(g,-.181,-.5,-.013,.552,.82,.65,.06,v,pale);
       chipBlock(g,.286,-.5,.062,.34,.624-v*.14,.57,-.235,v+3,old);
       g.box(-.185,-.247,.321,.485,.070,.027,dark,STONE);
