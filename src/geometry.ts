@@ -1,5 +1,6 @@
 import {WORLD_SEED} from "./config.ts";
 import {marketDressingReceipts,type MarketDressingReceipt} from "./bazaar-themed-dressing.ts";
+import {nativeMarketShadePocket} from "./bazaar-shade-pocket.ts";
 import {nativeStreetDressingForTile} from "./street-dressing-native.ts";
 import {closeCivicScope,closedSquareVergeForTile,closedHomeFrontageForTile} from "./city-dressing-source.ts";
 import {nativeTownSquareDressing,type TownSquareProp} from "./town-square-dressing.ts";
@@ -24,7 +25,7 @@ import {
   type NightGlowBuilding,
   type StructureSurfaceRange,
 } from "./geometry-core.ts";
-import { featuresFor, type Tile } from "./world.ts";
+import { featuresFor, tileForPosition, type Tile } from "./world.ts";
 import { elevationToRenderY } from "./render-frame.ts";
 import { continuitySurfaceAt as finalSurfaceAt } from "./continuity-runtime.ts";
 import { finalSurfaceRenderChannelsAt } from "./world-core.ts";
@@ -1296,7 +1297,7 @@ function addBazaar(f: Frame, w: number, d: number, variant: number,
 /** Preserve the original slab and stall solids. Only the existing clear
  * central aisle and its two new, rendered approaches supply extra footing. */
 function addWalkableBazaarPlatform(f: Frame, site: {x:number;z:number;y:number;code?:string},
-  w: number, d: number, mark?: (start: number, end: number) => void) {
+  w: number, d: number, mark?: (start: number, end: number) => void, rearDeck?: (start:number,end:number)=>void) {
   if (!site.code || ![site.x, site.z, site.y, w, d].every(Number.isFinite) || w < 10) return false;
   const [aisleLow,aisleHigh]=bazaarAisleLimits(d), width=2.6;
   if(aisleHigh-aisleLow<width) return false;
@@ -1324,7 +1325,8 @@ function addWalkableBazaarPlatform(f: Frame, site: {x:number;z:number;y:number;c
     [pt(f,-edge,top,z0),pt(f,-edge,top,z1),pt(f,edge,top,z1),pt(f,edge,top,z0)],
     pt(f,0,top-1,(z0+z1)/2),tint);
   cuboid(f,0,.02,0,w,.16,d,tint,false);
-  flat(-halfDepth,lowZ);flat(highZ,halfDepth);
+  flat(-halfDepth,lowZ);
+  const rearStart=f.b.i.length;flat(highZ,halfDepth);rearDeck?.(rearStart,f.b.i.length);
   tag(()=>flat(lowZ,highZ));
   for(const {side,a,lo,hi} of approaches) {
     // Continue the same sloped face a little below grade. Terrain then meets
@@ -1446,7 +1448,7 @@ function addOpenGateLeaves(f: Frame, width: number, inward: -1 | 1, swing: numbe
 }
 
 type LayerBuilders = { structures: Builder; nature: Builder; detail: Builder; closeDetail: Builder; nightGlow: Builder; lampPools: Builder; streetTrees: Builder; residenceGlass: Builder };
-type MarketNativeRanges = {paving(start:number,end:number):void; tread?(start:number,end:number):void};
+type MarketNativeRanges = {paving(start:number,end:number):void; tread?(start:number,end:number):void; rearDeck?(start:number,end:number):void};
 
 /** Draws one feature into the builders (already placed at the feature origin). */
 function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void, closedResidenceLeaf?: (range: StructureSurfaceRange) => void, residence?: ResidenceInteriorSource, market?: MarketNativeRanges, windowSpill?: Builder) {
@@ -1680,7 +1682,7 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
     }
   } else if (feature.kind === "service") {
     const hasMarketPlatform=Boolean(close&&feature.service==="market"&&market&&
-      addWalkableBazaarPlatform(frameOf(structures,yaw),feature,width,depth,market.tread));
+      addWalkableBazaarPlatform(frameOf(structures,yaw),feature,width,depth,market.tread,market.rearDeck));
     addServiceGeometry(structures, detail, feature.service, x, y, z, width, depth, yaw, close, hasMarketPlatform);
     const entrance = feature.serviceEntrance;
     if (entrance && tileSize <= 32) {
@@ -1867,6 +1869,8 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     options.includeResidenceInteriorSources && tile.size <= 8 ? [] : undefined;
   const streetDressing=nativeStreetDressingForTile(tile),city=closeCivicScope(tile);
   const stockFeatures=tile.size<=512?featuresFor(tile,tile.size>32):[];
+  const marketRearDecks:{owner:typeof stockFeatures[number];range:StructureSurfaceRange}[]=[];
+  const marketUtilities=new Map<string,readonly MarketDressingReceipt[]>();
   const civicDressing:TownSquareProp[]=city?[...closedSquareVergeForTile(tile,stockFeatures)]:[];
   const frontageDressing=closedHomeFrontageForTile(tile);
   for(const feature of stockFeatures){
@@ -1904,11 +1908,14 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       });
     }
     if(tile.size<=8&&feature.kind==="service"&&feature.service==="market"&&
-       feature.widthM!==undefined&&feature.depthM!==undefined&&marketDressing.length<72)
-      marketDressing.push(...marketDressingReceipts(WORLD_SEED,{
+       feature.widthM!==undefined&&feature.depthM!==undefined&&marketDressing.length<72){
+      const utilities=marketDressingReceipts(WORLD_SEED,{
         code:feature.code,x:feature.x,z:feature.z,y:feature.y,
         widthM:feature.widthM,depthM:feature.depthM,yawRad:feature.yawRad,
-      }).slice(0,72-marketDressing.length));
+      }).slice(0,72-marketDressing.length);
+      marketDressing.push(...utilities);
+      if(tile.size===2)marketUtilities.set(feature.code,utilities);
+    }
     const chimney=residentialChimneyMouth(feature,tile.size);
     if(chimney)chimneyMouths.push(chimney);
     if(tile.size<=8&&feature.kind==="field"&&fieldCropFields.length<FIELD_CROP_STRIDE*FIELD_CROP_TILE_LIMIT)
@@ -1925,6 +1932,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
         interiorSources?.push({ ...source, closedLeafDetailRange: [base + start, base + end] });
       } : undefined, source, feature.service==="market" ? {
         paving: (a,b)=>inspectionCloseGroundOverlays.push([a,b]),
+        rearDeck: tile.size===2&&(feature.widthM??0)>=24?(a,b)=>marketRearDecks.push({owner:feature,range:[a,b]}):undefined,
         tread: tile.size===2?(a,b)=>{
           const base=result.structures.indices.length;
           inspectionStairTreads.push([base+a,base+b]);
@@ -1942,6 +1950,29 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     if (tile.size <= 8 && layers.structures.i.length > start &&
         (feature.kind === "path" || feature.kind === "street" || feature.kind === "street-joint"))
       addGroundOverlay(start, layers.structures.i.length);
+  }
+  if(marketRearDecks.length>0&&marketRearDecks.length<=2){
+    const mesh=(b:Builder)=>({positions:b.p,indices:b.i}),structure=mesh(layers.structures);
+    const stock=[structure,mesh(layers.detail),mesh(layers.closeDetail),mesh(layers.nature),
+      result.structures,result.detail,result.nature];
+    for(const {owner,range} of marketRearDecks){
+      const utilities=marketUtilities.get(owner.code);
+      if(!utilities||marketDressing.length>=72)continue;
+      const shade=nativeMarketShadePocket({
+        seed:WORLD_SEED,owner,tile,deck:{mesh:structure,range},stock,utilities,
+        ground:finalSurfaceAt,
+        nearby(x,z){
+          const nearby=new Map<string,Tile>();
+          // At most four fine-profile settlement lookup buckets, read only.
+          // Account for neighbouring fixture origins without requesting their geometry or mesh streaming.
+          for(const dx of [-2,2])for(const dz of [-2,2]){
+            const q=tileForPosition(x+dx,z+dz,15);nearby.set(q.key,q);
+          }
+          return [...nearby.values()].flatMap(q=>featuresFor(q));
+        },
+      });
+      if(shade)marketDressing.push(shade);
+    }
   }
   return {
     terrain: result.terrain,
