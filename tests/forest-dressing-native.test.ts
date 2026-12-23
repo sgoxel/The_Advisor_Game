@@ -103,3 +103,32 @@ test("missing, stale, foreign or withdrawn 3m neighbour snapshot cannot certify 
     return q.key===tile.key&&++calls>1&&n!==undefined?n+1:n;
   }}),[]);
 });
+
+test("one exact native access-track cairn is tentative; stock row, pose and serial remain the fallback",()=>{
+  const pocket=tileForPosition(-50038.410119503955,9915.929699721493);
+  const route=tileForPosition(-50038.20062231682,9916.081667623415);
+  const neighbours=nativeForestDressingHalo(pocket)!.tiles;
+  assert.equal(neighbours.length,9);
+  assert.notEqual(route.key,pocket.key);
+  const src=fixture(neighbours);
+  const serial=src.currentSerial(route);assert.ok(serial);
+  const fallback=planNativeForestThemedDressing(pocket,src);
+  const ready=planNativeForestThemedDressing(pocket,src,"native-stand",true);
+  assert.equal(fallback.length,1);assert.equal(ready.length,1);
+  const [{verge,...natural}]=ready;
+  assert.equal(natural.anchorKey,WORLD_SEED+"/FOREST/TREE/19831/412286/ground-fringe-v1");
+  assert.equal(natural.model,"rotting-stump");
+  assert.deepEqual([natural],fallback);
+  assert.deepEqual(verge,{model:"forest-cairn",variant:1,routeTiles:[{key:route.key,serial}]});
+  const noRoute={...src,currentSerial(t:Tile){return t.key===route.key?undefined:src.currentSerial(t);}};
+  assert.deepEqual(planNativeForestThemedDressing(pocket,noRoute,"native-stand",true),[]);
+  let reads=0;
+  const stale={...src,currentSerial(t:Tile){
+    const actual=src.currentSerial(t);
+    return t.key===route.key&&++reads>=6?serial+1:actual;
+  }};
+  assert.deepEqual(planNativeForestThemedDressing(pocket,stale,"native-stand",true),[]);
+  assert.ok(reads>=6,"withdrawal occurs after stock and route proof have started");
+  const far=fixture();
+  assert.deepEqual(planNativeForestThemedDressing(tile,far,"baseline",true),planNativeForestThemedDressing(tile,far,"baseline"));
+});

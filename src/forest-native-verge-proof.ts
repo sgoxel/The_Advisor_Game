@@ -17,6 +17,11 @@ export type NativeForestVergeSource=Readonly<{
   /** Current enabled tile, not just a pending worker or any cached tile. */
   installed(tile:Tile):Stamp|undefined;
 }>;
+export type NativeForestVergeSnapshotSource=Readonly<{
+  expectedSerial(tile:Tile):number|undefined;
+  /** Trusted detail-worker receipt, not a claim about enabled road paint. */
+  snapshot(tile:Tile):Omit<Stamp,"representation">|undefined;
+}>;
 export type NativeForestVergeCandidate=Readonly<{
   x:number;z:number;owner:Tile;
   /** Radius enclosing the whole oriented footprint and its placement pad. */
@@ -43,6 +48,20 @@ export function nativeForestVergeProofCurrent(proof:NativeForestVergeProof,sourc
 }
 
 export function proveNativeForestVerge(c:NativeForestVergeCandidate,source:NativeForestVergeSource):NativeForestVergeProof|undefined {
+  return prove(c,source.expectedSerial,(tile,serial)=>current(source,tile,serial));
+}
+
+/** Worker can attest only the immutable seed/serial detail snapshot. This
+ * option still needs enabled ground-representation admission by the renderer. */
+export function deriveTentativeNativeForestVerge(c:NativeForestVergeCandidate,source:NativeForestVergeSnapshotSource):NativeForestVergeProof|undefined {
+  return prove(c,source.expectedSerial,(tile,serial)=>{
+    const row=source.snapshot(tile);
+    return source.expectedSerial(tile)===serial&&row?.key===tile.key&&row.seed===WORLD_SEED&&row.serial===serial&&row.kind==="detail";
+  });
+}
+
+function prove(c:NativeForestVergeCandidate,expectedSerial:(tile:Tile)=>number|undefined,
+  current:(tile:Tile,serial:number)=>boolean):NativeForestVergeProof|undefined {
   const {x,z,footprintRadiusM:radius}=c;
   if(![x,z,radius].every(Number.isFinite)||radius<=0||radius>MAX_RADIUS_M)return;
   const candidates=nativeForestVergeRoadCandidates(x,z);
@@ -50,8 +69,8 @@ export function proveNativeForestVerge(c:NativeForestVergeCandidate,source:Nativ
   const tile=tileForPosition(x,z);
   if(tile.key!==c.owner.key||c.owner.level!==tile.level||c.owner.minX!==tile.minX||
      c.owner.minZ!==tile.minZ||c.owner.size!==tile.size)return;
-  const ownerSerial=source.expectedSerial(tile);
-  if(ownerSerial===undefined||!Number.isSafeInteger(ownerSerial)||ownerSerial<=0||!current(source,tile,ownerSerial))return;
+  const ownerSerial=expectedSerial(tile);
+  if(ownerSerial===undefined||!Number.isSafeInteger(ownerSerial)||ownerSerial<=0||!current(tile,ownerSerial))return;
 
   const metric=sourceUnitsPerMetreAt(z);
   // The entire padded footprint stays on its half-open installed owner;
@@ -81,8 +100,8 @@ export function proveNativeForestVerge(c:NativeForestVergeCandidate,source:Nativ
     // Match the same adjacent finest owners that forest worker can attest.
     const neighbour=2*tile.size;
     if(Math.abs(wrapSourceX(t.minX-tile.minX))>=neighbour||Math.abs(t.minZ-tile.minZ)>=neighbour)return;
-    const serial=source.expectedSerial(t);
-    if(serial===undefined||!Number.isSafeInteger(serial)||serial<=0||!current(source,t,serial))return;
+    const serial=expectedSerial(t);
+    if(serial===undefined||!Number.isSafeInteger(serial)||serial<=0||!current(t,serial))return;
     const old=routeTiles.get(t.key);if(old&&old.serial!==serial)return;
     routeTiles.set(t.key,{tile:t,serial});
     const s=finalSurfaceAt(px,pz);
@@ -94,5 +113,5 @@ export function proveNativeForestVerge(c:NativeForestVergeCandidate,source:Nativ
   if(!dryOpen(x,z)||![-1,1].every(a=>[-1,1].every(b=>dryOpen(x+a*rx,z+b*rz))))return;
   const proof={routeCode:picked.code,seed:WORLD_SEED,edgeDistanceM:edge,laneClearanceM:edge-radius-PROOF_PAD_M,
     routeX:q.cx,routeZ:q.cz,routeTiles:[...routeTiles.values()],owner:{tile,serial:ownerSerial}};
-  return nativeForestVergeProofCurrent(proof,source)?proof:undefined;
+  return current(tile,ownerSerial)&&proof.routeTiles.every(s=>current(s.tile,s.serial))?proof:undefined;
 }
