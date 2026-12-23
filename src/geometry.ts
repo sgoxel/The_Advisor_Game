@@ -1,4 +1,5 @@
 import {isOakfieldGarden,paintOakfieldGardenRowTop,oakfieldLeafClusters,OAKFIELD_GARDEN_TILE,GARDEN_CROP_FRACTION,GARDEN_CROP_WIDTH_M,STOCK_GARDEN_ROW_RGB} from "./stock-garden-rows.ts";
+import {CORN_COUNTER_OWNER,CORN_COUNTER_TILE,cornCounterEligible,cornCounterTray} from "./corn-counter-produce.ts";
 import {WORLD_SEED} from "./config.ts";
 import {marketDressingReceipts,type MarketDressingReceipt} from "./bazaar-themed-dressing.ts";
 import {nativeMarketFinish,MERCHANT_SIGN_SURVEY_M} from "./bazaar-shade-pocket.ts";
@@ -575,16 +576,27 @@ function addYardProp(f: Frame, kind: string, variant: number) {
     }
   }
 }
-/** Market stall facing local +z: 4 posts, counter, produce, sloping striped awning; 64 triangles. */
-function addStall(f: Frame, lx: number, lz: number, dyaw: number, w: number, r: Rand) {
+type CornCounterQueue=Readonly<{tile:string;owner:string;enqueue:(draw:()=>void)=>void}>;
+type CornTrays=Readonly<{left:NonNullable<ReturnType<typeof cornCounterTray>>;
+  right:NonNullable<ReturnType<typeof cornCounterTray>>;enqueue:CornCounterQueue["enqueue"]}>;
+/** Market stall facing local +z: four posts, counter, trays and striped awning. */
+function addStall(f: Frame, lx: number, lz: number, dyaw: number, w: number, r: Rand, corn?:CornTrays) {
   const c = sub(f, lx, lz, dyaw), [cloth, stripe] = pick(r, CLOTHS), bands = 4, backY = 2.45, frontY = 2.05, backZ = -.8, frontZ = 1.1;
   for (const side of [-1, 1]) {
     prism(c, side * (w / 2 - .06), 0, -.75, .05, 2.45, 3, DARK_WOOD, false);
     prism(c, side * (w / 2 - .06), 0, .75, .05, 2.14, 3, DARK_WOOD, false);
   }
   cuboid(c, 0, 0, .45, w - .2, .9, .55, WOOD);
-  cuboid(c, -w * .22, .9, .45, w * .38, .12, .4, pick(r, PRODUCE));
-  cuboid(c, w * .22, .9, .45, w * .38, .12, .4, pick(r, PRODUCE));
+  const leftPaint=pick(r, PRODUCE),rightPaint=pick(r, PRODUCE);
+  // Preserve the exact solids and both original palette draws.
+  cuboid(c, -w * .22, .9, .45, w * .38, .12, .4, corn?.left.base??leftPaint);
+  cuboid(c, w * .22, .9, .45, w * .38, .12, .4, corn?.right.base??rightPaint);
+  if(corn)corn.enqueue(()=>{
+    for(const [side,tray] of [[-1,corn.left],[1,corn.right]] as const){
+      const at=([x,y,z]:readonly [number,number,number])=>pt(c,side*w*.22+x,1.02+y,.45+z);
+      for(const {a,b,c:p,colour} of tray.faces)c.b.triangle(at(a),at(b),at(p),colour);
+    }
+  });
   const below = pt(c, 0, 1, 0);
   for (let k = 0; k < bands; k++) {
     const x0 = -w / 2 - .05 + k * (w + .1) / bands, x1 = x0 + (w + .1) / bands;
@@ -1255,9 +1267,10 @@ function addFlowerGarden(ground: Frame, f: Frame, w: number, d: number, variant:
 /** Lively bazaar on the market platform: two stall rows facing a central aisle, crates, barrels, sacks, two table clusters. */
 const bazaarAisleLimits = (depth:number) => [-.33*depth+1.45,.1*depth-1.45] as const;
 function addBazaar(f: Frame, w: number, d: number, variant: number,
-  groundOverlay?: (start: number, end: number) => void) {
+  groundOverlay?: (start: number, end: number) => void,corn?:CornCounterQueue) {
   const p = sub(f, 0, 0, 0, .18), r = seeded(variant ^ 0xba2a), big = w >= 24, stallW = big ? 2.6 : 2.2, pitch = big ? 3.3 : 2.8,
     count = Math.max(1, Math.floor((w - 2) / pitch));
+  const nativeCorn=corn&&cornCounterEligible(WORLD_SEED,corn.owner,corn.tile,w,d,variant,2*count)?corn:undefined;
   // Paving on the platform (top .18): seeded flag patches at .182, a lighter border and aisle at .186, and a 2 m grid of
   // darker joints at .19 inside the border; flat, upward, never coplanar; ~70 triangles.
   const pavingStart = f.b.i.length;
@@ -1280,11 +1293,13 @@ function addBazaar(f: Frame, w: number, d: number, variant: number,
   for (let j = 0; j <= nz; j++) { const z = gz + j * cell; slab(-hw + rim, hw - rim, z - .04, z + .04, .19, joint); }
   // The raised grid is color/trim, not hundreds of 4 mm physical kerbs.
   groundOverlay?.(pavingStart, f.b.i.length);
-  for (const [rowZ, dyaw] of [[-.33 * d, 0], [.1 * d, Math.PI]] as const) {
+  for (const [ordinal,rowZ,dyaw] of [[0,-.33 * d, 0], [1,.1 * d, Math.PI]] as const) {
     const row = sub(p, 0, rowZ, dyaw);
     for (let i = 0; i < count; i++) {
       const x = (i - (count - 1) / 2) * pitch;
-      addStall(row, x, 0, 0, stallW, r);
+      const left=nativeCorn?cornCounterTray(WORLD_SEED,nativeCorn.owner,ordinal,i,-1,stallW):undefined,
+        right=nativeCorn?cornCounterTray(WORLD_SEED,nativeCorn.owner,ordinal,i,1,stallW):undefined;
+      addStall(row, x, 0, 0, stallW, r,nativeCorn&&left&&right?{left,right,enqueue:nativeCorn.enqueue}:undefined);
       addCrate(row, x - stallW / 2 + .35, 0, 1.05, .2 * (r() - .5), pick(r, PRODUCE));
     }
   }
@@ -1450,7 +1465,8 @@ function addOpenGateLeaves(f: Frame, width: number, inward: -1 | 1, swing: numbe
 }
 
 type LayerBuilders = { structures: Builder; nature: Builder; detail: Builder; closeDetail: Builder; nightGlow: Builder; lampPools: Builder; streetTrees: Builder; residenceGlass: Builder };
-type MarketNativeRanges = {paving(start:number,end:number):void; tread?(start:number,end:number):void; rearDeck?(start:number,end:number):void};
+type MarketNativeRanges = {paving(start:number,end:number):void; tread?(start:number,end:number):void; rearDeck?(start:number,end:number):void;
+  cornCounter?:CornCounterQueue};
 
 /** Draws one feature into the builders (already placed at the feature origin). */
 function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void, closedResidenceLeaf?: (range: StructureSurfaceRange) => void, residence?: ResidenceInteriorSource, market?: MarketNativeRanges, windowSpill?: Builder, nativeGardenOnlyTile = false) {
@@ -1701,7 +1717,7 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       detail.boxYaw(pull.x, y + 1, pull.z, .062, .15, .025, doorYaw, IRON);
     }
     if (close && feature.service === "market") addBazaar(frameOf(closeDetail, yaw), width, depth, variant,
-      hasMarketPlatform ? market?.paving : undefined);
+      hasMarketPlatform ? market?.paving : undefined,hasMarketPlatform?market?.cornCounter:undefined);
     else if (close && feature.service === "inn") addInnTerrace(frameOf(closeDetail, yaw), width, depth, variant);
   } else if (feature.kind === "bench") {
     if (close) addBench(frameOf(closeDetail, yaw), 0, 0, 0);
@@ -1890,8 +1906,11 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     options.includeResidenceInteriorSources && tile.size <= 8 ? [] : undefined;
   const streetDressing=nativeStreetDressingForTile(tile),city=closeCivicScope(tile);
   const stockFeatures=tile.size<=512?featuresFor(tile,tile.size>32):[];
+  const oneCornOwner=tile.key===CORN_COUNTER_TILE&&tile.level===17&&tile.size===2&&
+    stockFeatures.filter(f=>f.code===CORN_COUNTER_OWNER).length===1;
   const marketRearDecks:{owner:typeof stockFeatures[number];range:StructureSurfaceRange}[]=[];
   const merchantStreetPaving:{street:typeof stockFeatures[number];start:number;end:number}[]=[];
+  const cornCounterArt:(()=>void)[]=[];
   const marketUtilities=new Map<string,readonly MarketDressingReceipt[]>();
   const civicDressing:TownSquareProp[]=city?[...closedSquareVergeForTile(tile,stockFeatures)]:[];
   const frontageDressing=closedHomeFrontageForTile(tile);
@@ -1954,6 +1973,8 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
         interiorSources?.push({ ...source, closedLeafDetailRange: [base + start, base + end] });
       } : undefined, source, feature.service==="market" ? {
         paving: (a,b)=>inspectionCloseGroundOverlays.push([a,b]),
+        cornCounter:oneCornOwner&&feature.code===CORN_COUNTER_OWNER?
+          {tile:tile.key,owner:feature.code,enqueue:draw=>cornCounterArt.push(draw)}:undefined,
         rearDeck: tile.size===2&&(feature.widthM??0)>=24?(a,b)=>marketRearDecks.push({owner:feature,range:[a,b]}):undefined,
         tread: tile.size===2?(a,b)=>{
           const base=result.structures.indices.length;
@@ -2022,6 +2043,13 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     return row?[row]:[];
   }):[];
   const dressedStreet=delivery.length===1?[...streetDressing,...delivery]:streetDressing;
+  if(cornCounterArt.length){
+    // Run after native clearance/utility planning. The ornament tail uses the
+    // existing opaque batch but adds neither a solid nor a floor to inspection.
+    const first=layers.closeDetail.i.length;
+    for(const draw of cornCounterArt)draw();
+    if(layers.closeDetail.i.length>first)inspectionCloseGroundOverlays.push([first,layers.closeDetail.i.length]);
+  }
   return {
     terrain: result.terrain,
     ...(result.inspectionTerrainTops?{inspectionTerrainTops:result.inspectionTerrainTops}:{}),
