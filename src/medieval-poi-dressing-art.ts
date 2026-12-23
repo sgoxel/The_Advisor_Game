@@ -255,9 +255,47 @@ function shrine(g:MedievalWorldPropBuilder,kind:MedievalPoiDressingKind,v:number
       break;
   }
 }
+/** A surviving section of wall: two broad, bond-staggered lower courses
+ * tie the two chipped crest ends together beneath an actual open break.
+ * Flat face spans and horizontal bed joints distinguish it from rubble. */
+function bondedParapet(g:MedievalWorldPropBuilder){
+  // Exact previous mesh extremes; the native keep recipe/pose stays pinned.
+  const L=-.4653505021348208,R=.45969893434602543,B=-.3826314680379489,F=.3993584015267143;
+  type Slab=readonly [x0:number,x1:number,z0:number,z1:number,foot:number,y:number,flip:0|1,tint:Tint];
+  const courses:readonly Slab[]=[
+    [L,.067,B,F,-.5,-.192,0,old],
+    [.075,R,B+.017,F-.012,-.5,-.196,1,old],
+    [L+.021,-.153,B+.019,F-.017,-.218,.075,1,pale],
+    [-.144,R-.018,B+.024,F-.024,-.224,.077,0,pale],
+    [L+.047,-.073,B+.045,F-.034,.051,.399,0,pale],
+    [.115,R-.071,B+.056,F-.05,.053,.197,1,old],
+  ];
+  for(const [a,b,c,d,floor,crest,flip,tint] of courses){
+    const chip=crest>.15,ch=chip?.061:.024;
+    const outline=flip
+      ? [[a,c],[b-ch,c],[b,c+ch],[b,d],[a+ch,d],[a,d-ch]]
+      : [[a+ch,c],[b,c],[b,d-ch],[b-ch,d],[a,d],[a,c+ch]];
+    const down=outline.map(([x,z]):V=>[x,floor,z]);
+    const up=outline.map(([x,z],i):V=>[x,crest-(chip?[0,.021,.067,.038,.010,.048][i]:.003*(i%2)),z]);
+    const bottom:V=[(a+b)/2,floor,(c+d)/2],top:V=[(a+b)/2,crest-.005,(c+d)/2];
+    for(let i=0;i<outline.length;i++){
+      const j=(i+1)%outline.length;
+      if(floor>-.25&&(i===0||i===3)){
+        // Recessed foot of each upper course is a dark bed joint, not a
+        // separate decal: both faces share this mesh's stone material.
+        const lip=(k:number):V=>[down[k][0],floor+.029,down[k][2]];
+        g.quad(down[j],down[i],lip(i),lip(j),dark,STONE);
+        g.quad(lip(j),lip(i),up[i],up[j],tint,STONE);
+      }else g.quad(down[j],down[i],up[i],up[j],chip&&(flip?i===5:i===2)?dark:tint,STONE);
+      tri(g,up[j],up[i],top,i===2&&chip?old:tint,STONE);
+      tri(g,down[i],down[j],bottom,tint,STONE);
+    }
+  }
+}
 function variantLandmark(g:MedievalWorldPropBuilder,kind:MedievalPoiDressingKind,v:number){
   switch(kind){
     case "keep-broken-parapet":
+      if(v===1){bondedParapet(g);return;}
       for(const [x,z,w,d,a] of [[-.298,.058,.315,.676,.06],[.012,.02,.30,.70,-.025],[.309,-.047,.279,.66,-.07]] as const){
         chipBlock(g,x,-.5,z,w,.44,d,a,v,old);
       }

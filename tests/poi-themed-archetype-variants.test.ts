@@ -95,3 +95,48 @@ test("four new atlas mesh types and their variants fit the shared renderer budge
   assert.notDeepEqual(variants[0]?.positions,variants[1]?.positions);
  }
 });
+
+test("keep parapet v1 is staggered and broken on top within its original support and render budget",()=>{
+ const kind="keep-broken-parapet";
+ const art=themedArtGeometry({family:"poi",kind,variant:1});assert(art);
+ assert(art.triangles<=160);
+ assert.deepEqual(art.sizeM,[.93,.33,.51]);
+ const bounds=[0,1,2].map(axis=>{
+  const coords=art.positions.filter((_,i)=>i%3===axis);
+  return [Math.min(...coords),Math.max(...coords)];
+ });
+ assert.deepEqual(bounds,[[-.4653505021348208,.45969893434602543],[-.5,.399],[-.3826314680379489,.3993584015267143]]);
+ assert(art.uvs.filter((_,i)=>i%2===0).every(u=>u>=2/3&&u<=1),"still uses the existing stone atlas band");
+
+ // Trace x/y silhouette against triangles on each longitudinal wall face.
+ // The two narrow lower seams must stagger, while both faces have a visibly
+ // open top break above them and different-height standing ends.
+ function faceAt(x:number,y:number,sign:1|-1){
+  let found=false;
+  for(let i=0;i<art!.positions.length;i+=9){
+   const p=art!.positions;
+   if(sign*art!.normals[i+2]<.95||![2,5,8].every(j=>sign*p[i+j]>.22))continue;
+   const cross=[0,3,6].map(j=>{
+    const k=(j+3)%9;
+    return (p[i+k]-p[i+j])*(y-p[i+j+1])-(p[i+k+1]-p[i+j+1])*(x-p[i+j]);
+   });
+   if(cross.every(c=>c>=-1e-9)||cross.every(c=>c<=1e-9))found=true;
+  }
+  return found;
+ }
+ for(const side of [-1,1] as const){
+  assert(faceAt(-.27,.29,side)&&faceAt(.25,.145,side));
+  assert(!faceAt(.25,.26,side),"broken right crest must stay lower");
+  assert(!faceAt(.02,.132,side)&&faceAt(.02,-.09,side),"open notch closes into bonded masonry underneath");
+  assert(!faceAt(.071,-.32,side)&&faceAt(.071,-.10,side),"upper course spans lower joint");
+  assert(faceAt(-.148,-.32,side)&&!faceAt(-.148,-.10,side),"lower course spans upper joint");
+ }
+ for(const [key,variant,baseline] of [
+  [kind,0,"ab95664367d990e7"],["keep-split-gate-jamb",0,"7e41ee5fedcecf00"],
+  ["keep-split-gate-jamb",1,"510e6bfa83d314d0"],["circle-low-kerbstones",0,"53372ea1b91d99a1"],
+  ["circle-low-kerbstones",1,"381b322b87d23582"],["circle-split-standing-stone",0,"88f0ed2acf7f1644"],
+  ["circle-split-standing-stone",1,"e9b81cae183b94f7"],
+ ] as const)assert.equal(hash(themedArtGeometry({family:"poi",kind:key,variant})),baseline);
+ assert.equal(hash(fixture("COUNTRY/3/SITE/0").rows),"1ff99f02e1ab295f","Ashen Court receipt identity, art keys and pose unchanged");
+ assert.equal(hash(fixture("COUNTRY/1/SITE/0").rows),"712590a135db4728","Briarhold receipt identity, art keys and pose unchanged");
+});
