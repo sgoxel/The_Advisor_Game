@@ -58,6 +58,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S004-001-006 — Join settlement walls to open double gates ([#996](https://github.com/sgoxel/The_Advisor_Game/issues/996))
 - WP-S004-002-001 — Critical-site UX: readable 3D access, collision-safe labels & dual-backend parity ([#24](https://github.com/sgoxel/The_Advisor_Game/issues/24))
 
+#### [WP-S004-002-002 — Keep a focused critical-site marker visible at 360 × 800](https://github.com/sgoxel/The_Advisor_Game/issues/1058)
+
 ## STAGE S005 — Transport Networks & Physical Traversal
 
 ### Streets, bridges & building access
