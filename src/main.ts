@@ -5393,7 +5393,11 @@ async function start() {
     const groundRoads=enabled&&roadRepresentationAtScale(scaleValueForHalfHeight(view.halfHeight))==="ground";
     const currentRoadSerial=(k:string)=>{
       const r=tileCache.get(k);
-      return r?.kind==="detail"&&r.workerSeed===WORLD_SEED&&r.entity.enabled&&r.entity.findByName("detail")?.enabled?r.serial:undefined;
+      if(r?.kind!=="detail"||r.workerSeed!==WORLD_SEED||!r.entity.enabled)return;
+      // Native tracks are painted into the terrain mesh's road mask. The
+      // unrelated settlement-detail layer can be absent in empty woodland.
+      const terrain=r.entity.findByName("terrain") as pc.Entity|null;
+      return terrain?.enabled&&terrain.render?.meshInstances.length?r.serial:undefined;
     };
     const key=enabled?activeKeys.map(k=>{
       const t=tileCache.get(k);
