@@ -1,9 +1,8 @@
-import {roadDistanceAt,roads} from "./geography.ts";
-import {sourceUnitsPerMetreAt,metresToSource} from "./physical-scale.ts";
+import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {wrapSourceX,CANONICAL_METRES_PER_SOURCE_UNIT as M} from "./planet.ts";
-import {ROAD_SHOULDER_M,roadWidthM} from "./road-dimensions.ts";
+import {ROAD_SHOULDER_M} from "./road-dimensions.ts";
 import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
-import {featuresFor,finalSurfaceAt,finalSurfaceLocalSlopeAt,tileForPosition,type Tile} from "./world.ts";
+import {featuresFor,finalSurfaceAt,finalSurfaceLocalSlopeAt,intercityRoadFootprintClearance,tileForPosition,type Tile} from "./world.ts";
 import {buildInspectionNativeIndex} from "./inspection-native-index.ts";
 import {LocalRenderFrame} from "./render-frame.ts";
 import type {TileGeometry} from "./geometry-core.ts";
@@ -16,7 +15,10 @@ type Window=Readonly<{start:number;end:number;mesh:Mesh}>;
 const R=.55, MIN_EDGE=.65;
 const [WIDTH,HEIGHT,DEPTH]=PROP_PHYSICS_PROFILES.barrel.sizeM;
 const finite=(...values:number[])=>values.every(Number.isFinite);
-const cached=new Map<string,readonly Feature[]>();
+type Access={path:Feature;end:Pt;carrier:string};
+type Survey={accesses:Map<string,Access|null>;features:readonly Feature[]; byCode:ReadonlyMap<string,readonly Feature[]>;
+ markets:readonly Feature[]; streetsByPlace:ReadonlyMap<string,readonly Feature[]>};
+const cached=new Map<string,Survey|null>();
 const metric=(p:Pt,f:Pt&{yawRad?:number})=>{
  const m=sourceUnitsPerMetreAt(f.z),x=wrapSourceX(p.x-f.x)/m.x,z=(p.z-f.z)/m.z,c=Math.cos(f.yawRad??0),s=Math.sin(f.yawRad??0);
  return {x:x*c-z*s,z:x*s+z*c};
@@ -27,6 +29,31 @@ const insert=(f:Pt&{yawRad?:number},x:number,z:number):Pt=>{
 };
 const distance=(a:Pt,b:Pt)=>{const p=metric(a,b);return Math.hypot(p.x,p.z);};
 const streetCode=(f:Feature)=>/^(.+\/F\/[^/]+\/[^/]+\/[^/]+)\/street\/\d+\/(.+)\/STREET\/[^/]+(?:\/part\/\d+)?$/.exec(f.code);
+const streetPlace=(parts:RegExpExecArray)=>parts[1]+"/"+parts[2];
+function survey(parent:Tile){
+ if(cached.has(parent.key))return cached.get(parent.key);
+ const features=featuresFor(parent,true);
+ let result:Survey|null=null;
+ if(features.length<=5_000){
+  const byCode=new Map<string,Feature[]>(),markets:Feature[]=[],streetsByPlace=new Map<string,Feature[]>();
+  const add=(map:Map<string,Feature[]>,key:string,f:Feature)=>{
+   const entries=map.get(key);
+   if(entries)entries.push(f);else map.set(key,[f]);
+  };
+  for(const f of features){
+   if(f.fpsSupplement)continue;
+   if(f.kind==="path"||f.kind==="street")add(byCode,f.code,f);
+   if(f.kind==="service"&&f.service==="market")markets.push(f);
+   if(f.kind==="street"){
+    const parsed=streetCode(f);if(parsed)add(streetsByPlace,streetPlace(parsed),f);
+   }
+  }
+  result={accesses:new Map(),features,byCode,markets,streetsByPlace};
+ }
+ cached.set(parent.key,result);
+ if(cached.size>8)cached.delete(cached.keys().next().value!);
+ return result;
+}
 const within=(p:Pt,t:Tile,m=0)=>{
  const u=sourceUnitsPerMetreAt(p.z),x=wrapSourceX(p.x-t.minX),z=p.z-t.minZ;
  return x>m*u.x&&x<t.size-m*u.x&&z>m*u.z&&z<t.size-m*u.z;
@@ -74,34 +101,35 @@ export function nativeMerchantVerge(input:Readonly<{
   !stock.includes(paving.mesh)||existing.length>200||stock.reduce((sum,m)=>sum+m.indices.length,0)>70_000)return;
  const parent=tileForPosition(street.x,street.z,13);
  if(!within(street,parent,33))return;
- let features=cached.get(parent.key);
- if(!features){
-  features=featuresFor(parent,true);
-  cached.set(parent.key,features);
-  if(cached.size>8)cached.delete(cached.keys().next().value!);
- }
- if(features.length>5_000||!features.some(f=>f.kind==="street"&&f.code===street.code&&f.x===street.x&&f.z===street.z))return;
+ const local=survey(parent);
+ if(!local?.byCode.get(street.code)?.some(f=>f.kind==="street"&&f.x===street.x&&f.z===street.z))return;
+ const {features,byCode,markets,streetsByPlace}=local;
  const prefix=code[1]+"/",city=code[2]+"/";
  const matches: {market:Feature;path:Feature;end:Pt}[]=[];
- for(const market of features){
+ for(const market of markets){
   if(market.kind!=="service"||market.service!=="market"||market.fpsSupplement||!market.code.startsWith(prefix+city)||
     !market.ownerId?.startsWith(city+"RESIDENT/")||!finite(market.x,market.z,market.y,market.widthM??NaN,market.depthM??NaN,
        market.entranceX??NaN,market.entranceZ??NaN,market.yawRad??NaN)||distance(market,street)>40)continue;
-  const suffix=market.code.slice(prefix.length);
-  const paths=features.filter(f=>f.kind==="path"&&f.ownerId===market.ownerId&&f.code===prefix+"path/"+suffix);
-  if(paths.length!==1)continue;
-  const path=paths[0],half=(path.length??NaN)*M/2;
-  if(!finite(path.x,path.z,path.yawRad??NaN,half,path.footprintWidth??NaN)||half<2||half>20||
-     Math.abs(path.footprintWidth!*M-1.2)>.003||
-     distance(insert(path,0,-half),{x:market.entranceX!,z:market.entranceZ!})>.8)continue;
-  const end=insert(path,0,half);
-  const carriers=features.filter(f=>{
-   if(f.kind!=="street"||f.fpsSupplement||!f.code.startsWith(prefix+"street/")||
-      !f.code.includes("/"+city+"STREET/")||!finite(f.yawRad??NaN,f.footprintWidth??NaN,f.length??NaN))return false;
-   const along=metric(end,f);
-   return Math.abs(along.x)<f.footprintWidth!*M/2+.10&&Math.abs(along.z)<f.length!*M/2-.65;
-  });
-  if(carriers.length===1&&carriers[0].code===street.code)matches.push({market,path,end});
+  if(!local.accesses.has(market.code)){
+   const access=(()=>{
+    const suffix=market.code.slice(prefix.length);
+    const paths=byCode.get(prefix+"path/"+suffix)?.filter(f=>f.kind==="path"&&f.ownerId===market.ownerId)??[];
+    if(paths.length!==1)return null;
+    const path=paths[0],half=(path.length??NaN)*M/2;
+    if(!finite(path.x,path.z,path.yawRad??NaN,half,path.footprintWidth??NaN)||half<2||half>20||
+       Math.abs(path.footprintWidth!*M-1.2)>.003||
+       distance(insert(path,0,-half),{x:market.entranceX!,z:market.entranceZ!})>.8)return null;
+    const end=insert(path,0,half),carriers=(streetsByPlace.get(streetPlace(code))??[]).filter(f=>{
+     if(!finite(f.yawRad??NaN,f.footprintWidth??NaN,f.length??NaN))return false;
+     const along=metric(end,f);
+     return Math.abs(along.x)<f.footprintWidth!*M/2+.10&&Math.abs(along.z)<f.length!*M/2-.65;
+    });
+    return carriers.length===1?{path,end,carrier:carriers[0].code}:null;
+   })();
+   local.accesses.set(market.code,access);
+  }
+  const access=local.accesses.get(market.code);
+  if(access?.carrier===street.code)matches.push({market,path:access.path,end:access.end});
  }
  if(matches.length!==1)return;
  const {market,path,end}=matches[0],arrival=metric(end,street),inside=metric(market,street);
@@ -117,12 +145,7 @@ export function nativeMerchantVerge(input:Readonly<{
  const beyond=insert(street,sign*(edge+1.30-R-MIN_EDGE),along);
  if(!paver.walkable||!finite(drawn)||Math.abs(drawn-paver.groundHeight-.05)>.007||
      !within(beyond,tile,.05)||pane(paving,tile,beyond)!==-Infinity)return;
- const z=p.z;
- if(roads.some(r=>{
-  if(r.maxZ<z-metresToSource(20)||r.minZ>z+metresToSource(20))return false;
-  const limit=metresToSource(roadWidthM(r)/2+ROAD_SHOULDER_M+R+MIN_EDGE);
-  return roadDistanceAt(p.x,p.z,r,limit)<limit;
- }))return;
+ if(!intercityRoadFootprintClearance(p.x,p.z,ROAD_SHOULDER_M+R+MIN_EDGE).clear)return;
  const footprint=[p,...[-1,1].flatMap(a=>[-1,1].map(b=>insert({...p,yawRad:street.yawRad},a*WIDTH/2,b*DEPTH/2)))];
  const floor=footprint.map(q=>finalSurfaceAt(q.x,q.z));
  if(!floor.every((s,i)=>s.walkable&&s.traversal==="open"&&s.water.kind==="none"&&s.deckHeight===null&&s.reservedUse===code[2]&&

@@ -264,13 +264,15 @@ const ROAD_BUCKET_SIZE = 128;
 const surfaceRoadBuckets = new Map<string, Road[]>();
 const intercityRoads = new Set(roads);
 const roadBucketKey = (bx: number, bz: number) => `${canonicalRoadBucketX(bx,ROAD_BUCKET_SIZE,WORLD_SIZE)}/${bz}`;
-let surfaceRoadReferences=0;
+let surfaceRoadReferences=0, minimumIntercityRoadScale=1;
 for (const road of [...roads, ...siteAccessRoads]) {
     // Physical width spans more source-X units towards the poles. The spatial
     // index must conservatively include that support, not silently drop roads
     // near a bucket boundary when their metre-based footprint reaches across.
     const path = road.centerline || [{ x: road.fromX, z: road.fromZ }, { x: road.toX, z: road.toZ }],
-      latitudeScale = Math.max(0.01, Math.min(...path.map(point => Math.abs(Math.cos(sourceToLonLat(point.x, point.z).lat)))));
+      rawLatitudeScale = Math.min(...path.map(point => Math.abs(Math.cos(sourceToLonLat(point.x, point.z).lat)))),
+      latitudeScale = Math.max(0.01, rawLatitudeScale);
+    if(intercityRoads.has(road))minimumIntercityRoadScale=Math.min(minimumIntercityRoadScale,rawLatitudeScale);
     for(const [bx,bz] of canonicalRoadBucketCells(road,ROAD_BUCKET_SIZE,ROAD_SUPPORT_RADIUS/latitudeScale,WORLD_SIZE)){
       const key=roadBucketKey(bx,bz),bucket=surfaceRoadBuckets.get(key)||[];
       bucket.push(road);surfaceRoadReferences++;
@@ -281,6 +283,31 @@ for (const road of [...roads, ...siteAccessRoads]) {
 const surfaceRoadIndexBytesEstimated=(surfaceRoadBuckets.size+surfaceRoadReferences)*256;
 for (const bucket of surfaceRoadBuckets.values())
   bucket.sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
+
+/** Width-aware footprint veto using the existing seam-aware terrain road index.
+ * No closest-road shortcut: a farther trunk may overlap where a narrow trail
+ * does not. In the wrapped source chart, point-to-segment support is at most
+ * maxLimit/minimumIntercityRoadScale in X and maxLimit in Z. Fail closed if
+ * that proof cannot fit inside the query cell and its eight neighbours. */
+export function intercityRoadFootprintClearance(x:number,z:number,paddingM:number){
+  const maxLimit=(4+paddingM)/CANONICAL_METRES_PER_SOURCE_UNIT;
+  if(![x,z,paddingM,minimumIntercityRoadScale].every(Number.isFinite)||
+     Math.abs(z)>=WORLD_SIZE/4||paddingM<0||paddingM>5||
+     minimumIntercityRoadScale<=0||maxLimit/minimumIntercityRoadScale>=ROAD_BUCKET_SIZE)
+    return {clear:false,candidateCount:0,valid:false};
+  const qx=wrapSourceX(x),bx=Math.floor(qx/ROAD_BUCKET_SIZE),bz=Math.floor(z/ROAD_BUCKET_SIZE),
+    candidates=new Set<Road>();
+  for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++)
+    for(const road of surfaceRoadBuckets.get(roadBucketKey(bx+dx,bz+dz))??[])
+      if(intercityRoads.has(road))candidates.add(road);
+  const zWindow=20/CANONICAL_METRES_PER_SOURCE_UNIT;
+  for(const road of candidates){
+    if(road.maxZ<z-zWindow||road.minZ>z+zWindow)continue;
+    const limit=(roadWidthM(road)/2+paddingM)/CANONICAL_METRES_PER_SOURCE_UNIT;
+    if(roadDistanceAt(qx,z,road,limit)<limit)return {clear:false,candidateCount:candidates.size,valid:true};
+  }
+  return {clear:true,candidateCount:candidates.size,valid:true};
+}
 
 function surfaceRoadAt(x: number, z: number, clearance = ROAD_SUPPORT_RADIUS, intercityOnly = false) {
   const wrappedX = wrapSourceX(x),
