@@ -7,12 +7,13 @@ const seed="ADVISOR-0126-KERRAN";
 Object.assign(globalThis,{__ADVISOR_SEED__:seed});
 const {WORLD_SEED,featuresFor,finalSurfaceAt,tileAt,tileForPosition}=await import("../src/world.ts");
 const {buildTile}=await import("../src/geometry.ts");
-const {nearbyPlaces}=await import("../src/geography.ts");
+const {nearbyPlaces,roads}=await import("../src/geography.ts");
 const {closeCivicScope,closedHomeFrontageForTile,closedSquareVergeForTile}=await import("../src/city-dressing-source.ts");
 const {nativeResidenceFrontage,residenceFrontageCurrent}=await import("../src/residence-frontage-dressing.ts");
 const {nativeStreetDressingForTile}=await import("../src/street-dressing-native.ts");
-const {marketPropRecipe}=await import("../src/market-prop-art.ts");
-const {PROP_PHYSICS_PROFILES}=await import("../src/prop-physics-profile.ts");
+const {streetDressingReceipts,streetDressingModelSize}=await import("../src/street-themed-dressing.ts");
+const {settlementExteriorFor}=await import("../src/settlement-exterior.ts");
+const {themedArtGeometry}=await import("../src/themed-art-geometry.ts");
 const {sourceUnitsPerMetreAt}=await import("../src/physical-scale.ts");
 const {CANONICAL_METRES_PER_SOURCE_UNIT:M,wrapSourceX}=await import("../src/planet.ts");
 
@@ -91,8 +92,58 @@ test("keeps same-seed order, patch ownership, owner/tile caps and the adjacent S
  const street=tiles.flatMap(nativeStreetDressingForTile).filter(r=>r.ownerCode===forge.code);
  assert.deepEqual(street.map(r=>r.kind).sort(),["barrel","basket","delivery-crate","signpost","street-bench"]);
  for(const p of street)for(const homeProp of rows){
-  const size=p.model.family==="market"?marketPropRecipe(p.model.kind,p.model.variant).sizeM:PROP_PHYSICS_PROFILES.barrel.sizeM;
+  const size=streetDressingModelSize(p.model);
   const gap=local(p,homeProp,0),foot=Math.hypot(size[0],size[2])/2+Math.hypot(homeProp.sizeM[0],homeProp.sizeM[2])/2;
   assert(Math.hypot(gap.x,gap.z)>foot);
  }
+});
+
+test("Stoneford reuses the one admitted delivery ID, exact footing and atlas while preserving the other four props",()=>{
+ const forge=stock.find(q=>q.kind==="service"&&q.service==="blacksmith"&&q.name==="Stoneford Forge");assert(forge);
+ const tile=tileForPosition(forge.x,forge.z,15),features=featuresFor(tile,true),plan=settlementExteriorFor(start);
+ const input={seed,ownerCode:forge.code,survey:{tile,features},plan,roads};
+ const rows=streetDressingReceipts(input);
+ assert.equal(rows.length,5);
+ const slot=rows.find(p=>p.kind==="delivery-crate");assert(slot);
+ assert.deepEqual(JSON.parse(slot.id),[seed,forge.code,"theme-prop-v1","verge/left/0/delivery-crate"]);
+ assert.deepEqual(slot.model,{family:"natural",kind:"mine-ore-crate",variant:0});
+ assert.equal(rows.filter(p=>p.model.family==="natural").length,1);
+ assert.equal(slot.x,-30822.415241844206);assert.equal(slot.z,14958.784560982416);
+ assert.equal(slot.y,22.172753280550335);assert.equal(slot.yaw,-1.5412208417575162);
+ const route=features.find(f=>f.code===slot.routeCode);assert(route?.serviceEntrancePath);
+ assert.equal(route.ownerId,forge.ownerId);
+ assert.equal(route.widthM,1.2);assert.equal(route.yawRad,slot.yaw);
+ const r=local(slot,{x:forge.entranceX!,z:forge.entranceZ!},slot.yaw);
+ assert(Math.abs(r.x+1.78)<1e-6&&r.z>2.33&&r.z<2.35);
+ const fine=tileForPosition(slot.x,slot.z,17);
+ assert.deepEqual((buildTile(fine,{skipBaseTerrain:true}).streetDressing??[]).filter(p=>p.ownerCode===forge.code),rows);
+ assert.deepEqual(streetDressingReceipts({...input,survey:{tile,features:[...features].reverse()}}),rows);
+
+ const geom=themedArtGeometry(slot.model);assert(geom);
+ const [w,h,d]=streetDressingModelSize(slot.model);
+ assert.deepEqual(geom.sizeM,[w,h,d]);
+ assert.deepEqual([w,h,d],[.69,.41,.53]);
+ assert.equal(geom.triangles,180);
+ assert(geom.normals.every(Number.isFinite)&&geom.uvs.every(n=>n>=0&&n<=1));
+ const meshBottom=Math.min(...geom.positions.filter((_,i)=>i%3===1));
+ assert.equal(meshBottom,-.5);
+ assert.equal(slot.y+h*.5+meshBottom*h,slot.y,"no legacy barrel lift");
+ const u=sourceUnitsPerMetreAt(forge.entranceZ!),c=Math.cos(slot.yaw),s=Math.sin(slot.yaw);
+ const at=(x:number,z:number)=>({x:wrapSourceX(slot.x+(x*c+z*s)*u.x),z:slot.z+(-x*s+z*c)*u.z});
+ const hx=w*.5+.08,hz=d*.5+.08;
+ for(const [x,z] of [[0,0],[-hx,-hz],[-hx,hz],[hx,-hz],[hx,hz]]){
+  const p=at(x,z),ground=finalSurfaceAt(p.x,p.z);
+  assert.equal(ground.groundHeight,slot.y);
+  assert.equal(ground.reservedUse,start.code);
+  assert(ground.walkable&&ground.traversal==="open"&&ground.water.kind==="none"&&ground.deckHeight===null);
+ }
+ const expected=rows.map(p=>p===slot?{...p,model:{family:"market",kind:"stacked-goods",variant:0}}:p);
+ const corner=at(-hx,hz);
+ assert.deepEqual(streetDressingReceipts({...input,vetoSupport:(x,z)=>Math.hypot((x-corner.x)/u.x,(z-corner.z)/u.z)<.015}),expected,
+    "one unverified smaller contact falls back without moving or deleting the five stock rows");
+ assert.deepEqual(streetDressingReceipts({...input,survey:{tile,features:features.map(f=>f===route?{...f,ownerId:undefined}:f)}}),
+    expected,"a route with no matching forge owner keeps the old visuals");
+ const bench=rows.find(p=>p.kind==="street-bench");assert(bench);
+ assert.deepEqual(streetDressingReceipts({...input,vetoSupport:(x,z)=>Math.hypot((x-bench.x)/u.x,(z-bench.z)/u.z)<.015}),
+    expected.filter(p=>p.id!==bench.id),"partial frontage keeps the original delivery crate");
 });

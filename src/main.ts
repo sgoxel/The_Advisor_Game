@@ -45,7 +45,7 @@ import {FIELD_CROP_CLOSE_M} from "./field-crop-cards.ts";
 import type {CropTile,createFieldCropScene} from "./field-crop-scene.ts";
 import {marketPropRecipe} from "./market-prop-art.ts";
 import {residenceFrontageCurrent,type ResidenceFrontageReceipt} from "./residence-frontage-dressing.ts";
-import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
+import {streetDressingModelSize} from "./street-themed-dressing.ts";
 import type {createThemedWorldScene,ThemedWorldSource} from "./themed-world-scene.ts";
 import {residenceDressingRuntime} from "./residence-dressing-runtime.ts";
 import {planGenericHomeDressing} from "./residence-dressing-generic.ts";
@@ -5504,7 +5504,7 @@ async function start() {
           .map(row=>({id:row.id,art:row.art,x:row.x,y:row.y,z:row.z,yaw:row.yaw})),
         ...(t.streetDressing??[]).map(row=>({
           id:row.id,art:row.model,x:row.x,z:row.z,
-          y:row.y+(row.model.family==="market"?marketPropRecipe(row.model.kind,row.model.variant).sizeM[1]:PROP_PHYSICS_PROFILES.barrel.sizeM[1])*.5,
+          y:row.y+streetDressingModelSize(row.model)[1]*.5,
           yaw:row.yaw,
         })),
         ...(t.poiDressing??[]).map(row=>({

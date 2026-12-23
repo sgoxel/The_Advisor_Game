@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {roads,villages,roadDistanceAt} from "../src/geography.ts";
-import {marketPropRecipe} from "../src/market-prop-art.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M,wrapSourceX} from "../src/planet.ts";
 import {sourceUnitsPerMetreAt} from "../src/physical-scale.ts";
-import {PROP_PHYSICS_PROFILES} from "../src/prop-physics-profile.ts";
 import {roadWidthM,ROAD_SHOULDER_M} from "../src/road-dimensions.ts";
 import {settlementExteriorFor} from "../src/settlement-exterior.ts";
-import {streetDressingReceipts} from "../src/street-themed-dressing.ts";
+import {streetDressingReceipts,streetDressingModelSize} from "../src/street-themed-dressing.ts";
 import {buildTile} from "../src/geometry.ts";
 import {featuresFor,finalSurfaceAt,tileForPosition,WORLD_SEED} from "../src/world.ts";
 
@@ -42,7 +40,7 @@ test("actual Alderwick forge and exact front access route yield five distinct dr
   return Math.hypot(p.x-a.x-dx*t,p.z-a.z-dz*t);
  };
  for(const r of out){
-  const [w,,d]=r.model.family==="market"?marketPropRecipe(r.model.kind,r.model.variant).sizeM:PROP_PHYSICS_PROFILES.barrel.sizeM;
+  const [w,,d]=streetDressingModelSize(r.model);
   const p=local(r),rFoot=Math.hypot(w/2+.08,d/2+.08);
   assert(Math.abs(p.x)-rFoot>=.95&&p.z-rFoot>0&&p.z+rFoot<route.length!*M,"entire footprint clears the original walkway");
   assert(same(r.yaw,heading)&&r.physics==="static-dressing");
@@ -77,4 +75,12 @@ test("clone, order reversal and parent coverage do not reseed props; stale, dupl
  const after=streetDressingReceipts({...input,vetoSupport:(x,z)=>Math.hypot(wrapSourceX(x-wet.x)/m.x,(z-wet.z)/m.z)<.2});
  assert(!after.some(r=>r.id===wet.id));
  for(const sameProp of after.filter(r=>out.some(x=>x.id===r.id)))assert.deepEqual(sameProp,out.find(x=>x.id===sameProp.id));
+});
+
+test("real Alderwick butcher apron does not get forge ore or a new slot",()=>{
+ const butcher=owners.find(x=>x.kind==="service"&&x.service==="butcher");assert(butcher);
+ const tile=tileForPosition(butcher.x,butcher.z,15),features=featuresFor(tile,true);
+ assert(features.some(f=>f.kind==="path"&&f.serviceEntrancePath&&f.ownerId===butcher.ownerId));
+ const out=streetDressingReceipts({...input,ownerCode:butcher.code,survey:{tile,features}});
+ assert.deepEqual(out,[],"existing constrained butcher has no admitted stock footprint");
 });
