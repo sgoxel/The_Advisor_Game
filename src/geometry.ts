@@ -9,6 +9,7 @@ import {nativeMerchantVerge} from "./merchant-verge.ts";
 import {nativeStreetDressingForTile} from "./street-dressing-native.ts";
 import {closeCivicScope,closedSquareVergeForTile,closedHomeFrontageForTile} from "./city-dressing-source.ts";
 import {nativeTownSquareDressing,type TownSquareProp} from "./town-square-dressing.ts";
+import {SQUARE_WEST_BAND,SQUARE_WEST_FINISH,SQUARE_WEST_TOE_Y,westSquareEntryPlan,westSquareOutside,type WestSquareEntry} from "./town-square-west-entry.ts";
 import {RESIDENCE_OUTER_THICKNESS_M} from "./residence-dimensions.ts";
 import { buildFpsLeafyRoadside, roadsideTreeDimensions } from "./fps-forest-scene.ts";
 import type { StreetlampPoolAnchor } from "./streetlamp-local.ts";
@@ -813,13 +814,28 @@ function clipToOutline(subject: readonly XZ[], clip: readonly XZ[]): XZ[] {
 }
 const rectOutline = (x0: number, x1: number, z0: number, z1: number): XZ[] => [[x1, z0], [x1, z1], [x0, z1], [x0, z0]];
 /** Flat-topped pad on a convex counter-clockwise outline: walls from y0 up to `top` and an upward fan top; 3n - 2 triangles. */
-function padSlab(f: Frame, outline: readonly XZ[], y0: number, top: number, tint: RGB) {
+function padSlab(f: Frame, outline: readonly XZ[], y0: number, top: number, tint: RGB, entry?: WestSquareEntry) {
   if (outline.length < 3) return;
   const n = outline.length, cx = outline.reduce((s, p) => s + p[0], 0) / n, cz = outline.reduce((s, p) => s + p[1], 0) / n,
     lo = outline.map(([x, z]) => pt(f, x, y0, z)), hi = outline.map(([x, z]) => pt(f, x, top, z)), ref = pt(f, cx, (y0 + top) / 2, cz);
-  for (let k = 0; k < n; k++) { const j = (k + 1) % n; polygon(f.b, [lo[k], lo[j], hi[j], hi[k]], ref, tint); }
+  for (let k = 0; k < n; k++) {
+    const j = (k + 1) % n, [ax,az]=outline[k], [bx,bz]=outline[j];
+    if(entry&&ax===bx&&ax<entry.end&&Math.abs(az)>entry.half&&Math.abs(bz)>entry.half&&az*bz<0){
+      const a=Math.sign(az)*entry.half,b=Math.sign(bz)*entry.half;
+      for(const [from,to] of [[az,a],[b,bz]])
+        polygon(f.b,[pt(f,ax,y0,from),pt(f,bx,y0,to),pt(f,bx,top,to),pt(f,ax,top,from)],ref,tint);
+    }else polygon(f.b, [lo[k], lo[j], hi[j], hi[k]], ref, tint);
+  }
   // Counter-clockwise in (x, z) with y up: (0, k + 1, k) faces up.
-  for (let k = 1; k + 1 < n; k++) f.b.triangle(hi[0], hi[k + 1], hi[k], tint);
+  for (let k = 1; k + 1 < n; k++) {
+    if(!entry){f.b.triangle(hi[0], hi[k + 1], hi[k], tint);continue;}
+    for(const part of westSquareOutside([outline[0],outline[k],outline[k+1]],entry))
+      for(let j=1;j+1<part.length;j++){
+        const [a,b,c]=[part[0],part[j+1],part[j]],
+          area=(b[0]-a[0])*(c[1]-a[1])-(c[0]-a[0])*(b[1]-a[1]);
+        if(area< -1e-8)f.b.triangle(pt(f,a[0],top,a[1]),pt(f,b[0],top,b[1]),pt(f,c[0],top,c[1]),tint);
+      }
+  }
 }
 /**
  * Fence/hedge runs along a closed outline, leaving a `gap`-wide entrance across local x = 0 on the street (+z) side.
@@ -939,12 +955,49 @@ const LAMP_BOX: Box = [-.38, .38, -.3, .3];
  * (corners, a ring or an avenue), corner planters or flower beds and a market cart. Every prop takes its planned spot or
  * a spot pulled towards the middle, or is skipped, so it stays inside the outline and off its neighbours.
  */
-function addSquare(ground: Frame, f: Frame, w: number, d: number, variant: number, close: boolean, shape: ParkShape) {
-  // Darker kerb band: the full outline at .06 under the lighter cobbled field inset by the band at .07 (never coplanar).
-  const outline = parkOutline(shape, w, d), band = .6;
-  padSlab(ground, outline, -.25, .06, color(150, 132, 102));
-  padSlab(ground, insetOutline(outline, band), 0, .07, color(178, 161, 128));
-  if (!close) return;
+type SquareWestGeometry=Readonly<{entry:WestSquareEntry;tread(start:number,end:number):void}>;
+function addSquare(ground: Frame, f: Frame, w: number, d: number, variant: number, close: boolean, shape: ParkShape, west?:SquareWestGeometry) {
+  const outline=parkOutline(shape,w,d), inset=insetOutline(outline,SQUARE_WEST_BAND), stockPropStart=f.b.p.length,
+    hasWestEdge=(poly:readonly XZ[],x:number,h:number)=>poly.some(([a,za],i)=>{
+      const [b,zb]=poly[(i+1)%poly.length];return Math.abs(a-x)<1e-8&&a===b&&za>h&&zb< -h;
+    });
+  const pave=()=>{
+    let entry=west?.entry;
+    if(entry){
+      if(!hasWestEdge(outline,entry.west,entry.half)||!hasWestEdge(inset,entry.inset,entry.half))entry=undefined;
+      // Observe actual unchanged stock furnishings, including seeded decks and
+      // stalls. A conservative vertex triangle extent rejects the whole cut.
+      const {p,origin:o}=f.b,c=Math.cos(f.yaw),s=Math.sin(f.yaw);
+      for(let i=stockPropStart;entry&&i<p.length;i+=9){
+        const xs:number[]=[],zs:number[]=[],ys:number[]=[];
+        for(let j=0;j<9;j+=3){
+          const x=(p[i+j]-o.x)/o.sx,z=(p[i+j+2]-o.z)/o.sz;
+          xs.push(x*c-z*s); zs.push(x*s+z*c); ys.push((p[i+j+1]-o.y)/o.sy);
+        }
+        if(Math.max(...xs)>=entry.toe-.45&&Math.min(...xs)<=entry.end+.3&&
+           Math.max(...zs)>=-entry.half-.25&&Math.min(...zs)<=entry.half+.25&&
+           Math.max(...ys)>.025&&Math.min(...ys)<2.25)entry=undefined;
+      }
+    }
+    // Darker kerb band under the lighter stock paving; no geometry changes
+    // except the actual narrow clipped west tread and its visibly stone apron.
+    const stone=color(178,161,128);
+    padSlab(ground,outline,-.25,.06,color(150,132,102),entry);
+    padSlab(ground,inset,0,SQUARE_WEST_FINISH,stone,entry);
+    if(!entry||!west)return;
+    const {toe,inset:seam,end,half:h}=entry, b=ground.b, t=SQUARE_WEST_FINISH,
+      ref=pt(ground,(toe+end)/2,-.2,0);
+    for(const [a,ya,q,yq] of [[toe,SQUARE_WEST_TOE_Y,seam,t],[seam,t,end,t]] as const){
+      const start=b.i.length;
+      polygon(b,[pt(ground,a,ya,-h),pt(ground,a,ya,h),pt(ground,q,yq,h),pt(ground,q,yq,-h)],ref,stone);
+      west.tread(start,b.i.length);
+    }
+    const skirt=color(150,132,102);
+    for(const side of [-h,h])
+      polygon(b,[pt(ground,toe,SQUARE_WEST_TOE_Y,side),pt(ground,seam,t,side),pt(ground,seam,-.06,side),
+        pt(ground,toe,-.06,side)],ref,skirt);
+  };
+  if(!close){pave();return;}
   const plan = squareProgramFor(variant, w, d, shape), p = sub(f, 0, 0, 0, .08), r = seeded(variant ^ 0x5a17), layout = new ParkLayout(outline),
     span = Math.min(w, d), big = w >= 28 && d >= 20, cafeSide = plan.cafeSide;
   // Café terraces on one side: two-table decks (two rows on a big square), shrunk to one table or skipped where there is no room.
@@ -1081,6 +1134,7 @@ function addSquare(ground: Frame, f: Frame, w: number, d: number, variant: numbe
       addBarrel(crates, -.55, 0, -.6);
     }
   }
+  pave();
 }
 /** Fenced playground: swing set and sandbox always; a large one adds a slide and a see-saw; parents' benches and a shade tree. */
 function addPlayground(ground: Frame, f: Frame, w: number, d: number, variant: number, close: boolean, shape: ParkShape) {
@@ -1496,7 +1550,7 @@ type MarketNativeRanges = {paving(start:number,end:number):void; tread?(start:nu
   cornCounter?:CornCounterQueue};
 
 /** Draws one feature into the builders (already placed at the feature origin). */
-function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void, closedResidenceLeaf?: (range: StructureSurfaceRange) => void, residence?: ResidenceInteriorSource, market?: MarketNativeRanges, windowSpill?: Builder, nativeGardenOnlyTile = false, ring14?:RingFlowerQueue) {
+function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void, closedResidenceLeaf?: (range: StructureSurfaceRange) => void, residence?: ResidenceInteriorSource, market?: MarketNativeRanges, windowSpill?: Builder, nativeGardenOnlyTile = false, ring14?:RingFlowerQueue, squareWest?:SquareWestGeometry) {
   const { structures, nature, detail, closeDetail, nightGlow, lampPools } = layers, close = tileSize <= 8;
   const x = 0, z = 0, y = 0, yaw = feature.yawRad || 0,
     width = feature.widthM ?? feature.footprintWidth ?? 8, depth = feature.depthM ?? feature.footprintDepth ?? 8, variant = feature.variant || 0;
@@ -1763,7 +1817,7 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
     const ground = frameOf(structures, yaw), props = frameOf(closeDetail, yaw), shape = parkShapeOf(feature.parkShape);
     if (feature.label === "playground") addPlayground(ground, props, width, depth, variant, close, shape);
     else if (feature.label === "flower-garden") addFlowerGarden(ground, props, width, depth, variant, close, shape);
-    else addSquare(ground, props, width, depth, variant, close, shape);
+    else addSquare(ground, props, width, depth, variant, close, shape, squareWest);
   } else if (feature.kind === "gate") {
     const postSpan = gatePostSpan(width), left = offsetLocal(x, z, yaw, -postSpan * .5, 0), right = offsetLocal(x, z, yaw, postSpan * .5, 0), timber = color(85, 61, 40), stone = color(145, 144, 128);
     structures.boxYaw(left.x, y - .06, left.z, 2 * GATE_JAMB_HALF_M, 5.4, 2 * GATE_JAMB_HALF_M, yaw, stone);
@@ -1997,6 +2051,8 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       inspectionGroundOverlays.push([base + start, base + end]);
     };
     const poolStart=layers.lampPools.i.length;
+    const westEntry=city&&feature.kind==="park"&&feature.label==="square"
+      ?westSquareEntryPlan(WORLD_SEED,city.plan,feature,tile,finalSurfaceAt):undefined;
     drawFeature(feature, tile.size, layers, windowGlow, addGroundOverlay,
       source&&interiorSources ? ([start, end]) => {
         const base = result.detail.indices.length;
@@ -2012,7 +2068,11 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
           inspectionStairTreads.push([base+a,base+b]);
         }:undefined,
       }:undefined, windowSpill, tile.key===OAKFIELD_GARDEN_TILE&&tile.level===17&&tile.size===2&&stockFeatures.length===1,
-      feature===flowerOwner?(start,end,draw)=>flowerQueue.push({start,end,draw}):undefined);
+      feature===flowerOwner?(start,end,draw)=>flowerQueue.push({start,end,draw}):undefined,
+      westEntry?{entry:westEntry,tread:(a,b)=>{
+        const base=result.structures.indices.length;
+        inspectionStairTreads.push([base+a,base+b]);
+      }}:undefined);
     if(city&&feature.kind==="park"&&feature.label==="square"&&feature.widthM!==undefined&&feature.depthM!==undefined){
       civicDressing.push(...nativeTownSquareDressing({seed:WORLD_SEED,plan:city.plan,feature,tile,
         program:squareProgramFor(feature.variant,feature.widthM,feature.depthM,feature.parkShape),

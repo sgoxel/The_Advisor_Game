@@ -31,7 +31,7 @@ function frame(origin:Point,yaw=0){
  };
 }
 const ownerKey=(seed:string,plan:SettlementExteriorPlan,tail:string)=>`${seed}/${GENERATOR_VERSION}/F/${plan.placeId}/${tail}`;
-function nativeSquare(seed:string,plan:SettlementExteriorPlan,f:Feature){
+export function isNativeTownSquareOwner(seed:string,plan:SettlementExteriorPlan,f:Feature){
  if(seed!==scopeSeed||plan.placeId!==scopePlaceId||plan.kind!=="city"||
    !plan.placeCode.startsWith(seed+"/")||f.kind!=="park"||f.label!=="square"||f.fpsSupplement||
    f.code!==ownerKey(seed,plan,`${plan.placeCode}/PLOT/PARK/SQUARE`)||
@@ -92,7 +92,7 @@ type SquareInput=Readonly<{seed:string;plan:SettlementExteriorPlan;feature:Featu
  * from feature height: acceptance uses the actual nine emitted paver probes. */
 export function nativeTownSquareDressing(input:SquareInput):readonly TownSquareProp[]{
  const {seed,plan,feature:f,tile,paving,furnishings,program,veto}=input;
- if(!nativeSquare(seed,plan,f)||tile.level!==17||tile.size!==2||tile.key!==tileForPosition(f.x,f.z,17).key||
+ if(!isNativeTownSquareOwner(seed,plan,f)||tile.level!==17||tile.size!==2||tile.key!==tileForPosition(f.x,f.z,17).key||
     !program.civic||!Number.isInteger(program.stalls)||program.stalls<0||program.stalls>4||
     ![-1,1].includes(program.cafeSide)||![0,1,2].includes(program.decks))return [];
  const F=frame(f,f.yawRad!),top:Triangle[]=[],boxes:Box[]=[],expected=f.y+FINISH;
@@ -156,7 +156,7 @@ type VergeInput=Readonly<{seed:string;place:Place;plan:SettlementExteriorPlan;sq
  * sidewalk. Neighboring road/path/gate/building authority always wins. */
 export function nativeSquareStreetVerge(input:VergeInput):readonly TownSquareProp[]{
  const {seed,place,plan,square,street,tile,survey,roads,additionalClearance}=input;
- if(!nativeSquare(seed,plan,square)||place.id!==plan.placeId||place.code!==plan.placeCode||tile.level!==17||tile.size!==2||
+ if(!isNativeTownSquareOwner(seed,plan,square)||place.id!==plan.placeId||place.code!==plan.placeCode||tile.level!==17||tile.size!==2||
    tile.key!==tileForPosition(street.x,street.z,17).key||street.kind!=="street"||street.fpsSupplement||
    !finite(street.x,street.z,street.yawRad??NaN,street.pavementWidth??NaN)||
    Math.abs(street.pavementWidth!*M-PAVEMENT)>.01||!roads.length||survey.tile.level!==13||survey.tile.size!==32||
