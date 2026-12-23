@@ -49,6 +49,7 @@ import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
 import type {createThemedWorldScene,ThemedWorldSource} from "./themed-world-scene.ts";
 import {residenceDressingRuntime} from "./residence-dressing-runtime.ts";
 import {planGenericHomeDressing} from "./residence-dressing-generic.ts";
+import {visibleForestVerge} from "./forest-verge-presentation.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {MEDIEVAL_WORLD_PROP_RECIPES} from "./medieval-world-prop-recipes.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
@@ -5389,12 +5390,24 @@ async function start() {
   }
   function updateThemedExterior(enabled:boolean){
     const forestFor=(t:CachedTile)=>allowForestDressing&&layers.nature?groundBillboards?.forestReceipts(t.tile.key,t.serial):undefined;
+    const groundRoads=enabled&&roadRepresentationAtScale(scaleValueForHalfHeight(view.halfHeight))==="ground";
+    const currentRoadSerial=(k:string)=>{
+      const r=tileCache.get(k);
+      return r?.kind==="detail"&&r.workerSeed===WORLD_SEED&&r.entity.enabled&&r.entity.findByName("detail")?.enabled?r.serial:undefined;
+    };
     const key=enabled?activeKeys.map(k=>{
       const t=tileCache.get(k);
       if(!t?.entity.enabled||t.workerSeed!==WORLD_SEED)return "";
-      const forestCount=forestFor(t)?.length??0,mask=allowCityDressing?t.frontageDressing?.reduce((n,row,i)=>frontageReady(t,row)?n|(1<<i):n,0)??0:0;
+      const forest=forestFor(t),forestCount=forest?.length??0;
+      let variants="";
+      if(groundRoads&&forest?.some(row=>row.verge)&&currentRoadSerial(t.tile.key)===t.serial)for(const [i,row] of forest.entries()){
+        if(!row.verge)continue;
+        const verge=visibleForestVerge(row.verge,true,currentRoadSerial);
+        if(verge)variants+=i+":"+verge.model+":"+verge.variant+"|";
+      }
+      const mask=allowCityDressing?t.frontageDressing?.reduce((n,row,i)=>frontageReady(t,row)?n|(1<<i):n,0)??0:0;
       return (allowMarketDressing&&t.marketDressing?.length)||t.poiDressing?.length||t.streetDressing?.length||
-        forestCount||mask||(allowCityDressing&&t.civicDressing?.length)?t.serial+":"+forestCount+":"+mask:"";
+        forestCount||mask||(allowCityDressing&&t.civicDressing?.length)?t.serial+":"+forestCount+":"+mask+":"+variants:"";
     }).filter(Boolean).join(","):"";
     if(themedExteriorKey===key)return exteriorThemedSources;
     themedExteriorKey=key;
@@ -5406,10 +5419,12 @@ async function start() {
           id:row.id,art:{family:"market" as const,kind:row.kind,variant:row.variant},
           x:row.x,z:row.z,y:row.y+marketPropRecipe(row.kind,row.variant).sizeM[1]*.5,yaw:row.yaw,
         })),
-        ...(forestFor(t)??[]).map(row=>({
-          id:row.id,art:{family:"natural" as const,kind:row.model,variant:row.variant},x:row.x,z:row.z,
-          y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[row.model].heightM*.5,yaw:row.yaw,
-        })),
+        ...(forestFor(t)??[]).map(row=>{
+          const model=row.verge&&groundRoads&&currentRoadSerial(t.tile.key)===t.serial?
+            visibleForestVerge(row.verge,true,currentRoadSerial)??row:row;
+          return {id:row.id,art:{family:"natural" as const,kind:model.model,variant:model.variant},x:row.x,z:row.z,
+            y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[model.model].heightM*.5,yaw:row.yaw};
+        }),
         ...(allowCityDressing?t.civicDressing??[]:[]).map(row=>({id:row.id,art:row.model,x:row.x,y:row.y,z:row.z,yaw:row.yaw})),
         ...(allowCityDressing?t.frontageDressing??[]:[]).filter(row=>frontageReady(t,row))
           .map(row=>({id:row.id,art:row.art,x:row.x,y:row.y,z:row.z,yaw:row.yaw})),
