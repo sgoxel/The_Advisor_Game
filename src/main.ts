@@ -22,6 +22,9 @@ import { residenceDoorReach, residencePrewarmCandidate, type ResidenceInteriorSo
 import { buildResidenceEntryPlan, type ResidenceEntryPlan } from "./residence-entry-plan.ts";
 import { planResidenceShell } from "./residence-shell.ts";
 import { buildResidenceTileShell } from "./residence-tile-shell.ts";
+import type {createHearthbrookPlasterSurface} from "./residence-plaster-surface.ts";
+import {currentPlasterStamp,hearthbrookPlasterGeometry,loadPlasterModuleIfCurrent,PLASTER_ACTOR,PLASTER_OWNER,PLASTER_SEED,
+  PLASTER_TEXTURE_GPU_BYTES,PLASTER_TEXTURE_PIXEL_BYTES,PLASTER_TILE} from "./residence-plaster-pilot.ts";
 import { clipResidenceRoadGeometry } from "./residence-road-overlay-geometry.ts";
 import { buildResidenceWalkContact } from "./residence-walk-contact.ts";
 import {advanceRoomHinge,startRoomHinge,type RoomHinge} from "./residence-door-hinge.ts";
@@ -338,6 +341,13 @@ let projectionTransition = 0,
   detailedMaxHorizontalM = 0,
   detailedMaxFloat32ErrorM = 0;
 let residenceInteriorMaterial:pc.StandardMaterial|undefined;
+let hearthbrookPlaster:ReturnType<typeof createHearthbrookPlasterSurface>;
+let releaseResidencePlaster:(()=>void)|undefined;
+function clearResidencePlaster(){
+  const release=releaseResidencePlaster;
+  releaseResidencePlaster=undefined;
+  release?.();
+}
 let mossCaveMaterial:pc.StandardMaterial|undefined;
 let kerranCaveTorchMaterial:pc.StandardMaterial|undefined;
 const mossStoneOrigin=new Float32Array(3);
@@ -493,7 +503,7 @@ type ResidencePacket = NonNullable<ReturnType<typeof buildResidenceTileShell>>;
 let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:number;
   mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];geometry:Geometry;openedRooms:Set<string>;
   hinges:Map<string,{entity:pc.Entity;state:RoomHinge;left:number;depth:number;width:number}>;
-  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;themedPacket?:ResidencePacket}|undefined;
+  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;themedPacket?:ResidencePacket;activatePlaster?:()=>void}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
 let residenceOpenDraw:{key:string;serial:number;id:string;mesh:pc.Mesh;original:Uint32Array;road?:ResidenceRoadDraw;
@@ -1804,9 +1814,10 @@ function prefetchCandidates(): Tile[] {
 /** Portable, conservative pressure basis used to admit terrain workers. */
 function terrainAdmissionEstimate(){
   const surfaceBytes=globe?globe.stats.textureWidth*globe.stats.textureHeight*4:0,
+    plasterCpu=releaseResidencePlaster?PLASTER_TEXTURE_PIXEL_BYTES:0,plasterGpu=releaseResidencePlaster?PLASTER_TEXTURE_GPU_BYTES:0,
     readyBytes=uploads.reduce((sum,job)=>sum+estimateGeometryBytes(job.data),0),
-    cpuBytes=cachedGeometryBytes+readyBytes+surfaceBytes+continuityCpuBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes()+inspectionBytes(),
-    gpuBytes=cachedGeometryBytes+Math.ceil(surfaceBytes*4/3);
+    cpuBytes=cachedGeometryBytes+readyBytes+surfaceBytes+continuityCpuBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes()+inspectionBytes()+plasterCpu,
+    gpuBytes=cachedGeometryBytes+Math.ceil(surfaceBytes*4/3)+plasterGpu;
   return {cpuBytes,gpuBytes};
 }
 /**
@@ -1822,8 +1833,10 @@ function combinedResourcePressureBytes(): number {
   const surface = globe ? globe.stats.textureWidth * globe.stats.textureHeight * 4 : 0;
   const vram = measureDeviceVram();
   const assets = vram ? { textures: 0, meshes: 0 } : measureAssetBytes();
-  const cpu = cachedGeometryBytes + ready + continuityCpuBytes() + (dogGameFeed?.bytes??0)+wolfRetainedBytes() + inspectionBytes() + (vram ? 0 : surface);
-  const gpu = ready + (vram ? vram.total : cachedGeometryBytes + Math.ceil(surface * 4 / 3) + assets.textures + assets.meshes);
+  const cpu = cachedGeometryBytes + ready + continuityCpuBytes() + (dogGameFeed?.bytes??0)+wolfRetainedBytes() + inspectionBytes() +
+    (vram ? 0 : surface)+(releaseResidencePlaster?PLASTER_TEXTURE_PIXEL_BYTES:0);
+  const gpu = ready + (vram ? vram.total : cachedGeometryBytes + Math.ceil(surface * 4 / 3) + assets.textures + assets.meshes +
+    (releaseResidencePlaster?PLASTER_TEXTURE_GPU_BYTES:0));
   return cpu + gpu;
 }
 function prefetchNext(root: Tile) {
@@ -2121,6 +2134,7 @@ function closeResidenceDoor(){
   const open=residenceOpenDraw;
   if(!open)return;
   residenceOpenDraw=undefined;
+  clearResidencePlaster();
   activePropsPilot?.pilot.dispose();activePropsPilot=undefined;touchInspectionHud?.syncContext();
   const owner=tileCache.get(open.key);
   if(owner?.serial!==open.serial){
@@ -2391,6 +2405,7 @@ function tryResidenceOpen(){
   if(road)road.instance.mesh=road.replacement;
   shell.road=undefined; // transferred, not another retained copy
   residenceOpenDraw={key:shell.key,serial:shell.serial,id:shell.id,mesh,original,road,walk,frame:view.frame,debugOnly:residenceDoorMode(source)==="debug"};
+  shell.activatePlaster?.();
   if(shell.themedPacket&&owner.workerSeed===WORLD_SEED){
     const packet=shell.themedPacket;
     shell.themedPacket=undefined;
@@ -2492,6 +2507,7 @@ function interactNearbyPilotProp(action:"push"|"toss"):boolean {
   return true;
 }
 function clearResidenceDraw() {
+  clearResidencePlaster();
   closeResidenceDoor();
   const draw=residenceDraw;
   if(!draw)return;
@@ -2556,11 +2572,25 @@ function syncResidenceDraw() {
   // native support, the exterior threshold, the ceiling or upper floors.
   const packet=buildResidenceTileShell(owner.tile,WORLD_SEED,source,{outsideY,insideY},{groundFloorRenderLiftM:.035,preparePhysicsProps:true});
   if(!packet)return;
-  const bytes=estimateGeometryBytes({mesh:packet.mesh.geometry});
-  const memory=terrainAdmissionEstimate();
-  if(!streamingMemoryReservationFits(memory.cpuBytes,memory.gpuBytes,bytes,streamingBudget))return;
+  const original=packet.mesh.geometry, memory=terrainAdmissionEstimate(),originalBytes=estimateGeometryBytes({mesh:original});
+  if(!streamingMemoryReservationFits(memory.cpuBytes,memory.gpuBytes,originalBytes,streamingBudget))return;
+  let geometry=original,bytes=originalBytes;
+  const pilot=WORLD_SEED===PLASTER_SEED&&key===PLASTER_TILE&&source.interiorId===PLASTER_OWNER;
+  const stamp={seed:WORLD_SEED,tileKey:key,serial:owner.serial,owner:source.interiorId};
+  const currentStamp=()=>tileCache.get(key)===owner&&owner.entity.enabled&&owner.workerSeed===stamp.seed
+    ?{seed:owner.workerSeed,tileKey:owner.tile.key,serial:owner.serial,owner:source.interiorId}:undefined;
+  if(pilot&&getProtagonistCode()===PLASTER_ACTOR&&typeof globalThis.createImageBitmap==="function"){
+    const masked=hearthbrookPlasterGeometry(owner.tile,source,packet,stamp,currentStamp(),residenceCameraAccess(source));
+    if(masked){
+      const extra=estimateGeometryBytes({mesh:masked});
+      if(streamingMemoryReservationFits(memory.cpuBytes+PLASTER_TEXTURE_PIXEL_BYTES,
+         memory.gpuBytes+PLASTER_TEXTURE_GPU_BYTES,extra,streamingBudget)){
+        geometry=masked;bytes=extra;
+      }
+    }
+  }
   const name="residenceInterior";
-  const mesh=uploadGeometry(packet.mesh.geometry,owner.entity,name,material);
+  const mesh=uploadGeometry(geometry,owner.entity,name,material);
   const entity=owner.entity.findByName(name) as pc.Entity|null;
   if(!mesh||!entity?.render)return;
   // Use the existing sun/shadow pass; glass itself never casts an opaque shadow.
@@ -2572,6 +2602,38 @@ function syncResidenceDraw() {
   residenceDraw={key,serial:owner.serial,id:source.interiorId,entity,bytes,themedPacket:packet,
     mesh,roomLeaves:packet.mesh.roomLeaves,geometry:packet.mesh.geometry,openedRooms:new Set(),hinges:new Map(),
     placement:packet.placement,room:packet.shell.floors[0].panels[0],plan:packet.shell,floorYM:packet.floor.floorY,physicsProps:packet.physicsProps,livedIn:packet.livedIn};
+  const instance=entity.render.meshInstances[0],draw=residenceDraw;
+  if(geometry!==original&&instance)draw.activatePlaster=()=>{
+    // Closed/prewarmed rooms keep the existing stock draw and start no
+    // texture request. Only an actual ordinary camera-authorized open can
+    // request the finish, after the fresh tile/memory receipt is checked.
+    const opened=residenceOpenDraw;
+    if(!opened||opened.debugOnly||opened.key!==key||opened.serial!==stamp.serial||opened.id!==stamp.owner||
+       opened.frame!==current.frame||releaseResidencePlaster||rendererState.phase!=="ready"||
+       !currentPlasterStamp(stamp,currentStamp(),residenceCameraAccess(source)))return;
+    const available=terrainAdmissionEstimate();
+    if(!streamingMemoryReservationFits(available.cpuBytes+PLASTER_TEXTURE_PIXEL_BYTES,
+       available.gpuBytes+PLASTER_TEXTURE_GPU_BYTES,0,streamingBudget))return;
+    const release=()=>{
+      if(residenceDraw===draw&&tileCache.get(key)===owner&&instance.material!==material)
+        instance.material=material;
+      hearthbrookPlaster?.reset();
+    };
+    releaseResidencePlaster=release;
+    const eligible=()=>releaseResidencePlaster===release&&rendererState.phase==="ready"&&
+      residenceDraw===draw&&residenceOpenDraw===opened&&current===inspection&&instance.mesh===mesh&&entity.enabled&&
+      currentPlasterStamp(stamp,currentStamp(),residenceCameraAccess(source));
+    const fallBack=()=>{if(releaseResidencePlaster===release)clearResidencePlaster();};
+    void loadPlasterModuleIfCurrent(eligible,()=>import("./residence-plaster-surface.ts")).then(module=>{
+      if(!module||!eligible())return;
+      hearthbrookPlaster??=module.createHearthbrookPlasterSurface(app.graphicsDevice,material);
+      return hearthbrookPlaster?.get(eligible);
+    }).then(result=>{
+      if(result&&eligible())instance.material=result.material;
+      else fallBack();
+    },fallBack);
+  };
+
 }
 
 function sameCaveTarget(a:CaveTarget|undefined,b:CaveTarget|undefined){
@@ -4228,6 +4290,7 @@ async function start() {
   debugLog.record(device.deviceType === "webgpu" ? "renderer-webgpu" : "renderer-webgl2");
   canvas = device.canvas as HTMLCanvasElement;
   device.on("devicelost", () => {
+    clearResidencePlaster();
     debugLog.record("renderer-lost");
     rendererLossCount++;
     rendererState.phase = "lost";
@@ -4280,6 +4343,7 @@ async function start() {
   ];
   options.resourceHandlers = [pc.TextureHandler, pc.ContainerHandler, pc.AnimClipHandler];
   app = new pc.AppBase(canvas);
+  app.once("destroy",()=>{clearResidencePlaster();hearthbrookPlaster?.reset(true);});
   app.init(options);
   const characterVisuals = await loadDefaultCharacter(app);
   characterVisualsRefresh = () => characterVisuals.refreshTextures();
@@ -7234,9 +7298,9 @@ async function start() {
             readyUploadBytes: readyGeometryBytes,
             surfaceBytes,
             continuityCpuBytes: continuityRetainedBytes(),
-            transientCpuBytes: continuityTransientBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes()+inspectionBytes(),
+            transientCpuBytes: continuityTransientBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes()+inspectionBytes()+(releaseResidencePlaster?PLASTER_TEXTURE_PIXEL_BYTES:0),
             // Measured from the live asset registry, not estimated.
-            assetTextureBytes: assetBytes.textures,
+            assetTextureBytes: assetBytes.textures+(releaseResidencePlaster?PLASTER_TEXTURE_GPU_BYTES:0),
             assetMeshBytes: assetBytes.meshes,
             // Authoritative engine VRAM when available; supersedes the
             // narrower texture estimates so nothing is counted twice.
@@ -7716,7 +7780,8 @@ function mountAdvisorPanel() {
     panel.refreshRelationship();
     if (resident) bar.updateRelationship?.(loadCharacter(resident.code, localDayIndex(simulation.tick, resident.position.lon)));
   };
-  subscribeProtagonist((_code, reason) => {
+  subscribeProtagonist((code, reason) => {
+    if(code!==PLASTER_ACTOR)clearResidencePlaster();
     refreshBar();
     // An explicit player assignment also shows that resident at Hero scale.
     if (reason === "user") focusProtagonist();
