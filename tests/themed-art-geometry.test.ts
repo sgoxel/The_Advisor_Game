@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {themedArtGeometry,themedArtId,type ThemedArtKey} from "../src/themed-art-geometry.ts";
 import {MARKET_PROP_KINDS} from "../src/market-prop-art.ts";
-import {RESIDENCE_DRESSING_KINDS} from "../src/residence-dressing-art.ts";
+import {buildResidenceDressing,residenceDressingRecipe,RESIDENCE_DRESSING_KINDS} from "../src/residence-dressing-art.ts";
 import {MEDIEVAL_WORLD_PROP_RECIPES,type MedievalWorldPropKind} from "../src/medieval-world-prop-recipes.ts";
 import {MEDIEVAL_POI_DRESSING_ART,type MedievalPoiDressingKind} from "../src/medieval-poi-dressing-art.ts";
 test("every published recipe shape fits one small atlas mesh and carries consistent vertex data",()=>{
@@ -24,4 +24,42 @@ test("every published recipe shape fits one small atlas mesh and carries consist
  }
  assert.equal(themedArtGeometry({family:"natural",kind:"rotting-stump",variant:2}),undefined);
  assert.equal(themedArtGeometry({family:"poi",kind:"broken-column",variant:-1}),undefined);
+});
+
+test("the rack ladle's iron neck intersects the handle and the actual bowl rim in both palettes",()=>{
+ type P=readonly [number,number,number];
+ const eps=.001;
+ for(const variant of [0,1] as const){
+  const boxes:Array<{center:P;size:P;band:number}>=[],faces:Array<{v:readonly P[];band:number}>=[];
+  buildResidenceDressing({
+   box:(x,y,z,w,h,d,_tint,band=0)=>boxes.push({center:[x,y,z],size:[w,h,d],band}),
+   quad:(a,b,c,d,_tint,band=0)=>faces.push({v:[a,b,c,d],band}),
+  },residenceDressingRecipe("kitchen-rack",variant===0?"maintained":"worn"));
+  const handle=boxes.at(-2);assert(handle&&handle.band===1);
+  const joint=faces.slice(-6);assert(joint.every(f=>f.band===1));
+  const pts=joint.flatMap(f=>f.v),y0=Math.min(...pts.map(p=>p[1])),y1=Math.max(...pts.map(p=>p[1]));
+  assert.equal(y0,-.2935,"retain the lower handle extent");
+  const low=(k:number)=>Math.min(...pts.filter(p=>p[1]===y0).map(p=>p[k]));
+  const high=(k:number)=>Math.max(...pts.filter(p=>p[1]===y0).map(p=>p[k]));
+  const lowTop=Math.min(...pts.filter(p=>p[1]===y1).map(p=>p[2]));
+  const highTop=Math.max(...pts.filter(p=>p[1]===y1).map(p=>p[2]));
+  const zRange=(y:number)=>{const t=(y-y0)/(y1-y0);return [low(2)*(1-t)+lowTop*t,high(2)*(1-t)+highTop*t];};
+  const [hx,hy,hz]=handle.center,[rx,ry,rz]=handle.size.map(n=>n/2);
+  const overlap=(a:number,b:number,c:number,d:number)=>Math.min(b,d)-Math.max(a,c);
+  const fullY=overlap(y0,y1,hy-ry,hy+ry);
+  assert(fullY>.01&&overlap(low(0),high(0),hx-rx,hx+rx)>.01);
+  for(const y of [y1-fullY*.8,y1-fullY*.2]){
+   const [z0,z1]=zRange(y);
+   assert(overlap(z0,z1,hz-rz,hz+rz)>.01,"upper handle and slanted neck must intersect in Z too");
+  }
+  // Check actual curved wall samples against the prism, not mere overlapping
+  // AABBs (which would also accept a connector floating in the ladle's bowl).
+  const actualRim=faces.slice(0,-6).flatMap(f=>f.v).filter(p=>p[1]>=-.276&&p[1]<=-.273);
+  assert(actualRim.some(([x,y,z])=>{
+   const [z0,z1]=zRange(y);
+   return x>low(0)+eps&&x<high(0)-eps&&y>y0+eps&&y<y1-eps&&z>z0+eps&&z<z1-eps;
+  }),"iron neck must enter a real bowl rim surface");
+  assert.equal(boxes.length*12+faces.length*2,240);
+  assert.equal(themedArtGeometry({family:"residence",kind:"kitchen-rack",variant})?.triangles,240);
+ }
 });

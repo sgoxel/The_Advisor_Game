@@ -135,7 +135,16 @@ export function buildResidenceDressing(draw:ResidenceDressingDraw,recipe:Residen
    lathe([[-.468,.174],[-.427,.237],[-.343,.282],[-.275,.283],[-.274,.234],[-.319,.204],[-.397,.152]],8,
     ()=>[iron,1],[.53,1,.51],[.265,0,.223]);
    b(.265,-.44,.223,.154,.055,.15,iron,1);
-   b(.267,-.206,.209,.055,.175,.056,iron,1);
+   // One slanted neck (same six iron faces as the former box). Its upper
+   // end enters the vertical handle, and the lower end meets the rim's wall
+   // rather than passing through the open centre of the bowl.
+   const x=.2395,X=.2945,y=-.2935,Y=-.0575,z=.071,Z=.127,left=.131,right=.187;
+   q([x,y,Z],[X,y,Z],[X,Y,right],[x,Y,right],iron,1);
+   q([X,y,z],[x,y,z],[x,Y,left],[X,Y,left],iron,1);
+   q([X,y,Z],[X,y,z],[X,Y,left],[X,Y,right],iron,1);
+   q([x,y,z],[x,y,Z],[x,Y,right],[x,Y,left],iron,1);
+   q([x,Y,right],[X,Y,right],[X,Y,left],[x,Y,left],iron,1);
+   q([x,y,z],[X,y,z],[X,y,Z],[x,y,Z],iron,1);
    break;
   case "travel-trunk":
    b(0,-.175,0,.926,.65,.864,oak,0);
