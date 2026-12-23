@@ -41,7 +41,7 @@ jobs:
           tests/sites.test.ts
       - run: npm run build
       - run: npx playwright install --with-deps chromium
-      - run: python -m pip install playwright==1.63.0
+      - run: python -m pip install playwright==1.63.0 pillow==11.3.0
       - name: Capture exact-head settlement evidence
         env:
           RENDERER: ${{ matrix.renderer }}

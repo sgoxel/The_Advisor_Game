@@ -850,7 +850,9 @@ class Session:
         path.unlink(missing_ok=True)
         return False
 
-    def capture_viewport(self, path: Path, require_fresh_paint: bool = False) -> None:
+    def capture_viewport(self, path: Path, require_fresh_paint: bool = False, *,
+                         require_attested_paint: bool = False) -> None:
+        require_fresh_paint = require_fresh_paint or require_attested_paint
         # Live software WebGL2/WebGPU rendering can make Playwright's ordinary
         # full-resolution screenshot hang. Only actual exact-size compositor
         # PNGs count: do not substitute DOM state or manufacture a frame.
@@ -950,6 +952,10 @@ class Session:
                 if started:
                     session.send("Page.stopScreencast")
                 session.detach()
+        if require_attested_paint:
+            # S004 needs a frame proved to have painted the ready HUD before
+            # the probe vanished. An ordinary PNG cannot attest that boundary.
+            raise CaptureError(f"{path.name}: no fresh compositor frame attested after the paint probe")
         # A real Xvfb viewport can still exist even when both Chromium GPU
         # readback APIs stall. Never forge pixels or accept an uninspected frame.
         if self.capture_x11_viewport(path):
@@ -962,7 +968,8 @@ class Session:
         file = f"{self.name}-{self.profile}{'-' + suffix if suffix else ''}.png"
         path = Path(self.args.out) / file
         resident_proof = suffix in ("resident-canonical-details", "owned-home-entrance", "selected-foot-surface")
-        atomic_proof = resident_proof or self.args.site_webgpu
+        settlement_proof = self.name == "settlement-exterior"
+        atomic_proof = resident_proof or self.args.site_webgpu or settlement_proof
         if atomic_proof:
             # A transient `until:state.settled` can precede more terrain uploads.
             # Both the actual resident and owned doorway must be captured only
@@ -989,6 +996,7 @@ class Session:
         # WebGPU submits a verified real frame before draining its GPU queue.
         country_proof = self.name == "zoom-country"
         quiesced = False
+        capture_failed = False
         try:
             if atomic_proof or country_proof:
                 token = 0
@@ -1025,14 +1033,25 @@ class Session:
             # release when optional prefetch could legitimately resume.
             tile_status_before = state["tileStatusText"]
             readback_started = time.monotonic()
-            self.capture_viewport(path, require_fresh_paint=atomic_proof)
+            self.capture_viewport(path, require_fresh_paint=atomic_proof,
+                                  require_attested_paint=settlement_proof)
             readback_wall_ms = round((time.monotonic() - readback_started) * 1000, 2)
             post_capture_state = self.page.evaluate(STATE_JS)
             tile_status_after = post_capture_state["tileStatusText"]
+        except Exception:
+            capture_failed = True
+            raise
         finally:
             if quiesced:
-                self.page.evaluate(
-                    "window.advisorWorld.capturePresentation?.resumeStreaming()")
+                try:
+                    self.page.evaluate(
+                        "window.advisorWorld.capturePresentation?.resumeStreaming()")
+                except PlaywrightError as error:
+                    if not settlement_proof or not capture_failed:
+                        raise
+                    # Do not replace the first failed stage with a second
+                    # error from a lost page during cleanup.
+                    print(f"S004 streaming release also failed: {error}", file=sys.stderr)
         if not path.is_file() or path.stat().st_size == 0:
             raise CaptureError(f"screenshot was not written: {path}")
         self.shots += 1
@@ -1089,6 +1108,12 @@ class Session:
             raise CaptureError(f"real PNG appears to contain no rendered 3D world: "
                                f"{scene_flat_fraction:.1%} of pixels share one 8-bit RGB bin; "
                                "retain PNG for required manual inspection")
+        if settlement_proof and any(sample["backend"] != self.args.renderer
+                                    for sample in (state, post_capture_state)):
+            raise CaptureError(
+                f"{suffix} PNG renderer mismatch: requested {self.args.renderer}, "
+                f"pre={state['backend'] or 'missing'} post={post_capture_state['backend'] or 'missing'}"
+            )
         if (atomic_proof or country_proof) and not frame_settled_consistent:
             raise CaptureError(
                 f"{suffix} PNG cannot prove fully settled geometry: "
