@@ -48,8 +48,19 @@ test("emitted masonry has a real sightline and keeps the 30 cm reveal and pane c
  const zone={minX:x-.007,maxX:x+.007,minY:y-.005,maxY:y+.005,minZ:outer-.42,maxZ:outer+.15};
  assert.equal(wall.obstacles(zone)?.length,0,"opaque wall cannot cut the eye line");
  const glow=buildInspectionNativeIndex(terrain,4,[g.nightGlow],1)!;
- assert.ok(g.nightGlow.indices.length>0,"occupied exterior still retains a lit rim");
- assert.equal(glow.obstacles(zone)?.length,0,"occupancy glow must not fill the view through the new pane");
+ assert.ok(glow.obstacles(zone)?.length,"not-yet-built home retains the solid night fallback");
+ const spill=g.windowSpill;
+ assert.ok(spill.indices.length>0,"openable apertures have an independently selected variant");
+ const pane=[] as { x:number;y:number;z:number;red:number }[];
+ for(let i=0;i<spill.positions.length/3;i++){
+   const [x,y,z]=spill.positions.subarray(3*i,3*i+3);
+   if(x>opening.left+.03&&x<opening.right-.03&&z>=outer-.101)
+     pane.push({x,y,z,red:spill.colors[4*i]});
+ }
+ assert.ok(pane.some(v=>v.red>0)&&pane.some(v=>v.red===0),"this exact aperture has a bounded gradient, not a bright outline");
+ assert.ok(pane.some(v=>v.z>outer+.3&&v.red>0),"active window light can extend outside this aperture");
+ assert.ok(pane.some(v=>Math.abs(v.z-(outer-.10))<1e-4&&v.red>0&&Math.abs(v.y-y)<1e-4),
+   "brightest pane point is anchored .10 m inside the exact aperture center");
  assert.ok(solid.obstacles(zone)?.length,"actual closed pane is in the solid layer");
  const under={...zone,minY:.55,maxY:.56};
  const wallFaces=wall.obstacles(under)!;

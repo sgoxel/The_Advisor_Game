@@ -226,7 +226,10 @@ export function convertTileGeometryToEnu(
   for (const [kind, geometry] of Object.entries(data))
     if (isGeometryLayer(geometry)) convert(geometry, kind === "terrain");
   // Emissive panes share the same tile transform as the facade glass.
-  for (const { geometry } of data.nightGlowByBuilding ?? []) convert(geometry);
+  for (const { geometry, interiorGeometry } of data.nightGlowByBuilding ?? []) {
+    convert(geometry);
+    if(interiorGeometry)convert(interiorGeometry);
+  }
   return { maxHorizontalM, maxFloat32ErrorM };
 }
 

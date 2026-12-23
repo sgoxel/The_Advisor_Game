@@ -80,7 +80,7 @@ import { debugLog } from "./debug-log.ts";
 import { debugMode, inspectDoorMode, holdTemporaryDoor } from "./debug-mode.ts";
 import { emptyInventory, itemsHeldBy, parseInventory, seededItems, serializeInventory, type InventoryState } from "./inventory.ts";
 import { performItemTransfer } from "./item-transfer.ts";
-import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, type LitBuilding } from "./night-lighting.ts";
+import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, occupiedWindowGeometry, occupiedWindowTileKey } from "./night-lighting.ts";
 import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentMayTakeIdleWorker, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentStationaryPartialCarryover, selectedResidentVisibleInView, selectedResidentCurrentCarryover, inspectedResidentSource, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentGateWatchFocus, residentSnapshotDisplayTick, RESIDENT_SNAPSHOT_MAX_LAG_TICKS, RESIDENT_ACTOR_SCAN_BUDGET, RESIDENT_ACTOR_FIRST_LOOK_BUDGET, activeResidentWorkers, type ResidentQuery, type ResidentQueryJob, type ResidentQueryResult } from "./resident-query.ts";
 import { TIME_SCALE } from "./clock.ts";
 import { createWildernessOverlay } from "./wilderness-overlay.ts";
@@ -529,6 +529,8 @@ function retainWolfPrepared(next:(typeof uploads)[number],worldEpoch:string){
 const buildingGlowTiles = new Map<string, {
   buildings: readonly import("./geometry-core.ts").NightGlowBuilding[];
   entity: pc.Entity;
+  meshKey?: string;
+  meshBytes: number;
 }>();
 let buildingGlowKey = "";
 /**
@@ -536,52 +538,118 @@ let buildingGlowKey = "";
  * frame) and only rebuilds a tile when its lit-building set actually changed.
  * Unknown occupancy fails dark: no snapshot, no light.
  */
-function refreshBuildingGlow(tick: number, force = false) {
+function refreshBuildingGlow(tick: number, uploadStarted: number) {
   if (!buildingGlowTiles.size) return;
   const now = performance.now();
-  if (!force && now - lastBuildingGlowCheck < 400) return;
+  if (now - lastBuildingGlowCheck < 400) return;
   lastBuildingGlowCheck = now;
   const focusLon = flatToLonLat(view.x, view.z).lon,
     second = localSecondOfDay(tick, focusLon),
     night = isNightSecond(second),
     visible = tileLayerVisible("nightGlow"),
     residents = visible ? (residentQueries.current?.residents ?? []) : [],
-    all: LitBuilding[] = [];
+    all: import("./geometry-core.ts").NightGlowBuilding[] = [],
+    visibleTileKeys: string[] = [];
   if (visible) {
-    for (const tile of buildingGlowTiles.values())
-      if (tile.entity.parent?.enabled) all.push(...tile.buildings);
+    for (const [jobKey, tile] of buildingGlowTiles) if (tile.entity.parent?.enabled) {
+      visibleTileKeys.push(jobKey);
+      all.push(...tile.buildings);
+    }
   }
   // The actor query prioritizes people outside. Resolve each visible house’s
   // owner at the current Simulation tick, including accepted journeys.
+  const draw = residenceDraw, owner = draw && tileCache.get(draw.key);
+  const activeInterior = draw?.entity.enabled && owner?.entity.enabled &&
+    owner.serial === draw.serial && owner.workerSeed === WORLD_SEED ? draw.id : undefined;
   const lit = litBuildingCodes(residents, all, visible, code => simulation.projectedResidentByCode(code, tick)),
-    key = `${night ? "n" : "d"}/${visible ? "v" : "h"}/${buildingGlowTiles.size}/${[...buildingGlowTiles.keys()].join(",")}/${litSetKey(lit)}`;
+    key = `${night ? "n" : "d"}/${visible ? "v" : "h"}/${buildingGlowTiles.size}/${visibleTileKeys.join(",")}/${litSetKey(lit)}/${activeInterior ?? ""}`;
   if (key === buildingGlowKey) return;
-  buildingGlowKey = key;
-  let rendered = 0;
+  let rendered = 0, pendingUpload = false;
+  let memory: ReturnType<typeof terrainAdmissionEstimate> | undefined;
+  const byCode = residenceLocalEvidence ? new Map<string, "spill"|"solid">() : undefined;
   for (const [jobKey, tile] of buildingGlowTiles) {
-    if (!tile.entity.enabled && !tile.entity.parent) { buildingGlowTiles.delete(jobKey); continue; }
-    const merged = mergeGlowGeometry(
-      tile.buildings.filter((building) => lit.has(building.code)).map((building) => building.geometry));
-    if (!merged) { tile.entity.enabled = false; continue; }
+    const parent = tile.entity.parent, owner = tileCache.get(jobKey);
+    if (!parent) { buildingGlowTiles.delete(jobKey); continue; }
+    if (!owner || parent !== owner.entity) continue;
+    const clearMesh = () => {
+      tile.entity.enabled = false;
+      if (!tile.meshBytes) return;
+      // The render component destroys its sole MeshInstance, which releases
+      // the final reference and destroys the underlying mesh and GPU buffers.
+      tile.entity.render!.meshInstances = [];
+      owner.bytes -= tile.meshBytes;
+      cachedGeometryBytes -= tile.meshBytes;
+      if (memory) {
+        memory.cpuBytes -= tile.meshBytes;
+        memory.gpuBytes -= tile.meshBytes;
+      }
+      tile.meshBytes = 0;
+    };
+    const shown = Boolean(visible && owner.entity.enabled);
+    const tileLit = shown ? lit : EMPTY_LIT_BUILDINGS;
+    const meshKey = occupiedWindowTileKey(tile.buildings, tileLit, activeInterior);
+    if (tile.meshKey !== meshKey) {
+      clearMesh(); // Never leave an old glow active while a new mode waits.
+      tile.meshKey = undefined;
+      if (meshKey === "[]") {
+        tile.meshKey = meshKey;
+        continue;
+      }
+      if (uploadsThisFrame >= streamingBudget.maxUploadsPerFrame ||
+          (uploadsThisFrame > 0 && performance.now() - uploadStarted > UPLOAD_FRAME_BUDGET_MS)) {
+        pendingUpload = true;
+        continue;
+      }
+      const merged = mergeGlowGeometry(tile.buildings.flatMap(building => {
+        const selected = occupiedWindowGeometry(building, tileLit, activeInterior);
+        return selected ? [selected] : [];
+      }));
+      if (!merged) { tile.meshKey = meshKey; continue; }
+      const bytes = estimateGeometryBytes({ glow: merged });
+      memory ??= terrainAdmissionEstimate();
+      if (!streamingMemoryReservationFits(memory.cpuBytes, memory.gpuBytes, 2 * bytes, streamingBudget)) {
+        pendingUpload = true;
+        continue;
+      }
+      const mesh = new pc.Mesh(app.graphicsDevice);
+      mesh.setPositions(merged.positions);
+      mesh.setNormals(merged.normals);
+      mesh.setColors32(merged.colors);
+      mesh.setIndices(merged.indices);
+      mesh.update(pc.PRIMITIVE_TRIANGLES);
+      tile.entity.render!.meshInstances = [new pc.MeshInstance(mesh, nightGlowMaterial!)];
+      tile.entity.enabled = true;
+      tile.meshKey = meshKey;
+      tile.meshBytes = bytes;
+      owner.bytes += bytes;
+      cachedGeometryBytes += bytes;
+      memory.cpuBytes += bytes;
+      memory.gpuBytes += bytes;
+      uploadsThisFrame++;
+      maxUploadsPerFrame = Math.max(maxUploadsPerFrame, uploadsThisFrame);
+    }
+    if (!tile.entity.enabled || !shown) continue;
     rendered++;
-    const mesh = new pc.Mesh(app.graphicsDevice);
-    mesh.setPositions(merged.positions);
-    mesh.setNormals(merged.normals);
-    mesh.setColors32(merged.colors);
-    mesh.setIndices(merged.indices);
-    mesh.update(pc.PRIMITIVE_TRIANGLES);
-    tile.entity.render!.meshInstances = [new pc.MeshInstance(mesh, nightGlowMaterial!)];
-    tile.entity.enabled = true;
+    if (byCode) for (const building of tile.buildings) {
+      if (!tileLit.has(building.code)) continue;
+      if (building.code === activeInterior && building.interiorGeometry) byCode.set(building.code, "spill");
+      else if (!byCode.has(building.code)) byCode.set(building.code, "solid");
+    }
   }
+  buildingGlowKey = pendingUpload ? "" : key;
   buildingGlowStats = { lit: lit.size, rendered, tiles: buildingGlowTiles.size, night, codes: [...lit].sort() };
   buildingGlowEvidence = all.filter((building) => lit.has(building.code))
-    .map((building) => ({ code: building.code, kind: building.kind, x: building.x, z: building.z }));
+    .map(({ code, kind, x, z }) => {
+      const mode = byCode?.get(code);
+      return { code, kind, x, z, ...(mode ? { mode } : {}) };
+    });
 }
+const EMPTY_LIT_BUILDINGS: ReadonlySet<string> = new Set();
 let lastBuildingGlowCheck = 0;
 /** Read-only evidence counters for the current gated window glow. */
 let buildingGlowStats = { lit: 0, rendered: 0, tiles: 0, night: false, codes: [] as string[] };
 /** Read-only list of currently lit buildings (code + canonical source point). */
-let buildingGlowEvidence: { code: string; kind: string; x: number; z: number }[] = [];
+let buildingGlowEvidence: { code: string; kind: string; x: number; z: number; mode?: "spill" | "solid" }[] = [];
 let revision = 0,
   inFlight = 0,
   selectionDirty = true,
@@ -2869,8 +2937,11 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
       glowEntity.enabled = false;
       entity.addChild(glowEntity);
       buildingGlowTiles.set(next.jobKey, {
-        buildings: glowBuildings, entity: glowEntity,
+        buildings: glowBuildings, entity: glowEntity, meshBytes: 0,
       });
+      // Reloading the same tile key still needs its new entity's first mesh.
+      // Existing tiles retain their own signatures and avoid re-uploading.
+      buildingGlowKey = "";
     }
     const uploadSerial=++meshGroupUploads;
     const ground=next.data.terrain;
@@ -4326,7 +4397,6 @@ async function start() {
     if(nightGlowMaterial){nightGlowMaterial.opacity=glowOpacity;nightGlowMaterial.update();}
     if(lampPoolMaterial){lampPoolMaterial.opacity=.45*glowOpacity;lampPoolMaterial.update();}
     if(hadGlow!==(eveningGlow>GLOW_VISIBILITY_EPSILON))setLayers();
-    if(!deepSurfacePaused)refreshBuildingGlow(tick);
     const fpsFocus=inspection&&projectionTransition<=.001&&inspectionViewPoint(inspection.frame,inspection.pose);
     updateLocalStreetlamps(!deepSurfacePaused&&fpsFocus&&hadGlow&&glowOpacity>.1?fpsFocus:undefined,glowOpacity);
 
@@ -6373,6 +6443,7 @@ async function start() {
       if(!deepSurfacePaused)syncCaveDoor();
       syncSunkenSkirtPresentation();
       syncResidenceDoorAction();
+      if(!deepSurfacePaused)refreshBuildingGlow(simulation.tick,uploadStarted);
     }
     updateThemedWorld();
     if (layers.grid && !globeShown)
