@@ -1,6 +1,7 @@
 import type {TileGeometry} from "./geometry-core.ts";
 import {buildInspectionNativeIndex} from "./inspection-native-index.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE} from "./planet.ts";
+import {restoreRing14Contact} from "./ring14-planter-flowers.ts";
 
 type Layers=Parameters<typeof buildInspectionNativeIndex>;
 type Index=NonNullable<ReturnType<typeof buildInspectionNativeIndex>>;
@@ -21,7 +22,12 @@ export function captureInspectionTileSource(topVertices:number,data:TileGeometry
   const solid:Layers[2][number][]=[{...data.structures,groundOverlays:renderOnly,
     stairTreads:data.inspectionStairTreads,bridgeTops:data.inspectionBridgeTops},{...data.detail,stairTreads:data.inspectionRailTreads,residenceLeaves}];
   if(data.residenceGlass)solid.push(data.residenceGlass);
-  if(data.closeDetail)solid.push({...data.closeDetail,groundOverlays:data.inspectionCloseGroundOverlays});
+  const close=data.closeDetail,drawOnly=data.inspectionRing14Contact,overlays=data.inspectionCloseGroundOverlays;
+  if(drawOnly){
+    const retained=restoreRing14Contact(data);
+    if(!retained)return;
+    solid.push(retained);
+  }else if(close)solid.push({...close,groundOverlays:overlays});
   // Keep only position/index buffers and provenance, not normals, UVs or entity instances.
   const select=({positions,indices,groundOverlays,stairTreads,bridgeTops,residenceLeaves}:Layers[2][number])=>({positions,indices,groundOverlays,stairTreads,bridgeTops,residenceLeaves});
   const ground={...select(data.terrain),surfaceRanges:data.inspectionTerrainTops},shapes=solid.map(select);

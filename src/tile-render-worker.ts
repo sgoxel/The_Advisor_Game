@@ -5,6 +5,7 @@ import { appendWildernessGeometry } from "./wilderness-geometry.ts";
 import { appendCriticalSiteGeometry } from "./site-geometry.ts";
 import { buildTile } from "./geometry.ts";
 import { confirmMerchantVergeTerrain } from "./merchant-verge.ts";
+import { confirmRing14FlowerTerrain } from "./ring14-planter-flowers.ts";
 import { isGeometryLayer } from "./geometry-core.ts";
 import { convertTileGeometryToEnu } from "./render-frame.ts";
 import { refineTileSurfacePresentation } from "./surface-refinement.ts";
@@ -74,7 +75,10 @@ export async function renderTileJob(job: TileJob, started: number) {
     }
     if(job.kind==='detail'){ appendCriticalSiteGeometry(tile,data); appendWildernessGeometry(tile,data); }
     const precision = convertTileGeometryToEnu(tile, data), transfer: Transferable[] = [];
-    if(job.kind==='detail')confirmMerchantVergeTerrain(tile,data,natural.surfaceVertices);
+    if(job.kind==='detail'){
+      confirmMerchantVergeTerrain(tile,data,natural.surfaceVertices);
+      confirmRing14FlowerTerrain(tile,data,natural.surfaceVertices);
+    }
     for (const g of Object.values(data)) {
       if (!isGeometryLayer(g)) continue;
       transfer.push(g.positions.buffer,g.normals.buffer,g.colors.buffer,g.indices.buffer);
@@ -84,6 +88,7 @@ export async function renderTileJob(job: TileJob, started: number) {
       if (g.leafyWind) transfer.push(g.leafyWind.buffer);
       if (g.leafyDensityEnds) transfer.push(g.leafyDensityEnds.buffer);
     }
+    if(data.inspectionRing14Contact)transfer.push(data.inspectionRing14Contact.stock.buffer);
     for (const glow of data.nightGlowByBuilding ?? []) {
       for(const g of [glow.geometry,glow.interiorGeometry]){
         if(!g)continue;

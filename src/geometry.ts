@@ -1,5 +1,6 @@
 import {isOakfieldGarden,paintOakfieldGardenRowTop,oakfieldLeafClusters,OAKFIELD_GARDEN_TILE,GARDEN_CROP_FRACTION,GARDEN_CROP_WIDTH_M,STOCK_GARDEN_ROW_RGB} from "./stock-garden-rows.ts";
 import {CORN_COUNTER_OWNER,CORN_COUNTER_TILE,cornCounterEligible,cornCounterTray} from "./corn-counter-produce.ts";
+import {ring14Blossom,ring14FlowerOwner,RING14_DRAW_TRIANGLES,RING14_STOCK_TRIANGLES} from "./ring14-planter-flowers.ts";
 import {WORLD_SEED} from "./config.ts";
 import {marketDressingReceipts,type MarketDressingReceipt} from "./bazaar-themed-dressing.ts";
 import {nativeMarketFinish,MERCHANT_SIGN_SURVEY_M} from "./bazaar-shade-pocket.ts";
@@ -437,13 +438,26 @@ function addFlowerClump(f: Frame, lx: number, ly: number, lz: number, flower: RG
   coneAt(f, lx, ly, lz, .2 * s, .3 * s, 5, LEAF);
   coneAt(f, lx, ly + .19 * s, lz, .13 * s, .15 * s, 4, flower);
 }
-/** Stone or timber planter with soil and 3-5 seeded flower clumps; <= 55 triangles. */
-function addPlanter(f: Frame, lx: number, lz: number, dyaw: number, seed: number, w = 1.4, d = .7, h = .5) {
+type RingFlowerQueue=(start:number,end:number,draw:()=>void)=>void;
+/** Stone/timber box and soil. Preserve the original seeded flower anchors. */
+function addPlanter(f: Frame, lx: number, lz: number, dyaw: number, seed: number, w = 1.4, d = .7, h = .5, ring14?:RingFlowerQueue) {
   const r = seeded(seed), c = sub(f, lx, lz, dyaw), box = r() < .5 ? STONE : color(120, 86, 56), count = 3 + Math.floor(r() * 3),
     a = pick(r, FLOWERS), b = pick(r, FLOWERS), s = Math.min(1.3, Math.max(.7, d / .7));
   cuboid(c, 0, 0, 0, w, h, d, box, false);
   polygon(c.b, [pt(c, -w / 2, h - .05, -d / 2), pt(c, w / 2, h - .05, -d / 2), pt(c, w / 2, h - .05, d / 2), pt(c, -w / 2, h - .05, d / 2)], pt(c, 0, 0, 0), SOIL);
-  for (let i = 0; i < count; i++) addFlowerClump(c, -w / 2 + (i + .5) * w / count, h - .08, (i % 2 ? .07 : -.07) * s, i % 2 ? b : a, s);
+  const start=c.b.i.length,at=(i:number)=>-w / 2 + (i + .5) * w / count,z=(i:number)=>(i % 2 ? .07 : -.07) * s;
+  for (let i = 0; i < count; i++) addFlowerClump(c,at(i),h-.08,z(i),i % 2 ? b : a,s);
+  if(ring14&&count===3&&s===1&&c.b.i.length-start===RING14_STOCK_TRIANGLES*3){
+    const origin={...c.b.origin},rgb=(v:RGB)=>[v[0],v[1],v[2]] as const;
+    ring14(start,c.b.i.length,()=>{
+      c.b.origin=origin;
+      for(let i=0;i<count;i++){
+        const plant=sub(c,at(i),z(i),0,h-.08);
+        for(const {a:pa,b:pb,c:pc,rgb:tint} of ring14Blossom(seed,i,rgb(i%2?b:a),rgb(LEAF),rgb(LEAF_LIGHT)))
+          c.b.triangle(pt(plant,...pa),pt(plant,...pb),pt(plant,...pc),tint);
+      }
+    });
+  }
 }
 function addCrate(f: Frame, lx: number, ly: number, lz: number, dyaw: number, produce: RGB) {
   const c = sub(f, lx, lz, dyaw, ly);
@@ -1469,7 +1483,7 @@ type MarketNativeRanges = {paving(start:number,end:number):void; tread?(start:nu
   cornCounter?:CornCounterQueue};
 
 /** Draws one feature into the builders (already placed at the feature origin). */
-function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void, closedResidenceLeaf?: (range: StructureSurfaceRange) => void, residence?: ResidenceInteriorSource, market?: MarketNativeRanges, windowSpill?: Builder, nativeGardenOnlyTile = false) {
+function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void, closedResidenceLeaf?: (range: StructureSurfaceRange) => void, residence?: ResidenceInteriorSource, market?: MarketNativeRanges, windowSpill?: Builder, nativeGardenOnlyTile = false, ring14?:RingFlowerQueue) {
   const { structures, nature, detail, closeDetail, nightGlow, lampPools } = layers, close = tileSize <= 8;
   const x = 0, z = 0, y = 0, yaw = feature.yawRad || 0,
     width = feature.widthM ?? feature.footprintWidth ?? 8, depth = feature.depthM ?? feature.footprintDepth ?? 8, variant = feature.variant || 0;
@@ -1722,7 +1736,7 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
   } else if (feature.kind === "bench") {
     if (close) addBench(frameOf(closeDetail, yaw), 0, 0, 0);
   } else if (feature.kind === "planter") {
-    if (close) addPlanter(frameOf(closeDetail, yaw), 0, 0, 0, variant, feature.widthM ?? 1.4, feature.depthM ?? .7);
+    if (close) addPlanter(frameOf(closeDetail, yaw), 0, 0, 0, variant, feature.widthM ?? 1.4, feature.depthM ?? .7,.5,ring14);
   } else if (feature.kind === "notice-board") {
     if (close) addNoticeBoard(frameOf(closeDetail, yaw), variant);
   } else if (feature.kind === "trough") {
@@ -1906,6 +1920,8 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     options.includeResidenceInteriorSources && tile.size <= 8 ? [] : undefined;
   const streetDressing=nativeStreetDressingForTile(tile),city=closeCivicScope(tile);
   const stockFeatures=tile.size<=512?featuresFor(tile,tile.size>32):[];
+  const flowerOwner=ring14FlowerOwner(WORLD_SEED,tile,stockFeatures,finalSurfaceAt,sourceUnitsPerMetreAt);
+  const flowerQueue:{start:number;end:number;draw:()=>void}[]=[];
   const oneCornOwner=tile.key===CORN_COUNTER_TILE&&tile.level===17&&tile.size===2&&
     stockFeatures.filter(f=>f.code===CORN_COUNTER_OWNER).length===1;
   const marketRearDecks:{owner:typeof stockFeatures[number];range:StructureSurfaceRange}[]=[];
@@ -1980,7 +1996,8 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
           const base=result.structures.indices.length;
           inspectionStairTreads.push([base+a,base+b]);
         }:undefined,
-      }:undefined, windowSpill, tile.key===OAKFIELD_GARDEN_TILE&&tile.level===17&&tile.size===2&&stockFeatures.length===1);
+      }:undefined, windowSpill, tile.key===OAKFIELD_GARDEN_TILE&&tile.level===17&&tile.size===2&&stockFeatures.length===1,
+      feature===flowerOwner?(start,end,draw)=>flowerQueue.push({start,end,draw}):undefined);
     if(city&&feature.kind==="park"&&feature.label==="square"&&feature.widthM!==undefined&&feature.depthM!==undefined){
       civicDressing.push(...nativeTownSquareDressing({seed:WORLD_SEED,plan:city.plan,feature,tile,
         program:squareProgramFor(feature.variant,feature.widthM,feature.depthM,feature.parkShape),
@@ -2050,6 +2067,30 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     for(const draw of cornCounterArt)draw();
     if(layers.closeDetail.i.length>first)inspectionCloseGroundOverlays.push([first,layers.closeDetail.i.length]);
   }
+  let inspectionRing14Contact:TileGeometry["inspectionRing14Contact"];
+  if(flowerQueue.length===1&&flowerOwner?.yawRad!==undefined){
+    const {start,end,draw}=flowerQueue[0],b=layers.closeDetail,
+      restore=()=>[b.p.length,b.n.length,b.c.length,b.i.length] as const;
+    const [p,n,c,i]=restore();
+    // Native utility/clearance surveys above have already read the original
+    // furniture. Replace only what the renderer sees in this one span.
+    if(inspectionCloseGroundOverlays.every(([a,b])=>b<=start||a>=end)){
+      draw();
+      if(b.i.length-i===RING14_DRAW_TRIANGLES*3){
+        const stock=Uint32Array.from(b.i.slice(start,end)),art=b.i.splice(i);
+        b.i.splice(start,end-start,...art);
+        const delta=art.length-stock.length;
+        for(let k=0;k<inspectionCloseGroundOverlays.length;k++){
+          const [a,b]=inspectionCloseGroundOverlays[k];
+          if(a>=end)inspectionCloseGroundOverlays[k]=[a+delta,b+delta];
+        }
+        inspectionRing14Contact={start,end:start+art.length,stock,firstArtVertex:p/3,
+          owner:{x:flowerOwner.x,y:flowerOwner.y,z:flowerOwner.z,yawRad:flowerOwner.yawRad}};
+      }else{
+        b.p.length=p;b.n.length=n;b.c.length=c;b.i.length=i;
+      }
+    }
+  }
   return {
     terrain: result.terrain,
     ...(result.inspectionTerrainTops?{inspectionTerrainTops:result.inspectionTerrainTops}:{}),
@@ -2061,6 +2102,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     ...(roadside.length?{fpsRoadsideTrees:buildFpsLeafyRoadside(tile,roadside)}:{}),
     ...(inspectionGroundOverlays.length?{inspectionGroundOverlays}:{}),
     ...(inspectionCloseGroundOverlays.length?{inspectionCloseGroundOverlays}:{}),
+    ...(inspectionRing14Contact?{inspectionRing14Contact}:{}),
     ...(inspectionStairTreads.length?{inspectionStairTreads}:{}),
     detail: mergeGeometry(result.detail, layers.detail.finish()),
     ...(tile.size<=8?{
