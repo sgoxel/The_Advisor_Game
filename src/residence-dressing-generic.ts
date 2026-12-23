@@ -1,6 +1,7 @@
 import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE,wrapSourceX} from "./planet.ts";
 import {LocalRenderFrame} from "./render-frame.ts";
 import {residenceCondition,MILLWELL_PILOT_ID} from "./residence-lived-in-plan.ts";
+import {BRIAR_ROUND_STOOL_VISUAL} from "./briar-round-stool-art.ts";
 import {residenceDressingRecipe} from "./residence-dressing-art.ts";
 import type {ResidenceEntryWorldPoint} from "./residence-entry-placement.ts";
 import type {ResidenceInteriorSource} from "./residence-interior-source.ts";
@@ -26,6 +27,7 @@ export type GenericHomeDressingInput=Readonly<{
  access?:GenericHomeAccess; inventory?:GenericHomeInventory;
 }>;
 export type GenericHomeDressingReceipt=ResidenceDressingPlacement & Readonly<{
+ visual?:typeof BRIAR_ROUND_STOOL_VISUAL;
  owner:GenericHomeStamp;sceneCenterM:readonly [number,number,number];
  worldCenter:ResidenceEntryWorldPoint;worldFront:ResidenceEntryWorldPoint;
 }>;
@@ -252,7 +254,7 @@ function briarUpperStool(input:GenericHomeDressingInput,owner:GenericHomeStamp,
  if(!row)return;
  const [a,b,c]=row.centerM,worldCenter=p.placement.toWorld(a,c,b),worldFront=p.placement.toWorld(a+1,c,b);
  if(![worldCenter,worldFront].every(v=>finite(v.x,v.y,v.z)))return;
- return {...row,owner,sceneCenterM:row.centerM,worldCenter,worldFront};
+ return {...row,owner,sceneCenterM:row.centerM,worldCenter,worldFront,visual:BRIAR_ROUND_STOOL_VISUAL};
 }
 const axisEqual=(a:Rect,b:Rect)=>!!b&&a.every((v,i)=>close(v,b[i]));
 function meshContainsLeaf(p:Packet,key:string){
