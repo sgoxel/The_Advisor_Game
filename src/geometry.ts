@@ -1,6 +1,6 @@
 import {WORLD_SEED} from "./config.ts";
 import {marketDressingReceipts,type MarketDressingReceipt} from "./bazaar-themed-dressing.ts";
-import {nativeMarketShadePocket} from "./bazaar-shade-pocket.ts";
+import {nativeMarketFinish,MERCHANT_SIGN_SURVEY_M} from "./bazaar-shade-pocket.ts";
 import {nativeStreetDressingForTile} from "./street-dressing-native.ts";
 import {closeCivicScope,closedSquareVergeForTile,closedHomeFrontageForTile} from "./city-dressing-source.ts";
 import {nativeTownSquareDressing,type TownSquareProp} from "./town-square-dressing.ts";
@@ -1958,9 +1958,24 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     for(const {owner,range} of marketRearDecks){
       const utilities=marketUtilities.get(owner.code);
       if(!utilities||marketDressing.length>=72)continue;
-      const shade=nativeMarketShadePocket({
+      const {shade,sign}=nativeMarketFinish({
         seed:WORLD_SEED,owner,tile,deck:{mesh:structure,range},stock,utilities,
-        ground:finalSurfaceAt,
+        ground:finalSurfaceAt,presentSigns:[...civicDressing,...streetDressing],
+        civicVerge:street=>closedSquareVergeForTile(tileForPosition(street.x,street.z),[street]),
+        roleSurvey(x,z){
+          const u=sourceUnitsPerMetreAt(z),hx=u.x*MERCHANT_SIGN_SURVEY_M,hz=u.z*MERCHANT_SIGN_SURVEY_M;
+          // Four complete native L15 settlement buckets max. A polar-scale,
+          // seam, or broader survey does not authorize a replacement.
+          if(!Number.isFinite(hx)||!Number.isFinite(hz)||2*hx>=8||2*hz>=8||
+            x-hx<=-SOURCE_PRESENTATION_WIDTH*.5||x+hx>=SOURCE_PRESENTATION_WIDTH*.5)return;
+          const survey=new Map<string,Tile>();
+          for(const dx of [-hx,hx])for(const dz of [-hz,hz]){
+            const q=tileForPosition(x+dx,z+dz,15);
+            if(q.level!==15||q.size!==8)return;
+            survey.set(q.key,q);
+          }
+          return [...survey.values()].flatMap(q=>featuresFor(q,true));
+        },
         nearby(x,z){
           const nearby=new Map<string,Tile>();
           // At most four fine-profile settlement lookup buckets, read only.
@@ -1971,6 +1986,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
           return [...nearby.values()].flatMap(q=>featuresFor(q));
         },
       });
+      if(sign){const i=marketDressing.findIndex(row=>row.id===sign.id);if(i>=0)marketDressing[i]=sign;}
       if(shade)marketDressing.push(shade);
     }
   }
