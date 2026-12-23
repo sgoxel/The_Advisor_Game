@@ -2,6 +2,7 @@ import type {TileGeometry} from "./geometry-core.ts";
 import {buildInspectionNativeIndex} from "./inspection-native-index.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE} from "./planet.ts";
 import {restoreRing14Contact} from "./ring14-planter-flowers.ts";
+import {restoreCornGroundCrateContact} from "./corn-ground-crate-art.ts";
 
 type Layers=Parameters<typeof buildInspectionNativeIndex>;
 type Index=NonNullable<ReturnType<typeof buildInspectionNativeIndex>>;
@@ -23,8 +24,10 @@ export function captureInspectionTileSource(topVertices:number,data:TileGeometry
     stairTreads:data.inspectionStairTreads,bridgeTops:data.inspectionBridgeTops},{...data.detail,stairTreads:data.inspectionRailTreads,residenceLeaves}];
   if(data.residenceGlass)solid.push(data.residenceGlass);
   const close=data.closeDetail,drawOnly=data.inspectionRing14Contact,overlays=data.inspectionCloseGroundOverlays;
-  if(drawOnly){
-    const retained=restoreRing14Contact(data);
+  const cornCrates=data.inspectionCornGroundCrateContact;
+  if(drawOnly&&cornCrates)return;
+  if(drawOnly||cornCrates){
+    const retained=drawOnly?restoreRing14Contact(data):restoreCornGroundCrateContact(data);
     if(!retained)return;
     solid.push(retained);
   }else if(close)solid.push({...close,groundOverlays:overlays});

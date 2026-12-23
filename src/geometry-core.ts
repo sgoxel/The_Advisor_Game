@@ -72,6 +72,8 @@ export type TileGeometry = {
    * refer to the original vertices still in the same close-detail packet. */
   inspectionRing14Contact?:Readonly<{start:number;end:number;stock:Uint32Array;firstArtVertex:number;
     owner:Readonly<{x:number;y:number;z:number;yawRad:number}>}>;
+  /** The bounded stock contact indices before the native Corn crate art swap. */
+  inspectionCornGroundCrateContact?:import("./corn-ground-crate-art.ts").CornCrateContact;
   /** Base fine-mesh tops, excluding interleaved skirts and later water underlay. */
   inspectionTerrainTops?: readonly StructureSurfaceRange[];
   /** Top faces of explicitly authored outdoor steps and aprons in structures. */

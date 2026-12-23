@@ -89,6 +89,8 @@ export async function renderTileJob(job: TileJob, started: number) {
       if (g.leafyDensityEnds) transfer.push(g.leafyDensityEnds.buffer);
     }
     if(data.inspectionRing14Contact)transfer.push(data.inspectionRing14Contact.stock.buffer);
+    if(data.inspectionCornGroundCrateContact)
+      for(const {stock} of data.inspectionCornGroundCrateContact.spans)transfer.push(stock.buffer);
     for (const glow of data.nightGlowByBuilding ?? []) {
       for(const g of [glow.geometry,glow.interiorGeometry]){
         if(!g)continue;
