@@ -134,6 +134,17 @@ export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly s
 
   return {
     interiorId:plan.interiorId,geometry,supports,stepRisers,frontierFaces,cellCount:loaded.size,
+    // Canonical half-metre grid support and loaded real wall evidence. A
+    // front face between two native cells only exists while one is unloaded.
+    nativeCellOwner(x:number,z:number){
+      const i=Math.floor(x/S),j=Math.floor(z/S);
+      return j>=0?nearestOwner((i+.5)*S,(j+.5)*S):undefined;
+    },
+    loadedNativeWall(i:number,j:number,di:number,dj:number){
+      if(stair||j<0||Math.abs(di)+Math.abs(dj)!==1||(j===0&&dj===-1))return;
+      const cell=loaded.get(key(i,j));
+      if(cell&&!nearestOwner((i+di+.5)*S,(j+dj+.5)*S))return cell.owner;
+    },
     /** Caller supplies explicit entered cave identity; outdoor terrain, fog,
      * or a close map-marker projection cannot select this floor by height. */
     ground(x:number,z:number,enteredCaveId:string|undefined){

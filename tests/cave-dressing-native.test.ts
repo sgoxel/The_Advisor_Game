@@ -69,7 +69,9 @@ if(isMainThread){
   assert.ok(prepared.first.localGround(0,.32,mouth.interiorId));
   const native=section.nativeFixtures;assert.ok(native);
   assert.equal(native.shell,kind==="mine"?"stock-mine":"stock-cave");
-  assert.equal(native.stockLights,"none");assert.equal(prepared.first.nativeFixtures?.timber.length,0);
+  assert.equal(native.stockLights,kind==="cave"?"kerran-baked":"none");
+  assert.equal(native.rects.filter(r=>r.kind==="light").length,section.pilotTorches.length);
+  assert.equal(prepared.first.nativeFixtures?.timber.length,0);
 
   const commit:CaveDressingCommit={interiorId:mouth.interiorId,outsideSurfaceKey:tile.key,
     ownerSerial:92,displaySerial:92,collisionSerial:92,nativeSerial:15,

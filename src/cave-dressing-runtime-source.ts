@@ -26,9 +26,9 @@ export type CaveDressingWorldReceipt=Omit<UndergroundDressingReceipt,"floorYM">&
 }>;
 export type CaveDressingNativeFixtures=Readonly<{
   shell:"stock-cave"|"stock-mine";
-  /** No intrinsic fixture in this stock mesh; still collect any lights
-   * installed by an outside runtime owner under the current nativeSerial. */
-  stockLights:"none";
+  /** A recognized emitter seals its own fixture footprints in rects; any
+   * independent runtime owner must still report its fixtures separately. */
+  stockLights:"none"|"kerran-baked";
   timber:readonly MineTimberBox[];
   rects:readonly UndergroundDressingKeepout[];
 }>;
@@ -76,8 +76,9 @@ export function caveNativeDressingKeepouts(kind:UndergroundMouthKind,data:TileGe
 }
 export function certifyCaveDressingNativeFixtures(shell:CaveDressingNativeFixtures["shell"],
   roster:readonly string[],mouthFixtures:readonly UndergroundDressingKeepout[],
-  timber:readonly MineTimberBox[]):CaveDressingNativeFixtures|undefined {
+  timber:readonly MineTimberBox[],stockLights:CaveDressingNativeFixtures["stockLights"]="none"):CaveDressingNativeFixtures|undefined {
   if(timber.length>24||timber.length%3||mouthFixtures.length+timber.length>32||
+     (stockLights==="kerran-baked"&&(shell!=="stock-cave"||!mouthFixtures.some(r=>r.kind==="light")))||
      timber.some(q=>!roster.includes(q.sectionId)||!q.frameId||
        ![q.x0,q.y0,q.z0,q.x1,q.y1,q.z1].every(Number.isFinite)||q.x0>=q.x1||q.y0>=q.y1||q.z0>=q.z1))return;
   // Conservatively reserve the real footprint of each member, including
@@ -85,7 +86,7 @@ export function certifyCaveDressingNativeFixtures(shell:CaveDressingNativeFixtur
   const rects:UndergroundDressingKeepout[]=[...mouthFixtures,...timber.map(q=>({
     kind:"structure" as const,x0:q.x0,z0:q.z0,x1:q.x1,z1:q.z1,
   }))];
-  return Object.freeze({shell,stockLights:"none",timber,rects:Object.freeze(rects.map(q=>Object.freeze(q)))});
+  return Object.freeze({shell,stockLights,timber,rects:Object.freeze(rects.map(q=>Object.freeze(q)))});
 }
 export function matchesCaveDressingCommit(mouth:CaveMouthReceipt,commit:CaveDressingCommit,
     loadedSectionKey:string, sectionIds:readonly string[]){
