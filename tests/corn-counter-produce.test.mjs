@@ -6,28 +6,52 @@ import {resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 import {
  CORN_COUNTER_MAX_ADDED_TRIANGLES,CORN_COUNTER_OWNER,CORN_COUNTER_PILOT,CORN_COUNTER_SEED,CORN_COUNTER_STALLS,
- CORN_COUNTER_TILE,cornCounterEligible,cornCounterTray,
+ CORN_COUNTER_TILE,CORN_COUNTER_ORNAMENT_TRIANGLES,cornCounterEligible,cornCounterTray,
 } from "../src/corn-counter-produce.ts";
 
-test("one exact market's native slots have bounded deterministic shaped produce and tied sacks",()=>{
+test("exact Corn counter slots have deterministic closed fruit, tied sacks and two open pottery jars",()=>{
  const {widthM,depthM,variant,stallWidthM}=CORN_COUNTER_PILOT;
  const valid=[CORN_COUNTER_SEED,CORN_COUNTER_OWNER,CORN_COUNTER_TILE,widthM,depthM,variant,CORN_COUNTER_STALLS];
  assert(cornCounterEligible(...valid));
  for(const [i,other] of [[0,"Kerran"],[1,"Town Square"],[2,"another market tile"],[3,31],[4,21],[5,variant+1],[6,16]])
    assert(!cornCounterEligible(...valid.map((x,j)=>i===j?other:x)));
- const palettes=new Set(), placements=new Set();
+ const palettes=new Set(), placements=new Set(),pottery=[];
+ let totalTriangles=0;
  for(const row of [0,1])for(let n=0;n<7;n++){
    const pair=[-1,1].map(side=>cornCounterTray(CORN_COUNTER_SEED,CORN_COUNTER_OWNER,row,n,side,stallWidthM));
    assert.deepEqual(pair,[-1,1].map(side=>cornCounterTray(CORN_COUNTER_SEED,CORN_COUNTER_OWNER,row,n,side,stallWidthM)));
-   assert.deepEqual(pair.map(x=>x.protrusion).sort(),["fruit-tray","tied-sack"]);
-   assert.equal(pair.reduce((s,x)=>s+x.faces.length,0),CORN_COUNTER_MAX_ADDED_TRIANGLES);
+   const jar=pair.find(x=>x.protrusion==="pottery-jar"),changed=n===4;
+   assert.deepEqual(pair.map(x=>x.protrusion).sort(),changed?["pottery-jar","tied-sack"]:["fruit-tray","tied-sack"]);
+   const triCount=pair.reduce((s,x)=>s+x.faces.length,0);
+   assert.equal(triCount,CORN_COUNTER_MAX_ADDED_TRIANGLES-(changed?2:0));totalTriangles+=triCount;
    const fruit=pair.find(x=>x.protrusion==="fruit-tray"),sack=pair.find(x=>x.protrusion==="tied-sack");
-   assert.equal(pair[0].protrusion,["FFSSFFS","SSSFFSS"][row][n]==="F"?"fruit-tray":"tied-sack",
-     "the precise native left-hand recipe is unchanged from the first visual candidate");
-   assert.equal(fruit.faces.length,54);assert.equal(sack.faces.length,18);
+   assert.equal(pair[0].protrusion,changed?"pottery-jar": ["FFSSFFS","SSSFFSS"][row][n]==="F"?"fruit-tray":"tied-sack",
+     "the exact native fruit-bearing side is unchanged, including when showcasing pottery");
+   if(fruit)assert.equal(fruit.faces.length,54);
+   if(jar){
+     pottery.push([row,n,pair.indexOf(jar)===0?-1:1]);
+     assert.equal(jar.faces.length,52);
+     const well=jar.faces.slice(-4);
+     assert(well.every(({a,b,c,colour})=>[a,b,c].every(p=>p[1]===.163)&&
+       ((b[2]-a[2])*(c[0]-a[0])-(b[0]-a[0])*(c[2]-a[2]))>0&&colour[0]<100),
+       "the opening has a dark visible bottom 6.4cm below the lip, not a lid");
+     const edges=new Map();
+     for(const {a,b,c} of jar.faces)for(const [u,v] of [[a,b],[b,c],[c,a]]){
+       const edge=[u.join("/"),v.join("/")].sort().join("|"),present=edges.get(edge);
+       edges.set(edge,{n:(present?.n??0)+1,y0:u[1]===0&&v[1]===0});
+     }
+     assert.equal([...edges.values()].filter(e=>e.n===1&&e.y0).length,6);
+     assert([...edges.values()].every(e=>e.n===2||(e.n===1&&e.y0)),"no cracked seams except the hidden tray-contact foot");
+     assert.equal(jar.faces.filter(({a,b,c})=>[a,b,c].every(p=>p[1]===.227)).length,0,"rim is not capped");
+     const measurements=[0,.102,.184,.227].map(h=>Math.max(...jar.faces.flatMap(f=>[f.a,f.b,f.c])
+       .filter(p=>p[1]===h).map(p=>Math.hypot(p[0]-.014,p[2]-.012))));
+     assert(measurements[1]>1.6*measurements[0]&&measurements[1]>2.3*measurements[2]&&
+       measurements[3]>1.28*measurements[2],"rounded belly, narrow neck, and flared lip are all geometric");
+   }
+   assert.equal(sack.faces.length,18);
    const points=(faces)=>faces.flatMap(({a,b,c})=>[a,b,c]);
    const spread=(points,axis)=>Math.max(...points.map(p=>p[axis]))-Math.min(...points.map(p=>p[axis]));
-   for(const [block,y] of [[fruit.faces.slice(0,27),.181],[fruit.faces.slice(27),.161]]){
+   for(const [block,y] of fruit?[[fruit.faces.slice(0,27),.181],[fruit.faces.slice(27),.161]]:[]){
      const body=block.slice(0,26),broadCrown=points(body).filter(p=>p[1]>=y),belly=points(body).filter(p=>p[1]===y*.53),
        foot=points(body).filter(p=>p[1]===0);
      for(const axis of [0,2]){
@@ -64,8 +88,12 @@ test("one exact market's native slots have bounded deterministic shaped produce 
      }
    }
  }
+ assert.deepEqual(pottery,[[0,4,-1],[1,4,-1]]);
+ assert.equal(totalTriangles,CORN_COUNTER_ORNAMENT_TRIANGLES);
  assert(palettes.size>=5&&placements.size>=9,"stable authored placement still has discernible variety");
- assert(!cornCounterTray(CORN_COUNTER_SEED,CORN_COUNTER_OWNER,0,7,1,stallWidthM));
+ for(const args of [[CORN_COUNTER_SEED,CORN_COUNTER_OWNER,0,7,1,stallWidthM],
+  ["Kerran",CORN_COUNTER_OWNER,0,4,-1,stallWidthM],[CORN_COUNTER_SEED,"other",1,4,-1,stallWidthM],
+  [CORN_COUNTER_SEED,CORN_COUNTER_OWNER,0,4,-1,2.2]])assert(!cornCounterTray(...args));
 });
 
 test("actual worker emits only a Corn Market counter tail, retaining physical packet and all receipts",async t=>{
@@ -99,9 +127,10 @@ test("actual worker emits only a Corn Market counter tail, retaining physical pa
  let next;
  const selfBefore=Object.getOwnPropertyDescriptor(globalThis,"self"),fetchBefore=globalThis.fetch;
  Object.defineProperty(globalThis,"self",{configurable:true,value:{postMessage(p){next=p;}}});
- globalThis.fetch=async(input,opts)=>{
+ globalThis.fetch=async(input)=>{
    const u=typeof input==="string"?new URL(input):input instanceof URL?input:new URL(input.url);
-   return u.protocol==="file:"?new Response(await readFile(u)):fetchBefore(input,opts);
+   assert.equal(u.protocol,"file:","focused native test reads only local geometry sources");
+   return new Response(await readFile(u));
  };
  t.after(()=>{globalThis.fetch=fetchBefore;if(selfBefore)Object.defineProperty(globalThis,"self",selfBefore);
    else Reflect.deleteProperty(globalThis,"self");});
@@ -125,7 +154,7 @@ test("actual worker emits only a Corn Market counter tail, retaining physical pa
  assert(squarePacket.data.inspectionCloseGroundOverlays===undefined,"stock park outside the unique Corn pilot stays untagged");
  const [from,to]=overlays.at(-1);
  assert.equal(to,mesh.indices.length,"ornaments are exactly the terminal range");
- assert.equal(to-from,3*CORN_COUNTER_STALLS*CORN_COUNTER_MAX_ADDED_TRIANGLES);
+ assert.equal(to-from,3*CORN_COUNTER_ORNAMENT_TRIANGLES);
  const first=mesh.indices[from];
  assert(first>0&&first*3<mesh.positions.length);
  assert(mesh.indices.slice(0,from).every(i=>i<first),"no original indexed position references decorative tail");
@@ -145,15 +174,52 @@ test("actual worker emits only a Corn Market counter tail, retaining physical pa
 
  // Optional exact paired contract for local acceptance. CI without a second
  // checkout still runs the real worker and all of the structural assertions.
- if(!process.env.ADVISOR_CORN_COUNTER_STOCK_WORKTREE)return;
- const stockDir=resolve(process.env.ADVISOR_CORN_COUNTER_STOCK_WORKTREE),git=(...a)=>
+ const exactPottery=process.env.ADVISOR_CORN_POTTERY_STOCK_WORKTREE;
+ const previous=exactPottery??process.env.ADVISOR_CORN_COUNTER_STOCK_WORKTREE;
+ if(!previous)return;
+ const stockDir=resolve(previous),git=(...a)=>
    execFileSync("git",a,{cwd:stockDir,encoding:"utf8"}).trim();
- assert.equal(git("rev-parse","HEAD"),"a8b81873c43093c70baa3e597510fd95d7be86d6");
+ assert.equal(git("rev-parse","HEAD"),exactPottery?"5307904fb2a4b39e340628d156ba883d32de0faf":"a8b81873c43093c70baa3e597510fd95d7be86d6");
  assert.equal(git("status","--porcelain"),"");
  const {renderTileJob:renderStock}=await import(pathToFileURL(resolve(stockDir,"src/tile-render-worker.ts")).href);
  const stock=await render(renderStock,market),stockSquare=await render(renderStock,square),original=stock.data.closeDetail;
  const primitive=(data,without)=>Object.fromEntries(Object.entries(data).filter(([k])=>!without.includes(k)));
  assert.deepEqual(squarePacket.data,stockSquare.data,"unmodified stock park and owner receipts");
+ if(exactPottery){
+   const oldApi=await import(pathToFileURL(resolve(stockDir,"src/corn-counter-produce.ts")).href);
+   for(const {row,stall,side} of slots){
+     const next=cornCounterTray(CORN_COUNTER_SEED,CORN_COUNTER_OWNER,row,stall,side,2.6),
+       prior=oldApi.cornCounterTray(CORN_COUNTER_SEED,CORN_COUNTER_OWNER,row,stall,side,2.6);
+     assert.deepEqual(next.base,prior.base,"no new tray tint");
+     if(next.protrusion==="pottery-jar")assert.equal(prior.protrusion,"fruit-tray");
+     else assert.deepEqual(next,prior,"other market display geometry stays exact");
+   }
+   assert.deepEqual(primitive(candidate.data,["closeDetail","inspectionCloseGroundOverlays","inspectionCornGroundCrateContact"]),
+     primitive(stock.data,["closeDetail","inspectionCloseGroundOverlays","inspectionCornGroundCrateContact"]));
+   const oldCrates=restoreCornGroundCrateContact(stock.data),newContact=candidate.data.inspectionCornGroundCrateContact,
+     oldContact=stock.data.inspectionCornGroundCrateContact;
+   assert(oldCrates&&newContact&&oldContact);
+   assert.deepEqual(newContact.spans,oldContact.spans,"same exact 14 physical ground crate spans and original indices");
+   const renderedTri=(m,idx)=>Array.from(idx,i=>[...m.positions.slice(i*3,i*3+3),...m.normals.slice(i*3,i*3+3),
+     ...m.colors.slice(i*4,i*4+4)]);
+   for(const {start,end} of newContact.spans)
+     assert.deepEqual(renderedTri(draw,draw.indices.slice(start,end)),renderedTri(original,original.indices.slice(start,end)),
+       "ground crate's rendered normals, positions and tints stay byte-identical");
+   const [oldFrom,oldTo]=oldCrates.groundOverlays.at(-1);
+   assert.equal(oldFrom,from);assert.equal(oldTo-to,12);
+   assert.deepEqual(oldCrates.groundOverlays.slice(0,-1),overlays.slice(0,-1),"only the terminal render-only overlay length can differ");
+   assert.deepEqual(oldCrates.indices.subarray(0,oldFrom),mesh.indices.subarray(0,from));
+   for(const [key,cut] of [["positions",first*3],["normals",first*3],["colors",first*4]])
+     assert.deepEqual(original[key].subarray(0,cut),mesh[key].subarray(0,cut),"the stock tray, counter and other original mesh is exact");
+   const oldPacket=captureInspectionTileSource(stock.natural.surfaceVertices,stock.data);
+   // The collision superset still contains both ornamental vertex tails;
+   // these indices are explicitly filtered as the terminal draw-only range.
+   const physical=({layerArgs:[g,t,solids,factor]},tailStart)=>[g,t,solids.map((layer,i)=>
+     i===solids.length-1?{...layer,positions:layer.positions.subarray(0,first*3),indices:layer.indices.subarray(0,tailStart),
+      groundOverlays:layer.groundOverlays.slice(0,-1)}:layer),factor];
+   assert.deepEqual(physical(captured,from),physical(oldPacket,oldFrom),"same real native contact inputs after dropping either overlay");
+ }else{
+
  assert.deepEqual(primitive(candidate.data,["closeDetail","inspectionCloseGroundOverlays","inspectionCornGroundCrateContact"]),
    primitive(stock.data,["closeDetail","inspectionCloseGroundOverlays"]),"rest of native worker packet and all placement owners are byte-identical");
  assert.deepEqual(overlays.slice(0,-1),stock.data.inspectionCloseGroundOverlays);
@@ -169,6 +235,7 @@ test("actual worker emits only a Corn Market counter tail, retaining physical pa
    painted++;
  }
  assert.equal(painted,14*2*10*3,"only two old native tray cuboids per actual counter were repainted");
+ }
 
  // Walk the original fully grounded ramp forward/reverse on both native
  // worker builds, comparing the entire foot trajectory, support and flank.
