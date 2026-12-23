@@ -1,3 +1,4 @@
+import {isOakfieldGarden,paintOakfieldGardenRowTop,STOCK_GARDEN_ROW_RGB} from "./stock-garden-rows.ts";
 import {WORLD_SEED} from "./config.ts";
 import {marketDressingReceipts,type MarketDressingReceipt} from "./bazaar-themed-dressing.ts";
 import {nativeMarketFinish,MERCHANT_SIGN_SURVEY_M} from "./bazaar-shade-pocket.ts";
@@ -1764,7 +1765,12 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
   } else if (feature.kind === "garden") {
     structures.boxYaw(x, y + .02, z, width, .08, depth, yaw, color(117, 132, 71));
     if (tileSize <= 64) {
-      for (const lx of [-width * .28, 0, width * .28]) { const row = offsetLocal(x, z, yaw, lx, 0); detail.boxYaw(row.x, y + .12, row.z, .42, .3, depth * .72, yaw, color(151, 126, 62)); }
+      const cultivated=isOakfieldGarden(feature);
+      for (const [i,lx] of [-width * .28, 0, width * .28].entries()) {
+        const row = offsetLocal(x, z, yaw, lx, 0), first=detail.i.length;
+        detail.boxYaw(row.x, y + .12, row.z, .42, .3, depth * .72, yaw, STOCK_GARDEN_ROW_RGB);
+        if(cultivated)paintOakfieldGardenRowTop(detail,first,feature.variant,i);
+      }
       for (const lz of [-depth / 2, depth / 2]) { const fence = offsetLocal(x, z, yaw, 0, lz); detail.boxYaw(fence.x, y + .1, fence.z, width, .18, .16, yaw, color(92, 68, 45)); }
     }
   } else if (feature.kind === "field") {
