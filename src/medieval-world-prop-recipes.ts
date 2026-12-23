@@ -63,16 +63,23 @@ const cross=(a:Vec,b:Vec):Vec=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1
 const norm=(a:Vec):Vec=>scale(a,1/Math.hypot(...a));
 const tri=(b:MedievalWorldPropBuilder,a:Vec,c:Vec,d:Vec,k:Colour,t:AtlasSlot)=>b.quad(a,c,d,d,k,t);
 
-function tube(b:MedievalWorldPropBuilder,a:Vec,c:Vec,r0:number,r1:number,sides:number,tint:Colour,cap:Colour,slot:AtlasSlot){
+type WoodWeathering=Readonly<{
+  bark?:(sector:number)=>Colour;splitTip?:readonly number[];tipDepth?:number;
+  endgrain?:(sector:number)=>Colour;buriedBase?:true;
+}>;
+function tube(b:MedievalWorldPropBuilder,a:Vec,c:Vec,r0:number,r1:number,sides:number,tint:Colour,cap:Colour,slot:AtlasSlot,weather?:WoodWeathering){
   const axis=norm(add(c,scale(a,-1))),u=norm(cross(Math.abs(axis[1])>.75?[1,0,0]:[0,1,0],axis)),v=cross(axis,u);
   function at(p:Vec,r:number,i:number){
     const angle=i*2*Math.PI/sides;
     return add(p,add(scale(u,r*Math.cos(angle)),scale(v,r*Math.sin(angle))));
   }
+  const end=(i:number):Vec=>weather?.splitTip?add(at(c,r1,i),[0,weather.splitTip[i],0]):at(c,r1,i);
+  const heart=weather?.tipDepth?add(c,[0,-weather.tipDepth,0]):c;
   for(let i=0;i<sides;i++){
-    const n=(i+1)%sides,p=at(a,r0,i),q=at(a,r0,n),top=at(c,r1,i),topNext=at(c,r1,n);
-    b.quad(p,q,topNext,top,tint,slot);
-    tri(b,q,p,a,cap,slot);tri(b,top,topNext,c,cap,slot);
+    const n=(i+1)%sides,p=at(a,r0,i),q=at(a,r0,n),top=end(i),topNext=end(n);
+    b.quad(p,q,topNext,top,weather?.bark?.(i)??tint,slot);
+    if(!weather?.buriedBase)tri(b,q,p,a,cap,slot);
+    tri(b,top,topNext,heart,weather?.endgrain?.(i)??cap,slot);
   }
 }
 
@@ -102,22 +109,64 @@ function frond(b:MedievalWorldPropBuilder,a:number,h:number,r:number,tint:Colour
     tri(b,p,q,s,k,0);tri(b,s,q,p,k,0);
   }
 }
+const LICHEN:Colour=[126,139,80], WET_MOSS:Colour=[88,109,64], LIGHT_SPLIT:Colour=[205,161,106],
+  ROTTEN_CORE:Colour=[115,81,53], SHELF_CAP:Colour=[192,147,81], SHELF_PALE:Colour=[218,176,102],
+  SHELF_GILLS:Colour=[162,126,79], SHELF_RIM:Colour=[151,101,54];
+
+// 9 + 6 tris, replacing only the three inner root caps. Backs extend inside
+// the trunk; all visible shelf faces, including their undersides, are covered.
+function stumpShelf(b:MedievalWorldPropBuilder,side:1|-1,y:number,z:number,tapered:boolean){
+  const near=side===1?.14:-.245,far=side===1?.302:-.371;
+  const outline=tapered?
+    [[near,-.128],[far-.018*side,-.097],[far,.075],[near,.122]]:
+    [[near,-.093],[far,.004],[near,.104]];
+  const top=outline.map(([x,d],i):Vec=>[x,y+(i===0?0:.047)-(i===2?.013:0),z+d]);
+  const bottom=outline.map(([x,d],i):Vec=>[x,y-(tapered&&i===0?0:.024),z+d]);
+  const face=(a:Vec,c:Vec,d:Vec,k:Colour)=>side===1?tri(b,a,c,d,k,0):tri(b,a,d,c,k,0);
+  for(let i=1;i+1<outline.length;i++){
+    face(top[0],top[i+1],top[i],i===1?SHELF_PALE:SHELF_CAP);
+    face(bottom[0],bottom[i],bottom[i+1],SHELF_GILLS);
+  }
+  for(let i=0;i+1<outline.length;i++){
+    const a=bottom[i],c=top[i],d=top[i+1],e=bottom[i+1];
+    if(tapered&&i===0)face(a,d,e,SHELF_RIM);
+    else if(side===1)b.quad(a,c,d,e,SHELF_RIM,0);
+    else b.quad(a,e,d,c,SHELF_RIM,0);
+  }
+}
 function forest(b:MedievalWorldPropBuilder,kind:MedievalWorldPropKind,v:number){
   switch(kind){
     case "fallen-branch": {
       const s=v===1?-1:1,y=-.314+.001*v;
+      if(v===2){
+        // The same trunk retains the exact lowest vertex; reshape its two
+        // forks into separated, raised broken ends without widening the reserve.
+        tube(b,[-.414,y,-.099],[.42-.016*v,-.265,.16],.185,.053,7,BARK,LIGHT_SPLIT,0,
+          {bark:i=>i===1||i===2?LICHEN:i===3?WET_MOSS:BARK});
+        tube(b,[-.153,-.269,-.035],[.207,.05,-.372],.078,.026,5,DARKWOOD,LIGHT_SPLIT,0);
+        tube(b,[.061,-.235,.068],[.306,.195,.306],.070,.053,5,BARK,LIGHT_SPLIT,0,
+          {splitTip:[0,-.008,-.028,-.061,-.036],tipDepth:.022,bark:i=>i===2?WET_MOSS:BARK});
+        break;
+      }
       tube(b,[-.414,y,-.099*s],[.42-.016*v,-.265,.16*s],.185,.053,7,BARK,ENDGRAIN,0);
       tube(b,[-.08,-.283,.003*s],[.106,-.018,-.394*s],.075,.022,5,DARKWOOD,ENDGRAIN,0);
       tube(b,[.135,-.268,.068*s],[.342,.03,.354*s],.059,.015,5,BARK,ENDGRAIN,0);
       break;
     }
-    case "rotting-stump":
-      tube(b,[-.048,-.5,.015],[-.048,.408-v*.075,.015],.289,.202,8,BARK,ENDGRAIN,0);
+    case "rotting-stump": {
+      const rotten=v===1;
+      tube(b,[-.048,-.5,.015],[-.048,.408-v*.075,.015],.289,.202,8,BARK,ENDGRAIN,0,
+        rotten?{splitTip:[0,-.018,-.113,-.135,-.047,-.008,-.061,-.155],tipDepth:.15,
+          bark:i=>i===2||i===3?WET_MOSS:i===6?LICHEN:BARK,endgrain:i=>i%3===0?ROTTEN_CORE:LIGHT_SPLIT}:undefined);
       for(let i=0;i<3;i++){
         const a=(i+v*.37)*2*Math.PI/3;
-        tube(b,[-.04,-.36,.01],[Math.cos(a)*.4,-.454,Math.sin(a)*.38],.096,.035,5,DARKWOOD,ENDGRAIN,0);
+        // Inner cap sits entirely inside the enclosing trunk.
+        tube(b,[-.04,-.36,.01],[Math.cos(a)*.4,-.454,Math.sin(a)*.38],.096,.035,5,DARKWOOD,ENDGRAIN,0,
+          rotten?{buriedBase:true}:undefined);
       }
+      if(rotten){stumpShelf(b,1,.055,.013,true);stumpShelf(b,-1,-.13,-.035,false);}
       break;
+    }
     case "forest-fern":
       for(let i=0;i<6;i++)frond(b,i*2*Math.PI/6+v*.28,.62+((i+v)%3)*.17,.365+((i*3+v)%4)*.031,LEAF);
       break;

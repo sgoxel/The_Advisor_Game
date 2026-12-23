@@ -132,3 +132,33 @@ test("one exact native access-track cairn is tentative; stock row, pose and seri
   const far=fixture();
   assert.deepEqual(planNativeForestThemedDressing(tile,far,"baseline",true),planNativeForestThemedDressing(tile,far,"baseline"));
 });
+
+test("two genuine woodland ecology variants retain their exact crown IDs, support and poses by the Alderwick access track",()=>{
+ const cases=[
+  {patch:"1457016/775939",crown:"19835/412280",model:"fallen-branch",variant:2,
+   x:-50039.15721803742,y:43.27230984819301,z:9917.794127782052,yaw:8.76155982389474},
+  {patch:"1457074/775934",crown:"19835/412285",model:"rotting-stump",variant:1,
+   x:-50036.60965897239,y:43.2931729615755,z:9917.656591893938,yaw:6.748423141608526},
+ ] as const;
+ const tiles=cases.map(p=>tileForPosition(p.x,p.z));
+ const source=fixture(tiles.flatMap(t=>nativeForestDressingHalo(t)!.tiles));
+ const road=WORLD_SEED+"/v4/CONT/0/COUNTRY/0/SITE/0/ACCESS";
+ const station=finalSurfaceAt(-50039.32478240413,9917.54554387357);
+ assert(station.walkable&&station.water.kind==="none"&&station.deckHeight===null&&station.traversal==="road");
+ assert.equal(station.groundMaterialOwnerId,road);
+ assert.equal(station.reservedUse,road);
+ for(const [i,{patch,crown,model,variant,x,y,z,yaw}] of cases.entries()){
+  const tile=tiles[i],owner=WORLD_SEED+"/PLANET/v5/F1/L21/"+patch+"/PATCH";
+  const anchorKey=WORLD_SEED+"/FOREST/TREE/"+crown+"/ground-fringe-v1";
+  const id=JSON.stringify([WORLD_SEED,owner,"theme-prop-v1",anchorKey]);
+  assert.equal(tile.key,owner);
+  const rows=planNativeForestThemedDressing(tile,source,"native-stand",true);
+  assert.deepEqual(rows.find(row=>row.id===id),{id,anchorKey,owner,theme:"forest",model,variant,x,y,z,yaw});
+  assert.deepEqual(planNativeForestThemedDressing(tile,source,"native-stand",true),rows);
+  const surface=finalSurfaceAt(x,z);
+  assert(surface.walkable&&surface.water.kind==="none"&&surface.deckHeight===null&&surface.traversal==="open");
+  assert.equal(surface.reservedUse,null);
+  assert.equal(surface.groundHeight,y);
+  assert(finalSurfaceLocalSlopeAt(x,z)<.002);
+ }
+});
