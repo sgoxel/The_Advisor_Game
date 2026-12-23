@@ -4,6 +4,7 @@ import {buildResidenceDressing,residenceDressingRecipe,RESIDENCE_DRESSING_KINDS,
 import {buildMedievalWorldProp,MEDIEVAL_WORLD_PROP_RECIPES,type MedievalWorldPropKind} from "./medieval-world-prop-recipes.ts";
 import {buildMedievalPoiDressingArt,MEDIEVAL_POI_DRESSING_ART,type MedievalPoiDressingKind} from "./medieval-poi-dressing-art.ts";
 import {buildMedievalVesselVariant} from "./medieval-prop-vessel-variants.ts";
+import {BRIAR_ROUND_STOOL_SIZE,BRIAR_ROUND_STOOL_VISUAL,buildBriarRoundStool} from "./briar-round-stool-art.ts";
 import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
 type XYZ=readonly [number,number,number];
 type Band=0|1|2;
@@ -11,13 +12,14 @@ type Builder={quad(a:XYZ,b:XYZ,c:XYZ,d:XYZ,rgb:XYZ,band?:Band):void;box(x:number
 export type ThemedArtKey= HouseholdFrontageArt|
  {family:"market";kind:MarketPropKind;variant:0|1}|
  {family:"medieval";kind:"barrel"|"wash-basin";variant:0|1}|
- {family:"residence";kind:ResidenceDressingKind;variant:0|1}|
+ {family:"residence";kind:ResidenceDressingKind;variant:0|1;visual?:never}|
+ {family:"residence";kind:"low-stool";variant:0|1;visual:typeof BRIAR_ROUND_STOOL_VISUAL}|
  {family:"natural";kind:MedievalWorldPropKind;variant:number}|
  {family:"poi";kind:MedievalPoiDressingKind;variant:number};
 const WORLD_MAX_TRIANGLES=384;
 /** The exterior household basin is decorative, not the dynamic bowl profile. */
 export const GLAZED_BASIN_ART_SIZE_M=[.28,.17,.25] as const;
-export const themedArtId=(art:ThemedArtKey)=>art.family+"/"+art.kind+"/"+art.variant;
+export const themedArtId=(art:ThemedArtKey)=>art.family+"/"+art.kind+"/"+art.variant+(art.family==="residence"&&art.visual?"/"+art.visual:"");
 export function themedArtGeometry(art:ThemedArtKey){
  const {variant}=art;
  if(!Number.isInteger(variant)||variant<0)return undefined;
@@ -47,6 +49,9 @@ export function themedArtGeometry(art:ThemedArtKey){
  }
  case "residence":{
   if(!RESIDENCE_DRESSING_KINDS.includes(art.kind)||art.variant>1)return undefined;
+  if(art.visual===BRIAR_ROUND_STOOL_VISUAL&&art.kind==="low-stool"){
+   sizeM=BRIAR_ROUND_STOOL_SIZE;maxTriangles=76;emit=b=>buildBriarRoundStool(b.quad,variant===1);break;
+  }
   const r=residenceDressingRecipe(art.kind,variant===0?"maintained":"worn");
   sizeM=r.sizeM;maxTriangles=r.maxTriangles;emit=b=>buildResidenceDressing(b,r);break;
  }

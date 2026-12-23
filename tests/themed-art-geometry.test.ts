@@ -89,3 +89,39 @@ test("the rack ladle's iron neck intersects the handle and the actual bowl rim i
   assert.equal(themedArtGeometry({family:"residence",kind:"kitchen-rack",variant})?.triangles,240);
  }
 });
+
+test("Briar-only round stool keeps the exact decorative envelope, flat feet and recessed joints",()=>{
+ const baseline=themedArtGeometry({family:"residence",kind:"low-stool",variant:1});assert(baseline);
+ for(const variant of [0,1] as const){
+  const newKey={family:"residence",kind:"low-stool",variant,visual:"briar-round-stool"} as const;
+  const g=themedArtGeometry(newKey);assert(g);
+  assert.equal(g.triangles,76);
+  const points=(p:number[])=>Array.from({length:p.length/3},(_,i)=>p.slice(3*i,3*i+3));
+  const pts=points(g.positions),stock=points(baseline.positions),tol=1e-9;
+  assert.equal(new Set(pts.map(v=>JSON.stringify(v))).size,48);
+  for(const axis of [0,1,2]){
+   assert(Math.min(...pts.map(p=>p[axis]))>=Math.min(...stock.map(p=>p[axis]))-tol);
+   assert(Math.max(...pts.map(p=>p[axis]))<=Math.max(...stock.map(p=>p[axis]))+tol);
+  }
+  const timberU=g.uvs.filter((_,i)=>i%2===0);
+  assert(timberU.every(u=>u>=.009&&u<=1/3-.009));
+  assert.notEqual(themedArtId(newKey),themedArtId({family:"residence",kind:"low-stool",variant}));
+  assert.deepEqual(baseline,themedArtGeometry({family:"residence",kind:"low-stool",variant}));
+  const unique=[...new Map(pts.map(v=>[JSON.stringify(v),v])).values()];
+  const elevations=unique.map(p=>p[1]).sort((a,b)=>a-b).filter((v,i,list)=>i===0||Math.abs(v-list[i-1])>tol);
+  assert.equal(elevations.length,4);assert.equal(elevations[0],-.5);assert.equal(elevations[3],.5);
+  assert(Math.abs((elevations[2]-elevations[1])*.44-.001)<tol);
+  const normals=points(g.normals);
+  assert(normals.every(([x,y,z])=>Math.abs(Math.hypot(x,y,z)-1)<tol));
+  assert(normals.slice(48,84).filter(([,y])=>y>1-tol).length===18,"six outward triangles on the octagonal top");
+  for(const [x,y,z] of unique.filter(p=>Math.abs(p[1]-elevations[2])<tol)){
+   const jointHeading=(k:number)=>(k+1)*Math.PI/4;
+   const fromBottom=(y-elevations[1])/(elevations[3]-elevations[1]);
+   const seatInRadius=.18*(1+(.158/.17-1)*fromBottom);
+   for(let k=0;k<8;k++)
+    assert(x*.4*Math.cos(jointHeading(k))+z*.41*Math.sin(jointHeading(k))<seatInRadius,
+    "each of four upper leg prisms fits inside the actual octagonal seat, not just the AABB");
+   assert(y>elevations[1]);
+  }
+ }
+});

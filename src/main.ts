@@ -2406,7 +2406,11 @@ function tryResidenceOpen(){
           inventory:{stamp:installed,complete:true,fixtures:[]}});
     if(dressing.length)shell.themed={id:"residence/"+shell.id,serial:shell.serial,props:dressing.map(d=>{
       const c=d.worldCenter,q=d.worldFront,u=sourceUnitsPerMetreAt(c.z);
-      return {id:d.id,art:{family:"residence",kind:d.recipe.key,variant:d.recipe.condition==="maintained"?0:1},
+      const variant:0|1=d.recipe.condition==="maintained"?0:1;
+      const art="visual" in d&&d.visual==="briar-round-stool"&&d.recipe.key==="low-stool"
+        ? {family:"residence",kind:"low-stool",variant,visual:d.visual} as const
+        : {family:"residence" as const,kind:d.recipe.key,variant};
+      return {id:d.id,art,
         x:c.x,z:c.z,y:c.y,yaw:Math.atan2(wrapX(q.x-c.x)/u.x,(q.z-c.z)/u.z)};
     })};
   }
