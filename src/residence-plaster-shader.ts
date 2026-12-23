@@ -1,6 +1,18 @@
 /** The audited stock PlayCanvas source is gfx 2.23.0 / cfef43d only.
  * Masking must preserve the complete standard diffuse/vertex-colour formula. */
 export const PLASTER_PC_VERSION="2.23.0",PLASTER_PC_REVISION="cfef43d";
+type StockShaderState=Readonly<{hasShaderChunks:boolean;shaderChunks:Readonly<{
+ version:string;glsl:Readonly<{size:number}>;wgsl:Readonly<{size:number}>;
+}>}>;
+
+/** PlayCanvas 2.23's normal render initializes the material's shader container
+ * even for stock shading. Permit that empty container after lazy room opening,
+ * but never derive this pilot material from real custom chunks or API versions. */
+export function plasterStockShaderIsUnmodified(stock:StockShaderState):boolean{
+ if(!stock.hasShaderChunks)return true;
+ const {version,glsl,wgsl}=stock.shaderChunks;
+ return version===""&&glsl.size===0&&wgsl.size===0;
+}
 export const STOCK_GL=String.raw`
 uniform vec3 material_diffuse;
 #ifdef STD_DIFFUSEDETAIL_TEXTURE

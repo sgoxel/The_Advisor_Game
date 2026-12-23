@@ -2,11 +2,11 @@
 import * as pc from "playcanvas";
 import albedoUrl from "./hearthbrook-plaster-128.png?inline";
 import {createPlasterResourceCache} from "./residence-plaster-pilot.ts";
-import {PLASTER_GL,PLASTER_WG,PLASTER_PC_VERSION,PLASTER_PC_REVISION} from "./residence-plaster-shader.ts";
+import {PLASTER_GL,PLASTER_WG,PLASTER_PC_VERSION,PLASTER_PC_REVISION,plasterStockShaderIsUnmodified} from "./residence-plaster-shader.ts";
 
 export function createHearthbrookPlasterSurface(device:pc.GraphicsDevice,stock:pc.StandardMaterial){
  // Fail closed on an unreviewed engine update or a change to the stock material.
- if(String(pc.version)!==PLASTER_PC_VERSION||String(pc.revision)!==PLASTER_PC_REVISION||stock.hasShaderChunks||
+ if(String(pc.version)!==PLASTER_PC_VERSION||String(pc.revision)!==PLASTER_PC_REVISION||!plasterStockShaderIsUnmodified(stock)||
     stock.diffuseMap||stock.diffuseDetailMap||stock.normalMap||!stock.diffuseVertexColor||
     !["webgpu","webgl2"].includes(device.deviceType)||
     typeof globalThis.createImageBitmap!=="function"||!albedoUrl.startsWith("data:image/png;base64,"))return;

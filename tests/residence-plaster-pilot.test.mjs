@@ -6,7 +6,7 @@ import * as pc from "playcanvas";
 import ts from "typescript";
 import {PLASTER_ACTOR,PLASTER_HOME,PLASTER_OWNER,PLASTER_SEED,PLASTER_TILE,
  createPlasterResourceCache,currentPlasterStamp,hearthbrookPlasterGeometry,loadPlasterModuleIfCurrent} from "../src/residence-plaster-pilot.ts";
-import {PLASTER_GL,PLASTER_WG,PLASTER_PC_VERSION,PLASTER_PC_REVISION,STOCK_GL,STOCK_WG} from "../src/residence-plaster-shader.ts";
+import {PLASTER_GL,PLASTER_WG,PLASTER_PC_VERSION,PLASTER_PC_REVISION,STOCK_GL,STOCK_WG,plasterStockShaderIsUnmodified} from "../src/residence-plaster-shader.ts";
 
 test("exact physical Hearthbrook shell masks only its verified rear partition, never a leaf",async()=>{
  globalThis.__ADVISOR_SEED__=PLASTER_SEED;
@@ -175,4 +175,33 @@ test("gated module never requests for closed or denied entry and stale completio
  admitted=true;
  const exact={create(){}};
  assert.equal(await loadPlasterModuleIfCurrent(()=>admitted,async()=>exact),exact);
+});
+
+
+test("already-rendered stock can lazily bind plaster; real shader overrides still fail closed",async()=>{
+ const base=new pc.StandardMaterial();base.diffuseVertexColor=true;base.shininess=4;
+ assert.equal(base.hasShaderChunks,false);
+ assert(plasterStockShaderIsUnmodified(base));
+ assert.equal(base.hasShaderChunks,false,"the guard must not create a container itself");
+ const {StandardMaterialOptionsBuilder}=await import(new URL(
+  "../node_modules/playcanvas/build/playcanvas/src/scene/materials/standard-material-options-builder.js",import.meta.url));
+ const options={litOptions:{}};
+ // This is the installed SDK's actual common shader options path; use no GPU,
+ // shader compile, browser, or surrogate definition of hasShaderChunks.
+ new StandardMaterialOptionsBuilder()._updateSharedOptions(options,{clusteredLightingEnabled:false},base,0,0);
+ assert.equal(base.hasShaderChunks,true,"ordinary stock rendering now trips the old factory predicate");
+ assert.equal(options.litOptions.shaderChunks,base.shaderChunks);
+ assert(plasterStockShaderIsUnmodified(base),"an empty stock container is not a custom shader");
+ const clone=base.clone();
+ clone.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("diffusePS",PLASTER_GL);
+ assert(!plasterStockShaderIsUnmodified(clone));
+ assert(plasterStockShaderIsUnmodified(base),"clone never edits the shared stock maps");
+ clone.getShaderChunks(pc.SHADERLANGUAGE_GLSL).delete("diffusePS");
+ clone.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("normalMapPS","custom");
+ assert(!plasterStockShaderIsUnmodified(clone),"block unrelated custom chunks as well");
+ clone.getShaderChunks(pc.SHADERLANGUAGE_WGSL).clear();
+ clone.shaderChunksVersion="2.23";
+ assert(!plasterStockShaderIsUnmodified(clone),"do not assume nonstock shader ABI");
+ assert(plasterStockShaderIsUnmodified(base));
+ clone.destroy();base.destroy();
 });
