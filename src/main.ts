@@ -339,6 +339,7 @@ let projectionTransition = 0,
   detailedMaxFloat32ErrorM = 0;
 let residenceInteriorMaterial:pc.StandardMaterial|undefined;
 let mossCaveMaterial:pc.StandardMaterial|undefined;
+let kerranCaveTorchMaterial:pc.StandardMaterial|undefined;
 const mossStoneOrigin=new Float32Array(3);
 let worldMaterial: pc.StandardMaterial | undefined;
 let foliageCardMaterial: pc.StandardMaterial | undefined;
@@ -2789,7 +2790,21 @@ function syncCaveDoor(){
   if(!d.shell){
     const bytes=estimateGeometryBytes({mesh:d.packet.first.geometry});
     if(!caveUploadBudget(bytes))return;
-    const caveMaterial=pending.kind==="sunken-stair"&&isMossVisualPilot(d.plan.interiorId,true)?mossCaveMaterial??material:material;
+    let caveMaterial=pending.kind==="sunken-stair"&&isMossVisualPilot(d.plan.interiorId,true)?mossCaveMaterial??material:material;
+    if(d.packet.first.hasBakedTorchMaterial){
+      // This stock template is created only for the exact admitted pilot.
+      // Vertex alpha drives local emission without shader overrides or lamps.
+      if(!kerranCaveTorchMaterial){
+        const baked=material.clone();
+        baked.name="Kerran stock cave torch bake";
+        baked.emissive.set(1,.54,.23);
+        baked.emissiveVertexColor=true;
+        baked.emissiveVertexColorChannel="aaa";
+        baked.update();
+        kerranCaveTorchMaterial=baked;
+      }
+      caveMaterial=kerranCaveTorchMaterial;
+    }
     const mesh=uploadGeometry(d.packet.first.geometry,owner.entity,"caveInterior",caveMaterial);
     const shell=owner.entity.findByName("caveInterior") as pc.Entity|null;
     if(!mesh||!shell?.render){if(shell)shell.destroy();fail();return;}
@@ -5421,7 +5436,9 @@ async function start() {
          section.localGround(local.acrossM,local.inwardM,receipt.interiorId)?.owner!==ASH_DUNGEON_SECTION){
         cachedCaveThemed=undefined;return;
       }
-    }else if(section.nativeFixtures?.shell!==(draw.target.kind==="mine"?"stock-mine":"stock-cave")||section.nativeFixtures.stockLights!=="none"){
+    }else if(section.nativeFixtures?.shell!==(draw.target.kind==="mine"?"stock-mine":"stock-cave")||
+      (section.nativeFixtures.stockLights!=="none"&&
+       !(section.nativeFixtures.stockLights==="kerran-baked"&&section.pilotTorches.length>0))){
       cachedCaveThemed=undefined;return;
     }
     if(cachedCaveThemed?.draw===draw&&cachedCaveThemed.section===section&&cachedCaveThemed.id===id)return cachedCaveThemed.source;

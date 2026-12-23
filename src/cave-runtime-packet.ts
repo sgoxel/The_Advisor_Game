@@ -10,15 +10,17 @@ import {captureInspectionTileSource} from "./inspection-detail-cache.ts";
 import {buildInspectionNativeIndex} from "./inspection-native-index.ts";
 import {buildCaveTerrainVariant} from "./cave-terrain-variant.ts";
 import {withoutCaveLeaf,type UndergroundMouthKind} from "./cave-open-packet.ts";
-import {buildCaveShell} from "./cave-shell-mesh.ts";
+import {buildCaveShell,CAVE_CELL_M} from "./cave-shell-mesh.ts";
+import {KERRAN_CAVE_TORCH_ID,bakeKerranCaveTorches,kerranTorchKeepout,planKerranCaveTorches} from "./kerran-cave-torch-pilot.ts";
 import {readStockMineTimber} from "./mine-shell-geometry.ts";
 import {isMossVisualPilot,MOSS_TORCH,mossTorchDecoration} from "./moss-cave-visual.ts";
 import {buildCaveContact} from "./cave-shell-contact.ts";
-import {nearbyCaveSections,type CaveInteriorPlan} from "./cave-room-plan.ts";
+import {CAVE_FLOOR_GRADE,caveFloorAtDepth,nearbyCaveSections,type CaveInteriorPlan} from "./cave-room-plan.ts";
 import type {CaveMouthReceipt,CaveMouthFootprint} from "./cave-mouth-approach.ts";
 import {SUNKEN_STAIR_APERTURE_DEPTH_M,SUNKEN_STAIR_VERSION} from "./sunken-stair-approach.ts";
 import type {InspectionPoint} from "./inspection-locomotion.ts";
 import {planUndergroundThemedDressing} from "./underground-themed-dressing.ts";
+import {MEDIEVAL_WORLD_PROP_RECIPES} from "./medieval-world-prop-recipes.ts";
 import {caveNativeDressingKeepouts,caveDressingToWorld,certifyCaveDressingNativeFixtures,matchesCaveDressingCommit,
   noCaveDressingReceipts,type CaveDressingCommit,type CaveDressingNativeFixtures} from "./cave-dressing-runtime-source.ts";
 
@@ -78,13 +80,44 @@ export function prepareCaveMouthPacket(
   const nativeKeepouts=caveNativeDressingKeepouts(kind,opened,tileFrame.local,opening);
   const authoredSections=new WeakMap<object,CaveDressingNativeFixtures>();
   const stockAshSections=new WeakSet<object>();
+  const canPilot=kind==="cave"&&createSection===buildCaveShell&&mouth.interiorId===KERRAN_CAVE_TORCH_ID&&
+    nativeKeepouts?.length===1&&nativeKeepouts[0].kind==="portal";
+  let torchPlan:ReturnType<typeof planKerranCaveTorches>|null=null;
   const section=(ids:readonly string[])=>{
     const shell=createSection(plan,ids);
     const contact=shell&&buildCaveContact(shell,movement);
     if(!shell||!contact)return;
+    const loadedSectionIds=Object.freeze([...new Set(ids)].sort());
+    const authenticIds=loadedSectionIds.length===ids.length&&loadedSectionIds.every(id=>plan.rooms.some(r=>r.id===id));
     const torchGround=isMossVisualPilot(plan.interiorId,kind==="sunken-stair")?
       shell.ground(MOSS_TORCH.x,MOSS_TORCH.z,plan.interiorId):undefined;
-    const source=torchGround?mossTorchDecoration(shell.geometry,torchGround.heightM+MOSS_TORCH.aboveFloor):shell.geometry;
+    if(canPilot&&authenticIds&&torchPlan===null){
+      // Reserve existing rim art for each native room's usual streamed
+      // section. This pass is once per opened pilot packet and uses the
+      // same GRID owner, support slope, roster, and planner as the stock art.
+      const stockProps=plan.rooms.flatMap(room=>{
+        const roster=new Set(nearbyCaveSections(plan,room.id));
+        return planUndergroundThemedDressing({seed:"ADVISOR-0126-KERRAN",kind:"cave",mouth:caveMouthFootprint(mouth),
+          native:{kind:"installed-underground-section",interiorId:mouth.interiorId,sectionId:room.id,
+            outsideSurfaceKey:mouth.tileKey,serial:1,ground(x,z,enteredId){
+              const owner=shell.nativeCellOwner(x,z);
+              if(enteredId===plan.interiorId&&owner&&roster.has(owner)&&z>=0)
+                return {owner,heightM:caveFloorAtDepth(z),slope:CAVE_FLOOR_GRADE};
+            }},keepouts:{interiorId:mouth.interiorId,sectionId:room.id,serial:1,complete:true,rects:nativeKeepouts}});
+      }).map(row=>{
+        const span=MEDIEVAL_WORLD_PROP_RECIPES[row.model].footprintM;
+        return {x:row.x,z:row.z,r:Math.hypot(...span)*Math.SQRT1_2+.765};
+      });
+      torchPlan=planKerranCaveTorches(plan,CAVE_CELL_M,shell.nativeCellOwner,q=>stockProps.every(p=>
+        Math.hypot(p.x-Math.max(q.x0,Math.min(q.x1,p.x)),p.z-Math.max(q.z0,Math.min(q.z1,p.z)))>p.r));
+    }
+    const lighting=canPilot&&authenticIds?torchPlan:undefined;
+    const pilotTorches=lighting?.lamps.filter(l=>shell.loadedNativeWall(...l.cell)===l.owner)??[];
+    const source=torchGround?mossTorchDecoration(shell.geometry,torchGround.heightM+MOSS_TORCH.aboveFloor):
+      lighting?bakeKerranCaveTorches(shell.geometry,pilotTorches,(x,z)=>{
+        const owner=shell.ground(x,z,plan.interiorId)?.owner;
+        return owner&&lighting.owners.has(owner)?owner:undefined;
+      }):shell.geometry;
     const pos=new Float32Array(source.positions.length),norm=new Float32Array(source.normals.length);
     for(let i=0;i<pos.length;i+=3){
       const p=tileFrame.project(source.positions[i],source.positions[i+2],source.positions[i+1]);
@@ -95,20 +128,19 @@ export function prepareCaveMouthPacket(
       pos.set([p.x/SCALE,p.y/SCALE,p.z/SCALE],i);
       norm.set(d.map(q=>q/len),i);
     }
-    const loadedSectionIds=Object.freeze([...new Set(ids)].sort());
     // Only supported stock shell producers can certify their fixtures. An
     // override, stepped shell or shell with an injected light is not safe.
     const timber=kind==="mine"?readStockMineTimber(shell):undefined;
     const shellKind=kind==="cave"&&createSection===buildCaveShell?"stock-cave":timber?"stock-mine":undefined;
-    const nativeFixtures=shellKind&&nativeKeepouts&&!torchGround&&loadedSectionIds.length===ids.length&&
-      loadedSectionIds.every(id=>plan.rooms.some(r=>r.id===id))?
-      certifyCaveDressingNativeFixtures(shellKind,loadedSectionIds,nativeKeepouts,timber??[]):undefined;
+    const nativeFixtures=shellKind&&nativeKeepouts&&!torchGround&&authenticIds?
+      certifyCaveDressingNativeFixtures(shellKind,loadedSectionIds,[...nativeKeepouts,...pilotTorches.map(kerranTorchKeepout)],
+        timber??[],pilotTorches.length?"kerran-baked":"none"):undefined;
     const result={contact,geometry:{...source,positions:pos,normals:norm},localGround:shell.ground,
-      loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|"),nativeFixtures};
+      loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|"),nativeFixtures,pilotTorches,hasBakedTorchMaterial:!!lighting};
     if(nativeFixtures)authoredSections.set(result,nativeFixtures);
     if(kind==="sunken-stair"&&createSection===buildSunkenStairShell&&
        plan.recipeVersion===SUNKEN_STAIR_VERSION&&mouth.interiorId===ASH_DUNGEON_ID&&!torchGround&&
-       loadedSectionIds.length===ids.length&&loadedSectionIds.every(id=>plan.rooms.some(r=>r.id===id)))
+       authenticIds)
       stockAshSections.add(result);
     return result;
   };
