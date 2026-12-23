@@ -1,11 +1,12 @@
 /** Shared, opt-in native access-track verge certificate. This module only
  * certifies candidate facts: it places nothing and starts no background work. */
 import {roadDistanceAt, type Road} from "./geography.ts";
-import {CANONICAL_METRES_PER_SOURCE_UNIT as M, wrapSourceX} from "./planet.ts";
+import {CANONICAL_METRES_PER_SOURCE_UNIT as M, SOURCE_PRESENTATION_POLE_DISTANCE,sourceToLonLat,wrapSourceX} from "./planet.ts";
+import {naturalSurfaceRoadCandidates} from "./natural-surface-mesh.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {roadWidthM,ROAD_SHOULDER_M} from "./road-dimensions.ts";
 import {siteAccessRoads} from "./sites.ts";
-import {WORLD_SEED,finalSurfaceAt,nativeForestVergeRoadCandidates,roadTangentAt,tileForPosition,type Tile} from "./world-core.ts";
+import {WORLD_SEED,finalSurfaceAt,roadTangentAt,tileForPosition,type Tile} from "./world-core.ts";
 
 const stockTracks:ReadonlySet<Road>=new Set(siteAccessRoads);
 const MIN_EDGE_M=.80,MAX_EDGE_M=2.75,LANE_GAP_M=.46,PROOF_PAD_M=.025;
@@ -64,11 +65,15 @@ function prove(c:NativeForestVergeCandidate,expectedSerial:(tile:Tile)=>number|u
   current:(tile:Tile,serial:number)=>boolean):NativeForestVergeProof|undefined {
   const {x,z,footprintRadiusM:radius}=c;
   if(![x,z,radius].every(Number.isFinite)||radius<=0||radius>MAX_RADIUS_M)return;
-  const candidates=nativeForestVergeRoadCandidates(x,z);
-  if(!candidates?.length||Math.abs(wrapSourceX(x)-x)>1e-8)return;
+  // Reuse the existing native fragment index without changing its terrain
+  // owner or proof inputs. Its 268-source halo covers our 9m search here.
+  if(Math.abs(z)>=SOURCE_PRESENTATION_POLE_DISTANCE||Math.cos(sourceToLonLat(0,z).lat)<.01||
+     Math.abs(wrapSourceX(x)-x)>1e-8)return;
   const tile=tileForPosition(x,z);
   if(tile.key!==c.owner.key||c.owner.level!==tile.level||c.owner.minX!==tile.minX||
      c.owner.minZ!==tile.minZ||c.owner.size!==tile.size)return;
+  const candidates=naturalSurfaceRoadCandidates(tile);
+  if(!candidates.length||candidates.length>48||candidates.reduce((n,r)=>n+(r.centerline?.length??2),0)>8192)return;
   const ownerSerial=expectedSerial(tile);
   if(ownerSerial===undefined||!Number.isSafeInteger(ownerSerial)||ownerSerial<=0||!current(tile,ownerSerial))return;
 

@@ -282,31 +282,6 @@ const surfaceRoadIndexBytesEstimated=(surfaceRoadBuckets.size+surfaceRoadReferen
 for (const bucket of surfaceRoadBuckets.values())
   bucket.sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
 
-/** Close decoration can share the composed physical road roster without
- * importing the transport graph or copying its index. A bounded negative is
- * only certified for callers inside the documented metric/window. */
-export function nativeForestVergeRoadCandidates(x: number, z: number): readonly Road[] | undefined {
-  // At this latitude cutoff a 10 m radius spans under 66 source units,
-  // conservatively less than one 128-source bucket in either direction.
-  if (![x,z].every(Number.isFinite) || Math.abs(z)>=SOURCE_PRESENTATION_POLE_DISTANCE ||
-      Math.cos(sourceToLonLat(0,z).lat)<.01) return;
-  const bx=Math.floor(wrapSourceX(x)/ROAD_BUCKET_SIZE),bz=Math.floor(z/ROAD_BUCKET_SIZE);
-  const local=new Set<Road>();
-  let points=0;
-  for (let j=-1;j<=1;j++) for (let i=-1;i<=1;i++) {
-    const bucket=surfaceRoadBuckets.get(roadBucketKey(bx+i,bz+j));
-    if (!bucket) continue;
-    if (bucket.length>48) return; // cannot certify a truncated candidate set
-    for(const road of bucket) {
-      if(local.has(road)) continue;
-      local.add(road);
-      points+=road.centerline?.length??2;
-      if(local.size>48||points>8192) return;
-    }
-  }
-  return [...local];
-}
-
 function surfaceRoadAt(x: number, z: number, clearance = ROAD_SUPPORT_RADIUS, intercityOnly = false) {
   const wrappedX = wrapSourceX(x),
     bx = Math.floor(wrappedX / ROAD_BUCKET_SIZE),
