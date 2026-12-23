@@ -39,6 +39,8 @@ test("actual Alderwick woodland keeps seeded crest ownership, exact foot height 
   assert.equal(rows.length,1);const p=rows[0];
   assert.equal(p.model,"forest-fern");assert.equal(p.variant,2);assert.equal(p.owner,tile.key);
   assert.equal(p.anchorKey,WORLD_SEED+"/FOREST/TREE/-52496/291381/ground-fringe-v1");
+  assert.equal(p.id,JSON.stringify([WORLD_SEED,tile.key,"theme-prop-v1",p.anchorKey]));
+  assert.deepEqual([p.x,p.y,p.z,p.yaw],[-81955.39873090362,11.74073794977388,-26247.959882202278,4.405225073729336]);
   assert.ok(forestCoverForTile(tile).patches.some(q=>p.anchorKey.startsWith(q.code+"/")));
   assert.equal(p.y,finalSurfaceAt(p.x,p.z).groundHeight);
   assert.ok([...billboards.values()].reduce((n,q)=>n+q.roots.length,0)>20);
