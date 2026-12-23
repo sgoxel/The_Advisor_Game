@@ -3,6 +3,7 @@ import {planCaveInterior, type CaveInteriorPlan} from "./cave-room-plan.ts";
 import {planMineInterior} from "./mine-route-plan.ts";
 import {MEDIEVAL_WORLD_PROP_RECIPES,medievalWorldPropVariant,type MedievalWorldPropKind} from "./medieval-world-prop-recipes.ts";
 import {fitMineGradePlane,MOSS_GRADE_RACK,SHALLOW_ORE_TUB} from "./mine-grade-rack.ts";
+import {fitMossChockedCart,MOSS_CHOCKED_CART} from "./mine-chocked-handcart.ts";
 import {planWorldPropOwner, type WorldPropAnchor, type WorldPropKind, type WorldPropRecipe} from "./world-prop-placement.ts";
 
 export const UNDERGROUND_DRESSING_ZONE_LIMIT=3;
@@ -36,7 +37,7 @@ const MODELS={
   "wood-support-offcut":"mine-workbench", "debris-pile":"mine-tailings",
 } as const satisfies Partial<Record<WorldPropKind,MedievalWorldPropKind>>;
 type Kind=keyof typeof MODELS;
-type Model=typeof MODELS[Kind]|typeof MOSS_GRADE_RACK.model|typeof SHALLOW_ORE_TUB.model;
+type Model=typeof MODELS[Kind]|typeof MOSS_GRADE_RACK.model|typeof SHALLOW_ORE_TUB.model|typeof MOSS_CHOCKED_CART.model;
 export type UndergroundDressingReceipt=Readonly<{
   id:string;anchorKey:string;interiorId:string;sectionId:string;theme:"cave-natural"|"mine-worked";
   model:Model;variant:number;x:number;z:number;floorYM:number;yaw:number;
@@ -175,5 +176,26 @@ export function planUndergroundThemedDressing(input:UndergroundDressingInput):re
   rows.push({id:JSON.stringify([seed,owner,"theme-prop-v1",key]),anchorKey:key,interiorId:mouth.interiorId,
     sectionId:room.id,theme:"mine-worked",model,variant:medievalWorldPropVariant(seed,owner,key,model),
     x,z,floorYM:support.floorYM,yaw:0});
+  // Preserve the real rack and /1 pile. This deep-braced WORK socket is
+  // relative to the native chamber, opposite the installed Moss rack, not
+  // a raw world point or an allowance for generic steep-floor carts.
+  if(!moss||seed!==MOSS_CHOCKED_CART.seed||mouth.interiorId!==MOSS_CHOCKED_CART.interiorId||
+     rows.length!==UNDERGROUND_DRESSING_ZONE_LIMIT||!rows.some(p=>p.anchorKey===room.id+"/dressing-rim-v1/1"&&p.model==="mine-tailings"))
+    return rows;
+  const replace=rows.findIndex(p=>p.model==="mine-tailings"&&p.anchorKey===room.id+"/dressing-rim-v1/7");
+  if(replace<0)return rows;
+  const cart=MOSS_CHOCKED_CART,centre={x:cx+.60*r,z:cz+.50*r},
+    cartRadius=Math.hypot(cart.widthM/2+.08,cart.depthM/2+.08),
+    rackRadius=Math.hypot(pilot.widthM/2+.08,pilot.depthM/2+.08);
+  if(cart.heightM+.26>=room.clearanceM||
+     !clearance(centre.x,centre.z,cartRadius,MEDIEVAL_WORLD_PROP_RECIPES[cart.model].minPathBufferM)||
+     placed.some(p=>hitsRect(centre.x,centre.z,cartRadius,p.bounds))||
+     Math.hypot(centre.x-x,centre.z-z)<cartRadius+rackRadius)return rows;
+  const fit=fitMossChockedCart(room.id,centre,floorAt);
+  if(!fit)return rows;
+  const cartKey=room.id+"/surveyed-chocked-handcart-grade18-v1";
+  rows[replace]={id:JSON.stringify([seed,owner,"theme-prop-v1",cartKey]),anchorKey:cartKey,interiorId:mouth.interiorId,
+    sectionId:room.id,theme:"mine-worked",model:cart.model,variant:medievalWorldPropVariant(seed,owner,cartKey,cart.model),
+    ...centre,floorYM:fit.floorYM,yaw:0};
   return rows;
 }
