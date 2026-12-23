@@ -5,6 +5,7 @@ export const CORN_COUNTER_OWNER=CORN_COUNTER_SEED+"/v5/F/0/0/1/"+CORN_COUNTER_SE
 export const CORN_COUNTER_TILE=CORN_COUNTER_SEED+"/PLANET/v5/F1/L21/1602316/610417/PATCH";
 export const CORN_COUNTER_STALLS=14;
 export const CORN_COUNTER_MAX_ADDED_TRIANGLES=72;
+export const CORN_COUNTER_ORNAMENT_TRIANGLES=CORN_COUNTER_STALLS*CORN_COUNTER_MAX_ADDED_TRIANGLES-4;
 export const CORN_COUNTER_PILOT={
   widthM:28,depthM:20,stallWidthM:2.6,variant:1578535304,
 } as const;
@@ -12,7 +13,7 @@ export const CORN_COUNTER_PILOT={
 type Point=readonly [number,number,number];
 type Colour=readonly [number,number,number];
 type Face=Readonly<{a:Point;b:Point;c:Point;colour:Colour}>;
-type Tray=Readonly<{protrusion:string;base:Colour;faces:readonly Face[]}>;
+type Tray=Readonly<{protrusion:"fruit-tray"|"tied-sack"|"pottery-jar";base:Colour;faces:readonly Face[]}>;
 const WOOD:Colour[]=[[121,85,54],[132,90,54],[113,76,48]];
 const CLOTH:Colour[]=[[137,108,72],[151,120,85],[124,96,65]];
 const FRUIT:readonly (readonly [Colour,Colour,Colour])[]=[
@@ -59,6 +60,34 @@ export function cornCounterTray(seed:string,owner:string,row:0|1,stall:number,si
    });
  }
  if(fruit){
+   // One merchant per row advertises pottery. Ranking only the four inner
+   // stalls keeps the existing end stalls, both aisle approaches and RNG.
+   if(stall>=2&&stall<=5){
+     let ceramic=2,best=Infinity;
+     for(let i=2;i<=5;i++){
+       const rank=counterHash(seed+"/"+owner+"/"+row+"/"+i+"/ceramic");
+       if(rank<best){best=rank;ceramic=i;}
+     }
+     if(stall===ceramic){
+       const brown:Colour=[153,86,58],glaze:Colour=[179,143,98],interior:Colour=[96,54,37];
+       const n=6,turn=((h>>>4)&7)*.23;
+       const profile=(rx:number,rz:number,y:number):Point[]=>Array.from({length:n},(_,i)=>{
+         const theta=turn+i*Math.PI*2/n;
+         return [.014+rx*Math.cos(theta),y,.012+rz*Math.sin(theta)];
+       });
+       const bands=[profile(.11,.09,0),profile(.202,.151,.102),profile(.073,.063,.184),
+         profile(.103,.087,.227),profile(.059,.049,.163)];
+       for(let k=0;k<bands.length-1;k++)for(let i=0;i<n;i++){
+         const j=(i+1)%n,colour=k===3?shade(interior,i%2?.96:1.06):
+           k===2?shade(glaze,i%2?.96:1):shade(brown,[.91,.98,1.04,1.04,1,.95][i]);
+         quad(bands[k][i],bands[k+1][i],bands[k+1][j],bands[k][j],colour);
+       }
+       // The dark recessed well is real, not a painted disk at rim height.
+       // The foot's open bottom is hidden against the unchanged wooden tray.
+       for(let i=1;i<n-1;i++)tri(bands[4][0],bands[4][i+1],bands[4][i],interior);
+       return {protrusion:"pottery-jar",base:WOOD[h%WOOD.length],faces};
+     }
+   }
    // Closed fruit: two five-sided side bands, an outward-facing broad red
    // or ochre crown, a hidden bottom cap, and an attached 3cm-scale twig.
    // The widest ring is the middle, never the upper rim of an inverted pot.
