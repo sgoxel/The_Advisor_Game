@@ -1,6 +1,7 @@
 import {WORLD_SEED} from "./config.ts";
 import {marketDressingReceipts,type MarketDressingReceipt} from "./bazaar-themed-dressing.ts";
 import {nativeMarketFinish,MERCHANT_SIGN_SURVEY_M} from "./bazaar-shade-pocket.ts";
+import {nativeMerchantVerge} from "./merchant-verge.ts";
 import {nativeStreetDressingForTile} from "./street-dressing-native.ts";
 import {closeCivicScope,closedSquareVergeForTile,closedHomeFrontageForTile} from "./city-dressing-source.ts";
 import {nativeTownSquareDressing,type TownSquareProp} from "./town-square-dressing.ts";
@@ -1870,6 +1871,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
   const streetDressing=nativeStreetDressingForTile(tile),city=closeCivicScope(tile);
   const stockFeatures=tile.size<=512?featuresFor(tile,tile.size>32):[];
   const marketRearDecks:{owner:typeof stockFeatures[number];range:StructureSurfaceRange}[]=[];
+  const merchantStreetPaving:{street:typeof stockFeatures[number];start:number;end:number}[]=[];
   const marketUtilities=new Map<string,readonly MarketDressingReceipt[]>();
   const civicDressing:TownSquareProp[]=city?[...closedSquareVergeForTile(tile,stockFeatures)]:[];
   const frontageDressing=closedHomeFrontageForTile(tile);
@@ -1947,6 +1949,8 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     }
     if(feature.kind==="street-lamp"&&layers.lampPools.i.length>poolStart)
       streetlampPools.push({code:feature.code,x:feature.x,z:feature.z,y:feature.y,yaw:feature.yawRad,start:poolStart,end:layers.lampPools.i.length});
+    if(tile.level===17&&tile.size===2&&feature.kind==="street"&&layers.structures.i.length>start)
+      merchantStreetPaving.push({street:feature,start,end:layers.structures.i.length});
     if (tile.size <= 8 && layers.structures.i.length > start &&
         (feature.kind === "path" || feature.kind === "street" || feature.kind === "street-joint"))
       addGroundOverlay(start, layers.structures.i.length);
@@ -1990,6 +1994,14 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       if(shade)marketDressing.push(shade);
     }
   }
+  const delivery=merchantStreetPaving.length>0&&merchantStreetPaving.length<=12?merchantStreetPaving.flatMap(({street,start,end})=>{
+    const mesh=(b:Builder)=>({positions:b.p,indices:b.i}),structure=mesh(layers.structures);
+    const row=nativeMerchantVerge({seed:WORLD_SEED,tile,street,paving:{mesh:structure,start,end},
+      stock:[structure,mesh(layers.closeDetail),mesh(layers.detail),mesh(layers.nature),result.structures,result.detail,result.nature],
+      existing:[...streetDressing,...marketDressing,...civicDressing,...frontageDressing]});
+    return row?[row]:[];
+  }):[];
+  const dressedStreet=delivery.length===1?[...streetDressing,...delivery]:streetDressing;
   return {
     terrain: result.terrain,
     ...(result.inspectionTerrainTops?{inspectionTerrainTops:result.inspectionTerrainTops}:{}),
@@ -2012,7 +2024,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       chimneyMouths,
       ...(fieldCropFields.length?{fieldCropFields:Float64Array.from(fieldCropFields)}:{}),
       ...(marketDressing.length?{marketDressing}:{}),
-      ...(streetDressing.length?{streetDressing}:{}),
+      ...(dressedStreet.length?{streetDressing:dressedStreet}:{}),
       ...(civicDressing.length?{civicDressing}:{}),
       ...(frontageDressing.length?{frontageDressing}:{}),
       nightGlowByBuilding: [...windowGlows.values()]
