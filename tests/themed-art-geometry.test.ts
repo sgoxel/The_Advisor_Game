@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {themedArtGeometry,themedArtId,type ThemedArtKey} from "../src/themed-art-geometry.ts";
+import {HOUSEHOLD_FRONTAGE_ART,type HouseholdFrontageKind} from "../src/household-frontage-art.ts";
 import {MARKET_PROP_KINDS} from "../src/market-prop-art.ts";
 import {buildResidenceDressing,residenceDressingRecipe,RESIDENCE_DRESSING_KINDS} from "../src/residence-dressing-art.ts";
 import {MEDIEVAL_WORLD_PROP_RECIPES,type MedievalWorldPropKind} from "../src/medieval-world-prop-recipes.ts";
@@ -10,12 +11,13 @@ test("every published recipe shape fits one small atlas mesh and carries consist
  const keys:ThemedArtKey[]=[
   {family:"medieval",kind:"barrel",variant:0},{family:"medieval",kind:"barrel",variant:1},
   {family:"medieval",kind:"wash-basin",variant:0},{family:"medieval",kind:"wash-basin",variant:1},
+  ...(Object.keys(HOUSEHOLD_FRONTAGE_ART) as HouseholdFrontageKind[]).flatMap(kind=>([0,1] as const).map(variant=>({family:"household-frontage" as const,kind,variant}))),
   ...MARKET_PROP_KINDS.flatMap(kind=>([0,1] as const).map(variant=>({family:"market" as const,kind,variant}))),
   ...RESIDENCE_DRESSING_KINDS.flatMap(kind=>([0,1] as const).map(variant=>({family:"residence" as const,kind,variant}))),
   ...(Object.keys(MEDIEVAL_WORLD_PROP_RECIPES) as MedievalWorldPropKind[]).flatMap(kind=>Array.from({length:MEDIEVAL_WORLD_PROP_RECIPES[kind].variants},(_,variant)=>({family:"natural" as const,kind,variant}))),
   ...(Object.keys(MEDIEVAL_POI_DRESSING_ART) as MedievalPoiDressingKind[]).flatMap(kind=>[0,1].map(variant=>({family:"poi" as const,kind,variant}))),
  ];
- assert.equal(keys.length,101);assert.equal(new Set(keys.map(themedArtId)).size,101);
+ assert.equal(keys.length,107);assert.equal(new Set(keys.map(themedArtId)).size,107);
  for(const key of keys){
   const geo=themedArtGeometry(key);assert(geo,themedArtId(key));
   const n=geo.triangles*3;
