@@ -2,6 +2,7 @@
 // Sizes are full dimensions. Mesh origin is at half height above the floor.
 // UV slots use the common wood / metal / matte-grain albedo and normal atlas.
 import {MOSS_GRADE_RACK,mossGradeRackBottom,mineGradeBottom,SHALLOW_ORE_TUB} from "./mine-grade-rack.ts";
+import {CART_WHEEL,compactMineCartVertex,compactMineCartMetreVertex,compactMineCartChocks,MOSS_CHOCKED_CART} from "./mine-chocked-handcart.ts";
 type Vec=readonly [number,number,number];
 type Colour=readonly [number,number,number];
 type AtlasSlot=0|1|2;
@@ -31,6 +32,8 @@ export const MEDIEVAL_WORLD_PROP_RECIPES={
   "mine-handcart":   {theme:"mine-worked",anchor:"work-face-side",footprintM:[.91,1.35],heightM:.71,minPathBufferM:.65,maxSlopeDeg:4,weight:1,variants:2},
   "mine-tool-rack":  {theme:"mine-worked",anchor:"work-face-side",footprintM:[.86,.38],heightM:1.08,minPathBufferM:.55,maxSlopeDeg:5,weight:1,variants:2},
   // Special certified fixed-grade placement only; never a generic slope recipe.
+  "mine-handcart-grade18": {theme:"mine-worked",anchor:"work-face-side",footprintM:[MOSS_CHOCKED_CART.widthM,MOSS_CHOCKED_CART.depthM],
+    heightM:MOSS_CHOCKED_CART.heightM,minPathBufferM:.65,maxSlopeDeg:4,weight:1,variants:2},
   "mine-tool-rack-grade18": {theme:"mine-worked",anchor:"work-face-side",footprintM:[MOSS_GRADE_RACK.widthM,MOSS_GRADE_RACK.depthM],
     heightM:MOSS_GRADE_RACK.heightM,minPathBufferM:.55,maxSlopeDeg:5,weight:1,variants:2},
   "mine-sample-tub-grade18": {theme:"mine-worked",anchor:"work-face-side",footprintM:[SHALLOW_ORE_TUB.widthM,SHALLOW_ORE_TUB.depthM],
@@ -205,25 +208,51 @@ function oreSampleTub(b:MedievalWorldPropBuilder,v:number){
   rock(b,-.09,-.195,-.036,.145,.125,.35,v,v?LIME:SHALE);
   rock(b,.105,-.195,.044,.135,.15,.40,v+2,ROCK);
 }
+/** Compact-only hub facets keep the two chocks within the art cap.
+ * The original freely placed handcart keeps its exact existing geometry. */
+function oreHandcart(b:MedievalWorldPropBuilder,v:number,plank:Colour,hubSides:number){
+  b.box(0,-.163,-.098,.73,.104,.62,DARKWOOD,0);
+  for(const side of [-1,1]){
+    b.box(side*.35,.047,-.095,.074,.339,.64,plank,0);
+    b.box(0,.057,-.095+side*.299,.70,.315,.075,plank,0);
+    b.box(side*.245,-.161,.034,.082,.076,.902,DARKWOOD,0);
+    for(const z of CART_WHEEL.z){
+      const outer=side*CART_WHEEL.outerX,inner=side*CART_WHEEL.innerX;
+      tube(b,[inner,-.31,z],[outer,-.31,z],CART_WHEEL.radius,CART_WHEEL.radius,8,DARKWOOD,IRON,1);
+      tube(b,[side*.474,-.31,z],[side*.496,-.31,z],.060,.060,hubSides,IRON,PITTED,1);
+    }
+  }
+  if(v===1)rock(b,.02,-.11,-.08,.273,.204,.271,v,SHALE);
+}
+
+function chockedOreHandcart(b:MedievalWorldPropBuilder,v:number,plank:Colour){
+  const quad:MedievalWorldPropBuilder["quad"]=(a,c,d,e,tint,slot)=>
+    b.quad(compactMineCartVertex(a),compactMineCartVertex(c),compactMineCartVertex(d),compactMineCartVertex(e),tint,slot);
+  const box:MedievalWorldPropBuilder["box"]=(cx,cy,cz,w,h,d,tint,slot)=>{
+    const x=cx-w*.5,X=cx+w*.5,y=cy-h*.5,Y=cy+h*.5,z=cz-d*.5,Z=cz+d*.5;
+    quad([x,y,Z],[X,y,Z],[X,Y,Z],[x,Y,Z],tint,slot);
+    quad([X,y,z],[x,y,z],[x,Y,z],[X,Y,z],tint,slot);
+    quad([X,y,Z],[X,y,z],[X,Y,z],[X,Y,Z],tint,slot);
+    quad([x,y,z],[x,y,Z],[x,Y,Z],[x,Y,z],tint,slot);
+    quad([x,Y,Z],[X,Y,Z],[X,Y,z],[x,Y,z],tint,slot);
+    quad([x,y,z],[X,y,z],[X,y,Z],[x,y,Z],tint,slot);
+  };
+  oreHandcart({quad,box},v,plank,5);
+  for(const {left,right} of compactMineCartChocks()){
+    const [a,c,d]=left.map(compactMineCartMetreVertex),[A,C,D]=right.map(compactMineCartMetreVertex);
+    tri(b,a,c,d,ENDGRAIN,0);tri(b,A,D,C,ENDGRAIN,0);
+    b.quad(a,A,C,c,DARKWOOD,0);
+    b.quad(a,d,D,A,plank,0);
+    b.quad(c,C,D,d,DARKWOOD,0);
+  }
+}
+
 function mine(b:MedievalWorldPropBuilder,kind:MedievalWorldPropKind,v:number){
   const plank=v===0?OAK:DARKWOOD;
   switch(kind){
     case "mine-sample-tub-grade18":oreSampleTub(b,v);break;
-    case "mine-handcart": {
-      b.box(0,-.163,-.098,.73,.104,.62,DARKWOOD,0);
-      for(const side of [-1,1]){
-        b.box(side*.35,.047,-.095,.074,.339,.64,plank,0);
-        b.box(0,.057,-.095+side*.299,.70,.315,.075,plank,0);
-        b.box(side*.245,-.161,.034,.082,.076,.902,DARKWOOD,0);
-        for(const z of [-.31,.123]){
-          const outer=side*.483,inner=side*.365;
-          tube(b,[inner,-.31,z],[outer,-.31,z],.19,.19,8,DARKWOOD,IRON,1);
-          tube(b,[side*.474,-.31,z],[side*.496,-.31,z],.060,.060,6,IRON,PITTED,1);
-        }
-      }
-      if(v===1)rock(b,.02,-.11,-.08,.273,.204,.271,v,SHALE);
-      break;
-    }
+    case "mine-handcart":oreHandcart(b,v,plank,6);break;
+    case "mine-handcart-grade18":chockedOreHandcart(b,v,plank);break;
     case "mine-tool-rack":
     case "mine-tool-rack-grade18":
       toolRack(b,v,plank,kind===MOSS_GRADE_RACK.model);

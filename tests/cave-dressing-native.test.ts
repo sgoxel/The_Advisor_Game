@@ -3,13 +3,14 @@ import test from "node:test";
 import {isMainThread,parentPort,Worker,workerData} from "node:worker_threads";
 import type {Geometry} from "../src/geometry-core.ts";
 import type {CaveDressingCommit} from "../src/cave-dressing-runtime-source.ts";
+import type {UndergroundDressingInput} from "../src/underground-themed-dressing.ts";
 
 type Kind="cave"|"mine";
 const cases={
   cave:{x:-38502.90381362124,z:11674.334526029348,id:"ADVISOR-0126-KERRAN/COUNTRYSIDE/-151/45/0/ENTRANCE",
     seed:"ADVISOR-0126-KERRAN",section:"HALL",models:["cave-flowstone","cave-scree","cave-scree"]},
   mine:{x:-48508.49072508867,z:11652.718504769502,id:"ADVISOR-0126-ALDERWICK/COUNTRYSIDE/-190/45/0/ENTRANCE",
-    seed:"ADVISOR-0126-ALDERWICK",section:"WORK",models:["mine-tailings","mine-tailings","mine-tool-rack-grade18"]},
+    seed:"ADVISOR-0126-ALDERWICK",section:"WORK",models:["mine-handcart-grade18","mine-tailings","mine-tool-rack-grade18"]},
 } as const;
 const empty=():Geometry=>({positions:new Float32Array(),normals:new Float32Array(),colors:new Uint8Array(),indices:new Uint32Array()});
 
@@ -36,13 +37,14 @@ if(isMainThread){
     {convertTileGeometryToEnu,LocalRenderFrame},{inspectionTile},{caveMouthFootprint,cavePortalFrame,prepareCaveMouthPacket},
     {planCaveInterior,nearbyCaveSections},{planMineInterior},{buildMineShell,readStockMineTimber},
     {caveNativeDressingKeepouts},{CANONICAL_METRES_PER_SOURCE_UNIT:SCALE},{planUndergroundThemedDressing},
-    {MOSS_GRADE_RACK,fitMossGradeRack},
+    {MOSS_GRADE_RACK,fitMossGradeRack},{MOSS_CHOCKED_CART,compactMineCartSupports},{themedArtGeometry},{sourceUnitsPerMetreAt},
   ]=await Promise.all([
     import("../src/geometry-core.ts"),import("../src/natural-surface-mesh.ts"),import("../src/surface-refinement.ts"),
     import("../src/wilderness-geometry.ts"),import("../src/render-frame.ts"),import("../src/inspection-view.ts"),
     import("../src/cave-runtime-packet.ts"),import("../src/cave-room-plan.ts"),import("../src/mine-route-plan.ts"),
     import("../src/mine-shell-geometry.ts"),import("../src/cave-dressing-runtime-source.ts"),import("../src/planet.ts"),
     import("../src/underground-themed-dressing.ts"),import("../src/mine-grade-rack.ts"),
+    import("../src/mine-chocked-handcart.ts"),import("../src/themed-art-geometry.ts"),import("../src/physical-scale.ts"),
   ]);
   const tile=inspectionTile(site.x,site.z)!;assert.ok(tile);
   const frame=new LocalRenderFrame(site.x,site.z);
@@ -95,10 +97,11 @@ if(isMainThread){
   if(kind==="mine"){assert.equal(rails.length,data.inspectionRailTreads?.length);assert.ok(rails.every(p=>p.z1<0));}
   assert.equal(caveNativeDressingKeepouts("sunken-stair",data,tileFrame.local,{halfWidth:1.5,depth:3.6}),undefined);
   assert.equal(caveNativeDressingKeepouts(kind,{...data,inspectionRailTreads:[[1,5]]},tileFrame.local,{halfWidth:1.5,depth:3.6}),undefined);
-  const raw=planUndergroundThemedDressing({seed:site.seed,kind,mouth:foot,
+  const input:UndergroundDressingInput={seed:site.seed,kind,mouth:foot,
     native:{kind:"installed-underground-section",interiorId:mouth.interiorId,sectionId:room.id,
       outsideSurfaceKey:tile.key,serial:15,ground:section.localGround},
-    keepouts:{interiorId:mouth.interiorId,sectionId:room.id,serial:15,complete:true,rects:native.rects}});
+    keepouts:{interiorId:mouth.interiorId,sectionId:room.id,serial:15,complete:true,rects:native.rects}};
+  const raw=planUndergroundThemedDressing(input);
   if(mine){
     const rack=raw.find(p=>p.model===MOSS_GRADE_RACK.model);assert.ok(rack);
     let contacts=0;
@@ -118,7 +121,60 @@ if(isMainThread){
     ]}});
     assert.ok(!ordinary.some(p=>p.model===MOSS_GRADE_RACK.model));
     assert.deepEqual(ordinary.map(r=>r.model),["mine-tailings","mine-tailings","mine-tailings"]);
-    assert.deepEqual(ordinary.slice(0,2),rows.slice(0,2));
+    assert.deepEqual(ordinary[0],rows[0],"the original /1 pile remains");
+    const cart=raw.find(p=>p.model===MOSS_CHOCKED_CART.model);
+    assert.ok(cart&&cart.yaw===0);
+    assert.ok(raw.some(p=>p.anchorKey===room.id+"/dressing-rim-v1/1")&&
+      !raw.some(p=>p.anchorKey===room.id+"/dressing-rim-v1/7"),"only the secondary pile was replaced");
+    assert.equal(raw.length,3,"the existing zone cap includes the new prop");
+    assert.equal(cart.x,room.point[0]+.60*room.radiusM);
+    assert.equal(cart.z,room.point[1]+.50*room.radiusM);
+    const {wheels,chocks}=compactMineCartSupports(),r=MOSS_CHOCKED_CART;
+    const cr=Math.hypot(r.widthM*.5+.08,r.depthM*.5+.08),d=Math.hypot(cart.x,cart.z-room.point[1]);
+    assert.ok(d-cr>2.85/2+.65&&d+cr<room.radiusM-.12,"both unmodified native aisle/rim envelopes hold");
+    const worldCart=rows.find(p=>p.id===cart.id);assert.ok(worldCart);
+    assert.equal(worldCart.yaw,-mouth.yawRad,"the installed instance retains yaw-only rotation");
+    // Reproduce the actual shared instance transform independently of the
+    // portal's toSource helper, including its local-ENU yaw correction.
+    const point=frame.sourceToRender(worldCart.x,worldCart.z,worldCart.y+r.heightM*.5),u=sourceUnitsPerMetreAt(worldCart.z),
+      ahead=frame.sourceToRender(worldCart.x+Math.sin(worldCart.yaw)*u.x,worldCart.z+Math.cos(worldCart.yaw)*u.z,worldCart.y);
+    const yaw=Math.atan2(ahead.x-point.x,ahead.z-point.z),c=Math.cos(yaw),s=Math.sin(yaw);
+    // Verify both art palettes at the actual runtime anchor and both axes of
+    // all four wheel treads, as well as all bottom corners of both chocks.
+    for(const variant of [0,1]){
+      const g=themedArtGeometry({family:"natural",kind:r.model,variant})!;
+      assert.ok(g.triangles<=350);
+      for(let i=0;i<g.positions.length;i+=3){
+        const [x,y,z]=g.positions.slice(i,i+3),floor=section.localGround(cart.x+x*r.widthM,cart.z+z*r.depthM,mouth.interiorId);
+        assert.ok(floor?.owner===room.id&&cart.floorYM+(y+.5)*r.heightM>=floor.heightM-.000001,
+          "no cart or chock vertex penetrates the actual floor");
+      }
+      for(const [x,y,z] of [...wheels,...chocks]){
+        assert.ok(g.positions.some((v,i)=>i%3===0&&Math.abs(v*r.widthM-x)<1e-8&&
+          Math.abs((g.positions[i+1]+.5)*r.heightM-(y+r.grade*r.depthM*.5))<1e-8&&Math.abs(g.positions[i+2]*r.depthM-z)<1e-8),
+          "the measured support belongs to an actual emitted vertex");
+        const expected=worldCart.y+r.grade*r.depthM*.5+y,
+          floor=section.contact.ground(point.x*SCALE+x*c+z*s,point.z*SCALE-x*s+z*c,mouth.interiorId,expected+.04);
+        assert.ok(floor&&Math.abs(floor.heightM-expected)<.0001,"native floor touches the yaw-only instance wheel/chock");
+      }
+    }
+    // Adjacent real grade still carries the stock rack and two original piles
+    // when the new cart's space/support becomes unavailable.
+    const lightAtCart={kind:"light" as const,x0:cart.x-.015,x1:cart.x+.015,z0:cart.z-.015,z1:cart.z+.015};
+    const stockOnly=prepared.dressing(site.seed,section,{...commit,fixtures:{...commit.fixtures,rects:[lightAtCart]}});
+    assert.deepEqual(stockOnly.map(p=>p.model),["mine-tailings","mine-tailings",MOSS_GRADE_RACK.model]);
+    assert.equal(stockOnly[0].id,rows[0].id);assert.equal(stockOnly[2].id,rows[2].id);
+    assert.equal(stockOnly[1].id,ordinary[1].id);
+    const [wx,,wz]=wheels[0];
+    const supportLost={...input,native:{...input.native,ground(x:number,z:number,id:string){
+      return Math.hypot(x-cart.x-wx,z-cart.z-wz)<.001?undefined:section.localGround(x,z,id);
+    }}};
+    assert.deepEqual(planUndergroundThemedDressing(supportLost).map(p=>p.id),stockOnly.map(p=>p.id));
+    assert.ok(!planUndergroundThemedDressing({...input,seed:"ADVISOR-0126-KERRAN"}).some(p=>p.model===r.model));
+    // A nearby section from the very same installed native packet cannot
+    // acquire the cart, even with the same serial and correct owner.
+    const prior=mine.tunnelSections[2],priorSection=prepared.section(nearbyCaveSections(plan,prior));assert.ok(priorSection);
+    assert.deepEqual(prepared.dressing(site.seed,priorSection,{...commit,sectionId:prior,loadedSectionKey:priorSection.loadedSectionKey}),[]);
     const stock=buildMineShell(mine,ids)!;
     assert.deepEqual(native.timber,readStockMineTimber(stock));
     assert.equal(readStockMineTimber({...stock}),undefined);
@@ -153,8 +209,9 @@ if(isMainThread){
     assert.equal(p.y,mouth.thresholdHeightM+q.floorYM);assert.equal(p.yaw,q.yaw-mouth.yawRad);
     // The rack's art datum is its measured *downhill* edge, not its x/z
     // centre. Ordinary floor-mounted models still use the centre point.
-    const datum=q.model===MOSS_GRADE_RACK.model?
-      prepared.movement.toSource(q.x,q.z+MOSS_GRADE_RACK.depthM/2):p;
+    const depth=q.model===MOSS_GRADE_RACK.model?MOSS_GRADE_RACK.depthM:
+      q.model===MOSS_CHOCKED_CART.model?MOSS_CHOCKED_CART.depthM:0;
+    const datum=depth?prepared.movement.toSource(q.x,q.z+depth/2):p;
     const e=frame.sourceToRender(datum.x,datum.z);
     const actual=section.contact.ground(e.x*SCALE,e.z*SCALE,mouth.interiorId,p.y+.02);
     // The canonical x/z round trip goes through a nonlinear ENU projection,
