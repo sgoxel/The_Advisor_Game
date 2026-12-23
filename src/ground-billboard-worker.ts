@@ -44,7 +44,7 @@ const forestCache=createForestBillboardWorkerCache(WORLD_SEED);
 let forestSources:Promise<Parameters<typeof forestCache.run>[1]>|undefined;
 function nativeForestSources(){
  return forestSources??=Promise.all([import("./forest-dressing-native.ts"),import("./forest-cover.ts")])
-  .then(([native,{forestCoverForTile}])=>({capture:native.captureNativeForestShrubs,plan:native.planNativeForestThemedDressing,
+  .then(([native,{forestCoverForTile}])=>({capture:native.captureNativeForestShrubs,plan:(tile,source)=>native.planNativeForestThemedDressing(tile,source,"native-stand",true),
     targetHasTree:tile=>forestCoverForTile(tile).patches.length>0}));
 }
 self.onmessage=async(event:MessageEvent<GroundBillboardRequest|ForestBillboardWork>)=>{

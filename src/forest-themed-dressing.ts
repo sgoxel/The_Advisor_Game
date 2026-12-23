@@ -57,10 +57,15 @@ const MODELS={
 type Kind=keyof typeof MODELS;
 type Model=typeof MODELS[Kind];
 type Rect=Readonly<{x0:number;z0:number;x1:number;z1:number}>;
+export type ForestDressingVerge=Readonly<{
+  model:"forest-cairn"|"trail-marker";variant:number;
+  /** Tentative pending the renderer's current ground road representation. */
+  routeTiles:readonly Readonly<{key:string;serial:number}>[];
+}>;
 export type ForestDressingReceipt=Readonly<{
   id:string;anchorKey:string;owner:string;theme:"forest";model:Model;variant:number;
   /** Canonical source x/z, terrain foot y in metres, and yaw in radians. */
-  x:number;y:number;z:number;yaw:number;
+  x:number;y:number;z:number;yaw:number;verge?:ForestDressingVerge;
 }>;
 const NOT_FOREST_GROUND=new Set(["Road","Bridge","Settlement","Ocean","Lake","River","Riverbank","Sandy beach"]);
 const EPS=1e-6, WEST=-SOURCE_PRESENTATION_WIDTH/2;
@@ -78,6 +83,14 @@ function random(seed:string,key:string,purpose:string){
   const s=JSON.stringify([seed,key,purpose]);let h=2166136261;
   for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);
   h=Math.imul(h^h>>>16,0x7feb352d);h=Math.imul(h^h>>>15,0x846ca68b);return (h^h>>>16)>>>0;
+}
+const baseAdmission=(rank:number)=>rank%5<2;
+const vergeAdmission=(rank:number)=>rank%7===0;
+export function forestBaselineVergeAnchor(seed:string,anchorKey:string) {
+  const ending="/ground-fringe-v1",crown=anchorKey.slice(0,-ending.length);
+  if(!anchorKey.endsWith(ending)||!crown.startsWith(seed+"/FOREST/TREE/"))return false;
+  const rank=random(seed,crown,"admission");
+  return baseAdmission(rank)&&vergeAdmission(rank);
 }
 function pickKind(pool:readonly Kind[],ticket:number):Kind{
   const total=pool.reduce((n,k)=>n+MEDIEVAL_WORLD_PROP_RECIPES[MODELS[k]].weight,0);
@@ -163,7 +176,7 @@ export function planForestThemedDressing(input:ForestDressingInput):readonly For
     .map(c=>({c,rank:random(seed,c.code,"admission")}))
     .filter(({c})=>{const [x,z]=toLocal(c.x,c.z);return x>=0&&x<width&&z>=0&&z<depth;})
     .sort((a,b)=>a.rank-b.rank||cmp(a.c.code,b.c.code));
-  const base=owned.filter(({rank})=>rank%5<2).slice(0,FOREST_DRESSING_ANCHOR_LIMIT);
+  const base=owned.filter(({rank})=>baseAdmission(rank)).slice(0,FOREST_DRESSING_ANCHOR_LIMIT);
   const check=(x:number,z:number)=>input.readSurface(...toCanonical(x,z));
   const quota=input.density==="native-stand"&&owned.length>=4?woodlandQuota(STAND_PROBE_CORNERS.map(([a,b])=>{
     const p=check(a*width,b*depth);
@@ -177,7 +190,7 @@ export function planForestThemedDressing(input:ForestDressingInput):readonly For
     if(x<0||x>=width||z<0||z>=depth)return;
     const edge=edgeAt(x,z);
     if(edge!==undefined&&(!Number.isFinite(edge)||edge<PATH_M))return;
-    const localVerge=!extra&&edge!==undefined&&edge>=.80&&edge<=2.75&&rank%7===0;
+    const localVerge=!extra&&edge!==undefined&&edge>=.80&&edge<=2.75&&vergeAdmission(rank);
     const natural=c.family==="warm-dry-woodland"?NATURAL.filter(k=>k!=="ground-fern"):NATURAL;
     const pick=pickKind(localVerge?VERGE:natural,random(seed,c.code,"model"));
     if(extra){
@@ -196,7 +209,7 @@ export function planForestThemedDressing(input:ForestDressingInput):readonly For
   base.forEach(a=>candidate(a));
   if(quota.bonusMin!==undefined){
     // Retain the same total anchor budget; at most twelve extra root checks.
-    for(const a of owned.filter(({rank})=>rank%5>=2).slice(0,FOREST_DRESSING_ANCHOR_LIMIT)){
+    for(const a of owned.filter(({rank})=>!baseAdmission(rank)).slice(0,FOREST_DRESSING_ANCHOR_LIMIT)){
       if(anchors.length===FOREST_DRESSING_ANCHOR_LIMIT)break;
       candidate(a,true);
     }
