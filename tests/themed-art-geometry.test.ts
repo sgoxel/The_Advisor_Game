@@ -125,3 +125,30 @@ test("Briar-only round stool keeps the exact decorative envelope, flat feet and 
   }
  }
 });
+
+test("Briar round seat uses one continuous planar timber grain on the whole top cap",()=>{
+ for(const variant of [0,1] as const){
+  const g=themedArtGeometry({family:"residence",kind:"low-stool",variant,visual:"briar-round-stool"});assert(g);
+  const pts:Array<{x:number;z:number;uv:[number,number]}>=[];
+  for(let i=0;i<g.positions.length/3;i++){
+   const [x,y,z]=g.positions.slice(i*3,i*3+3);
+   const t=Math.floor(i/3)*9;
+   if(y!==.5||g.positions[t+1]!==.5||g.positions[t+4]!==.5||g.positions[t+7]!==.5)continue;
+   assert.deepEqual(g.normals.slice(i*3,i*3+3).map(v=>v||0),[0,1,0]);
+   pts.push({x,z,uv:[g.uvs[i*2],g.uvs[i*2+1]]});
+  }
+  assert.equal(pts.length,18,"same six coplanar top triangles");
+  const visited=new Map<string,readonly [number,number]>();
+  const lowX=Math.min(...pts.map(p=>p.x)),highX=Math.max(...pts.map(p=>p.x));
+  const lowZ=Math.min(...pts.map(p=>p.z)),highZ=Math.max(...pts.map(p=>p.z));
+  for(const {x,z,uv:[u,v]} of pts){
+   const key=JSON.stringify([x,z]),prior=visited.get(key);
+   if(prior)assert.deepEqual([u,v],prior,"same physical timber point always has the exact same UV");
+   visited.set(key,[u,v]);
+   assert(u>=.009-1e-12&&u<=1/3-.009+1e-12&&v>=.025-1e-12&&v<=.975+1e-12);
+   assert(Math.abs(u-(.009+(1/3-.018)*(x-lowX)/(highX-lowX)))<1e-12,"common +X grain cross-axis");
+   assert(Math.abs(v-(.025+.95*(z-lowZ)/(highZ-lowZ)))<1e-12,"common +Z longitudinal axis");
+  }
+  assert.equal(visited.size,8);
+ }
+});

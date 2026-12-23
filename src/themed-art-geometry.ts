@@ -50,7 +50,7 @@ export function themedArtGeometry(art:ThemedArtKey){
  case "residence":{
   if(!RESIDENCE_DRESSING_KINDS.includes(art.kind)||art.variant>1)return undefined;
   if(art.visual===BRIAR_ROUND_STOOL_VISUAL&&art.kind==="low-stool"){
-   sizeM=BRIAR_ROUND_STOOL_SIZE;maxTriangles=76;emit=b=>buildBriarRoundStool(b.quad,variant===1);break;
+   sizeM=BRIAR_ROUND_STOOL_SIZE;maxTriangles=76;emit=b=>buildBriarRoundStool(b.quad,variant===1,triangle);break;
   }
   const r=residenceDressingRecipe(art.kind,variant===0?"maintained":"worn");
   sizeM=r.sizeM;maxTriangles=r.maxTriangles;emit=b=>buildResidenceDressing(b,r);break;
