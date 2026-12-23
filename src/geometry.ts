@@ -1,5 +1,6 @@
 import {isOakfieldGarden,paintOakfieldGardenRowTop,oakfieldLeafClusters,OAKFIELD_GARDEN_TILE,GARDEN_CROP_FRACTION,GARDEN_CROP_WIDTH_M,STOCK_GARDEN_ROW_RGB} from "./stock-garden-rows.ts";
-import {CORN_COUNTER_OWNER,CORN_COUNTER_TILE,cornCounterEligible,cornCounterTray} from "./corn-counter-produce.ts";
+import {CORN_COUNTER_OWNER,CORN_COUNTER_TILE,CORN_COUNTER_STALLS,cornCounterEligible,cornCounterTray} from "./corn-counter-produce.ts";
+import {cornGroundCrateEligible,cornGroundCrateFaces,CORN_GROUND_STOCK_TRIS,CORN_GROUND_DRAW_TRIS} from "./corn-ground-crate-art.ts";
 import {ring14Blossom,ring14FlowerOwner,RING14_DRAW_TRIANGLES,RING14_STOCK_TRIANGLES} from "./ring14-planter-flowers.ts";
 import {WORLD_SEED} from "./config.ts";
 import {marketDressingReceipts,type MarketDressingReceipt} from "./bazaar-themed-dressing.ts";
@@ -459,10 +460,19 @@ function addPlanter(f: Frame, lx: number, lz: number, dyaw: number, seed: number
     });
   }
 }
-function addCrate(f: Frame, lx: number, ly: number, lz: number, dyaw: number, produce: RGB) {
-  const c = sub(f, lx, lz, dyaw, ly);
+type GroundCrateQueue=(start:number,end:number,draw:()=>void)=>void;
+function addCrate(f: Frame, lx: number, ly: number, lz: number, dyaw: number, produce: RGB,groundArt?:GroundCrateQueue) {
+  const c = sub(f, lx, lz, dyaw, ly),start=c.b.i.length;
   cuboid(c, 0, 0, 0, .5, .3, .4, color(150, 112, 70));
   polygon(c.b, [pt(c, -.22, .31, -.17), pt(c, .22, .31, -.17), pt(c, .22, .31, .17), pt(c, -.22, .31, .17)], pt(c, 0, 0, 0), produce);
+  if(groundArt&&c.b.i.length-start===CORN_GROUND_STOCK_TRIS*3){
+    const origin={...c.b.origin};
+    groundArt(start,c.b.i.length,()=>{
+      c.b.origin=origin;
+      for(const {a,b,c:p,color} of cornGroundCrateFaces([produce[0],produce[1],produce[2]]))
+        c.b.triangle(pt(c,...a),pt(c,...b),pt(c,...p),color);
+    });
+  }
 }
 function addBarrel(f: Frame, lx: number, ly: number, lz: number) { prism(f, lx, ly, lz, .28, .8, 6, color(122, 86, 54), true, color(96, 70, 46)); }
 function addSack(f: Frame, lx: number, ly: number, lz: number) { coneAt(f, lx, ly, lz, .24, .55, 5, BURLAP); }
@@ -590,7 +600,7 @@ function addYardProp(f: Frame, kind: string, variant: number) {
     }
   }
 }
-type CornCounterQueue=Readonly<{tile:string;owner:string;enqueue:(draw:()=>void)=>void}>;
+type CornCounterQueue=Readonly<{tile:string;owner:string;enqueue:(draw:()=>void)=>void;enqueueGround:GroundCrateQueue}>;
 type CornTrays=Readonly<{left:NonNullable<ReturnType<typeof cornCounterTray>>;
   right:NonNullable<ReturnType<typeof cornCounterTray>>;enqueue:CornCounterQueue["enqueue"]}>;
 /** Market stall facing local +z: four posts, counter, trays and striped awning. */
@@ -1314,7 +1324,10 @@ function addBazaar(f: Frame, w: number, d: number, variant: number,
       const left=nativeCorn?cornCounterTray(WORLD_SEED,nativeCorn.owner,ordinal,i,-1,stallW):undefined,
         right=nativeCorn?cornCounterTray(WORLD_SEED,nativeCorn.owner,ordinal,i,1,stallW):undefined;
       addStall(row, x, 0, 0, stallW, r,nativeCorn&&left&&right?{left,right,enqueue:nativeCorn.enqueue}:undefined);
-      addCrate(row, x - stallW / 2 + .35, 0, 1.05, .2 * (r() - .5), pick(r, PRODUCE));
+      const crateX=x-stallW/2+.35,crateZ=1.05,crateYaw=.2*(r()-.5),produce=pick(r,PRODUCE);
+      const groundArt=nativeCorn&&cornGroundCrateEligible(WORLD_SEED,nativeCorn.owner,nativeCorn.tile,w,d,variant,count,
+        ordinal,i,crateX,crateZ,crateYaw)?nativeCorn.enqueueGround:undefined;
+      addCrate(row,crateX,0,crateZ,crateYaw,produce,groundArt);
     }
   }
   for (const side of [-1, 1]) {
@@ -1927,6 +1940,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
   const marketRearDecks:{owner:typeof stockFeatures[number];range:StructureSurfaceRange}[]=[];
   const merchantStreetPaving:{street:typeof stockFeatures[number];start:number;end:number}[]=[];
   const cornCounterArt:(()=>void)[]=[];
+  const cornGroundArt:{start:number;end:number;draw:()=>void}[]=[];
   const marketUtilities=new Map<string,readonly MarketDressingReceipt[]>();
   const civicDressing:TownSquareProp[]=city?[...closedSquareVergeForTile(tile,stockFeatures)]:[];
   const frontageDressing=closedHomeFrontageForTile(tile);
@@ -1990,7 +2004,8 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       } : undefined, source, feature.service==="market" ? {
         paving: (a,b)=>inspectionCloseGroundOverlays.push([a,b]),
         cornCounter:oneCornOwner&&feature.code===CORN_COUNTER_OWNER?
-          {tile:tile.key,owner:feature.code,enqueue:draw=>cornCounterArt.push(draw)}:undefined,
+          {tile:tile.key,owner:feature.code,enqueue:draw=>cornCounterArt.push(draw),
+           enqueueGround:(start,end,draw)=>cornGroundArt.push({start,end,draw})}:undefined,
         rearDeck: tile.size===2&&(feature.widthM??0)>=24?(a,b)=>marketRearDecks.push({owner:feature,range:[a,b]}):undefined,
         tread: tile.size===2?(a,b)=>{
           const base=result.structures.indices.length;
@@ -2067,6 +2082,29 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     for(const draw of cornCounterArt)draw();
     if(layers.closeDetail.i.length>first)inspectionCloseGroundOverlays.push([first,layers.closeDetail.i.length]);
   }
+  let inspectionCornGroundCrateContact:TileGeometry["inspectionCornGroundCrateContact"];
+  if(cornGroundArt.length===CORN_COUNTER_STALLS&&flowerQueue.length===0&&cornGroundArt.every(({start,end},i)=>
+      end-start===CORN_GROUND_STOCK_TRIS*3&&(!i||cornGroundArt[i-1].end<=start)&&
+      inspectionCloseGroundOverlays.every(([a,b])=>b<=start||a>=end))){
+    const b=layers.closeDetail,[p,n,c,i]=[b.p.length,b.n.length,b.c.length,b.i.length];
+    const upgrades=cornGroundArt.map(({start,end,draw})=>{
+      const first=b.i.length;draw();
+      return {start,end,indices:b.i.slice(first),stock:Uint32Array.from(b.i.slice(start,end))};
+    });
+    b.i.length=i;
+    if(upgrades.every(q=>q.indices.length===CORN_GROUND_DRAW_TRIS*3)){
+      const delta=(CORN_GROUND_DRAW_TRIS-CORN_GROUND_STOCK_TRIS)*3;
+      for(const q of [...upgrades].reverse())b.i.splice(q.start,q.end-q.start,...q.indices);
+      const spans=upgrades.map((q,k)=>({start:q.start+k*delta,end:q.end+(k+1)*delta,stock:q.stock}));
+      for(let k=0;k<inspectionCloseGroundOverlays.length;k++){
+        const [a,z]=inspectionCloseGroundOverlays[k],offset=upgrades.filter(q=>q.end<=a).length*delta;
+        inspectionCloseGroundOverlays[k]=[a+offset,z+offset];
+      }
+      inspectionCornGroundCrateContact={baseVertices:p/3,spans};
+    }else{
+      b.p.length=p;b.n.length=n;b.c.length=c;
+    }
+  }
   let inspectionRing14Contact:TileGeometry["inspectionRing14Contact"];
   if(flowerQueue.length===1&&flowerOwner?.yawRad!==undefined){
     const {start,end,draw}=flowerQueue[0],b=layers.closeDetail,
@@ -2103,6 +2141,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     ...(inspectionGroundOverlays.length?{inspectionGroundOverlays}:{}),
     ...(inspectionCloseGroundOverlays.length?{inspectionCloseGroundOverlays}:{}),
     ...(inspectionRing14Contact?{inspectionRing14Contact}:{}),
+    ...(inspectionCornGroundCrateContact?{inspectionCornGroundCrateContact}:{}),
     ...(inspectionStairTreads.length?{inspectionStairTreads}:{}),
     detail: mergeGeometry(result.detail, layers.detail.finish()),
     ...(tile.size<=8?{

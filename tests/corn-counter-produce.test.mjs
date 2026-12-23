@@ -106,16 +106,24 @@ test("actual worker emits only a Corn Market counter tail, retaining physical pa
  t.after(()=>{globalThis.fetch=fetchBefore;if(selfBefore)Object.defineProperty(globalThis,"self",selfBefore);
    else Reflect.deleteProperty(globalThis,"self");});
  const {renderTileJob}=await import("../src/tile-render-worker.ts");
+ const {restoreCornGroundCrateContact}=await import("../src/corn-ground-crate-art.ts");
  async function render(worker,tile){
    next=undefined;
    await worker({tile,kind:"detail",includeResidenceInteriorSources:true},0);
    assert(next?.data&&next.natural,next?.error??"ordinary actual tile worker reply");
    return next;
  }
- const candidate=await render(renderTileJob,market),squarePacket=await render(renderTileJob,square),mesh=candidate.data.closeDetail;
+ const candidate=await render(renderTileJob,market),squarePacket=await render(renderTileJob,square),draw=candidate.data.closeDetail;
+ // Compare the existing counter art independently of the later, separate
+ // ground-crate visual replacement. The restored native vertex prefix is
+ // exactly the original stock shapes plus the already verified tray art.
+ const crates=restoreCornGroundCrateContact(candidate.data);
+ const mesh=crates?{...draw,positions:crates.positions,indices:crates.indices,
+   normals:draw.normals.subarray(0,crates.positions.length),colors:draw.colors.subarray(0,crates.positions.length/3*4)}:draw;
+ const overlays=crates?.groundOverlays??candidate.data.inspectionCloseGroundOverlays;
  assert(mesh&&candidate.data.inspectionCloseGroundOverlays?.length===2);
  assert(squarePacket.data.inspectionCloseGroundOverlays===undefined,"stock park outside the unique Corn pilot stays untagged");
- const [from,to]=candidate.data.inspectionCloseGroundOverlays.at(-1);
+ const [from,to]=overlays.at(-1);
  assert.equal(to,mesh.indices.length,"ornaments are exactly the terminal range");
  assert.equal(to-from,3*CORN_COUNTER_STALLS*CORN_COUNTER_MAX_ADDED_TRIANGLES);
  const first=mesh.indices[from];
@@ -146,9 +154,9 @@ test("actual worker emits only a Corn Market counter tail, retaining physical pa
  const stock=await render(renderStock,market),stockSquare=await render(renderStock,square),original=stock.data.closeDetail;
  const primitive=(data,without)=>Object.fromEntries(Object.entries(data).filter(([k])=>!without.includes(k)));
  assert.deepEqual(squarePacket.data,stockSquare.data,"unmodified stock park and owner receipts");
- assert.deepEqual(primitive(candidate.data,["closeDetail","inspectionCloseGroundOverlays"]),
+ assert.deepEqual(primitive(candidate.data,["closeDetail","inspectionCloseGroundOverlays","inspectionCornGroundCrateContact"]),
    primitive(stock.data,["closeDetail","inspectionCloseGroundOverlays"]),"rest of native worker packet and all placement owners are byte-identical");
- assert.deepEqual(candidate.data.inspectionCloseGroundOverlays.slice(0,-1),stock.data.inspectionCloseGroundOverlays);
+ assert.deepEqual(overlays.slice(0,-1),stock.data.inspectionCloseGroundOverlays);
  assert.equal(original.indices.length,from);assert.equal(original.positions.length,first*3);
  for(const key of ["positions","normals","indices"])assert.deepEqual(mesh[key].slice(0,original[key].length),original[key]);
  let painted=0;
