@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {WORLD_SEED} from "../src/config.ts";
+import type {Geometry,TileGeometry} from "../src/geometry-core.ts";
+import {MEDIEVAL_POI_DRESSING_ART as ART} from "../src/medieval-poi-dressing-art.ts";
+import {sourceUnitsPerMetreAt} from "../src/physical-scale.ts";
+import {planNativePoiDressing,type NativePoiDressingInput} from "../src/poi-dressing-native-adapter.ts";
+import {appendCriticalSiteGeometry} from "../src/site-geometry.ts";
+import {criticalSites,siteAccessRoads} from "../src/sites.ts";
+import {themedArtGeometry} from "../src/themed-art-geometry.ts";
+import {finalSurfaceAt,finalSurfaceLocalSlopeAt,tileForPosition} from "../src/world-core.ts";
+
+const OWNER="ADVISOR-0126-ALDERWICK/v4/CONT/0/COUNTRY/9/SITE/1";
+const foot="rim/landmark/9/face/1",dish="support/landmark/10/exposed-top/2";
+const id=(anchor:string)=>JSON.stringify([OWNER,"poi-themed-dressing-v1",anchor]);
+const empty=():Geometry=>({positions:new Float32Array(),normals:new Float32Array(),colors:new Uint8Array(),indices:new Uint32Array()});
+
+function native(){
+  const site=criticalSites.find(p=>p.code===OWNER);
+  assert.ok(site&&site.archetype==="way-shrine"&&site.name==="Dunvale Pilgrim Ring");
+  const tile=tileForPosition(site.x,site.z),road=siteAccessRoads.find(r=>r.code===site.access.branchCode);
+  assert.equal(tile.key,"ADVISOR-0126-ALDERWICK/PLANET/v5/F1/L21/1205993/496343/PATCH");
+  assert.ok(road);
+  const data:TileGeometry={terrain:empty(),structures:empty(),detail:empty(),nature:empty()};
+  assert.deepEqual(appendCriticalSiteGeometry(tile,data).codes,[OWNER]);
+  const input:NativePoiDressingInput={seed:WORLD_SEED,site,tile,accessRoad:road,offeringSurfaceStart:300,
+    structures:{mesh:data.structures,start:0,count:data.structures.indices.length},
+    detail:{mesh:data.detail,start:0,count:data.detail.indices.length},
+    readSurface(x,z){return {...finalSurfaceAt(x,z),slope:finalSurfaceLocalSlopeAt(x,z)};}};
+  return {data,input};
+}
+
+test("Dunvale native assembly reuses a certified low plinth in one duplicate ground marker socket",t=>{
+  const {data,input}=native();
+  assert.equal(data.structures.indices.length,390);
+  assert.equal(data.detail.indices.length,180);
+  const bounds=[data.structures.positions.slice(),data.detail.positions.slice()];
+  const rows=planNativePoiDressing(input);
+  assert.deepEqual(rows,data.poiDressing);
+  assert.deepEqual(rows.map(r=>r.model),["votive-incense-dish","offering-vessel","marked-votive-stone","shrine-plinth"]);
+  assert(rows.every(r=>r.owner===OWNER&&r.theme==="poi-shrine"));
+  assert.deepEqual(data.structures.positions,bounds[0]);
+  assert.deepEqual(data.detail.positions,bounds[1]);
+  const base=rows.find(p=>p.id===id(foot)),raised=rows.find(p=>p.id===id(dish));
+  assert.ok(base&&raised);
+  const surface=finalSurfaceAt(base.x,base.z),metric=sourceUnitsPerMetreAt(base.z);
+  const probe=(x:number,z:number)=>finalSurfaceAt(base.x+(x*Math.cos(base.yaw)+z*Math.sin(base.yaw))*metric.x,
+    base.z+(-x*Math.sin(base.yaw)+z*Math.cos(base.yaw))*metric.z);
+  const [w,d]=ART["shrine-plinth"].footprintM;
+  for(const x of [-w/2,0,w/2])for(const z of [-d/2,0,d/2]){
+    const q=probe(x,z);
+    assert.equal(q.water.kind,"none");assert(q.walkable);
+    assert.equal(q.reservedUse,OWNER);assert.equal(q.groundHeight,surface.groundHeight);
+  }
+  assert(Math.abs(base.y-ART["shrine-plinth"].heightM/2-surface.groundHeight)<1e-10);
+  assert(Math.abs(raised.y-ART["votive-incense-dish"].heightM/2-surface.groundHeight-1.02)<1e-5);
+  assert(ART["shrine-plinth"].heightM<ART["marked-votive-stone"].heightM);
+  for(const r of [base,raised]){
+    const g=themedArtGeometry({family:"poi",kind:r.model,variant:r.variant});
+    assert.ok(g&&g.uvs.some((u,i)=>i%2===0&&u>2/3));
+    assert.equal(g.triangles,r===base?64:276); // the replacement equals the old 64-triangle marker budget
+    t.diagnostic(JSON.stringify({model:r.model,variant:r.variant,triangles:g.triangles,sizeM:g.sizeM}));
+  }
+});
+
+test("Dunvale fails back to the old marker if only the wider base loses pad contact",()=>{
+  const {input}=native(),rows=planNativePoiDressing(input),base=rows.find(p=>p.id===id(foot));
+  assert.ok(base);
+  const metric=sourceUnitsPerMetreAt(input.site.z),[w,d]=ART["shrine-plinth"].footprintM;
+  const failedProbe={x:base.x+d*.5*metric.x,z:base.z-w*.5*metric.z}; // yaw = pi/2 at this stock socket
+  let failed=0;
+  const rejected=planNativePoiDressing({...input,readSurface:(x,z)=>{
+    const q=input.readSurface(x,z);
+    if(q&&Math.hypot(x-failedProbe.x,z-failedProbe.z)<1e-7){failed++;return {...q,walkable:false};}
+    return q;
+  }});
+  assert(failed>=1,"only the proposed wider base samples this exact physical corner");
+  assert.deepEqual(rejected.slice(0,3),rows.slice(0,3));
+  const old=rejected[3];
+  assert.ok(old);
+  assert.equal(old.id,base.id);assert.equal(old.x,base.x);assert.equal(old.z,base.z);assert.equal(old.yaw,base.yaw);
+  assert.equal(old.model,"marked-votive-stone");assert.equal(old.variant,0);
+  assert.deepEqual(planNativePoiDressing({...input,limit:3}),rows.slice(0,3));
+  assert.deepEqual(planNativePoiDressing({...input,tile:{...input.tile,size:4,level:16}}),[]);
+  assert.deepEqual(planNativePoiDressing({...input,offeringSurfaceStart:301}).filter(p=>p.id===id(foot)&&p.model==="shrine-plinth"),[]);
+  assert.deepEqual(planNativePoiDressing({...input,readSurface:(x,z)=>({...input.readSurface(x,z)!,reservedUse:"other-pad"})}),[]);
+});

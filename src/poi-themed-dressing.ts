@@ -44,6 +44,7 @@ export type PoiDressingReceipt=Readonly<{
 }>;
 
 const MAX_ZONE_M=16,MAX_KEEPOUTS=64,MAX_SUPPORTS=12,MAX_LANDMARKS=12,MAX_GROUND_TRIALS=32;
+const DUNVALE_PILGRIM_RING="ADVISOR-0126-ALDERWICK/v4/CONT/0/COUNTRY/9/SITE/1";
 const CLEARANCE_M=.10, MAX_GROUND_DELTA_M=.034, EPS=.00001;
 const SEASONS=["spring","summer","autumn","winter"] as const;
 const KEEPOUTS=new Set<PoiDressingKeepout["kind"]>(["landmark","detail","route","fixture"]);
@@ -241,6 +242,23 @@ export function planPoiThemedDressing(input:PoiDressingInput):readonly PoiDressi
       // nearby scene; ruins have small stable rotation variation.
       const yaw=face*(Math.PI/2)+(shrine?0:(hash(seed,site.code,id,"yaw")/4294967296-.5)*.50);
       if(place(kind,"rim/"+id,x,z,yaw))break;
+    }
+  }
+  // At the already dressed Pilgrim Ring, give the second of two duplicate
+  // markers a distinct low votive base. Re-use the same stock socket and ID;
+  // the wider footprint must pass exactly the normal pad/path/landmark and
+  // sibling checks. A missing contact preserves the old decoration.
+  if(context==="used-shrine"&&site.code===DUNVALE_PILGRIM_RING&&out.length===4&&
+     out.some(p=>p.model==="votive-incense-dish"&&p.anchorKey==="support/landmark/10/exposed-top/2")&&
+     out.some(p=>p.model==="offering-vessel"&&p.anchorKey==="support/landmark/10/exposed-top/0")&&
+     out.some(p=>p.model==="marked-votive-stone"&&p.anchorKey==="rim/landmark/5/face/0")){
+    const replace=out.findIndex(p=>p.model==="marked-votive-stone"&&p.anchorKey==="rim/landmark/9/face/1");
+    if(replace>=0){
+      const [stock]=out.splice(replace,1),[x,z]=toLocal(stock.x,stock.z);
+      if(place("shrine-plinth",stock.anchorKey,x,z,stock.yaw)){
+        const base=out.pop()!;
+        out.splice(replace,0,{...base,x:stock.x,z:stock.z});
+      }else out.splice(replace,0,stock);
     }
   }
   return out;
