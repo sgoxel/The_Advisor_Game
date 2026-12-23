@@ -1,3 +1,4 @@
+import {IRONLEY_COMPACT_ACTOR,IRONLEY_COMPACT_HOME,IRONLEY_COMPACT_SEED,IRONLEY_COMPACT_TILE} from "./residence-room-plan.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE,wrapSourceX} from "./planet.ts";
 import {LocalRenderFrame} from "./render-frame.ts";
 import {residenceCondition,MILLWELL_PILOT_ID} from "./residence-lived-in-plan.ts";
@@ -168,6 +169,11 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
    !contains(shell.ceiling.panels[0],outer)||
    measureQuad(p,frame,shell.ceiling.panels[0],shell.ceiling.yM,supportIndex*36+6,-1,EPS)===undefined)return [];
  const programme=shell.roomPlan;
+ if(programme?.layout==="ironley-compact"){
+  if(owner.seed!==IRONLEY_COMPACT_SEED||owner.interiorId!==IRONLEY_COMPACT_HOME||owner.tileKey!==IRONLEY_COMPACT_TILE||
+     access.actor!==IRONLEY_COMPACT_ACTOR||!verifyIronleyCompactHost(p,frame))return [];
+  return ironleyCompactDressing(input,owner,outer,stage[0][0]);
+ }
  if(programme){
   if(shell.storeys!==1||programme.rooms.length<2||programme.rooms.length>3||programme.partitions.length!==programme.rooms.length-1||
     !close(programme.rooms[0].near,n)||!close(programme.rooms.at(-1)!.far,f)||
@@ -257,7 +263,7 @@ function briarUpperStool(input:GenericHomeDressingInput,owner:GenericHomeStamp,
  return {...row,owner,sceneCenterM:row.centerM,worldCenter,worldFront,visual:BRIAR_ROUND_STOOL_VISUAL};
 }
 const axisEqual=(a:Rect,b:Rect)=>!!b&&a.every((v,i)=>close(v,b[i]));
-function meshContainsLeaf(p:Packet,key:string){
+function meshContainsLeaf(p:Pick<Packet,"mesh">,key:string){
  const matches=p.mesh.roomLeaves.filter(x=>x.doorKey===key);
  return matches.length===1&&Number.isInteger(matches[0].start)&&matches[0].start>=0&&
   matches[0].end-matches[0].start===36&&matches[0].end<=p.mesh.geometry.indices.length;
@@ -309,7 +315,7 @@ function rearPartitionRack(
  * doorway leaf. Validate the right box's +z face as two correctly oriented
  * triangles covering one full continuous physical rectangle, not a point ray. */
 function verifiedRearPartitionFace(
- p:Packet,frame:LocalRenderFrame,doorKey:string,left:number,right:number,z:number,roof:number,
+ p:Pick<Packet,"mesh"|"placement">,frame:LocalRenderFrame,doorKey:string,left:number,right:number,z:number,roof:number,
 ){
  const [leaf]=p.mesh.roomLeaves.filter(v=>v.doorKey===doorKey);
  if(!leaf||leaf.end-leaf.start!==36||!finite(left,right,z,roof)||left>=right||roof<=0)return false;
@@ -339,4 +345,62 @@ function verifiedRearPartitionFace(
   if((uy*(c[2]-a[2])-(b[2]-a[2])*vy)*dx+((b[0]-a[0])*vy-uy*(c[0]-a[0]))*dz<=0)return false;
  }
  return true;
+}
+
+const IRONLEY_RACK_X=1.7725, IRONLEY_RACK_SLOT="rear-partition-kitchen-rack";
+export function verifyIronleyCompactHost(p:Pick<Packet,"shell"|"mesh"|"placement">,frame:LocalRenderFrame){
+ const programme=p.shell.roomPlan;
+ if(programme?.layout!=="ironley-compact"||p.shell.storeys!==1||programme.rooms.length!==3||
+    programme.partitions.length!==2||p.mesh.roomLeaves.length!==2)return false;
+ const [front,left,rear]=programme.rooms,[nearDoor,host]=programme.partitions;
+ const roof=p.shell.clearHeightM,plane=host.z+.06,edge=host.span?.[1],along=host.opening.right;
+ const rack=residenceDressingRecipe("kitchen-rack",residenceCondition(IRONLEY_COMPACT_HOME));
+ if(edge===undefined||!rear.lateral||!close(host.z,rear.near)||!close(host.z,5.8)||
+    !close(edge,rear.lateral[1])||host.rooms[0]!==front.id||host.rooms[1]!==rear.id||
+    nearDoor.rooms[0]!==front.id||nearDoor.rooms[1]!==left.id||!close(nearDoor.z,host.z)||
+    !meshContainsLeaf(p,nearDoor.doorKey)||!meshContainsLeaf(p,host.doorKey)||
+    IRONLEY_RACK_X-rack.footprintHalfM[0]-along<rack.doorClearanceM-EPS||
+    IRONLEY_RACK_X+rack.footprintHalfM[0]>=edge-EXTERIOR_APERTURE_M)return false;
+ return verifiedRearPartitionFace(p,frame,host.doorKey,along,edge,plane,roof);
+}
+
+function ironleyCompactDressing(input:GenericHomeDressingInput,owner:GenericHomeStamp,outer:Rect,
+ measured:Readonly<{rect:Rect;key:string;lift:number}>):readonly GenericHomeDressingReceipt[]{
+ const {packet:p,source,inventory}=input,programme=p.shell.roomPlan!;
+ const [a,b]=programme.partitions,divider=programme.divider!,roof=p.shell.clearHeightM;
+ const volume=(r:Rect)=>physicalVolume(r,0,roof);
+ // Reuse the stock exterior window, threshold and access strip vetoes.
+ const exclusion=exclusionsAroundCuts(source,{...p.shell,roomPlan:undefined},outer,0,0,roof);
+ for(const door of [a,b])exclusion.push({kind:"door",bounds:volume([
+  door.opening.left,door.z-.63,door.opening.right,door.z+.78])});
+ exclusion.push({kind:"fixture",bounds:volume(divider)});
+ for(const fixture of inventory!.fixtures)exclusion.push({kind:"fixture",bounds:fixture});
+ const room0=programme.rooms[0],room1=programme.rooms[1],room2=programme.rooms[2],front=b.z+.06;
+ const authored=[
+  {room:room0,oldRoom:room0,zone:"living",kind:"travel-trunk",x:-2.16,z:1.6472,oldKey:"wall-side/-1/0"},
+  {room:room0,oldRoom:room1,zone:"wash",kind:"washstand",x:-2.16,z:4.5724,oldKey:"wall-side/-1/0"},
+  {room:room1,oldRoom:room2,zone:"larder",kind:"food-hutch",x:-2.16,z:6.9676,oldKey:"wall-side/-1/2"},
+  {room:room2,oldRoom:room2,zone:"larder",kind:"kitchen-rack",x:IRONLEY_RACK_X,z:front,oldKey:IRONLEY_RACK_SLOT},
+ ] as const;
+ const out:GenericHomeDressingReceipt[]=[];
+ for(const row of authored){
+  const wall=row.kind==="kitchen-rack",part=row.room,tokens={roomKey:part.id,storey:0},
+    [x0,x1]=part.lateral!,rect:Rect=[x0,part===room0?0:front,x1,part===room0?b.z-.06:part.far],
+    room:DressingRoom={key:part.id,storey:0,condition:residenceCondition(source.interiorId),zones:[row.zone],bounds:volume(rect)};
+  const support:DressingSupport=wall?
+    {...tokens,key:"native-right-partition/rear-face",kind:"wall",direction:0,plane:front,along0:b.opening.right,along1:x1,y0:0,y1:roof}:
+    {...tokens,key:measured.key,kind:"floor",y:0,contact:volume(clip(rect,measured.rect))};
+  const slot:DressingSlot={...tokens,key:row.kind==="washstand"?"ironley-compact/washstand":row.oldKey,supportKey:support.key,
+    zone:row.zone,allowed:[row.kind],x:row.x,y:wall?1.19:0,z:row.z,direction:wall?0:1};
+  const [granted]=planResidenceThemedDressing({seed:owner.seed,interiorId:owner.interiorId,room,
+    supports:[support],anchors:[slot],exclusions:[...exclusion,...out.map(r=>({kind:"fixture" as const,bounds:r.bounds}))],limit:1});
+  if(!granted)continue;
+  const [x,y,z]=granted.centerM,sceneCenterM=[x,y+(wall?0:measured.lift),z] as const;
+  const worldCenter=p.placement.toWorld(x,z,sceneCenterM[1]),worldFront=p.placement.toWorld(x+(wall?0:1),z+(wall?1:0),sceneCenterM[1]);
+  // Keep the installed models' historic stable identity while certifying
+  // each actual room key against the new, smaller rectangular footprint.
+  const id=JSON.stringify(["home-dressing-v1",owner.seed,owner.interiorId,row.oldRoom.id,0,row.oldKey]);
+  out.push({...granted,id,owner,sceneCenterM,worldCenter,worldFront});
+ }
+ return out;
 }

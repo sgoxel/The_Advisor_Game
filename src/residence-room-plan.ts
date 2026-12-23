@@ -5,10 +5,13 @@ export interface RoomPartition {
   readonly floor: 0;
   readonly rooms: readonly [string, string];
   readonly z: number;
+  readonly span?: readonly [left: number, right: number];
   readonly opening: Readonly<{ left: number; right: number; height: number }>;
 }
 export interface ResidenceRoomPlan {
-  readonly rooms: ReadonlyArray<Readonly<{ id: string; near: number; far: number }>>;
+  readonly rooms: ReadonlyArray<Readonly<{ id: string; near: number; far: number; lateral?: readonly [number, number] }>>;
+  readonly layout?: "ironley-compact";
+  readonly divider?: readonly [left: number, near: number, right: number, far: number];
   readonly partitions: readonly RoomPartition[];
 }
 
@@ -38,4 +41,31 @@ export function planResidenceRooms(
     opening: {left:-HALF_DOOR, right: HALF_DOOR, height: Math.min(2.1, clearHeight - .13)},
   }));
   return {rooms, partitions};
+}
+
+
+export const IRONLEY_COMPACT_SEED="ADVISOR-0126-ALDERWICK";
+export const IRONLEY_COMPACT_ACTOR=IRONLEY_COMPACT_SEED+"/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/0/VILLAGE/0/RESIDENT/7";
+export const IRONLEY_COMPACT_HOME=IRONLEY_COMPACT_SEED+"/v5/F/0/0/0/0/"+IRONLEY_COMPACT_ACTOR.replace("/RESIDENT/","/RESIDENCE/");
+export const IRONLEY_COMPACT_TILE=IRONLEY_COMPACT_SEED+"/PLANET/v5/F1/L21/1488958/723576/PATCH";
+
+/** First compact layout: the existing large front living space gives each
+ * rear room its own door. The retained z=5.8 wall hosts the stock rack. */
+export function planIronleyCompact(homeId:string,storeys:number,count:number|undefined,w:number,d:number,h:number):ResidenceRoomPlan|undefined{
+ if(homeId!==IRONLEY_COMPACT_HOME||storeys!==1||count!==3||Math.abs(w-3.2)>1e-8||
+    Math.abs(d-8.7)>1e-8||Math.abs(h-2.63)>1e-8||![w,d,h].every(Number.isFinite))return;
+ const key=homeId+"/FLOOR/0",z=2*d/3,division=-.42,half=.06;
+ // Negative offset leaves the right pivot room through its stock 105-degree
+ // overtravel while both 1 m leaves and the physical rack stay unchanged.
+ const rooms=[
+  {id:key+"/ROOM/0",near:0,far:z,lateral:[-w,w] as const},
+  {id:key+"/ROOM/1",near:z,far:d,lateral:[-w,division-half] as const},
+  {id:key+"/ROOM/2",near:z,far:d,lateral:[division+half,w] as const},
+ ];
+ const partitions:RoomPartition[]=[-1.04,.47].map((x,i)=>({
+  doorKey:key+"/CONNECTION/0-"+(i+1),floor:0,rooms:[rooms[0].id,rooms[i+1].id],z,
+  span:i===0?[-w,division]:[division,w],
+  opening:{left:x-HALF_DOOR,right:x+HALF_DOOR,height:Math.min(2.1,h-.13)},
+ }));
+ return {rooms,partitions,layout:"ironley-compact",divider:[division-half,z+.06,division+half,d]};
 }

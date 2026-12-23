@@ -63,11 +63,12 @@ export function buildResidenceShellMesh(
      if(z===z0){z0-=.04;z+=.04}
      box(x0,0,z0,x,shell.ceiling.yM,z,WALL);
    }
-   const w=shell.floors[0].panels[0][2];
+   const w=shell.floors[0].panels[0][2],divider=shell.roomPlan?.divider;
+   if(divider)box(divider[0],0,divider[1],divider[2],shell.ceiling.yM,divider[3],WALL);
    for(const partition of shell.roomPlan?.partitions??[]){
-     const {z,opening:{left,right,height}}=partition,y=shell.ceiling.yM;
-     box(-w,0,z-.06,left,y,z+.06,WALL);
-     box(right,0,z-.06,w,y,z+.06,WALL);
+     const {z,opening:{left,right,height}}=partition,y=shell.ceiling.yM,[startX,endX]=partition.span??[-w,w];
+     box(startX,0,z-.06,left,y,z+.06,WALL);
+     box(right,0,z-.06,endX,y,z+.06,WALL);
      box(left,height,z-.06,right,y,z+.06,WALL);
      const start=indices.length;
      box(left,0,z-.04,right,height,z+.04,LEAF);

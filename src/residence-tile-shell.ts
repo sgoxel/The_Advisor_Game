@@ -1,3 +1,5 @@
+import {verifyIronleyCompactHost} from "./residence-dressing-generic.ts";
+import {IRONLEY_COMPACT_ACTOR,IRONLEY_COMPACT_HOME,IRONLEY_COMPACT_SEED,IRONLEY_COMPACT_TILE} from "./residence-room-plan.ts";
 import { LocalRenderFrame } from "./render-frame.ts";
 import { buildResidenceEntryFloor } from "./residence-entry-floor.ts";
 import { buildResidenceEntryPlan } from "./residence-entry-plan.ts";
@@ -25,10 +27,26 @@ export function buildResidenceTileShell(
   if(!floor)return;
   const placement=placeResidenceEntry(campaignSeed,source,plan,floor.floorY);
   if(!placement)return;
-  const shell=planResidenceShell(plan,source.authoredStoreys??1,source.authoredWallHeightM??2.8,{homeId:source.interiorId,roomCount:source.authoredRoomCount});
+  const storeys=source.authoredStoreys??1, height=source.authoredWallHeightM??2.8,
+    roomProgram={homeId:source.interiorId,roomCount:source.authoredRoomCount};
+  const shellMesh=(shell:NonNullable<ReturnType<typeof planResidenceShell>>,livedIn?:ReturnType<typeof planMillwellLivedIn>)=>
+    buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,source.hasWindowOpenings===true,livedIn);
+  // Both apertures and the retained measured rack wall must exist in the
+  // actual candidate mesh before this owner can replace its stock layout.
+  if(campaignSeed===IRONLEY_COMPACT_SEED&&tile.key===IRONLEY_COMPACT_TILE&&tile.size===2&&
+     source.interiorId===IRONLEY_COMPACT_HOME&&source.ownerId===IRONLEY_COMPACT_ACTOR&&
+     source.hasWindowOpenings===true&&source.closedLeafDetailRange&&source.closedLeafDetailRange[1]-source.closedLeafDetailRange[0]===30){
+    const shell=planResidenceShell(plan,storeys,height,{...roomProgram,ironleyCompact:true});
+    if(shell?.roomPlan?.layout==="ironley-compact"){
+      const mesh=shellMesh(shell);
+      if(mesh&&verifyIronleyCompactHost({shell,mesh,placement},frame))
+        return {portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor,physicsProps:undefined,livedIn:undefined};
+    }
+  }
+  const shell=planResidenceShell(plan,storeys,height,roomProgram);
   if(!shell)return;
   const livedIn=planMillwellLivedIn(campaignSeed,source,plan,shell.roomPlan);
-  const mesh=buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,source.hasWindowOpenings===true,livedIn);
+  const mesh=shellMesh(shell,livedIn);
   if(!mesh)return;
   // Descriptor-only. Exact tile and seam stay the authority; rendering and
   // collision are not swapped here, and no module/asset is requested.

@@ -2246,15 +2246,16 @@ function reachableInteriorDoor(view:InspectionSession,aimed=false){
   let result:{doorKey:string;distance:number}|undefined;
   for(const portal of draw.plan.roomPlan.partitions){
     if(draw.openedRooms.has(portal.doorKey))continue;
-    const side=p.inwardM<portal.z?-1:1,distance=Math.hypot(p.acrossM,p.inwardM-portal.z);
-    if(distance>1.6||Math.abs(p.acrossM)>.63||(result&&distance>=result.distance))continue;
+    const centre=(portal.opening.left+portal.opening.right)/2;
+    const side=p.inwardM<portal.z?-1:1,distance=Math.hypot(p.acrossM-centre,p.inwardM-portal.z);
+    if(distance>1.6||Math.abs(p.acrossM-centre)>.63||(result&&distance>=result.distance))continue;
     if(ahead){
       const direction=ahead.inwardM-p.inwardM;
       if(Math.abs(direction)<.05||Math.abs(view.pose.pitch)>.80)continue;
       const t=(portal.z-p.inwardM)/direction,cross=p.acrossM+(ahead.acrossM-p.acrossM)*t;
       if(t<=0||t>1.75||cross<portal.opening.left||cross>portal.opening.right)continue;
     }
-    const target=draw.placement.toWorld(0,portal.z+side*.52,p.aboveFloorM);
+    const target=draw.placement.toWorld(centre,portal.z+side*.52,p.aboveFloorM);
     const local=view.frame.sourceToRender(target.x,target.z,target.y),m=CANONICAL_METRES_PER_SOURCE_UNIT;
     if(view.world.clear(view.pose.feet,{x:local.x*m,z:local.z*m,y:target.y},INSPECTION_BODY)!==true)continue;
     result={doorKey:portal.doorKey,distance};
