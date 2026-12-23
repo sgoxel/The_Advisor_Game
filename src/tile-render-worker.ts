@@ -4,6 +4,7 @@ import { buildFpsForestGeometry, buildFpsLeafyForestPilot } from "./fps-forest-s
 import { appendWildernessGeometry } from "./wilderness-geometry.ts";
 import { appendCriticalSiteGeometry } from "./site-geometry.ts";
 import { buildTile } from "./geometry.ts";
+import { confirmMerchantVergeTerrain } from "./merchant-verge.ts";
 import { isGeometryLayer } from "./geometry-core.ts";
 import { convertTileGeometryToEnu } from "./render-frame.ts";
 import { refineTileSurfacePresentation } from "./surface-refinement.ts";
@@ -73,6 +74,7 @@ export async function renderTileJob(job: TileJob, started: number) {
     }
     if(job.kind==='detail'){ appendCriticalSiteGeometry(tile,data); appendWildernessGeometry(tile,data); }
     const precision = convertTileGeometryToEnu(tile, data), transfer: Transferable[] = [];
+    if(job.kind==='detail')confirmMerchantVergeTerrain(tile,data,natural.surfaceVertices);
     for (const g of Object.values(data)) {
       if (!isGeometryLayer(g)) continue;
       transfer.push(g.positions.buffer,g.normals.buffer,g.colors.buffer,g.indices.buffer);
