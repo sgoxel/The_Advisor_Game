@@ -1,3 +1,5 @@
+import { occupiedWindowGeometry, occupiedWindowTileKey } from "../src/night-lighting.ts";
+import { estimateGeometryBytes } from "../src/streaming.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -184,15 +186,40 @@ test("close LOD emits per-building window glow and keeps only lamps in the share
 
 test("window glow uses the same worker coordinates as facade geometry", () => {
   const place = villages[0], tile = tileForPosition(place.x, place.z, 15);
-  const glass = quad(1), glow = quad(1);
+  const glass = quad(1), glow = quad(1), interiorGeometry = quad(1);
   const data = {
     terrain: quad(0),
     closeDetail: glass,
     nightGlowByBuilding: [{ code: home.code, kind: home.kind, x: home.x, z: home.z,
-      widthM: 6, depthM: 8, yawRad: 0, geometry: glow }],
+      widthM: 6, depthM: 8, yawRad: 0, geometry: glow, interiorGeometry }],
   } as ReturnType<typeof buildTile>;
+  assert.equal(estimateGeometryBytes(data), 4 * (glow.positions.byteLength + glow.normals.byteLength + glow.colors.byteLength + glow.indices.byteLength));
   convertTileGeometryToEnu(tile, data);
   assert.notDeepEqual(glass.positions, quad(1).positions);
   assert.deepEqual(glow.positions, glass.positions);
   assert.deepEqual(glow.normals, glass.normals);
+  assert.deepEqual(interiorGeometry.positions, glass.positions);
+  assert.deepEqual(interiorGeometry.normals, glass.normals);
+});
+
+test("night window mode distinguishes active interior, fallback and unoccupied houses",()=>{
+  const a={code:"a",geometry:quad(0),interiorGeometry:quad(7)};
+  const b={code:"b",geometry:quad(8),interiorGeometry:quad(9)};
+  const active=new Set(["a","b"]);
+  assert.equal(occupiedWindowGeometry(a,active),a.geometry);
+  assert.equal(occupiedWindowGeometry(a,active,"a"),a.interiorGeometry);
+  assert.equal(occupiedWindowGeometry(b,active,"a"),b.geometry);
+  assert.equal(occupiedWindowGeometry(a,new Set(["b"]),"a"),undefined);
+  assert.equal(occupiedWindowGeometry(a,active,"b"),a.geometry);
+  const uncut={...a,interiorGeometry:undefined};
+  assert.equal(occupiedWindowGeometry(uncut,active,"a"),uncut.geometry);
+});
+
+test("stable occupancy invalidates only the tile whose house gains or loses a built interior",()=>{
+  const a={code:"a",interiorGeometry:quad(7)},b={code:"b",interiorGeometry:quad(10)};
+  const lit=new Set(["a","b"]);
+  const aBefore=occupiedWindowTileKey([a],lit),bBefore=occupiedWindowTileKey([b],lit);
+  assert.notEqual(occupiedWindowTileKey([a],lit,"a"),aBefore);
+  assert.equal(occupiedWindowTileKey([b],lit,"a"),bBefore);
+  assert.equal(occupiedWindowTileKey([a],lit),aBefore);
 });
