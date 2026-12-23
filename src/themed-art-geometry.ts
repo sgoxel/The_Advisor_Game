@@ -1,3 +1,4 @@
+import {buildCafeServingArt,CAFE_SERVING_LIMITS,type CafeServingKind} from "./cafe-serving-art.ts";
 import {buildHouseholdFrontageArt,HOUSEHOLD_FRONTAGE_ART,type HouseholdFrontageArt} from "./household-frontage-art.ts";
 import {buildMarketProp,marketPropRecipe,MARKET_PROP_KINDS,type MarketPropKind} from "./market-prop-art.ts";
 import {buildResidenceDressing,residenceDressingRecipe,RESIDENCE_DRESSING_KINDS,type ResidenceDressingKind} from "./residence-dressing-art.ts";
@@ -10,6 +11,7 @@ type XYZ=readonly [number,number,number];
 type Band=0|1|2;
 type Builder={quad(a:XYZ,b:XYZ,c:XYZ,d:XYZ,rgb:XYZ,band?:Band):void;box(x:number,y:number,z:number,w:number,h:number,d:number,rgb:XYZ,band?:Band):void};
 export type ThemedArtKey= HouseholdFrontageArt|
+ {family:"cafe";kind:CafeServingKind;variant:0}|
  {family:"market";kind:MarketPropKind;variant:0|1}|
  {family:"medieval";kind:"barrel"|"wash-basin";variant:0|1}|
  {family:"residence";kind:ResidenceDressingKind;variant:0|1;visual?:never}|
@@ -25,6 +27,11 @@ export function themedArtGeometry(art:ThemedArtKey){
  if(!Number.isInteger(variant)||variant<0)return undefined;
  let sizeM:XYZ,maxTriangles:number,emit:(b:Builder)=>void;
  switch(art.family){
+ case "cafe":{
+  if(variant!==0||!Object.hasOwn(CAFE_SERVING_LIMITS,art.kind))return undefined;
+  const recipe=CAFE_SERVING_LIMITS[art.kind];
+  sizeM=recipe.sizeM;maxTriangles=recipe.maxTriangles;emit=b=>buildCafeServingArt(b,art.kind);break;
+ }
  case "market":{
   if(!MARKET_PROP_KINDS.includes(art.kind)||art.variant>1)return undefined;
   const r=marketPropRecipe(art.kind,art.variant);
