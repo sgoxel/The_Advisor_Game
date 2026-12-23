@@ -482,7 +482,8 @@ class CaptureError(Exception):
 
 
 def launch(playwright: Playwright, renderer: str, chromium: str | None, channel: str | None = None,
-           headed: bool = False, country_webgpu: bool = False, *, site_webgpu: bool = False) -> Browser:
+           headed: bool = False, country_webgpu: bool = False, *, site_webgpu: bool = False,
+           settlement_webgpu: bool = False) -> Browser:
     # Headed Xvfb captures use Mesa/OpenGL rather than Chromium SwiftShader:
     # the original software ANGLE path repeatedly lost WebGL2 under real
     # close-scene streaming, even at <250MB and one upload/frame. Headless
@@ -493,7 +494,8 @@ def launch(playwright: Playwright, renderer: str, chromium: str | None, channel:
         # Keep Playwright's default --disable-dev-shm-usage. Forcing Chromium
         # back onto the Xvfb runner's shared-memory-backed path can leave the
         # live WebGPU world responsive but its compositor unable to paint.
-        options.update(args=COUNTRY_WEBGPU_ARGS if country_webgpu or site_webgpu else WEBGPU_ARGS)
+        software_webgpu = country_webgpu or site_webgpu or settlement_webgpu
+        options.update(args=COUNTRY_WEBGPU_ARGS if software_webgpu else WEBGPU_ARGS)
     if channel:
         # Installed Chromium channels can use their native adapter on Windows;
         # Linux SwiftShader/Vulkan flags are reserved for the bundled CI browser.
@@ -1139,6 +1141,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--renderer", choices=("webgl2", "webgpu"), default="webgl2")
     parser.add_argument("--site-webgpu", action="store_true", help="Linux CI WebGPU profile for named site capture steps only")
     parser.add_argument("--country-webgpu", action="store_true", help="use the Linux CI software WebGPU profile for zoom-country only")
+    parser.add_argument("--settlement-webgpu", action="store_true", help="Linux CI WebGPU launch args for S004 settlement capture only")
     parser.add_argument("--headed", action="store_true", help="use a real headed Chromium compositor (Linux requires Xvfb or a display)")
     parser.add_argument("--timeout", type=float, default=120, help="seconds per wait (default 120)")
     parser.add_argument("--fixed-time-ms", type=int, help="optional fixed UTC epoch milliseconds for reproducible Fantasy Time; browser timers and animation continue")
@@ -1162,6 +1165,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     if args.country_webgpu and (not sys.platform.startswith("linux") or args.renderer != "webgpu"
                                 or names != ["zoom-country"] or args.steps or args.browser_channel):
         parser.error("--country-webgpu requires Linux, --renderer webgpu, and only --scenario zoom-country")
+    if args.settlement_webgpu and (not sys.platform.startswith("linux") or args.renderer != "webgpu"
+                                   or args.name != "settlement-exterior" or not args.steps or names
+                                   or args.headed or args.browser_channel):
+        parser.error("--settlement-webgpu requires Linux, headless --renderer webgpu, --name settlement-exterior and custom --steps only")
     # Each job is (file name stem, steps); --steps runs after any named scenarios.
     args.jobs = [(name, split_steps(SCENARIOS[name])) for name in names]
     if args.steps:
@@ -1179,8 +1186,11 @@ def main(argv: list[str] | None = None) -> int:
     with sync_playwright() as playwright:
         if args.country_webgpu:
             print("Browser launch profile: Country CI (ANGLE SwiftShader + Dawn WebGPU SwiftShader)", flush=True)
+        if args.settlement_webgpu:
+            print("Browser launch profile: S004 settlement CI (ANGLE SwiftShader + Dawn WebGPU SwiftShader)", flush=True)
         browser = launch(playwright, args.renderer, args.chromium, args.browser_channel, args.headed,
-                         args.country_webgpu, site_webgpu=args.site_webgpu)
+                         args.country_webgpu, site_webgpu=args.site_webgpu,
+                         settlement_webgpu=args.settlement_webgpu)
         try:
             for profile in args.profiles:
                 viewport = (args.width or PROFILES[profile][0], args.height or PROFILES[profile][1])
