@@ -47,7 +47,7 @@ if(!seed){
   const stamp={tileKey:tile.key,serial:28,seed,interiorId:feature.code};
   const input={tile,packet:p,source,access,installed:stamp,opened:{...stamp},inventory:{stamp:{...stamp},complete:true as const,fixtures:[]}};
   const rows=planGenericHomeDressing(input);
-  const expected=k?[["travel-trunk",0],["washstand",1]]:[["travel-trunk",0],["washstand",0],["food-hutch",0]];
+  const expected=k?[["travel-trunk",0],["washstand",1]]:[["travel-trunk",0],["washstand",0],["food-hutch",0],["kitchen-rack",0]];
   assert.deepEqual(rows.map(r=>[r.recipe.key,r.storey]),expected);
   if(!k){assert.equal(p.shell.roomPlan?.rooms.length,3);assert.equal(rows[2].roomKey,p.shell.roomPlan?.rooms[2].id);}
   assert(rows.every(r=>r.recipe.physics==="static-dressing"));
@@ -58,7 +58,7 @@ if(!seed){
    inventory:{...input.inventory,stamp:sameStamp}}).map(r=>r.id),rows.map(r=>r.id));
   assert(!genericHomeDressingCurrent(rows[0],sameStamp,sameStamp));
   assert(genericHomeDressingCurrent(rows[0],stamp,input.opened));
-  for(const row of rows){
+  for(const row of rows.filter(row=>row.recipe.anchor==="ground-center")){
    const [x,y,z]=row.centerM,floor=p.shell.floors[row.storey];
    assert.equal(residenceFootSupport(p.shell,x,z,{minYM:floor.yM-.001,maxYM:floor.yM+.001}),floor.yM);
    const visualLift=row.sceneCenterM[1]-y;
@@ -80,6 +80,33 @@ if(!seed){
   assert.deepEqual(planGenericHomeDressing({...input,inventory:{...input.inventory,fixtures:[occupied]}}),[]);
   assert.deepEqual(planGenericHomeDressing({...input,packet:{...p,mesh:{...p.mesh,supports:[]}}}),[]);
   assert.deepEqual(planGenericHomeDressing({...input,packet:{...p,shell:{...p.shell,ceiling:{...p.shell.ceiling,panels:[]}}}}),[]);
+  if(!k){
+   const r=rows[3],rear=p.shell.roomPlan?.rooms[2],host=p.shell.roomPlan?.partitions[1];
+   assert(r&&rear&&host);
+   const [X,Y,Z]=r.centerM;
+   assert(r.roomKey===rear.id&&r.supportKey==="native-right-partition/rear-face"&&r.recipe.anchor==="wall-lower-back");
+   assert(Math.abs(X-1.7725)<1e-6&&Math.abs(Y-1.46)<1e-6&&Math.abs(Z-5.985)<1e-6);
+   assert(Math.abs(r.bounds.z0-host.z-.06)<1e-6&&r.bounds.x0>1.37&&r.bounds.x1<2.17&&r.bounds.y0>=1.19);
+   assert.deepEqual(r.sceneCenterM,r.centerM,"a real wall mount receives no render-floor lift");
+   assert.deepEqual(r.worldCenter,p.placement.toWorld(X,Z,Y));
+   assert.deepEqual(r.worldFront,p.placement.toWorld(X,Z+1,Y));
+   const leaf=p.mesh.roomLeaves.find(row=>row.doorKey===host.doorKey);
+   assert(leaf);
+   const [left,,right]=p.shell.floors[0].panels[0];
+   const hostInventoryFixture={x0:left,x1:right,y0:0,y1:p.shell.clearHeightM,z0:host.z-.065,z1:host.z+.065};
+   assert.deepEqual(planGenericHomeDressing({...input,inventory:{...input.inventory,fixtures:[hostInventoryFixture]}}),rows.slice(0,3),
+     "an external fixture coincident with the host must not be silently removed");
+   assert.deepEqual(planGenericHomeDressing({...input,inventory:{...input.inventory,fixtures:[r.bounds]}}),rows.slice(0,3),
+     "a furniture record occupying the mount denies the rack only");
+   const g=p.mesh.geometry,idx=g.indices.slice(),face=leaf.start-48;
+   idx.set(idx.slice(face,face+3),face+3);
+   assert.deepEqual(planGenericHomeDressing({...input,packet:{...p,mesh:{...p.mesh,geometry:{...g,indices:idx}}}}),rows.slice(0,3),
+     "two copies of one triangle do not prove a solid rectangle");
+   const moved=g.positions.slice();
+   moved[idx[face]*3+2]+=.02;
+   assert.deepEqual(planGenericHomeDressing({...input,packet:{...p,mesh:{...p.mesh,geometry:{...g,positions:moved}}}}),rows.slice(0,3),
+     "a displaced host vertex cannot support a separate ornament");
+  }
   if(k){
    const [stairs]=p.shell.stairs;assert(stairs?.steps.length);
    assert.deepEqual(planGenericHomeDressing({...input,packet:{...p,shell:{...p.shell,stairs:[]}}}),[]);
@@ -102,7 +129,7 @@ if(!seed){
    const candidate={tile:millTile,source:millSource,packet:millPacket,installed:millStamp,opened:millStamp,access:millAccess,
     inventory:{stamp:millStamp,complete:true as const,fixtures:[]}};
    const props=planGenericHomeDressing(candidate);
-   assert.deepEqual(props.map(r=>r.recipe.key),["travel-trunk","washstand","food-hutch"]);
+   assert.deepEqual(props.map(r=>r.recipe.key),["travel-trunk","washstand","food-hutch"],"narrow Mill House admits no fourth rack between egress and exterior window buffer");
    const baseline=[[-1.66,.28,1.6472],[-1.66,.51,4.5724]];
    assert(props.slice(0,2).every((r,i)=>r.centerM.every((v,j)=>Math.abs(v-baseline[i][j])<.001)));
    const h=props[2];assert(h.roomKey===rear.id&&h.supportKey==="floor/0/panel/0");

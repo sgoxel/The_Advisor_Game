@@ -1,6 +1,7 @@
 import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE,wrapSourceX} from "./planet.ts";
 import {LocalRenderFrame} from "./render-frame.ts";
 import {residenceCondition,MILLWELL_PILOT_ID} from "./residence-lived-in-plan.ts";
+import {residenceDressingRecipe} from "./residence-dressing-art.ts";
 import type {ResidenceEntryWorldPoint} from "./residence-entry-placement.ts";
 import type {ResidenceInteriorSource} from "./residence-interior-source.ts";
 import type {buildResidenceTileShell} from "./residence-tile-shell.ts";
@@ -210,6 +211,8 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
    }
   }
  }
+ const rack=rearPartitionRack(input,frame,owner,out,outer);
+ if(rack)out.push(rack);
  return out;
 }
 const axisEqual=(a:Rect,b:Rect)=>!!b&&a.every((v,i)=>close(v,b[i]));
@@ -217,4 +220,82 @@ function meshContainsLeaf(p:Packet,key:string){
  const matches=p.mesh.roomLeaves.filter(x=>x.doorKey===key);
  return matches.length===1&&Number.isInteger(matches[0].start)&&matches[0].start>=0&&
   matches[0].end-matches[0].start===36&&matches[0].end<=p.mesh.geometry.indices.length;
+}
+
+
+/** One wall-mounted utensil rack, distinct from the three floor slots. It can
+ * touch only the verified inward face of its own stock partition. */
+function rearPartitionRack(
+ input:GenericHomeDressingInput,frame:LocalRenderFrame,owner:GenericHomeStamp,
+ original:readonly GenericHomeDressingReceipt[],outer:Rect,
+):GenericHomeDressingReceipt|undefined{
+ const {packet:p,source,inventory}=input,programme=p.shell.roomPlan;
+ if(!programme||programme.rooms.length!==3||p.shell.storeys!==1||original.length!==3||!inventory)return;
+ const rear=programme.rooms[2],host=programme.partitions[1];
+ if(original[2].roomKey!==rear.id||original[2].recipe.key!=="food-hutch"||!host||
+    host.rooms[1]!==rear.id||!close(host.z,rear.near))return;
+ const [left,,right]=outer,roof=p.shell.clearHeightM,plane=host.z+.06;
+ const rack=residenceDressingRecipe("kitchen-rack",residenceCondition(owner.interiorId));
+ const hw=rack.footprintHalfM[0],room:DressingRoom={key:rear.id,storey:0,
+   condition:rack.condition,zones:["larder"],bounds:physicalVolume([left,plane,right,rear.far],0,roof)};
+ const corridor=Math.max(source.openingWidthM/2,.55,...programme.partitions.map(p=>Math.max(-p.opening.left,p.opening.right)))+.08;
+ const low=Math.max(host.opening.right,corridor+rack.doorClearanceM)+hw;
+ const high=right-EXTERIOR_APERTURE_M-.11-hw;
+ if(!finite(low,high)||high-low<2*EPS||!verifiedRearPartitionFace(p,frame,host.doorKey,host.opening.right,right,plane,roof))return;
+ const stamp={roomKey:rear.id,storey:0},key="native-right-partition/rear-face";
+ const support:DressingSupport={...stamp,key,kind:"wall",direction:0,plane,along0:host.opening.right,along1:right,y0:0,y1:roof};
+ const slot:DressingSlot={...stamp,key:"rear-partition-kitchen-rack",supportKey:key,zone:"larder",
+  allowed:["kitchen-rack"],x:(low+high)/2,y:Math.max(rack.mountHeightM??0,1.19),z:plane,direction:0};
+ // The generic no-contact partition proxy extends 5mm past the actual wall.
+ // Substitute the measured support for only that exact stock host proxy in
+ // this one placement. Keep every jamb and every external fixture, including
+ // an inventory fixture whose bounds happen to equal the host.
+ const exclusions=exclusionsAroundCuts(source,p.shell,outer,0,0,roof).filter(({kind,bounds:b})=>
+  !(kind==="fixture"&&close(b.x0,left)&&close(b.x1,right)&&close(b.z0,host.z-.065)&&
+    close(b.z1,host.z+.065)&&close(b.y0,0)&&close(b.y1,roof)));
+ for(const b of inventory.fixtures)exclusions.push({kind:"fixture",bounds:b});
+ for(const row of original)exclusions.push({kind:"fixture",bounds:row.bounds});
+ const [row]=planResidenceThemedDressing({seed:owner.seed,interiorId:owner.interiorId,room,
+  supports:[support],anchors:[slot],exclusions,limit:1});
+ if(!row||!close(row.bounds.z0,plane)||row.bounds.x0<host.opening.right-EPS||row.bounds.x1>right+EPS)return;
+ const [x,y,z]=row.centerM,worldCenter=p.placement.toWorld(x,z,y);
+ const worldFront=p.placement.toWorld(x,z+1,y); // direction 0 faces into ROOM/2
+ if(![worldCenter,worldFront].every(v=>finite(v.x,v.y,v.z)))return;
+ return {...row,owner,sceneCenterM:row.centerM,worldCenter,worldFront};
+}
+
+/** Residence shell emits left/right/lintel boxes immediately before each
+ * doorway leaf. Validate the right box's +z face as two correctly oriented
+ * triangles covering one full continuous physical rectangle, not a point ray. */
+function verifiedRearPartitionFace(
+ p:Packet,frame:LocalRenderFrame,doorKey:string,left:number,right:number,z:number,roof:number,
+){
+ const [leaf]=p.mesh.roomLeaves.filter(v=>v.doorKey===doorKey);
+ if(!leaf||leaf.end-leaf.start!==36||!finite(left,right,z,roof)||left>=right||roof<=0)return false;
+ const start=leaf.start-48,g=p.mesh.geometry;
+ if(!Number.isSafeInteger(start)||start<0||start+6>g.indices.length)return false;
+ const origin=p.placement.toWorld(0,z,0),front=p.placement.toWorld(0,z+1,0);
+ const a=frame.sourceToRender(origin.x,origin.z,origin.y),b=frame.sourceToRender(front.x,front.z,front.y);
+ const dx=b.x-a.x,dz=b.z-a.z,mag=Math.hypot(dx,dz);
+ if(!(mag>0))return false;
+ const local=[[left,0],[right,0],[left,roof],[right,roof]];
+ const declared=local.map(([x,y])=>{const q=p.placement.toWorld(x,z,y);return frame.sourceToRender(q.x,q.z,q.y);});
+ const corners:number[]=[],ids=new Set<number>(),verts:number[][]=[];
+ for(let i=start;i<start+6;i++){
+  const id=g.indices[i],j=id*3,x=g.positions[j],y=g.positions[j+1],z=g.positions[j+2];
+  const nx=g.normals[j],ny=g.normals[j+1],nz=g.normals[j+2];
+  if(!finite(x,y,z,nx,ny,nz)||!close(nx,dx/mag)||!close(ny,0)||!close(nz,dz/mag))return false;
+  const k=declared.findIndex(v=>close((x-v.x)*SCALE,0)&&close((y-v.y)*SCALE,0)&&close((z-v.z)*SCALE,0));
+  if(k<0)return false;
+  ids.add(id);corners.push(k);verts.push([x,y,z]);
+ }
+ const first=corners.slice(0,3),second=corners.slice(3),shared=first.filter(k=>second.includes(k));
+ if(ids.size!==4||new Set(corners).size!==4||new Set(first).size!==3||new Set(second).size!==3||
+   shared.length!==2||shared[0]+shared[1]!==3)return false;
+ // Check the real winding as well as the emitted normals.
+ for(const i of [0,3]){
+  const [a,b,c]=verts.slice(i,i+3),uy=b[1]-a[1],vy=c[1]-a[1];
+  if((uy*(c[2]-a[2])-(b[2]-a[2])*vy)*dx+((b[0]-a[0])*vy-uy*(c[0]-a[0]))*dz<=0)return false;
+ }
+ return true;
 }
