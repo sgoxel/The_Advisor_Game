@@ -47,9 +47,11 @@ if(!seed){
   const stamp={tileKey:tile.key,serial:28,seed,interiorId:feature.code};
   const input={tile,packet:p,source,access,installed:stamp,opened:{...stamp},inventory:{stamp:{...stamp},complete:true as const,fixtures:[]}};
   const rows=planGenericHomeDressing(input);
-  assert.deepEqual(rows.map(r=>[r.recipe.key,r.storey]),[["travel-trunk",0],["washstand",k?1:0]]);
+  const expected=k?[["travel-trunk",0],["washstand",1]]:[["travel-trunk",0],["washstand",0],["food-hutch",0]];
+  assert.deepEqual(rows.map(r=>[r.recipe.key,r.storey]),expected);
+  if(!k){assert.equal(p.shell.roomPlan?.rooms.length,3);assert.equal(rows[2].roomKey,p.shell.roomPlan?.rooms[2].id);}
   assert(rows.every(r=>r.recipe.physics==="static-dressing"));
-  assert.equal(new Set(rows.map(r=>r.id)).size,2);
+  assert.equal(new Set(rows.map(r=>r.id)).size,expected.length);
   assert.deepEqual(planGenericHomeDressing(input),rows);
   const sameStamp={...stamp,serial:29};
   assert.deepEqual(planGenericHomeDressing({...input,installed:sameStamp,opened:sameStamp,
@@ -81,6 +83,37 @@ if(!seed){
   if(k){
    const [stairs]=p.shell.stairs;assert(stairs?.steps.length);
    assert.deepEqual(planGenericHomeDressing({...input,packet:{...p,shell:{...p.shell,stairs:[]}}}),[]);
+  }
+  if(k){
+   const mill=featuresFor(tileForPosition(-30821.691708870847,14960.368702168036,14),true)
+    .find(f=>f.kind==="residence"&&f.name==="Mill House"&&f.code.endsWith("/RESIDENCE/56"));
+   assert(mill?.ownerId);
+   const millTile=inspectionTile(mill.x,mill.z);assert(millTile);
+   const millSource=buildTile(millTile,{skipBaseTerrain:true,includeResidenceInteriorSources:true})
+    .residenceInteriorSources?.find(r=>r.interiorId===mill.code);
+   assert(millSource?.closedLeafDetailRange);
+   const millAccess=new LazySimulation().residenceCameraAccess(mill.ownerId,millSource);assert(millAccess.ok);
+   const height=(d:number)=>finalSurfaceAt(millSource.entranceX-d*millSource.sinYaw*millSource.unitsPerMetreX,
+    millSource.entranceZ-d*millSource.cosYaw*millSource.unitsPerMetreZ).surfaceHeight;
+   const millPacket=buildResidenceTileShell(millTile,seed,millSource,{outsideY:height(-.20),insideY:height(.20)},{groundFloorRenderLiftM:.035});assert(millPacket);
+   const [first,middle,rear]=millPacket.shell.roomPlan?.rooms??[];
+   assert(first&&middle&&rear&&millPacket.mesh.roomLeaves.length===2);
+   const millStamp={tileKey:millTile.key,serial:34,seed,interiorId:mill.code};
+   const candidate={tile:millTile,source:millSource,packet:millPacket,installed:millStamp,opened:millStamp,access:millAccess,
+    inventory:{stamp:millStamp,complete:true as const,fixtures:[]}};
+   const props=planGenericHomeDressing(candidate);
+   assert.deepEqual(props.map(r=>r.recipe.key),["travel-trunk","washstand","food-hutch"]);
+   const baseline=[[-1.66,.28,1.6472],[-1.66,.51,4.5724]];
+   assert(props.slice(0,2).every((r,i)=>r.centerM.every((v,j)=>Math.abs(v-baseline[i][j])<.001)));
+   const h=props[2];assert(h.roomKey===rear.id&&h.supportKey==="floor/0/panel/0");
+   assert(Math.abs(h.centerM[0]+1.66)<.001&&Math.abs(h.centerM[2]-6.9676)<.001);
+   assert.equal(residenceFootSupport(millPacket.shell,h.centerM[0],h.centerM[2],{minYM:-.001,maxYM:.001}),0);
+   assert(h.bounds.x1<-.86&&h.bounds.z0>rear.near&&h.bounds.z1<rear.far);
+   assert.deepEqual(planGenericHomeDressing(candidate),props);
+   const covered={x0:-10,x1:10,y0:-.05,y1:2,z0:rear.near,z1:rear.far};
+   assert.deepEqual(planGenericHomeDressing({...candidate,inventory:{...candidate.inventory,fixtures:[covered]}}),props.slice(0,2));
+   assert.deepEqual(planGenericHomeDressing({...candidate,packet:{...millPacket,mesh:{...millPacket.mesh,roomLeaves:millPacket.mesh.roomLeaves.slice(0,1)}}}),[]);
+   assert.deepEqual(planGenericHomeDressing({...candidate,opened:undefined}),[]);
   }
   const rebuilt=buildResidenceTileShell(tile,seed,source,{outsideY:sample(-.20),insideY:sample(.20)},{groundFloorRenderLiftM:.035});assert(rebuilt);
   assert.deepEqual(p.mesh,rebuilt.mesh,"existing door/floor/collision inputs are untouched");

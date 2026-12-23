@@ -28,7 +28,7 @@ export type GenericHomeDressingReceipt=ResidenceDressingPlacement & Readonly<{
  owner:GenericHomeStamp;sceneCenterM:readonly [number,number,number];
  worldCenter:ResidenceEntryWorldPoint;worldFront:ResidenceEntryWorldPoint;
 }>;
-const EPS=.001,CAP=2,EXTERIOR_APERTURE_M=.68;
+const EPS=.001,STANDARD_CAP=2,EXTERIOR_APERTURE_M=.68;
 const finite=(...n:number[])=>n.every(Number.isFinite);
 const close=(a:number,b:number)=>finite(a,b)&&Math.abs(a-b)<EPS;
 const goodRect=([x,z,X,Z]:Rect)=>finite(x,z,X,Z)&&X-x>EPS&&Z-z>EPS;
@@ -173,16 +173,20 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
       p.opening.left>=0||p.opening.right<=0||p.opening.height>=shell.clearHeightM||
       !meshContainsLeaf(input.packet,p.doorKey)))return [];
  }
+ // The back-room hutch is only eligible in a proven authored three-room ground shell.
+ const rearLarder=programme?.rooms.length===3, cap=rearLarder?3:STANDARD_CAP;
  const out:GenericHomeDressingReceipt[]=[];
  for(const floor of shell.floors){
   const y=floor.yM,level=floor.level;
   const rooms=programme?.rooms??[{id:source.interiorId+"/FLOOR/"+level+"/OPEN-HALL",near:n,far:f}];
   const base=exclusionsAroundCuts(source,shell,outer,level,y,y+shell.clearHeightM);
   for(const [roomN,part] of rooms.entries()){
-   if(out.length>=CAP)break;
+   if(out.length>=cap)break;
+   const larder=rearLarder&&roomN===2;
+   if(larder&&out.length!==STANDARD_CAP)continue;
    const rect:Rect=[l,part.near+(roomN>0?.06:0),r,part.far-(roomN+1<rooms.length?.06:0)];
    const room:DressingRoom={key:part.id,storey:level,bounds:physicalVolume(rect,y,y+shell.clearHeightM),
-    zones:["living","wash"],condition:residenceCondition(source.interiorId)};
+    zones:larder?["larder"]:["living","wash"],condition:residenceCondition(source.interiorId)};
    const proof=stage[level].map(s=>({...s,rect:clip(s.rect,rect)})).filter(s=>goodRect(s.rect));
    const tokens={roomKey:room.key,storey:level};
    const supports:DressingSupport[]=proof.map(s=>({...tokens,key:s.key,kind:"floor",y,
@@ -192,7 +196,7 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
     const x=side<0?l+1.04:r-1.04,z=rect[1]+at*(rect[3]-rect[1]);
     const panel=proof.find(s=>contains(s.rect,[x,z,x,z]));
     if(panel)slots.push({...tokens,key:`wall-side/${side}/${k}`,supportKey:panel.key,x,y,z,direction:side<0?1:3,
-      priority:4-k,zone:forWash?"wash":"living",allowed:forWash?["washstand"]:["travel-trunk"]});
+      priority:4-k,zone:larder?"larder":forWash?"wash":"living",allowed:larder?["food-hutch"]:forWash?["washstand"]:["travel-trunk"]});
    }
    const fixtures:DressingExclusion[]=inventory.fixtures.map(bounds=>({kind:"fixture",bounds}));
    const grant=planResidenceThemedDressing({seed:owner.seed,interiorId:owner.interiorId,room,supports,anchors:slots,limit:1,exclusions:[...base,...fixtures]});
