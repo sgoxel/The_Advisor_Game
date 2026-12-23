@@ -30,6 +30,8 @@ export type GenericHomeDressingReceipt=ResidenceDressingPlacement & Readonly<{
  worldCenter:ResidenceEntryWorldPoint;worldFront:ResidenceEntryWorldPoint;
 }>;
 const EPS=.001,STANDARD_CAP=2,EXTERIOR_APERTURE_M=.68;
+const BRIAR_HOME="ADVISOR-0126-KERRAN/v5/F/0/0/0/0/ADVISOR-0126-KERRAN/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/0/VILLAGE/0/RESIDENCE/27";
+const BRIAR_UPPER_SUPPORT="floor/1/panel/1";
 const finite=(...n:number[])=>n.every(Number.isFinite);
 const close=(a:number,b:number)=>finite(a,b)&&Math.abs(a-b)<EPS;
 const goodRect=([x,z,X,Z]:Rect)=>finite(x,z,X,Z)&&X-x>EPS&&Z-z>EPS;
@@ -213,7 +215,44 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
  }
  const rack=rearPartitionRack(input,frame,owner,out,outer);
  if(rack)out.push(rack);
+ // Exact extra upper-hall slot only; keep the generic residence cap and its
+ // original two placements unchanged for all other installed rooms.
+ const stool=briarUpperStool(input,owner,out,outer,stage[1]);
+ if(stool)out.push(stool);
  return out;
+}
+
+/** Geometry, roster and occupied bounds come from the same installed shell.
+ * The optional seat won't re-home earlier furniture or use the opposite side
+ * of the roof opening when a source or an inventory record changes. */
+function briarUpperStool(input:GenericHomeDressingInput,owner:GenericHomeStamp,
+ original:readonly GenericHomeDressingReceipt[],outer:Rect,
+ panels:readonly {rect:Rect;key:string;lift:number}[]|undefined):GenericHomeDressingReceipt|undefined{
+ const {packet:p,source,inventory}=input,roomKey=BRIAR_HOME+"/FLOOR/1/OPEN-HALL";
+ if(owner.interiorId!==BRIAR_HOME||!inventory||p.shell.storeys!==2||p.shell.roomPlan||
+    original.length!==2||original[0].recipe.key!=="travel-trunk"||original[0].storey!==0)return;
+ const floor=p.shell.floors[1],flight=p.shell.stairs[0],wash=original[1],host=panels?.find(s=>s.key===BRIAR_UPPER_SUPPORT);
+ if(!floor||!flight||flight.steps.length!==14||!host||!close(host.lift,0)||!close(floor.yM,2.8)||
+    wash.roomKey!==roomKey||wash.storey!==1||wash.recipe.key!=="washstand"||wash.supportKey!==host.key)return;
+ const [l,n,r,f]=outer,[x0,z0,x1,z1]=host.rect;
+ if(!close(r-l,7.4)||!close(f-n,9)||!close(x0,l)||!close(x1,r)||
+    !close(z0,flight.endZM)||!close(flight.endZM-n,4.55)||!close(z1,f))return;
+ const y=floor.yM,x=l+1.04,z=n+(f-n)*.77,tokens={roomKey,storey:1};
+ const room:DressingRoom={key:roomKey,storey:1,bounds:physicalVolume(outer,y,y+p.shell.clearHeightM),
+   condition:residenceCondition(owner.interiorId),zones:["living"]};
+ const support:DressingSupport={...tokens,key:host.key,kind:"floor",y,contact:{x0,z0,x1,z1}};
+ const slot:DressingSlot={...tokens,key:"upper-hall-window-clear-seat",supportKey:host.key,zone:"living",
+   x,y,z,direction:1,allowed:["low-stool"]};
+ // A slightly larger washstand buffer preserves practical access beside it,
+ // not just non-overlap of the two render envelopes.
+ const v=wash.bounds,washClearance:DressingVolume={...v,x0:v.x0-.045,x1:v.x1+.045,z0:v.z0-.045,z1:v.z1+.045};
+ const [row]=planResidenceThemedDressing({seed:owner.seed,interiorId:owner.interiorId,room,supports:[support],anchors:[slot],limit:1,
+   exclusions:[...exclusionsAroundCuts(source,p.shell,outer,1,y,y+p.shell.clearHeightM),
+     ...inventory.fixtures.map(bounds=>({kind:"fixture" as const,bounds})),{kind:"fixture",bounds:washClearance}]});
+ if(!row)return;
+ const [a,b,c]=row.centerM,worldCenter=p.placement.toWorld(a,c,b),worldFront=p.placement.toWorld(a+1,c,b);
+ if(![worldCenter,worldFront].every(v=>finite(v.x,v.y,v.z)))return;
+ return {...row,owner,sceneCenterM:row.centerM,worldCenter,worldFront};
 }
 const axisEqual=(a:Rect,b:Rect)=>!!b&&a.every((v,i)=>close(v,b[i]));
 function meshContainsLeaf(p:Packet,key:string){

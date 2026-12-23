@@ -47,7 +47,7 @@ if(!seed){
   const stamp={tileKey:tile.key,serial:28,seed,interiorId:feature.code};
   const input={tile,packet:p,source,access,installed:stamp,opened:{...stamp},inventory:{stamp:{...stamp},complete:true as const,fixtures:[]}};
   const rows=planGenericHomeDressing(input);
-  const expected=k?[["travel-trunk",0],["washstand",1]]:[["travel-trunk",0],["washstand",0],["food-hutch",0],["kitchen-rack",0]];
+  const expected=k?[["travel-trunk",0],["washstand",1],["low-stool",1]]:[["travel-trunk",0],["washstand",0],["food-hutch",0],["kitchen-rack",0]];
   assert.deepEqual(rows.map(r=>[r.recipe.key,r.storey]),expected);
   if(!k){assert.equal(p.shell.roomPlan?.rooms.length,3);assert.equal(rows[2].roomKey,p.shell.roomPlan?.rooms[2].id);}
   assert(rows.every(r=>r.recipe.physics==="static-dressing"));
@@ -109,7 +109,38 @@ if(!seed){
   }
   if(k){
    const [stairs]=p.shell.stairs;assert(stairs?.steps.length);
+   assert.equal(stairs.steps.length,14);
    assert.deepEqual(planGenericHomeDressing({...input,packet:{...p,shell:{...p.shell,stairs:[]}}}),[]);
+   assert.deepEqual(rows.slice(0,2).map(r=>r.centerM),[[-2.66,.28,5.22],[-2.66,2.8+.51,5.22]]);
+   const seat=rows[2],floor=p.shell.floors[1],room=source.interiorId+"/FLOOR/1/OPEN-HALL";
+   assert.equal(seat.roomKey,room);assert.equal(seat.supportKey,"floor/1/panel/1");
+   assert.equal(seat.yawRad,Math.PI/2);assert.deepEqual(seat.centerM,[-2.66,3.02,6.93]);
+   assert.deepEqual(seat.sceneCenterM,seat.centerM);assert.deepEqual(seat.recipe.sizeM,[.40,.44,.41]);
+   assert.equal(p.livedIn,undefined);assert(!p.physicsProps?.length);
+   const {x0,x1,z0,z1}=seat.bounds;
+   for(const x of [x0,-2.66,x1])for(const z of [z0,6.93,z1])
+    assert.equal(residenceFootSupport(p.shell,x,z,{minYM:2.8-.001,maxYM:2.8+.001}),2.8);
+   assert(floor.panels[1][1]===stairs.endZM&&x1<-.86&&x0>=floor.panels[1][0]+.79&&
+    z0>stairs.endZM+.89+.31&&z0>rows[1].bounds.z1+.08,
+    "unmodified upper washstand, landing transfer and exterior aperture all clear");
+   const {buildResidenceWalkContact}=await import("../src/residence-walk-contact.ts");
+   const {inspectionCollision}=await import("../src/inspection-contact.ts");
+   const {INSPECTION_BODY}=await import("../src/inspection-locomotion.ts");
+   const walk=buildResidenceWalkContact(p.shell,0,{project:(x,z,y)=>({x,z,y}),local:(x,z)=>({acrossM:x,inwardM:z})});
+   assert(walk);
+   const native=inspectionCollision({supports:()=>undefined,solids:walk.solids});
+   const route=[[3.02,5.05],[0,5.05],[0,6.93],[-2.075,6.93]].map(([x,z])=>({x,z,y:2.8}));
+   for(const [i,a] of route.slice(0,-1).entries()){
+    const b=route[i+1];assert(native.clear(a,b,INSPECTION_BODY));assert(native.clear(b,a,INSPECTION_BODY));
+   }
+   assert.deepEqual(planGenericHomeDressing({...input,opened:undefined}),[]);
+   assert.deepEqual(planGenericHomeDressing({...input,inventory:{...input.inventory,fixtures:[seat.bounds]}}),rows.slice(0,2));
+   const {themedArtGeometry}=await import("../src/themed-art-geometry.ts");
+   const g=themedArtGeometry({family:"residence",kind:"low-stool",variant:0});
+   assert(g);assert.equal(g.triangles,240);
+   assert.deepEqual(g,themedArtGeometry({family:"residence",kind:"low-stool",variant:1}));
+   assert(g.uvs.filter((_,i)=>i%2===0).every(u=>u>.008&&u<.333),"reuse only the shared wood atlas band");
+   assert.equal(Math.min(...g.positions.filter((_,i)=>i%3===1)),-.5,"four feet reach the physical support");
   }
   if(k){
    const mill=featuresFor(tileForPosition(-30821.691708870847,14960.368702168036,14),true)

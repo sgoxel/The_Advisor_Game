@@ -1,3 +1,5 @@
+import {buildMedievalWoodVariant} from "./medieval-prop-wood-variants.ts";
+
 /** Small residence-only still-life meshes for #1224. These normalized recipes
  * emit no images, collisions, authored interiors, frame updates or GPU work.
  * All share the existing diffuse/normal atlas (timber/detail 0, metal 1,
@@ -10,7 +12,7 @@ export type ResidenceDressingDraw=Readonly<{
  quad(a:XYZ,b:XYZ,c:XYZ,d:XYZ,color:RGB,band?:Band):void;
 }>;
 export const RESIDENCE_DRESSING_KINDS=[
- "hearth-tool-basket","food-hutch","folded-linen","washstand","kitchen-rack","travel-trunk","simple-shelf",
+ "hearth-tool-basket","food-hutch","folded-linen","washstand","kitchen-rack","travel-trunk","simple-shelf","low-stool",
 ] as const;
 export type ResidenceDressingKind=typeof RESIDENCE_DRESSING_KINDS[number];
 export type ResidenceDressingAnchor="ground-center"|"surface-center"|"wall-lower-back";
@@ -30,6 +32,7 @@ const definitions={
  "kitchen-rack":{sizeM:[.79,.54,.25],anchor:"wall-lower-back",mountHeightM:1.12,zones:["kitchen","larder"],doorClearanceM:.38,maxTriangles:290},
  "travel-trunk":{sizeM:[.75,.56,.43],anchor:"ground-center",zones:["sleeping","living"],doorClearanceM:.28,maxTriangles:310},
  "simple-shelf":{sizeM:[.72,.37,.26],anchor:"wall-lower-back",mountHeightM:1.05,zones:["living","larder","sleeping"],doorClearanceM:.34,maxTriangles:210},
+ "low-stool":{sizeM:[.40,.44,.41],anchor:"ground-center",zones:["living"],doorClearanceM:.31,maxTriangles:240},
 } as const satisfies Record<ResidenceDressingKind,Definition>;
 
 export type ResidenceDressingRecipe=Definition & Readonly<{
@@ -72,6 +75,11 @@ export function buildResidenceDressing(draw:ResidenceDressingDraw,recipe:Residen
   }
  }
  switch(recipe.key){
+  case "low-stool":
+   // Same timber silhouette and atlas as the stock chair/1 art; this
+   // residence recipe carries no dynamic body or persistence contract.
+   buildMedievalWoodVariant({box:b,pot(){throw new RangeError("unexpected vessel in low stool");}},"chair",1);
+   break;
   case "hearth-tool-basket":
    // Low rectangular split-wood carrier with a rim and upright hearth tools.
    b(0,-.453,0,.87,.094,.81,end,0);
