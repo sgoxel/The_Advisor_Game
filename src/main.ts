@@ -51,7 +51,7 @@ import {residenceDressingRuntime} from "./residence-dressing-runtime.ts";
 import {planGenericHomeDressing} from "./residence-dressing-generic.ts";
 import {visibleForestVerge} from "./forest-verge-presentation.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
-import {MEDIEVAL_WORLD_PROP_RECIPES} from "./medieval-world-prop-recipes.ts";
+import {medievalWorldPropRenderCenterY,MEDIEVAL_WORLD_PROP_RECIPES} from "./medieval-world-prop-recipes.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
 import {beginDoorInspection,inspectionEntryPlanAt,type InspectionDoorCandidateReceipt} from "./inspection-entry-target.ts";
@@ -5514,7 +5514,7 @@ async function start() {
           const model=row.verge&&groundRoads&&currentRoadSerial(t.tile.key)===t.serial?
             visibleForestVerge(row.verge,true,currentRoadSerial)??row:row;
           return {id:row.id,art:{family:"natural" as const,kind:model.model,variant:model.variant},x:row.x,z:row.z,
-            y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[model.model].heightM*.5,yaw:row.yaw};
+            y:medievalWorldPropRenderCenterY(row.y,model.model,model.variant),yaw:row.yaw};
         }),
         ...(allowCityDressing?t.civicDressing??[]:[]).map(row=>({id:row.id,art:row.model,x:row.x,y:row.y,z:row.z,yaw:row.yaw})),
         ...(allowCityDressing?t.frontageDressing??[]:[]).filter(row=>frontageReady(t,row))

@@ -1,8 +1,9 @@
 import {createHash} from "node:crypto";
 import assert from "node:assert/strict";
 import {test} from "node:test";
+import {selectThemedRenderProps} from "../src/themed-render-budget.ts";
 import {themedArtGeometry,themedArtId} from "../src/themed-art-geometry.ts";
-import type {MedievalWorldPropKind} from "../src/medieval-world-prop-recipes.ts";
+import {MEDIEVAL_WORLD_PROP_RECIPES,medievalWorldPropRenderCenterY,medievalWorldPropRenderHeightM,type MedievalWorldPropKind} from "../src/medieval-world-prop-recipes.ts";
 
 const art=(kind:MedievalWorldPropKind,variant:number)=>{
  const g=themedArtGeometry({family:"natural",kind,variant});assert(g);
@@ -78,14 +79,15 @@ test("lichen stays localized to one upper facet and raised shoulders expose two 
 });
 
 test("all other forest appearances remain byte-for-byte the predecessor meshes",()=>{
- // Digests of the CPU recipe output on d755077c before these art changes.
+ // Preserve the original d755077c stock and cafbc5bb shipped branch/stump art.
  const unchanged=[
+  ["fallen-branch",2,"84025b8e71b5d6264c29a23d2d61e9aeda3274d39f3b149e9e2c2cb45a4d2c47"],
+  ["rotting-stump",1,"dd5db71fb9d5026d5d42b00f4284f41c269b965440cf6b00e27807dd8fcb511e"],
   ["fallen-branch",0,"a37a3816f36c634e21ee7ef8d1ad272a533e581467fea7bb644ca30a01a4160a"],
   ["fallen-branch",1,"97d7e9a1577af8c64607f6e76863a508e20c27a7fe2a1897e58c52cc01008f45"],
   ["rotting-stump",0,"a3d69723ca368842722d4d59b58d60dd97a9e1cf7394a86f1338546807681a8c"],
   ["forest-fern",0,"8859cc6d985fa6c864e973c75e3ede25a478a3b896aa57f57d421834bdfcae70"],
   ["forest-fern",1,"805356da42d1d93fb8b7779053dc1e7ac9fd1494be8024cdbb25b762f2e914bc"],
-  ["forest-fern",2,"61ca17b01a1ced1f5f0a3c368f64dd7a1cb992f3a48f6262b10a1a66181c8fab"],
   ["forest-cairn",0,"06f232d408bf0e7364e61cad4d79a79553ec0a3755075e8f287d6c499c6ac524"],
   ["forest-cairn",1,"dd985e03f6898561cf058f00029f4fa38cc081710d7134b2be58e39b80a94669"],
   ["trail-marker",0,"f8695625287c14afe389138b9f69fd5f66ac1aebe809ba39826a94490dda76b6"],
@@ -93,4 +95,69 @@ test("all other forest appearances remain byte-for-byte the predecessor meshes",
  ] as const;
  for(const [kind,variant,saved] of unchanged)
   assert.equal(createHash("sha256").update(JSON.stringify(art(kind,variant))).digest("hex"),saved,kind+"/"+variant);
+});
+
+test("fern v2 has orthogonal compound fronds; upper silhouette has real gaps from two views",()=>{
+ const fern=art("forest-fern",2),group=themedArtId({family:"natural",kind:"forest-fern",variant:2});
+ assert.equal(group,"natural/forest-fern/2");
+ assert.equal(fern.triangles,96);
+ const footY=11.74073794977388;
+ assert.deepEqual(fern.sizeM,[.68,.52,.62]);
+ assert.equal(MEDIEVAL_WORLD_PROP_RECIPES["forest-fern"].heightM,.35,"authored placement data stays unchanged");
+ for(const kind of Object.keys(MEDIEVAL_WORLD_PROP_RECIPES) as MedievalWorldPropKind[]){
+  const recipe=MEDIEVAL_WORLD_PROP_RECIPES[kind];
+  for(let variant=0;variant<recipe.variants;variant++){
+   if(kind==="forest-fern"&&variant===2)continue;
+   assert.equal(medievalWorldPropRenderHeightM(kind,variant),recipe.heightM);
+   assert.equal(medievalWorldPropRenderCenterY(footY,kind,variant),footY+recipe.heightM*.5);
+  }
+ }
+ const center=medievalWorldPropRenderCenterY(footY,"forest-fern",2),H=fern.sizeM[1];
+ assert(Math.abs(center+.5*-H-footY)<1e-12,"draw at the exact worker ground, not old offset");
+ const vertices=points(fern.positions),box=bounds(fern.positions);
+ assert.deepEqual(box[1],[-.5,.45999999999999996],"normalized root and top anchors stay unchanged");
+ assert(Math.abs(center+box[1][0]*H-footY)<1e-12,"actual minimum vertex remains exactly on native ground");
+ assert(Math.abs(center+box[1][1]*H-footY-.4992)<1e-12,"render-only apex stays just under 0.50 m");
+ assert(vertices.filter(([,y],i)=>center+y*H-footY>.41&&rgbAt(fern.colors,i)==="145,165,81").length>=12,
+  "warm compound upper faces, not just one thin tip, clear the nominal grass band");
+ assert(box[0][0]>=-.3880428408441446&&box[0][1]<=.36177793240272865);
+ assert(box[2][0]>=-.42671713324548105&&box[2][1]<=.39573766923936887,"still contained by stock visual and planner footprints");
+ assert(fern.uvs.filter((_,i)=>i%2===0).every(u=>u>0&&u<1/3));
+ assert(points(fern.normals).every(v=>Math.abs(Math.hypot(...v)-1)<1e-9));
+ const directions=[];
+ for(let i=0;i<4;i++){
+  const frond=vertices.slice(i*72,(i+1)*72);
+  assert(frond.some(v=>v[0]===0&&v[1]===-.5&&v[2]===0),"on the very same rooted foot");
+  const tip=frond.reduce((a,b)=>a[1]>b[1]?a:b);
+  const d=Math.hypot(tip[0],tip[2]);directions.push([tip[0]/d,tip[2]/d]);
+ }
+ for(let i=0;i<4;i++){
+  const a=directions[i],b=directions[(i+1)%4];
+  assert(Math.abs(a[0]*b[0]+a[1]*b[1])<1e-9&&a[0]*b[1]-a[1]*b[0]>.9999);
+ }
+ // Geometry-level 29-degree oblique silhouettes, near the witnessed view
+ // and from its perpendicular. Scan across two separate high, tipped pinnae
+ // with a true >2 cm projected vertical hole, not an opacity/tint trick.
+ for(const heading of [-2.663,-2.663+Math.PI/2]){
+  const u=Math.cos(heading),v=Math.sin(heading),E=.51,C=Math.cos(E),S=Math.sin(E);
+  const xy=vertices.map(([x,y,z])=>[x*.68*u+z*.62*v,(y+.5)*H*C-(-x*.68*v+z*.62*u)*S]);
+  const tris=Array.from({length:fern.triangles},(_,i)=>xy.slice(i*3,i*3+3));
+  const contains=(x:number,y:number)=>tris.some(t=>{
+   const edge=t.map(([a,b],i)=>{const [c,d]=t[(i+1)%3];return (x-a)*(d-b)-(y-b)*(c-a);});
+   return (edge.every(n=>n>=-1e-9)||edge.every(n=>n<=1e-9))&&Math.max(...edge)-Math.min(...edge)>1e-7;
+  });
+  assert([.05,.055].every(x=>{
+   const upper=Array.from({length:104},(_,i)=>contains(x,.27+i*.0025)?"#":"-").join("");
+   return /#{4,}-{9,}#{4,}/.test(upper);
+  }),"upper leaflets must give two short opaque spans separated by negative space in both projections");
+ }
+
+ // Deliberate worst-case one repeated model and one active group, not a
+ // mixed scene bound, GPU timing, or phone-performance claim.
+ for(const [quality,slots,triangles] of [["low",120,11520],["medium",160,15360]] as const){
+  const roster=Array.from({length:slots+1},(_,i)=>({id:"test/"+i,group,distanceM:2+i*.15,triangles:fern.triangles}));
+  const selected=selectThemedRenderProps(roster,quality);
+  assert.equal(selected.selected.length,slots);assert.equal(selected.groups,1);
+  assert.equal(selected.submittedTriangles,triangles);
+ }
 });

@@ -1,7 +1,7 @@
 import {buildHouseholdFrontageArt,HOUSEHOLD_FRONTAGE_ART,type HouseholdFrontageArt} from "./household-frontage-art.ts";
 import {buildMarketProp,marketPropRecipe,MARKET_PROP_KINDS,type MarketPropKind} from "./market-prop-art.ts";
 import {buildResidenceDressing,residenceDressingRecipe,RESIDENCE_DRESSING_KINDS,type ResidenceDressingKind} from "./residence-dressing-art.ts";
-import {buildMedievalWorldProp,MEDIEVAL_WORLD_PROP_RECIPES,type MedievalWorldPropKind} from "./medieval-world-prop-recipes.ts";
+import {buildMedievalWorldProp,medievalWorldPropRenderHeightM,MEDIEVAL_WORLD_PROP_RECIPES,type MedievalWorldPropKind} from "./medieval-world-prop-recipes.ts";
 import {buildMedievalPoiDressingArt,MEDIEVAL_POI_DRESSING_ART,type MedievalPoiDressingKind} from "./medieval-poi-dressing-art.ts";
 import {buildMedievalVesselVariant} from "./medieval-prop-vessel-variants.ts";
 import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
@@ -59,7 +59,7 @@ export function themedArtGeometry(art:ThemedArtKey){
   if(!Object.hasOwn(MEDIEVAL_WORLD_PROP_RECIPES,art.kind))return undefined;
   const r=MEDIEVAL_WORLD_PROP_RECIPES[art.kind];
   if(variant>=r.variants)return undefined;
-  sizeM=[r.footprintM[0],r.heightM,r.footprintM[1]];maxTriangles=WORLD_MAX_TRIANGLES;
+  sizeM=[r.footprintM[0],medievalWorldPropRenderHeightM(art.kind,variant),r.footprintM[1]];maxTriangles=WORLD_MAX_TRIANGLES;
   emit=b=>buildMedievalWorldProp(b,art.kind,variant);break;
  }
  case "poi":{
