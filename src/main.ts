@@ -452,7 +452,7 @@ type CachedTile = {
   chimneyMouths?:readonly ChimneyMouth[];
   streetlampPools?:{geometry:Uint32Array;mesh:pc.Mesh;anchors:readonly StreetlampPoolAnchor[];localKey:string;instance?:pc.MeshInstance};
   fieldCropFields?:Float64Array;
-  marketDressing?:TileGeometry["marketDressing"]; poiDressing?:TileGeometry["poiDressing"];streetDressing?:TileGeometry["streetDressing"];civicDressing?:TileGeometry["civicDressing"];frontageDressing?:readonly ResidenceFrontageReceipt[];
+  marketDressing?:TileGeometry["marketDressing"]; poiDressing?:TileGeometry["poiDressing"];streetDressing?:TileGeometry["streetDressing"];civicDressing?:TileGeometry["civicDressing"];cafeDressing?:TileGeometry["cafeDressing"];frontageDressing?:readonly ResidenceFrontageReceipt[];
   residenceInteriorSources?: readonly ResidenceInteriorSource[];
   residenceDoorDetail?: Uint32Array;
   residenceRoadSource?: {geometry:Geometry;ranges:readonly StructureSurfaceRange[]};
@@ -2986,7 +2986,7 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
       billboardInput,inspectionSource,caveSource,
       chimneyMouths: next.data.chimneyMouths,streetlampPools,
       fieldCropFields: next.data.fieldCropFields,
-      marketDressing: next.data.marketDressing,poiDressing:next.data.poiDressing,streetDressing:next.data.streetDressing,civicDressing:next.data.civicDressing,frontageDressing,
+      marketDressing: next.data.marketDressing,poiDressing:next.data.poiDressing,streetDressing:next.data.streetDressing,civicDressing:next.data.civicDressing,cafeDressing:next.data.cafeDressing,frontageDressing,
       ...(next.workerSeed === WORLD_SEED && next.kind === "detail" && next.tile.size === 2
         && next.data.residenceInteriorSources?.length ? { residenceInteriorSources: next.data.residenceInteriorSources } : {}),
       ...(next.data.residenceInteriorSources?.length ? {residenceDoorDetail:next.data.detail.indices} : {}),
@@ -5476,6 +5476,8 @@ async function start() {
     return row.serial===t.serial&&row.workerSeed===WORLD_SEED&&ready(row.ownerTileKey)&&ready(row.routeTileKey);
   }
   function updateThemedExterior(enabled:boolean){
+    const cafeFor=(t:CachedTile)=>allowCityDressing&&t.kind==="detail"&&t.cafeDressing?.length===2&&
+      t.entity.findByName("closeDetail")?.enabled?t.cafeDressing:undefined;
     const forestFor=(t:CachedTile)=>allowForestDressing&&layers.nature?groundBillboards?.forestReceipts(t.tile.key,t.serial):undefined;
     const groundRoads=enabled&&roadRepresentationAtScale(scaleValueForHalfHeight(view.halfHeight))==="ground";
     const currentRoadSerial=(k:string)=>{
@@ -5497,8 +5499,9 @@ async function start() {
         if(verge)variants+=i+":"+verge.model+":"+verge.variant+"|";
       }
       const mask=allowCityDressing?t.frontageDressing?.reduce((n,row,i)=>frontageReady(t,row)?n|(1<<i):n,0)??0:0;
+      const cafe=Boolean(cafeFor(t));
       return (allowMarketDressing&&t.marketDressing?.length)||t.poiDressing?.length||t.streetDressing?.length||
-        forestCount||mask||(allowCityDressing&&t.civicDressing?.length)?t.serial+":"+forestCount+":"+mask+":"+variants:"";
+        forestCount||mask||cafe||(allowCityDressing&&t.civicDressing?.length)?t.serial+":"+forestCount+":"+mask+":"+variants+":"+Number(cafe):"";
     }).filter(Boolean).join(","):"";
     if(themedExteriorKey===key)return exteriorThemedSources;
     themedExteriorKey=key;
@@ -5517,6 +5520,7 @@ async function start() {
             y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[model.model].heightM*.5,yaw:row.yaw};
         }),
         ...(allowCityDressing?t.civicDressing??[]:[]).map(row=>({id:row.id,art:row.model,x:row.x,y:row.y,z:row.z,yaw:row.yaw})),
+        ...(cafeFor(t)??[]),
         ...(allowCityDressing?t.frontageDressing??[]:[]).filter(row=>frontageReady(t,row))
           .map(row=>({id:row.id,art:row.art,x:row.x,y:row.y,z:row.z,yaw:row.yaw})),
         ...(t.streetDressing??[]).map(row=>({

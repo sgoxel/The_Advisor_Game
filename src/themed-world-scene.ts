@@ -1,4 +1,5 @@
 import * as pc from "playcanvas";
+import {CAFE_SERVING_RADIUS_M} from "./cafe-table-dressing.ts";
 import {createMedievalPropSurface} from "./medieval-prop-art.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {elevationToRenderY,type LocalRenderFrame,type RenderPoint} from "./render-frame.ts";
@@ -90,13 +91,15 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   if(!deferred&&!changed&&!moved&&lastX===focus.x&&lastZ===focus.z&&lastQuality===quality)return;
   lastX=focus.x;lastZ=focus.z;lastQuality=quality;
   const at=frame.sourceToRender(focus.x,focus.z),max=THEMED_PROP_BUDGETS[quality].radiusM*UNIT;
-  const candidates:(VisibleProp&{id:string;distanceM:number})[]=[];
+  const candidates:(VisibleProp&{id:string;distanceM:number;supplemental?:true})[]=[];
   if(Number.isFinite(at.x+at.z))for(let z=Math.floor((at.z-max)/CELL);z<=Math.floor((at.z+max)/CELL);z++){
    const byX=buckets.get(z);if(!byX)continue;
    for(let x=Math.floor((at.x-max)/CELL);x<=Math.floor((at.x+max)/CELL);x++){
     for(const p of byX.get(x)??[]){
      const distanceM=Math.hypot(p.point.x-at.x,p.point.z-at.z)/UNIT;
-     candidates.push({...p,id:p.row.id,distanceM});
+     if(p.row.art.family==="cafe"){
+      if(distanceM<=CAFE_SERVING_RADIUS_M)candidates.push({...p,id:p.row.id,distanceM,supplemental:true});
+     }else candidates.push({...p,id:p.row.id,distanceM});
     }
    }
   }

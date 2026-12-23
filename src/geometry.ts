@@ -1,4 +1,5 @@
 import {isOakfieldGarden,paintOakfieldGardenRowTop,oakfieldLeafClusters,OAKFIELD_GARDEN_TILE,GARDEN_CROP_FRACTION,GARDEN_CROP_WIDTH_M,STOCK_GARDEN_ROW_RGB} from "./stock-garden-rows.ts";
+import {isSleepyCatFineTile,nativeSleepyCatServings,SLEEPY_CAT_OWNER} from "./cafe-table-dressing.ts";
 import {CORN_COUNTER_OWNER,CORN_COUNTER_TILE,CORN_COUNTER_STALLS,cornCounterEligible,cornCounterTray} from "./corn-counter-produce.ts";
 import {cornGroundCrateEligible,cornGroundCrateFaces,CORN_GROUND_STOCK_TRIS,CORN_GROUND_DRAW_TRIS} from "./corn-ground-crate-art.ts";
 import {ring14Blossom,ring14FlowerOwner,RING14_DRAW_TRIANGLES,RING14_STOCK_TRIANGLES} from "./ring14-planter-flowers.ts";
@@ -1944,6 +1945,8 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
   const marketUtilities=new Map<string,readonly MarketDressingReceipt[]>();
   const civicDressing:TownSquareProp[]=city?[...closedSquareVergeForTile(tile,stockFeatures)]:[];
   const frontageDressing=closedHomeFrontageForTile(tile);
+  const cafeOwners=isSleepyCatFineTile(WORLD_SEED,tile)?stockFeatures.filter(f=>f.code===SLEEPY_CAT_OWNER):[];
+  let nativeCafe:{owner:typeof stockFeatures[number];start:number;end:number}|undefined;
   for(const feature of stockFeatures){
     if (feature.fpsSupplement) {
       const width = feature.widthM ?? 8, depth = feature.depthM ?? 8, yaw = feature.yawRad ?? 0,
@@ -2013,6 +2016,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
         }:undefined,
       }:undefined, windowSpill, tile.key===OAKFIELD_GARDEN_TILE&&tile.level===17&&tile.size===2&&stockFeatures.length===1,
       feature===flowerOwner?(start,end,draw)=>flowerQueue.push({start,end,draw}):undefined);
+    if(cafeOwners.length===1&&feature===cafeOwners[0])nativeCafe={owner:feature,start:closeStart,end:layers.closeDetail.i.length};
     if(city&&feature.kind==="park"&&feature.label==="square"&&feature.widthM!==undefined&&feature.depthM!==undefined){
       civicDressing.push(...nativeTownSquareDressing({seed:WORLD_SEED,plan:city.plan,feature,tile,
         program:squareProgramFor(feature.variant,feature.widthM,feature.depthM,feature.parkShape),
@@ -2075,6 +2079,12 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     return row?[row]:[];
   }):[];
   const dressedStreet=delivery.length===1?[...streetDressing,...delivery]:streetDressing;
+  let cafeDressing:TileGeometry["cafeDressing"];
+  if(nativeCafe){
+    const mesh=(b:Builder)=>({positions:b.p,indices:b.i}),close=mesh(layers.closeDetail);
+    cafeDressing=nativeSleepyCatServings(WORLD_SEED,tile,nativeCafe.owner,{mesh:close,start:nativeCafe.start,end:nativeCafe.end},
+      [close,mesh(layers.structures),mesh(layers.detail),mesh(layers.nature),result.structures,result.detail,result.nature]);
+  }
   if(cornCounterArt.length){
     // Run after native clearance/utility planning. The ornament tail uses the
     // existing opaque batch but adds neither a solid nor a floor to inspection.
@@ -2140,6 +2150,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     ...(roadside.length?{fpsRoadsideTrees:buildFpsLeafyRoadside(tile,roadside)}:{}),
     ...(inspectionGroundOverlays.length?{inspectionGroundOverlays}:{}),
     ...(inspectionCloseGroundOverlays.length?{inspectionCloseGroundOverlays}:{}),
+    ...(cafeDressing?.length===2?{cafeDressing}:{}),
     ...(inspectionRing14Contact?{inspectionRing14Contact}:{}),
     ...(inspectionCornGroundCrateContact?{inspectionCornGroundCrateContact}:{}),
     ...(inspectionStairTreads.length?{inspectionStairTreads}:{}),
