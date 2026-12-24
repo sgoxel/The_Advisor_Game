@@ -58,7 +58,7 @@ export function planNativeKeepInterior(seed:string,tile:Pick<Tile,"key"|"size">,
  }
  // Actual two solid existing front-corner turret envelopes; no invented access.
  const turrets:KeepBox[]=[[-7.5,-.1,0,-4.3,12.9,3.2],[4.3,-.1,0,7.5,12.9,3.2]];
- const shell:Shell={portalKey:JSON.stringify([seed,feature.code,"keep-entry-pilot-1"]),storeys,clearHeightM:h-SLAB,slabThicknessM:SLAB,floors,ceiling:{yM:HEIGHT-SLAB,panels:panels(w,d)},walls:[],opening:{widthM:door.right-door.left,heightM:door.top},stairs,roomPlan:undefined};
+ const shell:Shell={portalKey:JSON.stringify([seed,feature.code,"keep-entry-pilot-1"]),storeys,clearHeightM:h-SLAB,slabThicknessM:SLAB,floors,ceiling:{yM:HEIGHT-SLAB,panels:panels(w,d)},walls:[],opening:{widthM:door.right-door.left,heightM:door.top},stairs,upperRoomPlan:undefined,roomPlan:undefined};
  const toWorld=(a:number,b:number,y:number)=>({x:wrapSourceX(feature.x+(a*c+(6.5-b)*s)*u.x),z:feature.z+(-a*s+(6.5-b)*c)*u.z,y:feature.y+y});
  const position={x:feature.x,z:feature.z,y:feature.y};
  return {owner:feature.code,tileKey:tile.key,position,storeys,shell,walls,turrets,glass,windows,door,toWorld,wallThicknessM:THICK};
