@@ -1,5 +1,6 @@
 import {caveFloorAtDepth,type CaveInteriorPlan} from "./cave-room-plan.ts";
-import type {Geometry} from "./geometry-core.ts";
+import type {Geometry,StructureSurfaceRange} from "./geometry-core.ts";
+import {mineNativeSurfaceKinds,packedMineSurface,MINE_SURFACE_KIND,type MineSurfaceKind} from "./mine-surface-encoding.ts";
 import {MINE_ENTRY_VERSION} from "./mine-route-plan.ts";
 import type {MineTimberBox} from "./mine-shell-geometry.ts";
 import type {UndergroundDressingKeepout,UndergroundDressingReceipt} from "./underground-themed-dressing.ts";
@@ -82,13 +83,14 @@ export function mineWorkPropLightTier(row:UndergroundDressingReceipt,lamps:reado
 }
 /** Six closed low-poly iron/glass boxes and a closed roof (80 triangles each).
  * Baked into the existing shell's vertex-colored material, not contact data. */
-export function bakeShallowMineLanterns(base:Geometry,lamps:readonly MineLantern[],allowed:(x:number,z:number)=>boolean,beams:readonly MineTimberBox[]):Geometry{
+export function bakeShallowMineLanterns(base:Geometry,lamps:readonly MineLantern[],allowed:(x:number,z:number)=>boolean,beams:readonly MineTimberBox[],supports:readonly StructureSurfaceRange[]):Geometry{
+ const tags=mineNativeSurfaceKinds(base,supports,beams.length);
  const positions:number[]=[],normals:number[]=[],colors:number[]=[],indices:number[]=[],stone=new Uint8Array(base.colors);
- for(let i=0,k=0;i<base.positions.length;i+=3,k+=4){const point=[base.positions[i],base.positions[i+1],base.positions[i+2]] as const,normal=[base.normals[i],base.normals[i+1],base.normals[i+2]] as const;let f=0;for(const l of lamps)f=Math.max(f,mineLanternGlow(point,normal,l,allowed,beams));stone[k+3]=Math.round(165*f);}
+ for(let i=0,k=0;i<base.positions.length;i+=3,k+=4){const point=[base.positions[i],base.positions[i+1],base.positions[i+2]] as const,normal=[base.normals[i],base.normals[i+1],base.normals[i+2]] as const;let f=0;for(const l of lamps)f=Math.max(f,mineLanternGlow(point,normal,l,allowed,beams));stone[k+3]=packedMineSurface((tags?.[i/3]??MINE_SURFACE_KIND.stone) as MineSurfaceKind,165*f/255);}
  const iron=[76,81,77] as const,dark=[64,69,67] as const,amber=[205,156,89] as const;
  for(const l of lamps){
   const tr=([x,y,z]:P):P=>[l.center[0]+l.facingX*z,l.center[1]+y,l.center[2]-l.facingX*x];
-  function face(A:P,B:P,C:P,tint:P,emission:number){const a=tr(A),b=tr(B),c=tr(C),u=b.map((v,i)=>v-a[i]),v=c.map((q,i)=>q-a[i]),n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],len=Math.hypot(...n);if(len<1e-12)return;const start=(base.positions.length+positions.length)/3;for(const p of [a,b,c]){positions.push(...p);normals.push(...n.map(x=>x/len));colors.push(...tint,emission);}indices.push(start,start+1,start+2);}
+  function face(A:P,B:P,C:P,tint:P,emission:number){const a=tr(A),b=tr(B),c=tr(C),u=b.map((v,i)=>v-a[i]),v=c.map((q,i)=>q-a[i]),n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],len=Math.hypot(...n);if(len<1e-12)return;const start=(base.positions.length+positions.length)/3;for(const p of [a,b,c]){positions.push(...p);normals.push(...n.map(x=>x/len));colors.push(...tint,packedMineSurface(MINE_SURFACE_KIND.fixture,emission/255));}indices.push(start,start+1,start+2);}
   function box(cx:number,cy:number,cz:number,w:number,h:number,d:number,tint:P,emission=0){const x=cx-w/2,X=cx+w/2,y=cy-h/2,Y=cy+h/2,z=cz-d/2,Z=cz+d/2;const q=(a:P,b:P,c:P,d:P)=>{face(a,b,c,tint,emission);face(a,c,d,tint,emission);};q([x,y,Z],[X,y,Z],[X,Y,Z],[x,Y,Z]);q([X,y,z],[x,y,z],[x,Y,z],[X,Y,z]);q([X,y,Z],[X,y,z],[X,Y,z],[X,Y,Z]);q([x,y,z],[x,y,Z],[x,Y,Z],[x,Y,z]);q([x,Y,Z],[X,Y,Z],[X,Y,z],[x,Y,z]);q([x,y,z],[X,y,z],[X,y,Z],[x,y,Z]);}
   box(0,0,-.059,.104,.2,.008,dark);box(0,.065,-.0065,.100,.010,.099,iron);box(0,-.085,-.0065,.100,.010,.099,iron);box(-.045,-.010,.035,.010,.154,.010,dark);box(.045,-.010,.035,.010,.154,.010,dark);box(0,-.009,.035,.086,.146,.006,amber,210);
   const v:readonly P[]=[[-.05,.068,-.043],[.05,.068,-.043],[0,.108,-.043],[-.05,.068,.043],[.05,.068,.043],[0,.108,.043]];for(const [a,b,c] of [[0,2,1],[3,4,5],[0,1,4],[0,4,3],[1,2,5],[1,5,4],[2,0,3],[2,3,5]])face(v[a],v[b],v[c],iron,0);

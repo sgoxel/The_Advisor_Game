@@ -120,7 +120,7 @@ export function prepareCaveMouthPacket(
       planShallowMineLanterns(plan,loadedSectionIds,timber,(x,z)=>shell.ground(x,z,plan.interiorId),nativeKeepouts,shell.loadedNativeWall):undefined;
     const mineBake=canMineLantern&&Boolean(timber);
     const source=torchGround?mossTorchDecoration(shell.geometry,torchGround.heightM+MOSS_TORCH.aboveFloor):
-      mineBake?bakeShallowMineLanterns(shell.geometry,mineLanterns??[],(x,z)=>Boolean(shell.ground(x,z,plan.interiorId)),timber??[]):
+      mineBake?bakeShallowMineLanterns(shell.geometry,mineLanterns??[],(x,z)=>Boolean(shell.ground(x,z,plan.interiorId)),timber??[],shell.supports):
       lighting?bakeKerranCaveTorches(shell.geometry,pilotTorches,(x,z)=>{
         const owner=shell.ground(x,z,plan.interiorId)?.owner;
         return owner&&lighting.owners.has(owner)?owner:undefined;

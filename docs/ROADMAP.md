@@ -331,6 +331,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-037 - Make the shallow mine entry and work props readable at midnight](https://github.com/sgoxel/The_Advisor_Game/issues/1292)
 
+#### [WP-S010-005-038 - Restore readable seeded mine wall, floor and timber surface detail](https://github.com/sgoxel/The_Advisor_Game/issues/1293)
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior

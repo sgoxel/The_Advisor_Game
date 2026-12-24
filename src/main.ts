@@ -1,6 +1,7 @@
 import {ASH_DUNGEON_ID,ASH_DUNGEON_SECTION} from "./ash-dungeon-dressing.ts";
 import {undergroundEntranceEnd,pauseSurfacePresentation} from "./underground-surface-presentation.ts";
 import {installMossCaveMaterial} from "./moss-cave-material.ts";
+import {installMineSurfaceMaterial} from "./mine-surface-material.ts";
 import {isMossVisualPilot} from "./moss-cave-visual.ts";
 import { holdLeafyForestHalo } from "./fps-leafy-lod.ts";
 import { installFpsLeafyWind } from "./fps-leafy-wind-material.ts";
@@ -344,7 +345,7 @@ let residenceInteriorMaterial:pc.StandardMaterial|undefined;
 let mossCaveMaterial:pc.StandardMaterial|undefined;
 let kerranCaveTorchMaterial:pc.StandardMaterial|undefined;
 let shallowMineLanternMaterial:pc.StandardMaterial|undefined;
-const mossStoneOrigin=new Float32Array(3);
+const mossStoneOrigin=new Float32Array(3),mineStoneOrigin=new Float32Array(3);
 let worldMaterial: pc.StandardMaterial | undefined;
 let foliageCardMaterial: pc.StandardMaterial | undefined;
 /** Alpha-tested woodland leaf cards that also carry the shared canopy breeze. */
@@ -2691,6 +2692,12 @@ function syncSunkenSkirtPresentation(){
       mossCaveMaterial.setParameter("mossStoneOrigin",mossStoneOrigin);
     }
   }
+  if(current?.shell?.parent&&shallowMineLanternMaterial&&current.packet.first.hasMineLanternMaterial){
+    const p=current.shell.getPosition();
+    if(mineStoneOrigin[0]!==Math.fround(p.x)||mineStoneOrigin[1]!==Math.fround(p.y)||mineStoneOrigin[2]!==Math.fround(p.z)){
+      mineStoneOrigin.set([p.x,p.y,p.z]);shallowMineLanternMaterial.setParameter("mineStoneOrigin",mineStoneOrigin);
+    }
+  }
   // An opened stair is visible from its own threshold, before signed entry
   // switches collision ownership. Hide this cave's below-ground skirt for
   // that small framed threshold too; never extend the rule to outdoor tops.
@@ -2801,8 +2808,8 @@ function syncCaveDoor(){
     let caveMaterial=pending.kind==="sunken-stair"&&isMossVisualPilot(d.plan.interiorId,true)?mossCaveMaterial??material:material;
     if(d.packet.first.hasMineLanternMaterial){
       if(!shallowMineLanternMaterial){
-        const baked=material.clone();baked.name="Shallow mine lantern bake";
-        baked.emissive.set(.9,.72,.52);baked.emissiveVertexColor=true;baked.emissiveVertexColorChannel="aaa";baked.update();
+        if(!residenceInteriorMaterial){fail();return;}
+        const baked=residenceInteriorMaterial.clone();installMineSurfaceMaterial(baked,d.plan.interiorId);baked.update();
         shallowMineLanternMaterial=baked;
       }
       caveMaterial=shallowMineLanternMaterial;
