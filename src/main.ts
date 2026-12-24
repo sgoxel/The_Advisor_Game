@@ -31,7 +31,7 @@ import type { UndergroundMouthKind } from "./cave-open-packet.ts";
 import { caveMouthFootprint,cavePortalFrame,prepareCaveMouthPacket } from "./cave-runtime-packet.ts";
 import { cavePhysicalMovement } from "./cave-physical-movement.ts";
 import { splitResidenceDetailLeaf,retainResidenceLeaf,prepareExteriorLeaf } from './residence-detail-leaf.ts';
-import { residenceDoorReach, residencePrewarmCandidate, type ResidenceInteriorSource } from "./residence-interior-source.ts";
+import { residenceDoorReach, residencePrewarmCandidate, residenceFacadeWallOwnership, type ResidenceInteriorSource } from "./residence-interior-source.ts";
 import { buildResidenceEntryPlan, type ResidenceEntryPlan } from "./residence-entry-plan.ts";
 import { planResidenceShell } from "./residence-shell.ts";
 import { buildResidenceTileShell } from "./residence-tile-shell.ts";
@@ -2740,7 +2740,7 @@ function syncResidenceDraw() {
   const entity=owner.entity.findByName(name) as pc.Entity|null;
   if(!mesh||!entity?.render)return;
   // Use the existing sun/shadow pass; glass itself never casts an opaque shadow.
-  entity.render.castShadows=source.hasWindowOpenings===true;
+  entity.render.castShadows=Boolean(residenceFacadeWallOwnership(source));
   owner.bytes+=bytes;
   cachedGeometryBytes+=bytes;
   uploadsThisFrame++;

@@ -17,7 +17,7 @@ const overlaps=(a:InspectionBounds,b:InspectionBounds)=>
 
 /** One exact, open, authoritative house. Unlifted collision triangles come from
  * the same authored envelope as the renderer. The game supplies ownership. */
-export function buildResidenceWalkContact(shell:Shell,floorYM:number,transform:Transform,roomDoorAngle?:(doorKey:string)=>number,outerWallsFromFacade=false,extraSolids?:(bounds:InspectionBounds)=>readonly InspectionSolid[]){
+export function buildResidenceWalkContact(shell:Shell,floorYM:number,transform:Transform,roomDoorAngle?:(doorKey:string)=>number,outerWallsFromFacade:boolean|"left"=false,extraSolids?:(bounds:InspectionBounds)=>readonly InspectionSolid[]){
   if((shell.storeys<2&&!shell.roomPlan)||!Number.isFinite(floorYM))return;
   const mesh=buildResidenceShellMesh(shell,transform.project,0,outerWallsFromFacade);
   if(!mesh)return;

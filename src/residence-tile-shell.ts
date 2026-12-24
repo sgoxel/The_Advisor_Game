@@ -6,7 +6,7 @@ import { LocalRenderFrame } from "./render-frame.ts";
 import { buildResidenceEntryFloor } from "./residence-entry-floor.ts";
 import { buildResidenceEntryPlan } from "./residence-entry-plan.ts";
 import { placeResidenceEntry } from "./residence-entry-placement.ts";
-import type { ResidenceInteriorSource } from "./residence-interior-source.ts";
+import {residenceFacadeWallOwnership, type ResidenceInteriorSource } from "./residence-interior-source.ts";
 import { planResidenceShell } from "./residence-shell.ts";
 import { buildResidenceShellMesh } from "./residence-shell-mesh.ts";
 import { planMillwellLivedIn } from "./residence-lived-in-plan.ts";
@@ -43,7 +43,7 @@ export function buildResidenceTileShell(
   const storeys=source.authoredStoreys??1, height=source.authoredWallHeightM??2.8,
     roomProgram={homeId:source.interiorId,roomCount:source.authoredRoomCount};
   const shellMesh=(shell:NonNullable<ReturnType<typeof planResidenceShell>>,livedIn?:ReturnType<typeof planMillwellLivedIn>)=>
-    buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,source.hasWindowOpenings===true,livedIn,{floor:plan.floor.material,wall:plan.wallFinish});
+    buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,residenceFacadeWallOwnership(source),livedIn,{floor:plan.floor.material,wall:plan.wallFinish});
   // Both apertures and the retained measured rack wall must exist in the
   // actual candidate mesh before this owner can replace its stock layout.
   if(campaignSeed===IRONLEY_COMPACT_SEED&&tile.key===IRONLEY_COMPACT_TILE&&tile.size===2&&

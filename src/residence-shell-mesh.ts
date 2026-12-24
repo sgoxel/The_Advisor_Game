@@ -15,7 +15,7 @@ type Finish=Readonly<{floor:ResidenceEntryPlan["floor"]["material"];wall:Residen
 export function buildResidenceShellMesh(
  shell:Shell, project:(x:number,z:number,y:number)=>ResidenceEntryWorldPoint,
  groundFloorRenderLiftM=0,
- outerWallsFromFacade=false,
+ outerWallsFromFacade:boolean|"left"=false,
  livedIn?:ResidenceLivedInPlan,
  finish:Finish={floor:"plank",wall:"limewash"},
 ):{geometry:Geometry; supports:readonly StructureSurfaceRange[];roomLeaves:readonly RoomLeafRange[]}|undefined{
@@ -68,7 +68,8 @@ export function buildResidenceShellMesh(
    }
    for(const [x1,z1,x2,z2] of shell.ceiling.panels)
      box(x1,shell.ceiling.yM,z1,x2,shell.ceiling.yM+shell.slabThicknessM,z2,CEILING);
-   for(const [x1,z1,x2,z2] of outerWallsFromFacade?[]:shell.walls){
+   for(const [x1,z1,x2,z2] of outerWallsFromFacade===true?[]:shell.walls){
+     if(outerWallsFromFacade==="left"&&x1===shell.floors[0].panels[0][0]&&x2===x1)continue;
      let x0=Math.min(x1,x2),x=Math.max(x1,x2),z0=Math.min(z1,z2),z=Math.max(z1,z2);
      if(x===x0){x0-=.04;x+=.04}
      if(z===z0){z0-=.04;z+=.04}
