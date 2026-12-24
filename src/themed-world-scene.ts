@@ -1,16 +1,22 @@
+import {isLuminousFungalCap,FUNGAL_CAP_EMISSION_GLSL,FUNGAL_CAP_EMISSION_WGSL,FUNGAL_OMNI_GAIN} from "./fungal-light-tone.ts";
+import {EMPTY_FUNGAL_GROUND,type FungalGroundSource} from "./fungal-ground-light.ts";
 import * as pc from "playcanvas";
 import {selectResidenceLight,type ResidenceLight} from "./residence-room-light.ts";
+import {activeForestFungalLights,type ForestFungalWorldLight} from "./forest-fungal-runtime.ts";
 import {CAFE_SERVING_RADIUS_M} from "./cafe-table-dressing.ts";
 import {createMedievalPropSurface} from "./medieval-prop-art.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {elevationToRenderY,type LocalRenderFrame,type RenderPoint} from "./render-frame.ts";
 import {themedArtGeometry,themedArtId,type ThemedArtKey} from "./themed-art-geometry.ts";
-import {selectThemedRenderProps,THEMED_PROP_BUDGETS,type ThemedPropQuality} from "./themed-render-budget.ts";
+import {THEMED_PROP_BUDGETS,type ThemedPropQuality} from "./themed-render-budget.ts";
+import {MARSH_GROUP,selectMarshReplacement} from "./marsh-render-selection.ts";
 export type ThemedWorldProp=Readonly<{
  id:string;art:ThemedArtKey;x:number;z:number;
- /** Absolute elevation of the mesh centre, not of its support. */ y:number; yaw:number;mineLightTier?:number;residenceLight?:ResidenceLight;
+ /** Absolute elevation of the mesh centre, not of its support. */ y:number; yaw:number;mineLightTier?:number;residenceLight?:ResidenceLight;scale?:number;heightScale?:number;
+ /** Certified alternate art; same owner/id/position, stock remains fallback. */
+ marshReplacement?:Readonly<{y:number;owner:string;serial:number;wetness:number}>;
 }>;
-export type ThemedWorldSource=Readonly<{id:string;serial:number;props:readonly ThemedWorldProp[];residenceLightRoom?:string}>;
+export type ThemedWorldSource=Readonly<{id:string;serial:number;props:readonly ThemedWorldProp[];residenceLightRoom?:string;fungalLights?:readonly ForestFungalWorldLight[]}>;
 type Location=Readonly<{x:number;z:number}>;
 type VisibleProp={row:ThemedWorldProp;point:RenderPoint;group:string;triangles:number};
 type Batch={entity:pc.Entity;mesh:pc.Mesh;instance:pc.MeshInstance;capacity:number;data:Float32Array;buffer:pc.VertexBuffer;rows:readonly VisibleProp[]};
@@ -22,9 +28,13 @@ export function themedMineLightTier(row:ThemedWorldProp){
  return row.art.family==="natural"&&(row.art.kind==="mine-water-pail-grade18"||row.art.kind==="mine-sample-tub-grade18")&&
   Number.isInteger(row.mineLightTier)&&row.mineLightTier!>=1&&row.mineLightTier!<=4?row.mineLightTier!:0;
 }
+function fungalScale(row:ThemedWorldProp):readonly[number,number]{
+ const s=row.scale??1,h=row.heightScale??1;
+ return row.art.family==="fungal"&&s>=.86&&s<=1.24&&h>=1&&h<=1.6?[s,h]:[1,1];
+}
 function sameRow(a:VisibleProp,b:VisibleProp){
  const x=a.row,y=b.row;
- return x===y||(x.id===y.id&&x.x===y.x&&x.y===y.y&&x.z===y.z&&x.yaw===y.yaw&&themedMineLightTier(x)===themedMineLightTier(y)&&x.residenceLight?.enabled===y.residenceLight?.enabled);
+ return x===y||(x.id===y.id&&x.x===y.x&&x.y===y.y&&x.z===y.z&&x.yaw===y.yaw&&x.scale===y.scale&&x.heightScale===y.heightScale&&themedMineLightTier(x)===themedMineLightTier(y)&&x.residenceLight?.enabled===y.residenceLight?.enabled);
 }
 /** The caller passes only the active game's authoritative, current sources.
  * An indoors/underground transition replaces the source roster, rather than
@@ -35,7 +45,10 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  root.enabled=false;parent.addChild(root);
  let surface:ReturnType<typeof createMedievalPropSurface>|undefined;
  const mineMaterials=new Map<number,pc.StandardMaterial>();
+ let luminousCapMaterial:pc.StandardMaterial|undefined;
  let pendantMaterial:pc.StandardMaterial|undefined,pendantLight:pc.Entity|undefined,pendantId:string|undefined;
+ const fungalLights:pc.Entity[]=[];let fungalLightIds:string[]=[],fungalCandidates:readonly ForestFungalWorldLight[]=[];
+ let groundLights=EMPTY_FUNGAL_GROUND,groundKey="";
  let sources=new Map<string,ThemedWorldSource>(),active=new Set<string>(),nextOwned=0,duplicates=0;
  const buckets=new Map<number,Map<number,VisibleProp[]>>(),groups=new Map<string,Batch>();
  const stats=new Map<string,number|undefined>();
@@ -104,6 +117,14 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
     pendantMaterial.update();}
    material=pendantMaterial;
   }
+  if(isLuminousFungalCap(first.row.art)){
+   if(!luminousCapMaterial){luminousCapMaterial=surface.material.clone();luminousCapMaterial.name="Shared luminous mushroom caps";
+    luminousCapMaterial.emissive.set(1,1,1);luminousCapMaterial.emissiveVertexColor=true;luminousCapMaterial.emissiveVertexColorChannel="rgb";
+    luminousCapMaterial.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("emissivePS",FUNGAL_CAP_EMISSION_GLSL);
+    luminousCapMaterial.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("emissivePS",FUNGAL_CAP_EMISSION_WGSL);
+    luminousCapMaterial.update();}
+   material=luminousCapMaterial;
+  }
   const instance=new pc.MeshInstance(mesh,material);
   const buffer=new pc.VertexBuffer(device,format,1,{usage:pc.BUFFER_DYNAMIC});
   instance.setInstancing(buffer,false);instance.instancingCount=0;
@@ -119,9 +140,9 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  function update(roster:readonly ThemedWorldSource[],focus:Location,quality:ThemedPropQuality,uploadAvailable=true){
   if(disposed)return;
   const changed=roster.length!==sources.size||roster.some(s=>{
-   const p=sources.get(s.id);return !p||p.serial!==s.serial||p.props!==s.props||p.residenceLightRoom!==s.residenceLightRoom;
+   const p=sources.get(s.id);return !p||p.serial!==s.serial||p.props!==s.props||p.residenceLightRoom!==s.residenceLightRoom||p.fungalLights!==s.fungalLights;
   });
-  if(changed)sources=new Map(roster.map(s=>[s.id,s]));
+  if(changed){sources=new Map(roster.map(s=>[s.id,s]));fungalCandidates=roster.flatMap(s=>s.fungalLights??[]);}
   const moved=lastRebase!==frame.stats.rebases;
   if(changed||moved){index();lastRebase=frame.stats.rebases;}
   // Same roster/position with no available shared slot cannot change the
@@ -142,9 +163,27 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
     }
    }
   }
-  const selected=selectThemedRenderProps(candidates,quality,active).selected;
+  // An alternate is admitted only as a complete shared instance batch.
+  // If this frame cannot upload it, keep selecting the actual stock branch,
+  // rather than remove its ID while waiting for a new group.
+  const alternate=candidates.map(p=>{
+   if(!p.row.marshReplacement||p.row.art.family!=="natural"||p.row.art.kind!=="fallen-branch"||!Number.isFinite(p.row.marshReplacement.y))return p;
+   const art={family:"marsh" as const,kind:"marsh-driftwood-102" as const,variant:0 as const};
+   const group=themedArtId(art);if(!stats.has(group))stats.set(group,themedArtGeometry(art)?.triangles);
+   const triangles=stats.get(group);if(!triangles)return p;
+   const row={...p.row,art,y:p.row.marshReplacement.y},point=frame.sourceToRender(row.x,row.z,row.y);
+   return {...p,row,point,group,triangles};
+  });
+  const marshKey=MARSH_GROUP,oldMarsh=groups.get(marshKey);
+  let marshReserved=false;
+  const {selected,retry:marshRetry}=selectMarshReplacement(candidates,alternate,quality,active,marshRows=>{
+   if(oldMarsh&&!moved&&oldMarsh.rows.length===marshRows.length&&marshRows.every((p,i)=>sameRow(p,oldMarsh.rows[i])))return true;
+   const request=(oldMarsh?0:marshRows[0].triangles*3*36+(surface?0:ATLAS_BASE_BYTES*2))+marshRows.length*128;
+   if(uploadAvailable&&admit(request)){marshReserved=true;return true;}
+   return false;
+  });
   const wanted=new Map<string,VisibleProp[]>();
-  deferred=false;
+  deferred=marshRetry;
   for(const p of selected){
    let list=wanted.get(p.group);if(!list){list=[];wanted.set(p.group,list);}
    list.push(p);
@@ -156,7 +195,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    rows.sort((a,b)=>order(a.row.id,b.row.id));
    if(old&&!moved&&old.rows.length===rows.length&&rows.every((p,i)=>sameRow(p,old!.rows[i])))continue;
    const request=(old?0:rows[0].triangles*3*36+(surface?0:ATLAS_BASE_BYTES*2))+rows.length*128;
-   if(!admit(request)){
+   if(!(key===marshKey&&marshReserved)&&!admit(request)){
     deferred=true;
     // A moved root cannot display old transforms, and withdrawn IDs must
     // disappear even when this frame has no upload slot.
@@ -164,10 +203,11 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
     continue;
    }
    if(!old){const b=make(rows[0]);old=b;dimensions.set(key,b.scale);groups.set(key,b);}
-   allocate(old,rows.length);scale.set(...dimensions.get(key)!);
+   allocate(old,rows.length);const [sx,sy,sz]=dimensions.get(key)!;
    for(let i=0;i<rows.length;i++){
     const {row,point}=rows[i],u=sourceUnitsPerMetreAt(row.z);
     const ahead=frame.sourceToRender(row.x+Math.sin(row.yaw)*u.x,row.z+Math.cos(row.yaw)*u.z,row.y);
+    const [w,h]=fungalScale(row);scale.set(sx*w,sy*w*h,sz*w);
     position.set(point.x,point.y,point.z);
     rotation.setFromEulerAngles(0,Math.atan2(ahead.x-point.x,ahead.z-point.z)*180/Math.PI,0);
     old.data.set(transform.setTRS(position,rotation,scale).data,i*16);
@@ -190,15 +230,31 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    pendantLight.light!.outerConeAngle=l.outerConeDeg;pendantLight.light!.innerConeAngle=l.outerConeDeg*.82;
    pendantLight.light!.color=new pc.Color(...l.color);pendantLight.enabled=true;pendantId=lamp.id;
   }else{if(pendantLight)pendantLight.enabled=false;pendantId=undefined;}
+  const lights=activeForestFungalLights(fungalCandidates,active,l=>{const p=frame.sourceToRender(l.x,l.z,l.y);return Math.hypot(p.x-at.x,p.z-at.z)/UNIT;});
+  for(let i=0;i<lights.length;i++){
+   const l=lights[i];let e=fungalLights[i];
+   if(!e){e=new pc.Entity("Shared fungal light",app);e.addComponent("light",{type:"omni",castShadows:false,layers:[pc.LAYERID_WORLD],range:elevationToRenderY(l.rangeM)});root.addChild(e);fungalLights[i]=e;}
+   const p=frame.sourceToRender(l.x,l.z,l.y);e.setLocalPosition(p.x,p.y,p.z);e.light!.color=new pc.Color(l.color[0]/255,l.color[1]/255,l.color[2]/255);e.light!.intensity=l.intensity*FUNGAL_OMNI_GAIN;e.enabled=true;
+  }
+  for(let i=lights.length;i<fungalLights.length;i++)fungalLights[i].enabled=false;fungalLightIds=lights.map(l=>l.id);
+  if(lights.length||groundLights.length){
+   const key=lights.map(l=>l.id+":"+l.x+":"+l.y+":"+l.z+":"+l.color.join(",")).join("|")+":"+frame.stats.rebases;
+   if(key!==groundKey){groundKey=key;
+    groundLights=lights.length?lights.flatMap((l,i):FungalGroundSource[]=>{
+     const e=fungalLights[i];if(!e?.enabled||!e.light?.enabled||!active.has(l.propId))return [];
+     const p=e.getPosition();return [{id:l.id,x:l.x,z:l.z,world:[p.x,p.y,p.z],color:l.color,rangeM:l.rangeM,intensity:l.intensity}];
+    }):EMPTY_FUNGAL_GROUND;
+   }
+  }
  }
  function dispose(){
   if(disposed)return;disposed=true;app.off("destroy",dispose);
   for(const [key,b] of groups)release(key,b);
-  root.destroy();pendantMaterial?.destroy();for(const m of mineMaterials.values())m.destroy();mineMaterials.clear();surface?.dispose();surface=undefined;
+  root.destroy();luminousCapMaterial?.destroy();pendantMaterial?.destroy();for(const m of mineMaterials.values())m.destroy();mineMaterials.clear();surface?.dispose();surface=undefined;
   dimensions.clear();sources.clear();active.clear();stats.clear();buckets.clear();nextOwned=0;
  }
  app.once("destroy",dispose);
- return {update,dispose,activeResidenceLightId:()=>pendantId,hasDeferredUploads:()=>deferred,evidence(){
+ return {update,dispose,activeFungalGround:()=>groundLights,activeResidenceLightId:()=>pendantId,hasDeferredUploads:()=>deferred,fungalPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="fungal").map(p=>p.row):[]),marshPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="marsh").map(p=>p.row):[]),evidence(){
   let triangles=0,instanceBytes=0;
   for(const b of groups.values()){
    triangles+=b.rows.length*(b.rows[0]?.triangles??0);instanceBytes+=b.data.byteLength;
@@ -207,6 +263,6 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    ids:[...active].sort(order),
    models:[...groups].filter(([,b])=>b.rows.length>0).map(([,b])=>({key:themedArtId(b.rows[0].row.art),mineLightTier:themedMineLightTier(b.rows[0].row),count:b.rows.length,
     first:{x:b.rows[0].row.x,z:b.rows[0].row.z,y:b.rows[0].row.y}})).sort((a,b)=>order(a.key,b.key)),
-   residenceLightId:pendantId,ownedReceipts:nextOwned,duplicateReceipts:duplicates,atlasBaseBytes:surface?ATLAS_BASE_BYTES:0};
+   residenceLightId:pendantId,fungalLightIds,ownedReceipts:nextOwned,duplicateReceipts:duplicates,atlasBaseBytes:surface?ATLAS_BASE_BYTES:0};
  }};
 }

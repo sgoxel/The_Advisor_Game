@@ -1,4 +1,5 @@
 import {buildResidencePendant,RESIDENCE_PENDANT_SIZE_M} from "./residence-pendant-art.ts";
+import {buildFungalArt,FUNGAL_ART_RECIPES,type FungalArtKey} from "./fungal-prop-art.ts";
 import {buildCafeServingArt,CAFE_SERVING_LIMITS,type CafeServingKind} from "./cafe-serving-art.ts";
 import {buildHouseholdFrontageArt,HOUSEHOLD_FRONTAGE_ART,type HouseholdFrontageArt} from "./household-frontage-art.ts";
 import {buildMarketProp,marketPropRecipe,MARKET_PROP_KINDS,type MarketPropKind} from "./market-prop-art.ts";
@@ -7,11 +8,12 @@ import {buildMedievalWorldProp,MEDIEVAL_WORLD_PROP_RECIPES,type MedievalWorldPro
 import {buildMedievalPoiDressingArt,MEDIEVAL_POI_DRESSING_ART,type MedievalPoiDressingKind} from "./medieval-poi-dressing-art.ts";
 import {buildMedievalVesselVariant} from "./medieval-prop-vessel-variants.ts";
 import {BRIAR_ROUND_STOOL_SIZE,BRIAR_ROUND_STOOL_VISUAL,buildBriarRoundStool} from "./briar-round-stool-art.ts";
+import {buildMarshDriftwoodArt,MARSH_DRIFTWOOD_SIZE_M,MARSH_DRIFTWOOD_TRIANGLES} from "./marsh-driftwood-art.ts";
 import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
 type XYZ=readonly [number,number,number];
 type Band=0|1|2;
 type Builder={quad(a:XYZ,b:XYZ,c:XYZ,d:XYZ,rgb:XYZ,band?:Band):void;box(x:number,y:number,z:number,w:number,h:number,d:number,rgb:XYZ,band?:Band):void};
-export type ThemedArtKey= HouseholdFrontageArt|
+export type ThemedArtKey= FungalArtKey|HouseholdFrontageArt|
  {family:"cafe";kind:CafeServingKind;variant:0}|
  {family:"market";kind:MarketPropKind;variant:0|1}|
  {family:"medieval";kind:"barrel"|"wash-basin";variant:0|1}|
@@ -19,6 +21,7 @@ export type ThemedArtKey= HouseholdFrontageArt|
  {family:"residence";kind:ResidenceDressingKind;variant:0|1;visual?:never}|
  {family:"residence";kind:"low-stool";variant:0|1;visual:typeof BRIAR_ROUND_STOOL_VISUAL}|
  {family:"natural";kind:MedievalWorldPropKind;variant:number}|
+ {family:"marsh";kind:"marsh-driftwood-102";variant:0}|
  {family:"poi";kind:MedievalPoiDressingKind;variant:number};
 const WORLD_MAX_TRIANGLES=384;
 /** The exterior household basin is decorative, not the dynamic bowl profile. */
@@ -73,12 +76,21 @@ export function themedArtGeometry(art:ThemedArtKey){
   const r=HOUSEHOLD_FRONTAGE_ART[art.kind];
   sizeM=r.sizeM;maxTriangles=r.maxTriangles;emit=b=>buildHouseholdFrontageArt(b,art.kind,art.variant);break;
  }
+ case "fungal":{
+  if(!Object.hasOwn(FUNGAL_ART_RECIPES,art.kind))return undefined;
+  const r=FUNGAL_ART_RECIPES[art.kind];if(variant>=r.variants)return undefined;
+  sizeM=r.sizeM;maxTriangles=r.maxTriangles;emit=b=>buildFungalArt(b,art.kind,variant);break;
+ }
  case "natural":{
   if(!Object.hasOwn(MEDIEVAL_WORLD_PROP_RECIPES,art.kind))return undefined;
   const r=MEDIEVAL_WORLD_PROP_RECIPES[art.kind];
   if(variant>=r.variants)return undefined;
   sizeM=[r.footprintM[0],r.heightM,r.footprintM[1]];maxTriangles=WORLD_MAX_TRIANGLES;
   emit=b=>buildMedievalWorldProp(b,art.kind,variant);break;
+ }
+ case "marsh":{
+  if(art.kind!=="marsh-driftwood-102"||variant!==0)return undefined;
+  sizeM=MARSH_DRIFTWOOD_SIZE_M;maxTriangles=MARSH_DRIFTWOOD_TRIANGLES;emit=b=>{if(!buildMarshDriftwoodArt(b))throw new Error("Invalid native marsh art");};break;
  }
  case "poi":{
   if(!Object.hasOwn(MEDIEVAL_POI_DRESSING_ART,art.kind))return undefined;

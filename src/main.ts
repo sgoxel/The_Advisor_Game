@@ -1,3 +1,6 @@
+import {EMPTY_FUNGAL_GROUND,groundFungalForTile,applyFungalGround} from "./fungal-ground-light.ts";
+import {installFungalGroundTerrain} from "./surface-presentation.ts";
+import {FOREST_BIOME_RELEASE_SEED,marshReleaseOwner,fungalForestReleaseOwner} from "./forest-biome-release.ts";
 import {seededResidenceLayoutPilot,eligibleSeededResidenceLayout} from "./residence-seeded-layout.ts";
 import {roomDoorCoordinates,roomDoorPoint,roomDoorPlayer,selectReachableRoomDoor} from "./residence-door-frame.ts";
 import type {RoomPartition} from "./residence-room-plan.ts";
@@ -11,6 +14,8 @@ import {isMossVisualPilot} from "./moss-cave-visual.ts";
 import { holdLeafyForestHalo } from "./fps-leafy-lod.ts";
 import { installFpsLeafyWind } from "./fps-leafy-wind-material.ts";
 import { leafyWindCullPad,leafyWindClock } from "./fps-leafy-wind.ts";
+import {certifyMarshDriftwood,marshDriftwoodCurrent,type MarshDriftwoodCandidate,type MarshDriftwoodReceipt} from "./marsh-driftwood-placement.ts";
+import type {ForestDressingReceipt} from "./forest-themed-dressing.ts";
 import { FPS_FOREST_PROMOTION_MS,forestPromotionIndexCount } from "./fps-forest-promotion.ts";
 import { INTERIOR_PREWARM_RADIUS_M, InteriorPrewarmResidency } from "./interior-prewarm.ts";
 import { caveDryLipReady,caveSurfaceApproach,type CaveMouthReceipt } from "./cave-mouth-approach.ts";
@@ -41,7 +46,8 @@ import { createFoliageCardMaterial } from "./foliage-card-material.ts";
 import { buildNearWoodlandMapGeometry } from "./woodland-map-presentation.ts";
 import { localLampCandidates, unownedPoolIndices, type StreetlampPoolAnchor } from "./streetlamp-local.ts";
 import { createStreetlampLocalScene } from "./streetlamp-local-scene.ts";
-import {buildFpsForestGeometry} from "./fps-forest-scene.ts";
+import {certifyForestFungal,type ForestFungalCandidate,type ForestFungalWorld} from "./forest-fungal-runtime.ts";
+import {buildFpsForestGeometry,type FpsTrunkReceipt} from "./fps-forest-scene.ts";
 import {createTouchInspectionInput,mountTouchInspection,touchInspectionPhone} from "./inspection-touch.ts";
 import { movementReleaseSettings } from "./movement-release-settings.ts";
 import { applyEvidencePin, evidenceAllowsPin, evidenceAllowsSave, runEvidenceSafeSave, type EvidenceClockState } from "./evidence-clock.ts";
@@ -452,7 +458,7 @@ let surfaceDetail = 1;
 let lodTransition: { oldKeys: string[]; newKeys: string[]; started: number } | undefined;
 type CachedTile = {
   billboardInput?: BillboardInput;
-  fpsForest?: {treeCount:number; replacement:pc.Entity; replacementBytes:number};
+  fpsForest?: {treeCount:number; replacement:pc.Entity; replacementBytes:number;trunks?:readonly FpsTrunkReceipt[]};
   noFpsForest?:boolean;
   inspectionSource?:InspectionTileSource;
   caveSource?:{data:TileGeometry;topVertices:number;bytes:number};
@@ -2128,8 +2134,8 @@ function updateFpsForest(material:pc.StandardMaterial) {
       uploadGeometry(close.geometry,record.entity,"fpsNature",close.geometry.uvs ? foliageCardMaterial! : material);
       const replacement=record.entity.findByName("fpsNature") as pc.Entity|null;
       if (replacement) {
-        const replacementBytes=estimateGeometryBytes({mesh:close.geometry});
-        record.fpsForest={treeCount:close.treeCount,replacement,replacementBytes};
+        const replacementBytes=estimateGeometryBytes({mesh:close.geometry})+(close.geometry.leafyTrunks?.length??0)*192;
+        record.fpsForest={treeCount:close.treeCount,replacement,replacementBytes,trunks:close.geometry.leafyTrunks};
         cachedGeometryBytes+=replacementBytes;record.bytes+=replacementBytes;
         uploadsThisFrame++;
         maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
@@ -4823,6 +4829,7 @@ async function start() {
   residenceGlassMaterial.cull=pc.CULLFACE_NONE;
   residenceGlassMaterial.update();
   terrainMaterial = createTerrainMaterial(globe.surface);
+  installFungalGroundTerrain(terrainMaterial);
   forestTerrainMaterial = createTerrainMaterial(globe.surface, true);
   midForestTerrainMaterial = createTerrainMaterial(globe.surface, true);
   coarseTerrainMaterial = createTerrainMaterial(globe.surface,false,true);
@@ -5724,6 +5731,24 @@ async function start() {
   const allowMarketDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("market-dressing")!=="off";
   let themedScene:ReturnType<typeof createThemedWorldScene>|undefined,themedRequested=false;
   let themedPriorityFrame=0;
+  let fungalGroundLast=EMPTY_FUNGAL_GROUND,fungalGroundKeys:readonly string[]|undefined,fungalGroundUpload=-1;
+  let fungalGroundMeshes=new Set<pc.MeshInstance>();
+  function syncFungalGround(){
+    const lights=themedScene?.activeFungalGround()??EMPTY_FUNGAL_GROUND;
+    if(!lights.length&&!fungalGroundMeshes.size)return;
+    if(lights===fungalGroundLast&&activeKeys===fungalGroundKeys&&meshGroupUploads===fungalGroundUpload)return;
+    fungalGroundLast=lights;fungalGroundKeys=activeKeys;fungalGroundUpload=meshGroupUploads;
+    const next=new Set<pc.MeshInstance>();
+    if(lights.length)for(const key of activeKeys){
+      const r=tileCache.get(key);if(!r?.entity.enabled||r.kind!=="detail"||r.workerSeed!==WORLD_SEED||r.tile.size!==2)continue;
+      const local=groundFungalForTile(r.tile,lights);if(!local.length)continue;
+      const child=r.entity.findByName("terrain") as pc.Entity|null,mesh=child?.render?.meshInstances[0];
+      if(!child?.enabled||!mesh?.visible||mesh.material!==terrainMaterial)continue;
+      applyFungalGround(mesh,local);next.add(mesh);
+    }
+    for(const mesh of fungalGroundMeshes)if(!next.has(mesh))applyFungalGround(mesh,EMPTY_FUNGAL_GROUND);
+    fungalGroundMeshes=next;
+  }
   let bounceKey="",bounceReceipt:{id:string;roomKey:string;owner:string}|undefined;
   let residenceSourceRoster:readonly ThemedWorldSource[]=[];
   let caveThemedSerial=0;
@@ -5784,6 +5809,48 @@ async function start() {
     };
     return row.serial===t.serial&&row.workerSeed===WORLD_SEED&&ready(row.ownerTileKey)&&ready(row.routeTileKey);
   }
+  // Worker candidate is canonical-only. Certify the exact owner index on
+  // receipt/serial change, not during normal per-frame geometry updates.
+  const marshNativeActivation=WORLD_SEED===FOREST_BIOME_RELEASE_SEED;
+  const marshProofs=new WeakMap<MarshDriftwoodCandidate,{index:object;receipt?:MarshDriftwoodReceipt}>();
+  const marshCurrentSerial=(tile:Tile)=>{
+    const owner=tileCache.get(tile.key);
+    return owner?.kind==="detail"&&owner.workerSeed===WORLD_SEED&&owner.billboardInput&&owner.tile.size===2?owner.serial:undefined;
+  };
+  function marshFor(t:CachedTile,row:ForestDressingReceipt){
+    const c=row.marsh;if(!marshReleaseOwner(WORLD_SEED,t.tile)||!c||!inspection||!t.entity.enabled||!t.entity.findByName("terrain")?.enabled)return;
+    const index=inspectionDetail?.get(t.tile.key,t.serial);if(!index||c.owners.some(o=>{const t=tileCache.get(o.key);return !t||marshCurrentSerial(t.tile)!==o.serial;}))return;
+    let proof=marshProofs.get(c);
+    if(!proof||proof.index!==index){
+      const frame=new LocalRenderFrame(t.tile.minX+t.tile.size/2,t.tile.minZ+t.tile.size/2);
+      const receipt=certifyMarshDriftwood(t.tile,row,c,{currentSerial:marshCurrentSerial,ground(x,z){
+        const at=frame.sourceToRender(x,z),g=index.support(at.x*CANONICAL_METRES_PER_SOURCE_UNIT,at.z*CANONICAL_METRES_PER_SOURCE_UNIT);
+        return g&&{...g,key:t.tile.key,serial:t.serial};
+      }});
+      proof={index,receipt};marshProofs.set(c,proof);
+    }
+    return proof.receipt&&marshDriftwoodCurrent(proof.receipt,{currentSerial:marshCurrentSerial},t.tile)?proof.receipt:undefined;
+  }
+  const forestFungalActivation=WORLD_SEED===FOREST_BIOME_RELEASE_SEED;
+  const fungalWorldKeys=new WeakMap<ForestFungalWorld,number>();let fungalWorldRevision=0;
+  const fungalProofs=new WeakMap<ForestFungalCandidate,{index:object;mesh?:pc.Mesh;cutoff:number;world:ForestFungalWorld}>();
+  function forestFungalFor(t:CachedTile){
+    const c=fungalForestReleaseOwner(WORLD_SEED,t.tile)&&allowForestDressing&&layers.nature&&inspection&&t.entity.enabled&&t.entity.findByName("terrain")?.enabled?
+      groundBillboards?.fungalReceipts(t.tile.key,t.serial):undefined;
+    if(!c)return;
+    const index=inspectionDetail?.get(t.tile.key,t.serial);
+    const owners=c.owners.map(o=>{const row=tileCache.get(o.key);return {key:o.key,serial:row?marshCurrentSerial(row.tile)??0:0};});
+    if(!index||owners.some((o,i)=>o.serial!==c.owners[i].serial))return;
+    const close=t.fpsForest?.replacement,mesh=close?.enabled?(close.render?.meshInstances[0]?.mesh??undefined):undefined,cutoff=mesh?.primitive[0]?.count??0;
+    let checked=fungalProofs.get(c);
+    if(!checked||checked.index!==index||checked.mesh!==mesh||checked.cutoff!==cutoff){
+      const frame=new LocalRenderFrame(t.tile.minX+t.tile.size/2,t.tile.minZ+t.tile.size/2);
+      const world=certifyForestFungal(c,t.tile,owners,(x,z)=>{const p=frame.sourceToRender(x,z);return index.support(p.x*CANONICAL_METRES_PER_SOURCE_UNIT,p.z*CANONICAL_METRES_PER_SOURCE_UNIT);},
+       id=>mesh?t.fpsForest?.trunks?.find(r=>r.id===id&&r.endIndex<=cutoff):undefined);
+      checked={index,mesh,cutoff,world};fungalProofs.set(c,checked);fungalWorldKeys.set(world,++fungalWorldRevision);
+    }
+    return checked.world;
+  }
   function updateThemedExterior(enabled:boolean){
     const cafeFor=(t:CachedTile)=>allowCityDressing&&t.kind==="detail"&&t.cafeDressing?.length===2&&
       t.entity.findByName("closeDetail")?.enabled?t.cafeDressing:undefined;
@@ -5802,6 +5869,8 @@ async function start() {
       if(!t?.entity.enabled||t.workerSeed!==WORLD_SEED)return "";
       const forest=forestFor(t),forestCount=forest?.length??0;
       let variants="";
+      const fungal=forestFungalFor(t);if(fungal?.props.length)variants+="fungal:"+fungalWorldKeys.get(fungal)+":";
+      if(forest)for(const [i,row] of forest.entries())if(marshFor(t,row))variants+="marsh:"+i+"|";
       if(groundRoads&&forest?.some(row=>row.verge)&&currentRoadSerial(t.tile.key)===t.serial)for(const [i,row] of forest.entries()){
         if(!row.verge)continue;
         const verge=visibleForestVerge(row.verge,true,currentRoadSerial);
@@ -5810,14 +5879,16 @@ async function start() {
       const mask=allowCityDressing?t.frontageDressing?.reduce((n,row,i)=>frontageReady(t,row)?n|(1<<i):n,0)??0:0;
       const cafe=Boolean(cafeFor(t));
       return (allowMarketDressing&&t.marketDressing?.length)||t.poiDressing?.length||t.streetDressing?.length||
-        forestCount||mask||cafe||(allowCityDressing&&t.civicDressing?.length)?t.serial+":"+forestCount+":"+mask+":"+variants+":"+Number(cafe):"";
+        forestCount||fungal?.props.length||mask||cafe||(allowCityDressing&&t.civicDressing?.length)?t.serial+":"+forestCount+":"+mask+":"+variants+":"+Number(cafe):"";
     }).filter(Boolean).join(","):"";
     if(themedExteriorKey===key)return exteriorThemedSources;
     themedExteriorKey=key;
     exteriorThemedSources=key?activeKeys.flatMap(k=>{
       const t=tileCache.get(k);
       if(!t?.entity.enabled||t.workerSeed!==WORLD_SEED)return [];
+      const fungal=forestFungalFor(t);
       const props:ThemedWorldSource["props"]=[
+        ...(fungal?.props??[]),
         ...(allowMarketDressing?t.marketDressing??[]:[]).map(row=>({
           id:row.id,art:{family:"market" as const,kind:row.kind,variant:row.variant},
           x:row.x,z:row.z,y:row.y+marketPropRecipe(row.kind,row.variant).sizeM[1]*.5,yaw:row.yaw,
@@ -5825,8 +5896,9 @@ async function start() {
         ...(forestFor(t)??[]).map(row=>{
           const model=row.verge&&groundRoads&&currentRoadSerial(t.tile.key)===t.serial?
             visibleForestVerge(row.verge,true,currentRoadSerial)??row:row;
+          const marsh=marshFor(t,row);
           return {id:row.id,art:{family:"natural" as const,kind:model.model,variant:model.variant},x:row.x,z:row.z,
-            y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[model.model].heightM*.5,yaw:row.yaw};
+            y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[model.model].heightM*.5,yaw:row.yaw,...(marsh?{marshReplacement:{y:marsh.y,owner:marsh.owner,serial:t.serial,wetness:marsh.wetness}}:{})};
         }),
         ...(allowCityDressing?t.civicDressing??[]:[]).map(row=>({id:row.id,art:row.model,x:row.x,y:row.y,z:row.z,yaw:row.yaw})),
         ...(cafeFor(t)??[]),
@@ -5842,7 +5914,7 @@ async function start() {
           x:row.x,z:row.z,y:row.y,yaw:row.yaw,
         })),
       ];
-      return props.length?[{id:"exterior/"+k,serial:t.serial,props}]:[];
+      return props.length?[{id:"exterior/"+k,serial:t.serial,props,fungalLights:fungal?.lights}]:[];
     }):[];
     return exteriorThemedSources;
   }
@@ -5881,6 +5953,7 @@ async function start() {
     }
     themedScene?.update(sources,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,graphicsPreferences.quality,
       uploadsThisFrame<streamingBudget.maxUploadsPerFrame);
+    syncFungalGround();
     // Only the actually admitted, current room light can supply shell bounce.
     // Update its small uniform receipt once on switch, room/owner or frame rebase.
     const activeLamp=themedScene?.activeResidenceLightId(),house=residenceDraw;
@@ -6931,6 +7004,8 @@ async function start() {
   Object.defineProperty(window, "advisorWorld", {
     value: {
       seed: WORLD_SEED,
+      ...(residenceLocalEvidence ? {forestFungalEvidence:()=>({activation:forestFungalActivation,presented:themedScene?.fungalPresented()??[],sources:exteriorThemedSources.flatMap(s=>s.props.filter(p=>p.art.family==="fungal")),lights:themedScene?.evidence().fungalLightIds??[]})}:{}),
+      ...(residenceLocalEvidence ? {marshDriftwoodEvidence:()=>({activation:marshNativeActivation,presented:themedScene?.marshPresented()??[],sources:exteriorThemedSources.flatMap(s=>s.props.filter(p=>p.marshReplacement).map(p=>({id:p.id,x:p.x,z:p.z,receipt:p.marshReplacement,stock:p.art})))})}:{}),
       ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:exteriorThemedSources.length,graphics:themedScene?.evidence()}),themedDressingEvidence:()=>({owners:[...residenceSourceRoster,...exteriorThemedSources].map(t=>t.id),graphics:themedScene?.evidence(),residenceBounce:bounceReceipt})}:{}),
       ...(residenceLocalEvidence ? { residencePrewarmEvidence: () => ({
         completed: residencePrewarmCompleted, last: lastResidencePrewarm ?? null,

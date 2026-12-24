@@ -12,6 +12,7 @@ import { vegetationForTile, type VegetationFeature } from "./vegetation.ts";
 import { WORLD_SEED, type Tile } from "./world.ts";
 
 type Point = [number, number, number];
+export type FpsTrunkReceipt=Readonly<{id:string;x:number;z:number;y:number;topM:number;halfWidthM:number;endIndex:number}>;
 export type VegetationGeometry = {
   positions: Float32Array;
   normals: Float32Array;
@@ -22,6 +23,7 @@ export type VegetationGeometry = {
   leafyWind?: Float32Array;
   /** Complete index-range prefixes: stable shared trees, then seeded surplus groups. */
   leafyDensityEnds?: Uint32Array;
+  leafyTrunks?:readonly FpsTrunkReceipt[];
 };
 
 const TREE_COLORS: Readonly<Record<ForestFamily, readonly [RGB, RGB]>> = {
@@ -271,12 +273,14 @@ export function buildCloseForestTrees(tile: Tile, trees: readonly ForestCover[],
 /** FPS levels share the four-plane cutout exactly. The proxy spends its
  * remaining four triangles on a rooted trunk. Use the two-sided leaf material. */
 export function buildFpsLeafyForestPilot(tile:Tile,trees:readonly FpsLeafyTree[],detail:"leafy"|"mid"|"proxy"){
-  const builder=new Builder(true),timber:RGB=[78,59,42];
+  const builder=new Builder(true),timber:RGB=[78,59,42],trunks:FpsTrunkReceipt[]=[];
   const add=(tree:FpsLeafyTree)=>{
     builder.placeAt(tree.x-tile.minX-tile.size/2,elevationToRenderY(tree.y),
       tree.z-tile.minZ-tile.size/2,tree.z);
     if(detail==="leafy"){
+      const first=builder.indexCount,p=closeForestTreeProfile(tree);
       drawCloseForestTree(builder,tree,timber,true,true);
+      if(!tree.isolated&&!tree.roadside)trunks.push({id:tree.code,x:tree.x,z:tree.z,y:tree.y,topM:p.firstFoliageM+(p.heightM-p.firstFoliageM)*.52,halfWidthM:.24,endIndex:first+30});
       return;
     }
     const p=closeForestTreeProfile(tree);
@@ -298,7 +302,7 @@ export function buildFpsLeafyForestPilot(tile:Tile,trees:readonly FpsLeafyTree[]
   }
   const ends=[builder.indexCount];
   for(const group of groups){group.forEach(add);ends.push(builder.indexCount);}
-  return {...builder.finish(),leafyDensityEnds:Uint32Array.from(ends)};
+  return {...builder.finish(),leafyDensityEnds:Uint32Array.from(ends),...(trunks.length?{leafyTrunks:trunks}:{})};
 }
 
 /** Generate one tile only after the normal FPS camera enters its near halo.
@@ -328,6 +332,7 @@ export function buildFpsForestGeometry(tile: Tile, forest = forestCoverForTile(t
   const geometry:VegetationGeometry={positions,normals,colors,indices};
   if(close.leafyWind){geometry.leafyWind=new Float32Array(indices.length*2);geometry.leafyWind.set(close.leafyWind,prefix*2);}
   if(close.leafyDensityEnds)geometry.leafyDensityEnds=close.leafyDensityEnds.map(end=>end+prefix);
+  if(close.leafyTrunks)geometry.leafyTrunks=close.leafyTrunks.map(t=>({...t,endIndex:t.endIndex+prefix}));
   if (close.uvs) {
     geometry.uvs = foliageBatchUvs(indices.length);
     geometry.uvs.set(close.uvs,prefix*2);

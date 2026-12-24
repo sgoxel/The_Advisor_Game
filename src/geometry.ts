@@ -1,3 +1,4 @@
+import type {NativeSwampPigmentTile} from "./swamp-biome.ts";
 import {isOakfieldGarden,paintOakfieldGardenRowTop,oakfieldLeafClusters,OAKFIELD_GARDEN_TILE,GARDEN_CROP_FRACTION,GARDEN_CROP_WIDTH_M,STOCK_GARDEN_ROW_RGB} from "./stock-garden-rows.ts";
 import {isSleepyCatFineTile,nativeSleepyCatServings,SLEEPY_CAT_OWNER} from "./cafe-table-dressing.ts";
 import {CORN_COUNTER_OWNER,CORN_COUNTER_TILE,CORN_COUNTER_STALLS,cornCounterEligible,cornCounterTray} from "./corn-counter-produce.ts";
@@ -1971,9 +1972,9 @@ export function buildPropForTest(feature: any, tileSize = 8): Record<keyof Layer
 }
 
 /** S004 detail overlay: semantic settlement identity is owned by world.ts; geometry only visualizes it. */
-export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBaseTerrain?: boolean; fpsFoliage?:boolean; includeResidenceInteriorSources?:boolean } = {}): TileGeometry {
+export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBaseTerrain?: boolean; fpsFoliage?:boolean; includeResidenceInteriorSources?:boolean; swamp?:NativeSwampPigmentTile } = {}): TileGeometry {
   if (options.terrainOnly) return buildTerrainOnly(tile);
-  const result = coreBuildTile(tile, { skipBaseTerrain: options.skipBaseTerrain }),
+  const result = coreBuildTile(tile, { skipBaseTerrain: options.skipBaseTerrain, swamp:options.swamp }),
     layers: LayerBuilders = { structures: new Builder(), nature: new Builder(), detail: new Builder(), closeDetail: new Builder(), nightGlow: new Builder(), lampPools: new Builder(), streetTrees: new Builder(), residenceGlass: new Builder() },
     all = Object.values(layers), originX = tile.minX + tile.size / 2, originZ = tile.minZ + tile.size / 2,
     // Close LOD glows each building's windows separately so Simulation-backed

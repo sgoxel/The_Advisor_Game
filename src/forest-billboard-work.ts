@@ -4,6 +4,8 @@ import {FOREST_DRESSING_TILE_LIMIT,type ForestDressingReceipt} from "./forest-th
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {wrapSourceX} from "./planet.ts";
 import type {Tile} from "./world-core.ts";
+import {matchesForestFungal,type ForestFungalCandidate} from "./forest-fungal-runtime.ts";
+import {matchesMarshCandidate} from "./marsh-driftwood-placement.ts";
 
 export const FOREST_BILLBOARD_WORK_LIMITS=Object.freeze({targets:9,installed:49,snapshots:32,steps:10,haloOwners:9,reachM:60});
 export type InstalledForestBillboardOwner=Readonly<{tile:Tile;serial:number}>;
@@ -20,7 +22,7 @@ export type ForestBillboardWork=Selection&Readonly<{kind:"forest";id:number;seed
 export type ForestBillboardReply=Readonly<{
   kind:"forest";id:number;seed:string;key:string;serial:number;stamp:string;
 }>&(
-  |Readonly<{status:"ready";rows:readonly ForestDressingReceipt[]}>
+  |Readonly<{status:"ready";rows:readonly ForestDressingReceipt[];fungal?:ForestFungalCandidate}>
   |Readonly<{status:"more"|"unavailable"}>
 );
 
@@ -45,7 +47,7 @@ export function createForestBillboardQueue(seed:string){
   let current:ForestBillboardDemand|undefined;
   let nearKeys="";
   let selection=new Map<string,Selection>();
-  const states=new Map<string,{attempts:number;status:"more"|"ready"|"unavailable";rows?:readonly ForestDressingReceipt[]}>();
+  const states=new Map<string,{attempts:number;status:"more"|"ready"|"unavailable";rows?:readonly ForestDressingReceipt[];fungal?:ForestFungalCandidate}>();
   let last:ForestBillboardWork|undefined;
   function setDemand(demand:ForestBillboardDemand|undefined,focus?:Readonly<{x:number;z:number}>){
     const limits=FOREST_BILLBOARD_WORK_LIMITS;
@@ -109,11 +111,19 @@ export function createForestBillboardQueue(seed:string){
       new Set(reply.rows.map(p=>p.id)).size!==reply.rows.length){
       state.status="unavailable";return false;
     }
-    state.status="ready";state.rows=Object.freeze([...reply.rows]);return true;
+    // Reject only the optional alternate metadata, never the original
+    // current forest owner or its valid branch if the candidate is malformed.
+    const owners=match.halo.map(q=>({key:q.tile.key,serial:q.serial})),multiple=reply.rows.filter(p=>p.marsh).length>1;
+    state.status="ready";state.rows=Object.freeze(reply.rows.map(p=>{
+      if(!p.marsh||!multiple&&matchesMarshCandidate(p.marsh,p,match.tile,owners))return p;
+      const {marsh,...stock}=p;return stock;
+    }));
+    if(reply.fungal&&matchesForestFungal(reply.fungal,match.tile,owners))state.fungal=reply.fungal;
+    return true;
   }
   return {setDemand,next,accept,rows(tileKey:string,serial:number){
     return selection.get(tileKey)?.serial===serial?states.get(tileKey)?.rows:undefined;
-  },evidence(){
+  },fungal(tileKey:string,serial:number){return selection.get(tileKey)?.serial===serial?states.get(tileKey)?.fungal:undefined;},evidence(){
     return {targets:selection.size,ready:[...states.values()].filter(r=>r.status==="ready").length,pending:last?.tile.key??null};
   }};
 }
@@ -123,6 +133,7 @@ type ForestBillboardWorkerAuthorities=Readonly<{
   targetHasTree(tile:Tile):boolean;
   capture(tile:Tile,serial:number):ForestDressingBillboardSnapshot|undefined;
   plan(tile:Tile,source:ForestDressingNativeSource):readonly ForestDressingReceipt[];
+  fungal?(tile:Tile,source:ForestDressingNativeSource,rows:readonly ForestDressingReceipt[]):ForestFungalCandidate|undefined;
 }>;
 /** Worker-only memo. Ordinary grass receipts always win and contain the
  * original pre-camera roots; no driver message can submit substitute plants. */
@@ -163,9 +174,10 @@ export function createForestBillboardWorkerCache(seed:string){
       }
       snapshots.delete(id);snapshots.set(id,row);chosen.set(q.tile.key,row);
     }
-    const rows=authority.plan(work.tile,{currentSerial:t=>chosen.get(t.key)?.serial,
-      billboards:(t,serial)=>{const row=chosen.get(t.key);return row?.serial===serial?row:undefined;}});
-    return {...out,status:"ready",rows};
+    const source:ForestDressingNativeSource={currentSerial:t=>chosen.get(t.key)?.serial,
+      billboards:(t,serial)=>{const row=chosen.get(t.key);return row?.serial===serial?row:undefined;}};
+    const rows=authority.plan(work.tile,source),fungal=authority.fungal?.(work.tile,source,rows);
+    return {...out,status:"ready",rows,...(fungal?{fungal}:{})};
   }
   return {remember,run,evidence:()=>({snapshots:snapshots.size,treeWitnesses:bearing.size})};
 }
