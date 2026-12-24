@@ -66,6 +66,7 @@ export type ForestDressingReceipt=Readonly<{
   id:string;anchorKey:string;owner:string;theme:"forest";model:Model;variant:number;
   /** Canonical source x/z, terrain foot y in metres, and yaw in radians. */
   x:number;y:number;z:number;yaw:number;verge?:ForestDressingVerge;
+  marsh?:import("./marsh-driftwood-placement.ts").MarshDriftwoodCandidate;
 }>;
 const NOT_FOREST_GROUND=new Set(["Road","Bridge","Settlement","Ocean","Lake","River","Riverbank","Sandy beach"]);
 const EPS=1e-6, WEST=-SOURCE_PRESENTATION_WIDTH/2;

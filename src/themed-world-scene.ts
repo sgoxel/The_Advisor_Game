@@ -5,10 +5,13 @@ import {createMedievalPropSurface} from "./medieval-prop-art.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {elevationToRenderY,type LocalRenderFrame,type RenderPoint} from "./render-frame.ts";
 import {themedArtGeometry,themedArtId,type ThemedArtKey} from "./themed-art-geometry.ts";
-import {selectThemedRenderProps,THEMED_PROP_BUDGETS,type ThemedPropQuality} from "./themed-render-budget.ts";
+import {THEMED_PROP_BUDGETS,type ThemedPropQuality} from "./themed-render-budget.ts";
+import {MARSH_GROUP,selectMarshReplacement} from "./marsh-render-selection.ts";
 export type ThemedWorldProp=Readonly<{
  id:string;art:ThemedArtKey;x:number;z:number;
  /** Absolute elevation of the mesh centre, not of its support. */ y:number; yaw:number;mineLightTier?:number;residenceLight?:ResidenceLight;
+ /** Certified alternate art; same owner/id/position, stock remains fallback. */
+ marshReplacement?:Readonly<{y:number;owner:string;serial:number;wetness:number}>;
 }>;
 export type ThemedWorldSource=Readonly<{id:string;serial:number;props:readonly ThemedWorldProp[];residenceLightRoom?:string}>;
 type Location=Readonly<{x:number;z:number}>;
@@ -142,9 +145,27 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
     }
    }
   }
-  const selected=selectThemedRenderProps(candidates,quality,active).selected;
+  // An alternate is admitted only as a complete shared instance batch.
+  // If this frame cannot upload it, keep selecting the actual stock branch,
+  // rather than remove its ID while waiting for a new group.
+  const alternate=candidates.map(p=>{
+   if(!p.row.marshReplacement||p.row.art.family!=="natural"||p.row.art.kind!=="fallen-branch"||!Number.isFinite(p.row.marshReplacement.y))return p;
+   const art={family:"marsh" as const,kind:"marsh-driftwood-102" as const,variant:0 as const};
+   const group=themedArtId(art);if(!stats.has(group))stats.set(group,themedArtGeometry(art)?.triangles);
+   const triangles=stats.get(group);if(!triangles)return p;
+   const row={...p.row,art,y:p.row.marshReplacement.y},point=frame.sourceToRender(row.x,row.z,row.y);
+   return {...p,row,point,group,triangles};
+  });
+  const marshKey=MARSH_GROUP,oldMarsh=groups.get(marshKey);
+  let marshReserved=false;
+  const {selected,retry:marshRetry}=selectMarshReplacement(candidates,alternate,quality,active,marshRows=>{
+   if(oldMarsh&&!moved&&oldMarsh.rows.length===marshRows.length&&marshRows.every((p,i)=>sameRow(p,oldMarsh.rows[i])))return true;
+   const request=(oldMarsh?0:marshRows[0].triangles*3*36+(surface?0:ATLAS_BASE_BYTES*2))+marshRows.length*128;
+   if(uploadAvailable&&admit(request)){marshReserved=true;return true;}
+   return false;
+  });
   const wanted=new Map<string,VisibleProp[]>();
-  deferred=false;
+  deferred=marshRetry;
   for(const p of selected){
    let list=wanted.get(p.group);if(!list){list=[];wanted.set(p.group,list);}
    list.push(p);
@@ -156,7 +177,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    rows.sort((a,b)=>order(a.row.id,b.row.id));
    if(old&&!moved&&old.rows.length===rows.length&&rows.every((p,i)=>sameRow(p,old!.rows[i])))continue;
    const request=(old?0:rows[0].triangles*3*36+(surface?0:ATLAS_BASE_BYTES*2))+rows.length*128;
-   if(!admit(request)){
+   if(!(key===marshKey&&marshReserved)&&!admit(request)){
     deferred=true;
     // A moved root cannot display old transforms, and withdrawn IDs must
     // disappear even when this frame has no upload slot.
@@ -198,7 +219,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   dimensions.clear();sources.clear();active.clear();stats.clear();buckets.clear();nextOwned=0;
  }
  app.once("destroy",dispose);
- return {update,dispose,activeResidenceLightId:()=>pendantId,hasDeferredUploads:()=>deferred,evidence(){
+ return {update,dispose,activeResidenceLightId:()=>pendantId,hasDeferredUploads:()=>deferred,marshPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="marsh").map(p=>p.row):[]),evidence(){
   let triangles=0,instanceBytes=0;
   for(const b of groups.values()){
    triangles+=b.rows.length*(b.rows[0]?.triangles??0);instanceBytes+=b.data.byteLength;

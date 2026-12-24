@@ -4,6 +4,7 @@ import {FOREST_DRESSING_TILE_LIMIT,type ForestDressingReceipt} from "./forest-th
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {wrapSourceX} from "./planet.ts";
 import type {Tile} from "./world-core.ts";
+import {matchesMarshCandidate} from "./marsh-driftwood-placement.ts";
 
 export const FOREST_BILLBOARD_WORK_LIMITS=Object.freeze({targets:9,installed:49,snapshots:32,steps:10,haloOwners:9,reachM:60});
 export type InstalledForestBillboardOwner=Readonly<{tile:Tile;serial:number}>;
@@ -109,7 +110,13 @@ export function createForestBillboardQueue(seed:string){
       new Set(reply.rows.map(p=>p.id)).size!==reply.rows.length){
       state.status="unavailable";return false;
     }
-    state.status="ready";state.rows=Object.freeze([...reply.rows]);return true;
+    // Reject only the optional alternate metadata, never the original
+    // current forest owner or its valid branch if the candidate is malformed.
+    const owners=match.halo.map(q=>({key:q.tile.key,serial:q.serial})),multiple=reply.rows.filter(p=>p.marsh).length>1;
+    state.status="ready";state.rows=Object.freeze(reply.rows.map(p=>{
+      if(!p.marsh||!multiple&&matchesMarshCandidate(p.marsh,p,match.tile,owners))return p;
+      const {marsh,...stock}=p;return stock;
+    }));return true;
   }
   return {setDemand,next,accept,rows(tileKey:string,serial:number){
     return selection.get(tileKey)?.serial===serial?states.get(tileKey)?.rows:undefined;

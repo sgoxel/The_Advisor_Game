@@ -11,6 +11,8 @@ import {isMossVisualPilot} from "./moss-cave-visual.ts";
 import { holdLeafyForestHalo } from "./fps-leafy-lod.ts";
 import { installFpsLeafyWind } from "./fps-leafy-wind-material.ts";
 import { leafyWindCullPad,leafyWindClock } from "./fps-leafy-wind.ts";
+import {certifyMarshDriftwood,marshDriftwoodCurrent,type MarshDriftwoodCandidate,type MarshDriftwoodReceipt} from "./marsh-driftwood-placement.ts";
+import type {ForestDressingReceipt} from "./forest-themed-dressing.ts";
 import { FPS_FOREST_PROMOTION_MS,forestPromotionIndexCount } from "./fps-forest-promotion.ts";
 import { INTERIOR_PREWARM_RADIUS_M, InteriorPrewarmResidency } from "./interior-prewarm.ts";
 import { caveDryLipReady,caveSurfaceApproach,type CaveMouthReceipt } from "./cave-mouth-approach.ts";
@@ -5784,6 +5786,28 @@ async function start() {
     };
     return row.serial===t.serial&&row.workerSeed===WORLD_SEED&&ready(row.ownerTileKey)&&ready(row.routeTileKey);
   }
+  // Worker candidate is canonical-only. Certify the exact owner index on
+  // receipt/serial change, not during normal per-frame geometry updates.
+  const marshNativeActivation=location.hostname==="localhost"||location.hostname==="127.0.0.1";
+  const marshProofs=new WeakMap<MarshDriftwoodCandidate,{index:object;receipt?:MarshDriftwoodReceipt}>();
+  const marshCurrentSerial=(tile:Tile)=>{
+    const owner=tileCache.get(tile.key);
+    return owner?.kind==="detail"&&owner.workerSeed===WORLD_SEED&&owner.billboardInput&&owner.tile.size===2?owner.serial:undefined;
+  };
+  function marshFor(t:CachedTile,row:ForestDressingReceipt){
+    const c=row.marsh;if(!marshNativeActivation||!c||!inspection||!t.entity.enabled||!t.entity.findByName("terrain")?.enabled)return;
+    const index=inspectionDetail?.get(t.tile.key,t.serial);if(!index||c.owners.some(o=>{const t=tileCache.get(o.key);return !t||marshCurrentSerial(t.tile)!==o.serial;}))return;
+    let proof=marshProofs.get(c);
+    if(!proof||proof.index!==index){
+      const frame=new LocalRenderFrame(t.tile.minX+t.tile.size/2,t.tile.minZ+t.tile.size/2);
+      const receipt=certifyMarshDriftwood(t.tile,row,c,{currentSerial:marshCurrentSerial,ground(x,z){
+        const at=frame.sourceToRender(x,z),g=index.support(at.x*CANONICAL_METRES_PER_SOURCE_UNIT,at.z*CANONICAL_METRES_PER_SOURCE_UNIT);
+        return g&&{...g,key:t.tile.key,serial:t.serial};
+      }});
+      proof={index,receipt};marshProofs.set(c,proof);
+    }
+    return proof.receipt&&marshDriftwoodCurrent(proof.receipt,{currentSerial:marshCurrentSerial},t.tile)?proof.receipt:undefined;
+  }
   function updateThemedExterior(enabled:boolean){
     const cafeFor=(t:CachedTile)=>allowCityDressing&&t.kind==="detail"&&t.cafeDressing?.length===2&&
       t.entity.findByName("closeDetail")?.enabled?t.cafeDressing:undefined;
@@ -5802,6 +5826,7 @@ async function start() {
       if(!t?.entity.enabled||t.workerSeed!==WORLD_SEED)return "";
       const forest=forestFor(t),forestCount=forest?.length??0;
       let variants="";
+      if(forest)for(const [i,row] of forest.entries())if(marshFor(t,row))variants+="marsh:"+i+"|";
       if(groundRoads&&forest?.some(row=>row.verge)&&currentRoadSerial(t.tile.key)===t.serial)for(const [i,row] of forest.entries()){
         if(!row.verge)continue;
         const verge=visibleForestVerge(row.verge,true,currentRoadSerial);
@@ -5825,8 +5850,9 @@ async function start() {
         ...(forestFor(t)??[]).map(row=>{
           const model=row.verge&&groundRoads&&currentRoadSerial(t.tile.key)===t.serial?
             visibleForestVerge(row.verge,true,currentRoadSerial)??row:row;
+          const marsh=marshFor(t,row);
           return {id:row.id,art:{family:"natural" as const,kind:model.model,variant:model.variant},x:row.x,z:row.z,
-            y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[model.model].heightM*.5,yaw:row.yaw};
+            y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[model.model].heightM*.5,yaw:row.yaw,...(marsh?{marshReplacement:{y:marsh.y,owner:marsh.owner,serial:t.serial,wetness:marsh.wetness}}:{})};
         }),
         ...(allowCityDressing?t.civicDressing??[]:[]).map(row=>({id:row.id,art:row.model,x:row.x,y:row.y,z:row.z,yaw:row.yaw})),
         ...(cafeFor(t)??[]),
@@ -6931,6 +6957,7 @@ async function start() {
   Object.defineProperty(window, "advisorWorld", {
     value: {
       seed: WORLD_SEED,
+      ...(residenceLocalEvidence ? {marshDriftwoodEvidence:()=>({activation:marshNativeActivation,presented:themedScene?.marshPresented()??[],sources:exteriorThemedSources.flatMap(s=>s.props.filter(p=>p.marshReplacement).map(p=>({id:p.id,x:p.x,z:p.z,receipt:p.marshReplacement,stock:p.art})))})}:{}),
       ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:exteriorThemedSources.length,graphics:themedScene?.evidence()}),themedDressingEvidence:()=>({owners:[...residenceSourceRoster,...exteriorThemedSources].map(t=>t.id),graphics:themedScene?.evidence(),residenceBounce:bounceReceipt})}:{}),
       ...(residenceLocalEvidence ? { residencePrewarmEvidence: () => ({
         completed: residencePrewarmCompleted, last: lastResidencePrewarm ?? null,

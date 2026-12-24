@@ -7,6 +7,7 @@ import {buildMedievalWorldProp,MEDIEVAL_WORLD_PROP_RECIPES,type MedievalWorldPro
 import {buildMedievalPoiDressingArt,MEDIEVAL_POI_DRESSING_ART,type MedievalPoiDressingKind} from "./medieval-poi-dressing-art.ts";
 import {buildMedievalVesselVariant} from "./medieval-prop-vessel-variants.ts";
 import {BRIAR_ROUND_STOOL_SIZE,BRIAR_ROUND_STOOL_VISUAL,buildBriarRoundStool} from "./briar-round-stool-art.ts";
+import {buildMarshDriftwoodArt,MARSH_DRIFTWOOD_SIZE_M,MARSH_DRIFTWOOD_TRIANGLES} from "./marsh-driftwood-art.ts";
 import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
 type XYZ=readonly [number,number,number];
 type Band=0|1|2;
@@ -19,6 +20,7 @@ export type ThemedArtKey= HouseholdFrontageArt|
  {family:"residence";kind:ResidenceDressingKind;variant:0|1;visual?:never}|
  {family:"residence";kind:"low-stool";variant:0|1;visual:typeof BRIAR_ROUND_STOOL_VISUAL}|
  {family:"natural";kind:MedievalWorldPropKind;variant:number}|
+ {family:"marsh";kind:"marsh-driftwood-102";variant:0}|
  {family:"poi";kind:MedievalPoiDressingKind;variant:number};
 const WORLD_MAX_TRIANGLES=384;
 /** The exterior household basin is decorative, not the dynamic bowl profile. */
@@ -79,6 +81,10 @@ export function themedArtGeometry(art:ThemedArtKey){
   if(variant>=r.variants)return undefined;
   sizeM=[r.footprintM[0],r.heightM,r.footprintM[1]];maxTriangles=WORLD_MAX_TRIANGLES;
   emit=b=>buildMedievalWorldProp(b,art.kind,variant);break;
+ }
+ case "marsh":{
+  if(art.kind!=="marsh-driftwood-102"||variant!==0)return undefined;
+  sizeM=MARSH_DRIFTWOOD_SIZE_M;maxTriangles=MARSH_DRIFTWOOD_TRIANGLES;emit=b=>{if(!buildMarshDriftwoodArt(b))throw new Error("Invalid native marsh art");};break;
  }
  case "poi":{
   if(!Object.hasOwn(MEDIEVAL_POI_DRESSING_ART,art.kind))return undefined;
