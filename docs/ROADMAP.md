@@ -323,6 +323,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-033 — Add an incline-supported water pail to the shallow mine work chamber](https://github.com/sgoxel/The_Advisor_Game/issues/1284)
 
+#### [WP-S010-005-034 — Diagnose missing nearby thematic props during ordinary FPS streaming](https://github.com/sgoxel/The_Advisor_Game/issues/1287)
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior
