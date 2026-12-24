@@ -19,9 +19,12 @@ export function sunkenStairFloor(inwardM:number){
 }
 
 export function buildSunkenStairShell(plan:CaveInteriorPlan,sections:readonly string[]){
- if(plan.recipeVersion!==SUNKEN_STAIR_VERSION)return;
+ if(plan.recipeVersion!==SUNKEN_STAIR_VERSION||plan.rooms.find(r=>r.id===plan.entranceId)?.radiusM!==1.55)return;
  return buildCaveShell(plan,sections,{stepsEndM:SUNKEN_STAIR_LANDING_START_M,
-    heightM:s=>sunkenStairFloor(s)??NaN,slope:s=>s<SUNKEN_STAIR_LANDING_END_M?0:.12});
+    heightM:s=>sunkenStairFloor(s)??NaN,slope:s=>s<SUNKEN_STAIR_LANDING_END_M?0:.12,
+    // The mouth is authored with radius 1.55 m, matching the certified
+    // terrain-cut width. The landing begins below grade with its intact roof.
+    roofOpening:{halfWidthM:1.55,endM:SUNKEN_STAIR_LANDING_START_M}});
 }
 
 /** Plan only. Generated stair support and loaded-section contact must still be

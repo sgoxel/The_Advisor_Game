@@ -59,6 +59,7 @@ export function prepareCaveMouthPacket(
   // load-bearing tunnel ceiling is below the outside ground.
   const opening={halfWidth:Math.min(mouth.widthM*.5-.10,1.55),depth:kind==="sunken-stair"?SUNKEN_STAIR_APERTURE_DEPTH_M:3.6,
     clearance:Math.min(mouth.heightM-.35,2.45),...(kind==="sunken-stair"?{profile:"sunken-stair" as const}:{})};
+  if(kind==="sunken-stair"&&opening.halfWidth!==1.55)return;
   // This first installation is atomic for one source owner. Refuse a
   // partial aperture spanning a different patch or a steep/invalid seam.
   for(const x of [-opening.halfWidth,0,opening.halfWidth])
@@ -176,6 +177,6 @@ export function prepareCaveMouthPacket(
       localGround:installed.localGround,activeSolids:installed.contact.solids},commit,portalMovement);
   }
 
-  return {collision,terrain:opened.terrain,structures:opened.structures,first,section,local,movement,initial,dressing,ashDressing,
+  return {collision,terrain:opened.terrain,structures:opened.structures,opening:Object.freeze(opening),first,section,local,movement,initial,dressing,ashDressing,
     indexBytes:collision.estimatedBytes};
 }

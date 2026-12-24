@@ -6,7 +6,8 @@ export const CAVE_CELL_M=.5;
 const MAX_CELLS=24_000;
 type Point=readonly [x:number,y:number,z:number];
 type Cell=Readonly<{i:number;j:number;owner:string}>;
-export type CaveShellStairProfile=Readonly<{stepsEndM:number; heightM(inwardM:number):number; slope(inwardM:number):number}>;
+export type CaveShellStairProfile=Readonly<{stepsEndM:number; heightM(inwardM:number):number; slope(inwardM:number):number;
+  roofOpening?:Readonly<{halfWidthM:number;endM:number}>}>;
 type Link=Readonly<{plan:CaveLink;a:CaveRoom;b:CaveRoom;length2:number}>;
 const key=(i:number,j:number)=>i+"/"+j;
 
@@ -15,6 +16,9 @@ const key=(i:number,j:number)=>i+"/"+j;
  * its support; a loaded region emits frontier walls, not imaginary ground. */
 export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly string[], stair?:CaveShellStairProfile){
   if(stair&&(!Number.isFinite(stair.stepsEndM)||stair.stepsEndM<=0||stair.stepsEndM>7||stair.stepsEndM%CAVE_CELL_M!==0))return;
+  if(stair?.roofOpening&&(![stair.roofOpening.halfWidthM,stair.roofOpening.endM].every(Number.isFinite)||
+     stair.roofOpening.halfWidthM<=0||stair.roofOpening.halfWidthM>1.55||
+     stair.roofOpening.endM<=0||stair.roofOpening.endM>stair.stepsEndM||stair.roofOpening.endM%CAVE_CELL_M!==0))return;
   if(!plan.interiorId||plan.rooms.length<2||plan.rooms.length>9||!activeSectionIds.includes(plan.entranceId))return;
   const rooms=new Map(plan.rooms.map(r=>[r.id,r]));
   const links:Link[]=[];
@@ -110,14 +114,19 @@ export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly s
     if(!Number.isFinite(low)||!Number.isFinite(high))return;
     const a:Point=[x,low,z],b:Point=[X,low,z],c:Point=[X,high,Z],d:Point=[x,high,Z],
       e=crown(x,z,low),f=crown(X,z,low),g=crown(X,Z,high),h=crown(x,Z,high);
-    quad(a,d,c,b,floorColor,true);quad(e,f,g,h,roofColor);
+    // The actual surface shaft is open above its descending treads. Keep
+    // every floor and side wall; only omit roof cells wholly inside the
+    // admitted stair opening, leaving the covered landing and tunnel intact.
+    const opening=stair?.roofOpening,openRoof=Boolean(opening&&z>=0&&Z<=opening.endM&&
+      x>=-opening.halfWidthM&&X<=opening.halfWidthM);
+    quad(a,d,c,b,floorColor,true);if(!openRoof)quad(e,f,g,h,roofColor);
     if(stair&&loaded.has(key(i,j-1))){
       const above=rowFloor(j-1,z);
       if(above>low+1e-8){
         const start=indices.length;
         quad(a,b,[X,above,z],[x,above,z],rockColor);
         if(indices.length>start)stepRisers.push([start,indices.length]);
-        quad(e,[x,ceiling(x,z,above),z],[X,ceiling(X,z,above),z],f,roofColor);
+        if(!openRoof)quad(e,[x,ceiling(x,z,above),z],[X,ceiling(X,z,above),z],f,roofColor);
       }
     }
     const wall=(di:number,dj:number,points:readonly [Point,Point,Point,Point])=>{

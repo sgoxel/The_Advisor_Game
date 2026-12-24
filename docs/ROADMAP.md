@@ -339,6 +339,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-040 - Animate the residence exterior entrance door like interior hinged doors](https://github.com/sgoxel/The_Advisor_Game/issues/1295)
 
+#### [WP-S010-005-041 - Make the underground stair descent aperture visible through the surface](https://github.com/sgoxel/The_Advisor_Game/issues/1296)
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior

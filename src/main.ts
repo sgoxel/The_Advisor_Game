@@ -14,6 +14,7 @@ import { MINE_ENTRY_VERSION,planMineInterior,type MinePlan } from "./mine-route-
 import { buildMineShell } from "./mine-shell-geometry.ts";
 import { SUNKEN_STAIR_VERSION } from "./sunken-stair-approach.ts";
 import { sunkenSkirtUniforms } from "./sunken-stair-skirts.ts";
+import {sunkenApertureUniforms} from "./sunken-stair-aperture.ts";
 import { buildSunkenStairShell,planSunkenStairInterior } from "./sunken-stair-plan.ts";
 import type { UndergroundMouthKind } from "./cave-open-packet.ts";
 import { caveMouthFootprint,cavePortalFrame,prepareCaveMouthPacket } from "./cave-runtime-packet.ts";
@@ -489,6 +490,7 @@ type CaveDraw={
 let pendingCaveDoor:CaveTarget|undefined, caveDraw:CaveDraw|undefined, caveFailure:CaveTarget|undefined;
 let nextCaveSectionCheck=0,nextCavePacketAttempt=0,deepSurfacePaused=false;
 let stairSkirtDraw:CaveDraw|undefined, stairSkirtRebase=-1;
+let stairApertureDraw:CaveDraw|undefined,stairApertureRebase=-1;
 const inactiveStairSkirt=new Float32Array(4);
 let nextResidencePrewarmProbe = 0, residencePrewarmCompleted = 0;
 let lastResidencePrewarm: { id: string; distanceSquaredM: number; storeys:number; stairs:number } | undefined;
@@ -2720,6 +2722,10 @@ function clearCaveDraw(){
   caveDraw=undefined;
   pendingCaveDoor=undefined;
   if(!d)return;
+  if(stairApertureDraw===d){
+    stairApertureDraw=undefined;stairApertureRebase=-1;
+    coarseTerrainMaterial?.setParameter("stairApertureOrigin",inactiveStairSkirt);
+  }
   const owner=tileCache.get(d.target.key),current=owner?.serial===d.target.serial;
   if(d.open&&current){
     if(d.terrain.mesh===d.terrainCut)d.terrain.mesh=d.original;
@@ -2771,6 +2777,17 @@ function syncSunkenSkirtPresentation(){
   const active=current?.target.kind==="sunken-stair"&&current.open&&
     (current.motion?.currentSide()==="underground"||atOpenedThreshold)?current:undefined;
   const revision=renderFrame.stats.rebases;
+  // The fine mesh and contact were replaced atomically by currentCaveDraw.
+  // Background tiles do not own contact but are retained in desktop FPS and
+  // can paint over that actual hole. Clip them only while the exact stair
+  // owner is open, including its valid exterior approach.
+  const aperture=current?.target.kind==="sunken-stair"&&current.open?current:undefined;
+  if(coarseTerrainMaterial&&(aperture!==stairApertureDraw||(aperture&&revision!==stairApertureRebase))){
+    stairApertureDraw=aperture;stairApertureRebase=revision;
+    const cut=aperture&&sunkenApertureUniforms(aperture.target.receipt,aperture.plan,renderFrame,aperture.packet.opening);
+    coarseTerrainMaterial.setParameter("stairApertureOrigin",cut?.origin??inactiveStairSkirt);
+    if(cut){coarseTerrainMaterial.setParameter("stairApertureInverse",cut.inverse);coarseTerrainMaterial.setParameter("stairApertureBounds",cut.bounds);}
+  }
   if(active===stairSkirtDraw&&(!active||revision===stairSkirtRebase))return;
   stairSkirtDraw=active;stairSkirtRebase=revision;
   const u=active&&sunkenSkirtUniforms(active.target.receipt,active.plan,renderFrame);
@@ -4614,7 +4631,7 @@ async function start() {
   terrainMaterial = createTerrainMaterial(globe.surface);
   forestTerrainMaterial = createTerrainMaterial(globe.surface, true);
   midForestTerrainMaterial = createTerrainMaterial(globe.surface, true);
-  coarseTerrainMaterial = createTerrainMaterial(globe.surface);
+  coarseTerrainMaterial = createTerrainMaterial(globe.surface,false,true);
   // The world-wide emergency mesh is coverage behind detailed patches. Its
   // interpolated height must never occlude prepared ground while jobs run.
   coarseTerrainMaterial.depthWrite = false;
