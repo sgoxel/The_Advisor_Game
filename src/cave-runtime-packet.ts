@@ -13,7 +13,7 @@ import {withoutCaveLeaf,type UndergroundMouthKind} from "./cave-open-packet.ts";
 import {buildCaveShell,CAVE_CELL_M} from "./cave-shell-mesh.ts";
 import {KERRAN_CAVE_TORCH_ID,bakeKerranCaveTorches,kerranTorchKeepout,planKerranCaveTorches} from "./kerran-cave-torch-pilot.ts";
 import {readStockMineTimber} from "./mine-shell-geometry.ts";
-import {shallowMineLanternRoute,planShallowMineLanterns,bakeShallowMineLanterns} from "./mine-lantern-pilot.ts";
+import {shallowMineLanternRoute,planShallowMineLanterns,bakeShallowMineLanterns,mineWorkPropLightTier} from "./mine-lantern-pilot.ts";
 import {isMossVisualPilot,MOSS_TORCH,mossTorchDecoration} from "./moss-cave-visual.ts";
 import {buildCaveContact} from "./cave-shell-contact.ts";
 import {CAVE_FLOOR_GRADE,caveFloorAtDepth,nearbyCaveSections,type CaveInteriorPlan} from "./cave-room-plan.ts";
@@ -140,7 +140,7 @@ export function prepareCaveMouthPacket(
     const shellKind=kind==="cave"&&createSection===buildCaveShell?"stock-cave":timber?"stock-mine":undefined;
     const nativeFixtures=shellKind&&nativeKeepouts&&!torchGround&&authenticIds&&(!canMineLantern||mineLanterns!==undefined)?
       certifyCaveDressingNativeFixtures(shellKind,loadedSectionIds,[...nativeKeepouts,...pilotTorches.map(kerranTorchKeepout),...(mineLanterns??[]).map(l=>l.keepout)],
-        timber??[],pilotTorches.length?"kerran-baked":mineLanterns?.length?"mine-baked":"none"):undefined;
+        timber??[],pilotTorches.length?"kerran-baked":mineLanterns?.length?"mine-baked":"none",Boolean(mineLanterns?.some(l=>l.wallCell))):undefined;
     const result={contact,geometry:{...source,positions:pos,normals:norm},localGround:shell.ground,
       loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|"),nativeFixtures,pilotTorches,mineLanterns:mineLanterns??[],hasBakedTorchMaterial:!!lighting,hasMineLanternMaterial:mineBake};
     if(nativeFixtures)authoredSections.set(result,nativeFixtures);
@@ -163,7 +163,11 @@ export function prepareCaveMouthPacket(
         outsideSurfaceKey:mouth.tileKey,serial:commit.nativeSerial,ground:installed.localGround},
       keepouts:{interiorId:mouth.interiorId,sectionId:commit.sectionId,serial:commit.nativeSerial,complete:true,
         rects:[...nativeFixtures.rects,...commit.fixtures.rects]}});
-    return rows.length?rows.map(row=>caveDressingToWorld(mouth,toDressingSource,row)):noCaveDressingReceipts();
+    return rows.length?rows.map(row=>{
+      const world=caveDressingToWorld(mouth,toDressingSource,row),mineLightTier=nativeFixtures.stockLights==="mine-baked"?
+        mineWorkPropLightTier(row,installed.mineLanterns,(x,z)=>installed.localGround(x,z,mouth.interiorId),nativeFixtures.timber):undefined;
+      return mineLightTier?{...world,mineLightTier}:world;
+    }):noCaveDressingReceipts();
   }
   function ashDressing(seed:string,installed:NonNullable<ReturnType<typeof section>>,commit:CaveDressingCommit){
     if(!stockAshSections.has(installed))return [];
