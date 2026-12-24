@@ -1,6 +1,7 @@
 import {DEFAULT_GRAPHICS,FPS_DISTANCES} from "../src/graphics-preferences.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
+import {grassSectorForCamera} from "../src/grass-sector-prototype.ts";
 import {advanceFocusRoute,inFocusAdmissionArea,metricCursorAt,metricRoutePosition,prepareMetricRoute} from "../src/focus-locomotion.ts";
 import {INSPECTION_LENS,inspectionTerrainCoverageView,inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionRecenterMotion,inspectionStreamRefresh,inspectionVerticalFov,inspectionViewLine} from "../src/inspection-view.ts";
 import {LocalRenderFrame} from "../src/render-frame.ts";
@@ -19,10 +20,10 @@ test("nearest certified entry is deterministic and does not change the map camer
   assert.equal(inspectionEntry(0,{...near,clear:()=>undefined}),undefined);
 });
 
-test("desktop FPS keeps 90 degrees horizontally, touch retains its lens and default distance is shared",()=>{
+test("desktop FPS keeps 90 degrees horizontally at 16:9 and the default distance is shared",()=>{
   const horizontal = 2 * Math.atan(Math.tan(inspectionVerticalFov() * Math.PI / 360) * 16 / 9) * 180 / Math.PI;
   assert.ok(Math.abs(horizontal - 90) < 1e-9);
-  assert.equal(inspectionVerticalFov(true),124);
+  assert.equal(inspectionVerticalFov(true),inspectionVerticalFov(false));
   assert.equal(INSPECTION_LENS.nearM,.08);
   assert.equal(INSPECTION_LENS.farM,60);
   assert.equal(DEFAULT_GRAPHICS.distanceM,1000);
@@ -64,7 +65,7 @@ test("the focus footprint uses the matching desktop or touch lens",()=>{
   const desktop=inspectionGroundFocus(frame,base,16/9,buffer);
   const touch=inspectionGroundFocus(frame,base,16/9,buffer,true);
   assert.ok(Math.abs(desktop.shape.halfWidthM - 60) < .01);
-  assert.ok(touch.shape.halfWidthM > 3 * desktop.shape.halfWidthM);
+  assert.ok(Math.abs(touch.shape.halfWidthM - desktop.shape.halfWidthM) < .01);
 });
 
 test("inspection uses a normal eye-height and a presentation-only stream threshold",()=>{
@@ -127,7 +128,28 @@ test("portrait lens widens only the narrow phone, with a ceiling on projection",
     assert(horizontal(inspectionVerticalFov(true,a),a)>horizontal(124,a));
   }
   assert(Math.abs(horizontal(inspectionVerticalFov(true,412/839),412/839)-90)<1e-9);
-  assert.equal(inspectionVerticalFov(true,839/412),124);
+  assert.equal(inspectionVerticalFov(true,1),124);
   assert.equal(inspectionVerticalFov(true,NaN),124);
   assert.equal(inspectionVerticalFov(false,360/800),inspectionVerticalFov(false,16/9));
+});
+
+test("landscape phone has 90 degrees horizontal across supported aspects and real grass sector", () => {
+  for(const aspect of [844/390,16/9]){
+    const vertical = inspectionVerticalFov(true,aspect);
+    const horizontal = 2*Math.atan(Math.tan(vertical*Math.PI/360)*aspect)*180/Math.PI;
+    assert.ok(Math.abs(horizontal-90)<1e-9);
+    assert.ok(vertical<90);
+    assert.equal(grassSectorForCamera(vertical,aspect,false),120);
+  }
+  assert.ok(inspectionVerticalFov(true,844/390)<inspectionVerticalFov(true,16/9));
+  assert.equal(inspectionVerticalFov(false,844/390),inspectionVerticalFov(false,16/9));
+});
+
+test("resizing a phone out of landscape restores the existing portrait lens", () => {
+  const aspectSequence=[844/390,390/844,16/9,390/844];
+  const legacyPortrait=(aspect:number)=>Math.max(124,Math.min(130,2*Math.atan(1/aspect)*180/Math.PI));
+  const [wide,portrait,otherWide,portraitAgain]=aspectSequence.map(a=>inspectionVerticalFov(true,a));
+  assert.ok(wide<otherWide&&otherWide<90);
+  assert.equal(portrait,legacyPortrait(390/844));
+  assert.equal(portraitAgain,portrait);
 });

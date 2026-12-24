@@ -6,7 +6,7 @@ import {LocalRenderFrame} from "./render-frame.ts";
 import {tileAt,tileForPosition,type Tile,type View} from "./world.ts";
 
 // At a 16:9 viewport, this vertical angle yields exactly 90 degrees horizontally.
-// Keep the vertical angle fixed on resize, and keep the existing touch lens.
+// Keep the desktop vertical angle fixed on resize.
 const DESKTOP_FOV_Y_DEG = 2 * Math.atan(9 / 16) * 180 / Math.PI;
 // The pre-existing 60 m budget still owns close scene queries and shadows.
 export const INSPECTION_LENS = Object.freeze({nearM:.08, farM:60});
@@ -21,8 +21,11 @@ export function inspectionTerrainCoverageView(eye:{x:number;z:number}, aspect:nu
 }
 export function inspectionVerticalFov(touch = false, aspect = 16/9): number {
   if(!touch)return DESKTOP_FOV_Y_DEG;
-  if(!Number.isFinite(aspect)||aspect<=0||aspect>=1)return 124;
-  // Aim for 90° horizontally on typical phones, but cap the vertical
+  if(!Number.isFinite(aspect)||aspect<=0)return 124;
+  // Derive vertical framing from a fixed 90° horizontal lens in landscape.
+  if(aspect>1)return 2*Math.atan(1/aspect)*180/Math.PI;
+  if(aspect===1)return 124;
+  // Aim for 90° horizontally in portrait, but cap the vertical
   // angle on unusually tall screens instead of stretching toward 180°.
   return Math.max(124,Math.min(130,2*Math.atan(1/aspect)*180/Math.PI));
 }

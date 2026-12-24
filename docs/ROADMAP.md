@@ -194,6 +194,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 - WP-S010-003-021 — Let first-person walking cross verified bridge decks ([#1121](https://github.com/sgoxel/The_Advisor_Game/issues/1121))
 
+#### [WP-S010-003-022 — Set landscape mobile first-person horizontal FOV to 90 degrees](https://github.com/sgoxel/The_Advisor_Game/issues/1268)
+
 ## STAGE S009 — Performance, Stability & Release Verification
 
 ### Device performance & runtime reliability
