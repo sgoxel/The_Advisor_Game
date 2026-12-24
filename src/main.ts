@@ -343,6 +343,7 @@ let projectionTransition = 0,
 let residenceInteriorMaterial:pc.StandardMaterial|undefined;
 let mossCaveMaterial:pc.StandardMaterial|undefined;
 let kerranCaveTorchMaterial:pc.StandardMaterial|undefined;
+let shallowMineLanternMaterial:pc.StandardMaterial|undefined;
 const mossStoneOrigin=new Float32Array(3);
 let worldMaterial: pc.StandardMaterial | undefined;
 let foliageCardMaterial: pc.StandardMaterial | undefined;
@@ -2798,7 +2799,14 @@ function syncCaveDoor(){
     const bytes=estimateGeometryBytes({mesh:d.packet.first.geometry});
     if(!caveUploadBudget(bytes))return;
     let caveMaterial=pending.kind==="sunken-stair"&&isMossVisualPilot(d.plan.interiorId,true)?mossCaveMaterial??material:material;
-    if(d.packet.first.hasBakedTorchMaterial){
+    if(d.packet.first.hasMineLanternMaterial){
+      if(!shallowMineLanternMaterial){
+        const baked=material.clone();baked.name="Shallow mine lantern bake";
+        baked.emissive.set(.9,.72,.52);baked.emissiveVertexColor=true;baked.emissiveVertexColorChannel="aaa";baked.update();
+        shallowMineLanternMaterial=baked;
+      }
+      caveMaterial=shallowMineLanternMaterial;
+    }else if(d.packet.first.hasBakedTorchMaterial){
       // This stock template is created only for the exact admitted pilot.
       // Vertex alpha drives local emission without shader overrides or lamps.
       if(!kerranCaveTorchMaterial){
@@ -5446,7 +5454,8 @@ async function start() {
       }
     }else if(section.nativeFixtures?.shell!==(draw.target.kind==="mine"?"stock-mine":"stock-cave")||
       (section.nativeFixtures.stockLights!=="none"&&
-       !(section.nativeFixtures.stockLights==="kerran-baked"&&section.pilotTorches.length>0))){
+       !(section.nativeFixtures.stockLights==="kerran-baked"&&section.pilotTorches.length>0)&&
+       !(section.nativeFixtures.stockLights==="mine-baked"&&section.mineLanterns.length>0))){
       cachedCaveThemed=undefined;return;
     }
     if(cachedCaveThemed?.draw===draw&&cachedCaveThemed.section===section&&cachedCaveThemed.id===id)return cachedCaveThemed.source;
