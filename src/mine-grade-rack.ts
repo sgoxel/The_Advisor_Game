@@ -13,6 +13,11 @@ export const SHALLOW_ORE_TUB=Object.freeze({
   x:-1.4,z:24.35,widthM:.36,depthM:.30,heightM:.27,grade:.18,
   gradeTolerance:.001,planeToleranceM:.001,
 } as const);
+/** Surveyed shallow WORK rim slot. The existing sample tub stays untouched. */
+export const SHALLOW_WATER_PAIL=Object.freeze({
+  model:"mine-water-pail-grade18",seed:SHALLOW_ORE_TUB.seed,interiorId:SHALLOW_ORE_TUB.interiorId,
+  x:.8,z:24.7,widthM:.38,depthM:.36,heightM:.522,grade:.18,gradeTolerance:.001,planeToleranceM:.001,
+} as const);
 const PROBES=[-.5,-.25,0,.25,.5] as const;
 type Contact=Readonly<{owner:string;heightM:number;slope:number}>;
 type GradeProbe=Readonly<{x:number;z:number;widthM:number;depthM:number;grade:number;gradeTolerance:number;planeToleranceM:number}>;
