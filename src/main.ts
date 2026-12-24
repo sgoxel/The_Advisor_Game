@@ -2521,31 +2521,45 @@ function holdOpenResidence(current:InspectionSession,point:{x:number;z:number}):
   return holdTemporaryDoor(open.debugOnly,debugMode.enabled,within,p.inwardM>=n-.60);
 }
 
+// Local functional witness only. No gate, priority, allocation or upload
+// behavior changes; public browser has no counters or map allocation.
+const residenceDrawGateEvidence=residenceLocalEvidence?{last:"unseen",counts:{} as Record<string,number>,uploads:0,idle:0,queued:0,inflight:0}:undefined;
+const recordResidenceDrawGate=residenceDrawGateEvidence?(reason:string)=>{
+  residenceDrawGateEvidence.last=reason;
+  residenceDrawGateEvidence.counts[reason]=(residenceDrawGateEvidence.counts[reason]??0)+1;
+  residenceDrawGateEvidence.uploads=uploadsThisFrame;
+  residenceDrawGateEvidence.idle=idleWorkers.length;
+  residenceDrawGateEvidence.queued=uploads.length;
+  residenceDrawGateEvidence.inflight=inFlight;
+}:undefined;
 function syncResidenceDraw() {
   const pool=residencePrewarm,current=inspection,witness=lastResidencePrewarm,material=residenceInteriorMaterial;
   if(!current||!material||!inspectionAtLimit()||caveDraw?.open||pendingCaveDoor){
+    recordResidenceDrawGate?.(!current?"no-inspection":!material?"no-material":!inspectionAtLimit()?"not-ground-limit":"cave-priority");
     clearResidenceDraw();
     return;
   }
   const point=inspectionViewPoint(current.frame,current.pose);
-  if(holdOpenResidence(current,point))return;
+  if(holdOpenResidence(current,point)){recordResidenceDrawGate?.("held-open");return;}
   if(residenceOpenDraw)closeResidenceDoor();
-  if(!witness){clearResidenceDraw();return;}
+  if(!witness){recordResidenceDrawGate?.("no-prewarm-witness");clearResidenceDraw();return;}
   const use=inspectionFocusKeys.map(key=>({key,owner:tileCache.get(key)})).flatMap(({key,owner})=>
     owner?.entity.enabled&&owner.workerSeed===WORLD_SEED ? (owner.residenceInteriorSources??[])
       .filter(source=>source.interiorId===witness.id&&residenceDoorMode(source)!=="denied"&&
         residencePrewarmCandidate(source,point.x,point.z).distanceSquaredM<INTERIOR_PREWARM_RADIUS_M**2)
       .map(source=>({key,owner,source})) : [])[0];
   if(!use||!pool.readyPlan(use.source.interiorId,use.source.recipeVersion)){
+    recordResidenceDrawGate?.(!use?"no-current-source":"prewarm-plan-unready");
     clearResidenceDraw();
     return;
   }
   const {key,owner,source}=use;
-  if(residenceDraw?.key===key&&residenceDraw.serial===owner.serial&&residenceDraw.id===source.interiorId)return;
+  if(residenceDraw?.key===key&&residenceDraw.serial===owner.serial&&residenceDraw.id===source.interiorId){recordResidenceDrawGate?.("already-drawn");return;}
   clearResidenceDraw();
-  if(!roomForResidencePrewarmProbe()||uploadsThisFrame>=streamingBudget.maxUploadsPerFrame)return;
+  if(!roomForResidencePrewarmProbe()){recordResidenceDrawGate?.(!ready?"not-ready":captureStreamingQuiesced?"capture-paused":document.hidden?"hidden":"no-idle-worker");return;}
+  if(uploadsThisFrame>=streamingBudget.maxUploadsPerFrame){recordResidenceDrawGate?.("upload-budget-consumed");return;}
   const now=performance.now();
-  if(now<nextResidenceDrawAttempt)return;
+  if(now<nextResidenceDrawAttempt){recordResidenceDrawGate?.("attempt-cooldown");return;}
   nextResidenceDrawAttempt=now+125;
   const ground=(inward:number)=>{
     const x=wrapX(source.entranceX-inward*source.sinYaw*source.unitsPerMetreX),
@@ -2555,24 +2569,25 @@ function syncResidenceDraw() {
     return native?.walkable?native.heightM:undefined;
   };
   const outsideY=ground(-.20),insideY=ground(.20);
-  if(outsideY===undefined||insideY===undefined)return;
+  if(outsideY===undefined||insideY===undefined){recordResidenceDrawGate?.(outsideY===undefined?"outside-ground-unwalkable":"inside-ground-unwalkable");return;}
   // Draw the room floor clear of the equal-depth terrain. Do not lift
   // native support, the exterior threshold, the ceiling or upper floors.
   const packet=buildResidenceTileShell(owner.tile,WORLD_SEED,source,{outsideY,insideY},{groundFloorRenderLiftM:.035,preparePhysicsProps:true});
-  if(!packet)return;
+  if(!packet){recordResidenceDrawGate?.("no-compatible-shell-packet");return;}
   const bytes=estimateGeometryBytes({mesh:packet.mesh.geometry});
   const memory=terrainAdmissionEstimate();
-  if(!streamingMemoryReservationFits(memory.cpuBytes,memory.gpuBytes,bytes,streamingBudget))return;
+  if(!streamingMemoryReservationFits(memory.cpuBytes,memory.gpuBytes,bytes,streamingBudget)){recordResidenceDrawGate?.("memory-reservation");return;}
   const name="residenceInterior";
   const mesh=uploadGeometry(packet.mesh.geometry,owner.entity,name,material);
   const entity=owner.entity.findByName(name) as pc.Entity|null;
-  if(!mesh||!entity?.render)return;
+  if(!mesh||!entity?.render){recordResidenceDrawGate?.("mesh-upload-missing");return;}
   // Use the existing sun/shadow pass; glass itself never casts an opaque shadow.
   entity.render.castShadows=source.hasWindowOpenings===true;
   owner.bytes+=bytes;
   cachedGeometryBytes+=bytes;
   uploadsThisFrame++;
   maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
+  recordResidenceDrawGate?.("draw-installed");
   residenceDraw={key,serial:owner.serial,id:source.interiorId,entity,bytes,themedPacket:packet,
     mesh,roomLeaves:packet.mesh.roomLeaves,geometry:packet.mesh.geometry,openedRooms:new Set(),hinges:new Map(),
     placement:packet.placement,room:packet.shell.floors[0].panels[0],plan:packet.shell,floorYM:packet.floor.floorY,physicsProps:packet.physicsProps,livedIn:packet.livedIn};
@@ -6579,6 +6594,7 @@ async function start() {
         intentPending:Boolean(pendingResidenceDoor), roadPrepared:residenceDraw?.road!==undefined,
         cameraAccess:residenceCameraGrant?.result??null,
         currentFrameUploads:uploadsThisFrame,
+        drawGate:residenceDrawGateEvidence?{...residenceDrawGateEvidence,counts:{...residenceDrawGateEvidence.counts}}:undefined,
         physicsPilot:activePropsPilot?.pilot.report(),
         physicsReach:lastPilotPushProbe,
         roomHinges:residenceDraw?[...residenceDraw.hinges].map(([key,h])=>({key,angle:h.state.angle,target:h.state.target,visible:h.entity.enabled&&residenceDraw!.entity.enabled})):[],
