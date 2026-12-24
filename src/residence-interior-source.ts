@@ -1,4 +1,4 @@
-import {buildWindowWallFaces,residenceWindowPlan} from "./residence-window-plan.ts";
+import {buildWindowWallFaces,residenceWindowPlan,stockUpperLeftResidenceWindowPlan} from "./residence-window-plan.ts";
 import { INTERIOR_PREWARM_RADIUS_M, rectangularInteriorDistanceSquaredM, type InteriorPrewarmSource } from "./interior-prewarm.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { wrapSourceX } from "./planet.ts";
@@ -46,6 +46,8 @@ export interface ResidenceInteriorSource {
   /** Only fields directly supplied by the canonical owning feature. */
   readonly layoutHints?:Readonly<{houseType?: "shack"|"cottage"|"townhouse"|"large-house";urban?:boolean;capacity?:number;residents?:number}>;
   readonly hasWindowOpenings?:true;
+  /** Native facade owns only upper-left apertures and the continuous left wall. */
+  readonly hasUpperLeftWindowOpenings?:true;
   readonly openingWidthM: number;
   readonly openingHeightM: number;
   /** Half-open offsets in the exact emitted detail index buffer. Not an open-door flag. */
@@ -92,8 +94,14 @@ export function residenceInteriorSource(feature: ResidenceFeature, tileSize: num
   const windows=(feature.house?.storeys??1)===1&&depthM<=9.3&&wallHeightM>=2.2&&
     !feature.shop&&!["farmstead","blacksmith","market","merchant"].includes(feature.service??"")
       ? residenceWindowPlan(widthM,depthM,wallHeightM,1,source.openingWidthM,source.openingHeightM) : undefined;
-  return windows&&buildWindowWallFaces(windows,source.openingWidthM,source.openingHeightM)
-    ? {...source,hasWindowOpenings:true} : source;
+  if(windows&&buildWindowWallFaces(windows,source.openingWidthM,source.openingHeightM))return {...source,hasWindowOpenings:true};
+  // A bounded stock shape, not the deeper shell's capped rear façade. No
+  // shop/service, unknown owner, unsupported footprint or far source.
+  if(source.authoredStoreys===2&&source.authoredRoomCount===6&&source.layoutHints?.houseType==="large-house"&&
+      source.ownerId&&!feature.shop&&!feature.service&&
+      stockUpperLeftResidenceWindowPlan(widthM,depthM,wallHeightM,source.openingWidthM,source.openingHeightM))
+    return {...source,hasUpperLeftWindowOpenings:true};
+  return source;
 }
 
 /** Preparation eligibility is separate from permission to enter. */
@@ -121,4 +129,11 @@ export function residenceDoorReach(source:ResidenceInteriorSource,x:number,z:num
   if(!Number.isFinite(distance)||outside<0.10||distance>2.50||
      Math.abs(across)>source.openingWidthM/2+.25)return;
   return distance;
+}
+
+
+/** Shared render/contact authority. Do not erase the retained capped rear
+ * shell simply because one facade side has real upper windows. */
+export function residenceFacadeWallOwnership(source:ResidenceInteriorSource):boolean|"left"{
+ return source.hasWindowOpenings===true?true:source.hasUpperLeftWindowOpenings===true?"left":false;
 }

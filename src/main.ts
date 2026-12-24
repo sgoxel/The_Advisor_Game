@@ -31,10 +31,10 @@ import type { UndergroundMouthKind } from "./cave-open-packet.ts";
 import { caveMouthFootprint,cavePortalFrame,prepareCaveMouthPacket } from "./cave-runtime-packet.ts";
 import { cavePhysicalMovement } from "./cave-physical-movement.ts";
 import { splitResidenceDetailLeaf,retainResidenceLeaf,prepareExteriorLeaf } from './residence-detail-leaf.ts';
-import { residenceDoorReach, residencePrewarmCandidate, type ResidenceInteriorSource } from "./residence-interior-source.ts";
+import { residenceDoorReach, residencePrewarmCandidate, residenceFacadeWallOwnership, type ResidenceInteriorSource } from "./residence-interior-source.ts";
 import { buildResidenceEntryPlan, type ResidenceEntryPlan } from "./residence-entry-plan.ts";
-import { planResidenceShell } from "./residence-shell.ts";
-import { buildResidenceTileShell } from "./residence-tile-shell.ts";
+import { planResidenceShell,residenceDoorPartitions,residenceDoorFloorYM,residenceDoorsOnFloor } from "./residence-shell.ts";
+import { buildResidenceTileShell,stockUpperPrivatePilot } from "./residence-tile-shell.ts";
 import { clipResidenceRoadGeometry } from "./residence-road-overlay-geometry.ts";
 import { buildResidenceWalkContact } from "./residence-walk-contact.ts";
 import {advanceRoomHinge,startRoomHinge,type RoomHinge} from "./residence-door-hinge.ts";
@@ -2248,19 +2248,20 @@ function sameResidenceIntent(a:ResidenceDoorIntent|undefined,b:ResidenceDoorInte
  * the same side of the leaf prevents offers through solid partitions. */
 function reachableInteriorDoor(view:InspectionSession,aimed=false){
   const draw=residenceDraw,open=residenceOpenDraw;
-  if(!view.pose.grounded||!draw?.plan.roomPlan||!open||open.frame!==view.frame||
+  if(!view.pose.grounded||!draw||(!draw.plan.roomPlan&&!draw.plan.upperRoomPlan)||!open||open.frame!==view.frame||
      open.id!==draw.id||open.serial!==draw.serial||!draw.entity.enabled||
      tileCache.get(draw.key)?.serial!==draw.serial)return;
   const point=inspectionViewPoint(view.frame,view.pose),p=draw.placement.fromWorld({...point,y:view.pose.feet.y});
   const [left,near,right,far]=draw.room;
-  if(Math.abs(p.aboveFloorM)>.10||p.acrossM<=left||p.acrossM>=right||
+  const doors=residenceDoorsOnFloor(draw.plan,p.aboveFloorM);
+  if(!doors.length||p.acrossM<=left||p.acrossM>=right||
      p.inwardM<=near||p.inwardM>=far)return;
   // The shared mobile action has no clicked world-space target. Match its
   // displayed offer and its tap to the visible camera ray, not the nearest
   // leaf behind the player in a symmetric I corridor. Exterior reach remains
   // unchanged and desktop E retains its existing nearest-door behavior.
   const ahead=(aimed||view.touch)?draw.placement.fromWorld({...inspectionViewPoint(view.frame,view.pose,1),y:view.pose.feet.y}):undefined;
-  return selectReachableRoomDoor(draw.plan.roomPlan.partitions,p,ahead,view.pose.pitch,key=>draw.openedRooms.has(key),point=>{
+  return selectReachableRoomDoor(doors,p,ahead,view.pose.pitch,key=>draw.openedRooms.has(key),point=>{
     const target=draw.placement.toWorld(point.x,point.z,p.aboveFloorM);
     const local=view.frame.sourceToRender(target.x,target.z,target.y),m=CANONICAL_METRES_PER_SOURCE_UNIT;
     return view.world.clear(view.pose.feet,{x:local.x*m,z:local.z*m,y:target.y},INSPECTION_BODY)===true;
@@ -2299,7 +2300,7 @@ function updateResidenceRoomHinges(view:InspectionSession,dt:number,keys?:Inspec
       draw.openedRooms.add(key);h.entity.enabled=true;
       caveDidUpload();
     }
-    if(Math.abs(p.aboveFloorM)>.35)continue;
+    if(Math.abs(p.aboveFloorM-(residenceDoorFloorYM(draw.plan,h.portal)??Infinity))>.35)continue;
     // A horizontal square swept body projects at most sqrt(2) times its half width.
     const next=advanceRoomHinge(h.state,dt,roomDoorPlayer(h.portal,p,probe,INSPECTION_BODY.radiusM*Math.SQRT2),h.width);
     if(next.angle!==h.state.angle)h.entity.setLocalEulerAngles(0,next.angle,0);
@@ -2313,13 +2314,13 @@ function offerResidenceDoor(aimedInteriorOnly=false,expectedRoomDoorKey?:string)
   if(roomTarget&&draw&&view){
     if(draw.hinges.has(roomTarget.doorKey))return true;
     const owner=tileCache.get(draw.key),material=homeInteriorSurfaceMaterial,range=draw.roomLeaves.find(r=>r.doorKey===roomTarget.doorKey);
-    const portal=draw.plan.roomPlan?.partitions.find(p=>p.doorKey===roomTarget.doorKey);
+    const portal=residenceDoorPartitions(draw.plan).find(p=>p.doorKey===roomTarget.doorKey);
     if(!owner||owner.serial!==draw.serial||!material||!range||!portal||
        uploadsThisFrame>=streamingBudget.maxUploadsPerFrame)return false;
     const g=draw.geometry,indices=g.indices.slice(range.start,range.end);
     const min=Math.min(...indices),max=Math.max(...indices)+1;
     const frame=new LocalRenderFrame(owner.tile.minX+owner.tile.size/2,owner.tile.minZ+owner.tile.size/2);
-    const hinge=roomDoorPoint(portal,portal.opening.left,0),at=draw.placement.toWorld(hinge.x,hinge.z,0),pivot=frame.sourceToRender(at.x,at.z,at.y);
+    const hinge=roomDoorPoint(portal,portal.opening.left,0),at=draw.placement.toWorld(hinge.x,hinge.z,residenceDoorFloorYM(draw.plan,portal)!),pivot=frame.sourceToRender(at.x,at.z,at.y);
     const positions=g.positions.slice(min*3,max*3);
     for(let i=0;i<positions.length;i+=3){positions[i]-=pivot.x;positions[i+1]-=pivot.y;positions[i+2]-=pivot.z;}
     for(let i=0;i<indices.length;i++)indices[i]-=min;
@@ -2725,7 +2726,7 @@ function syncResidenceDraw() {
   if(outsideY===undefined||insideY===undefined)return;
   // Draw the room floor clear of the equal-depth terrain. Do not lift
   // native support, the exterior threshold, the ceiling or upper floors.
-  const layoutFacts=(seededResidenceLayoutPilot(WORLD_SEED,source,owner.tile.key)||eligibleSeededResidenceLayout(WORLD_SEED,source,owner.tile))?{
+  const layoutFacts=(seededResidenceLayoutPilot(WORLD_SEED,source,owner.tile.key)||eligibleSeededResidenceLayout(WORLD_SEED,source,owner.tile)||stockUpperPrivatePilot(WORLD_SEED,source,owner.tile))?{
     identity:source.ownerId&&simulation.residenceCameraAccess(source.ownerId,source).ok?
       simulation.residentIdentityByCode(source.ownerId):undefined,
     zone:climateSampleAt(sourceToLonLat(source.centreX,source.centreZ),source.centreY).zone,
@@ -2740,7 +2741,7 @@ function syncResidenceDraw() {
   const entity=owner.entity.findByName(name) as pc.Entity|null;
   if(!mesh||!entity?.render)return;
   // Use the existing sun/shadow pass; glass itself never casts an opaque shadow.
-  entity.render.castShadows=source.hasWindowOpenings===true;
+  entity.render.castShadows=Boolean(residenceFacadeWallOwnership(source));
   owner.bytes+=bytes;
   cachedGeometryBytes+=bytes;
   uploadsThisFrame++;

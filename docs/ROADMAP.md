@@ -391,6 +391,12 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 #### [WP-S010-005-059 - Add lightweight wooden harbor ships with walkable boarding stairs](https://github.com/sgoxel/The_Advisor_Game/issues/1319)
 - Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
 
+#### [WP-S010-005-060 - Generate enterable castle, chateau and tower buildings up to five storeys](https://github.com/sgoxel/The_Advisor_Game/issues/1331)
+- Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
+
+#### [WP-S010-005-061 - Add enterable seeded watchtowers at border gates](https://github.com/sgoxel/The_Advisor_Game/issues/1332)
+- Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior

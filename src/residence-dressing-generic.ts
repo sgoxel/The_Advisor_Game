@@ -129,6 +129,13 @@ function exclusionsAroundCuts(
  * by proximity or debug alone, and no new physics body is installed. */
 export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly GenericHomeDressingReceipt[]{
  const {tile,packet:p,source,installed,opened,inventory,access}=input;
+ const upperPlan=p.shell.upperRoomPlan,requested=input.roomKeys,upperPrivate=upperPlan?.rooms.find(r=>r.purpose==="sleeping");
+ if(upperPrivate&&requested){
+   const keys=new Set<string>();
+   if(requested.has(source.interiorId+"/FLOOR/0/OPEN-HALL"))keys.add(source.interiorId+"/FLOOR/0/OPEN-HALL");
+   if(requested.has(upperPrivate.id))keys.add(source.interiorId+"/FLOOR/1/OPEN-HALL");
+   input={...input,roomKeys:keys};
+ }
  if(!opened||!installed||!inventory||inventory.complete!==true||!access||access.ok!==true||access.scope!=="camera-only"||
    !validStamp(installed)||!validStamp(opened)||!equal(installed,opened)||!equal(installed,inventory.stamp)||
    installed.tileKey!==tile.key||p.tileKey!==tile.key||source.interiorId!==installed.interiorId||source.interiorId===MILLWELL_PILOT_ID||
@@ -259,7 +266,11 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
  // Keep Briar's already witnessed exact three-object installation unchanged.
  // Other actual stock large-houses may enrich one admitted floor at a time.
  const enriched=owner.interiorId===BRIAR_HOME?out:enrichStockTwoFloors(input,owner,outer,stage,out);
- return scopedTwoFloors?enriched.filter(row=>input.roomKeys!.has(row.roomKey)):enriched;
+ const scoped=scopedTwoFloors?enriched.filter(row=>input.roomKeys!.has(row.roomKey)):enriched;
+ if(!upperPrivate)return scoped;
+ // Preserve stable IDs, exact furniture positions/recipes and the old slot
+ // keys, but attach actual upstairs furniture to the new private room owner.
+ return scoped.map(row=>row.storey===1?{...row,roomKey:upperPrivate.id}:row);
 }
 
 

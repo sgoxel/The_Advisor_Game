@@ -73,3 +73,17 @@ export function buildWindowWallFaces(plan:ResidenceWindowPlan,doorWidth:number,d
  }
  return faces;
 }
+
+/** The first actual 8×10m two-floor stock owner keeps its capped interior
+ * rear wall. Only the left facade's upper authored openings participate.
+ * Floor slabs, front entry and the other facade planes retain stock ownership. */
+export function stockUpperLeftResidenceWindowPlan(width:number,depth:number,height:number,doorWidth:number,doorHeight:number):ResidenceWindowPlan|undefined{
+ if(Math.abs(width-8)>EPS||Math.abs(depth-10)>EPS||Math.abs(height-5.6)>EPS||
+    Math.abs(doorWidth-1.35)>EPS||Math.abs(doorHeight-2.2)>EPS)return;
+ const all=residenceWindowPlan(width,depth,height,2,doorWidth,doorHeight);
+ if(!all)return;
+ const windows=all.windows.filter(w=>w.side===3&&w.bottom>height*.5);
+ if(windows.length!==4)return;
+ const result={...all,windows};
+ return buildWindowWallFaces(result,doorWidth,doorHeight)?result:undefined;
+}

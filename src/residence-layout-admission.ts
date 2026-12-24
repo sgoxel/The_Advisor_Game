@@ -65,8 +65,8 @@ export function verifyRetainedResidenceRoutes(packet:ResidenceTileShellPacket,fi
  * displacement and actual half thickness conservatively cover every angle
  * between samples. The native body route is independently swept afterwards. */
 export function retainedFixtureClearOfDoorSweep(portal:RoomPartition,
- bounds:GenericHomeDressingReceipt["bounds"]){
- if(bounds.y0>=portal.opening.height||bounds.y1<=0)return true;
+ bounds:GenericHomeDressingReceipt["bounds"],floorYM=0){
+ if(bounds.y0>=floorYM+portal.opening.height||bounds.y1<=floorYM)return true;
  const a=roomDoorCoordinates(portal,{acrossM:bounds.x0,inwardM:bounds.z0}),
    b=roomDoorCoordinates(portal,{acrossM:bounds.x1,inwardM:bounds.z1}),width=portal.opening.right-portal.opening.left;
  if(![a.along,a.normal,b.along,b.normal,width,portal.opening.left,a.plane].every(Number.isFinite)||!(width>0))return false;

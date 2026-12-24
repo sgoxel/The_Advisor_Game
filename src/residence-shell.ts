@@ -1,4 +1,4 @@
-import {planIronleyCompact,planResidenceRooms} from "./residence-room-plan.ts";
+import {planIronleyCompact,planResidenceRooms,type ResidenceRoomPlan,type RoomPartition} from "./residence-room-plan.ts";
 import type {ResidenceEntryPlan} from "./residence-entry-plan.ts";
 type Box = readonly [left:number,near:number,right:number,far:number];
 export interface ResidenceFloorSection {
@@ -44,7 +44,20 @@ export function planResidenceShell(base:ResidenceEntryPlan, storeys:number, wall
  return {portalKey:base.portalKey,storeys,clearHeightM:height-SLAB,
    slabThicknessM:SLAB,floors:floorSections,ceiling:{yM:wallHeightM-SLAB,panels:panels(w,d)},
    walls:base.wallRuns,opening:base.opening,stairs,
+   upperRoomPlan:undefined as ResidenceRoomPlan|undefined,
    roomPlan:roomProgram?
     (roomProgram.ironleyCompact?planIronleyCompact(roomProgram.homeId,storeys,roomProgram.roomCount,w,d,height-SLAB):undefined)
     ??planResidenceRooms(roomProgram.homeId,storeys,roomProgram.roomCount,w,d,height-SLAB):undefined};
+}
+
+export type ResidenceShell=NonNullable<ReturnType<typeof planResidenceShell>>;
+export function residenceDoorPartitions(shell:ResidenceShell):readonly RoomPartition[]{
+ return [...(shell.roomPlan?.partitions??[]),...(shell.upperRoomPlan?.partitions??[])];
+}
+export function residenceDoorFloorYM(shell:ResidenceShell,door:RoomPartition):number|undefined{
+ const floor=shell.floors[door.floor];return floor?.level===door.floor?floor.yM:undefined;
+}
+export function residenceDoorsOnFloor(shell:ResidenceShell,aboveFloorM:number,tolerance=.10):readonly RoomPartition[]{
+ if(!Number.isFinite(aboveFloorM))return [];
+ return residenceDoorPartitions(shell).filter(d=>{const y=residenceDoorFloorYM(shell,d);return y!==undefined&&Math.abs(y-aboveFloorM)<=tolerance;});
 }

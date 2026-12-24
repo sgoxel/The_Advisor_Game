@@ -2,7 +2,7 @@ import type { InspectionBounds, InspectionSolid } from "./inspection-contact.ts"
 import type { InspectionGround, InspectionPoint } from "./inspection-locomotion.ts";
 import { residenceFootSupport } from "./residence-foot-support.ts";
 import { buildResidenceShellMesh } from "./residence-shell-mesh.ts";
-import type { planResidenceShell } from "./residence-shell.ts";
+import {residenceDoorPartitions,residenceDoorFloorYM,type planResidenceShell} from "./residence-shell.ts";
 import {roomDoorPoint} from "./residence-door-frame.ts";
 import {rotateRoomLeaf} from "./residence-door-hinge.ts";
 
@@ -17,7 +17,7 @@ const overlaps=(a:InspectionBounds,b:InspectionBounds)=>
 
 /** One exact, open, authoritative house. Unlifted collision triangles come from
  * the same authored envelope as the renderer. The game supplies ownership. */
-export function buildResidenceWalkContact(shell:Shell,floorYM:number,transform:Transform,roomDoorAngle?:(doorKey:string)=>number,outerWallsFromFacade=false,extraSolids?:(bounds:InspectionBounds)=>readonly InspectionSolid[]){
+export function buildResidenceWalkContact(shell:Shell,floorYM:number,transform:Transform,roomDoorAngle?:(doorKey:string)=>number,outerWallsFromFacade:boolean|"left"=false,extraSolids?:(bounds:InspectionBounds)=>readonly InspectionSolid[]){
   if((shell.storeys<2&&!shell.roomPlan)||!Number.isFinite(floorYM))return;
   const mesh=buildResidenceShellMesh(shell,transform.project,0,outerWallsFromFacade);
   if(!mesh)return;
@@ -31,7 +31,7 @@ export function buildResidenceWalkContact(shell:Shell,floorYM:number,transform:T
       minY:Math.min(a.y,b.y,c.y),maxY:Math.max(a.y,b.y,c.y),
       minZ:Math.min(a.z,b.z,c.z),maxZ:Math.max(a.z,b.z,c.z)});
   }
-  const pivots=new Map((shell.roomPlan?.partitions??[]).map(p=>{const q=roomDoorPoint(p,p.opening.left,0);return [p.doorKey,transform.project(q.x,q.z,0)] as const;}));
+  const pivots=new Map(residenceDoorPartitions(shell).map(p=>{const q=roomDoorPoint(p,p.opening.left,0),y=residenceDoorFloorYM(shell,p)!;return [p.doorKey,transform.project(q.x,q.z,y)] as const;}));
   const origin=transform.project(0,0,0),across=transform.project(1,0,0),depth=transform.project(0,1,0);
   // Match angle orientation even with a test or room using a non-reflected basis.
   const rotationSign=(across.x-origin.x)*(depth.z-origin.z)-(across.z-origin.z)*(depth.x-origin.x)<0?1:-1;

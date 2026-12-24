@@ -20,7 +20,7 @@ import { GATE_JAMB_HALF_M, gateClearHalfWidth, gatePostSpan, type GateWallTermin
 import {FIELD_CROP_ROW_TOP_M,FIELD_CROP_STRIDE,FIELD_CROP_TILE_LIMIT,fieldCropReceipt,fieldCropRowCount} from "./field-crop-cards.ts";
 import {BUTCHER_ROOF,INN_ROOF} from "./inn-roof-layout.ts";
 import {residentialChimney,residentialChimneyMouth,type ChimneyMouth} from "./chimney-smoke.ts";
-import { buildWindowWallFaces, residenceWindowPlan } from "./residence-window-plan.ts";
+import { buildWindowWallFaces, residenceWindowPlan, stockUpperLeftResidenceWindowPlan } from "./residence-window-plan.ts";
 import { FACADE_WINDOW_OUTSET_M, facadeWindows } from "./street-lighting.ts";
 import { residenceInteriorSource, type ResidenceInteriorSource } from "./residence-interior-source.ts";
 export * from "./geometry-core.ts";
@@ -1560,7 +1560,9 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
   const x = 0, z = 0, y = 0, yaw = feature.yawRad || 0,
     width = feature.widthM ?? feature.footprintWidth ?? 8, depth = feature.depthM ?? feature.footprintDepth ?? 8, variant = feature.variant || 0;
   const windowPlan=residence?.hasWindowOpenings
-    ? residenceWindowPlan(width,depth,residence.authoredWallHeightM!,1,residence.openingWidthM,residence.openingHeightM) : undefined,
+    ? residenceWindowPlan(width,depth,residence.authoredWallHeightM!,1,residence.openingWidthM,residence.openingHeightM) : residence?.hasUpperLeftWindowOpenings
+      ? stockUpperLeftResidenceWindowPlan(width,depth,residence.authoredWallHeightM!,residence.openingWidthM,residence.openingHeightM) : undefined,
+    partialUpperLeft=residence?.hasUpperLeftWindowOpenings===true&&!residence.hasWindowOpenings,
     windowWalls=windowPlan&&residence
       ? buildWindowWallFaces(windowPlan,residence.openingWidthM,residence.openingHeightM) : undefined;
   const windowIds=windowWalls&&new Set(windowWalls.flatMap(w=>w.windows.map(p=>p.id)));
@@ -1642,6 +1644,7 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       if(windowWalls){
         const wood=authoredSurface(color(98,71,52),"wood");
         for(const surface of windowWalls){
+          if(partialUpperLeft&&surface.side!==3)continue;
           const angle=yaw+surface.yaw;
           const rect=(target:Builder,span:number,bottom:number,normal:number,w:number,h:number,d:number,tint:RGB)=>{
             const p=offsetLocal(x,z,angle,span,normal);
@@ -1660,10 +1663,11 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
             rect(closeDetail,centre,r.bottom-.030,surface.outer-thickness*.5,w+.07,.035,thickness+.015,wood);
           }
         }
-      }else{
+      }
+      if(!windowWalls||partialUpperLeft){
         shell(0, -depth / 2 + thickness / 2, width, bodyHeight, thickness);
         for (const side of [-1, 1]) {
-          shell(side * (width / 2 - thickness / 2), 0, thickness, bodyHeight, depth);
+          if(!windowWalls||side!==-1)shell(side * (width / 2 - thickness / 2), 0, thickness, bodyHeight, depth);
           shell(side * (gap / 2 + sideWidth / 2), depth / 2 - thickness / 2,
             sideWidth, bodyHeight, thickness);
         }
@@ -2024,7 +2028,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     if (tile.size <= 8 && ["residence", "service", "keep", "guard-post"].includes(feature.kind) && feature.code) {
       windowGlow = new Builder();
       windowGlow.placeAt(feature.x - originX, elevationToRenderY(feature.y), feature.z - originZ, feature.z, true);
-      if (source?.hasWindowOpenings) {
+      if (source?.hasWindowOpenings||source?.hasUpperLeftWindowOpenings) {
         windowSpill = new Builder();
         windowSpill.placeAt(feature.x - originX, elevationToRenderY(feature.y), feature.z - originZ, feature.z, true);
       }
