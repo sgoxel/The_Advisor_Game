@@ -6,7 +6,7 @@ import { naturalSurfaceAt, drainageSegmentsInBounds } from "./hydrology.ts";
 import { sourceToLonLat, lonLatToSource, wrapSourceX, SOURCE_PRESENTATION_WIDTH, CANONICAL_METRES_PER_SOURCE_UNIT, type CanonicalPosition } from "./planet.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { digest, finalSurfaceAt, WORLD_SEED } from "./world.ts";
-import {isSunkenStair,sunkenStairApproach} from "./sunken-stair-approach.ts";
+import {isSunkenStair,isForgottenVault,isBuriedGate,sunkenStairApproach} from "./sunken-stair-approach.ts";
 import {resolveDungeonStairPlacement} from "./dungeon-stair-placement.ts";
 
 export type WildernessKind = "ruin" | "dungeon" | "cave" | "mine" | "forest" | "lake" | "waterfall" | "cliff" | "hill" | "wild-meadow";
@@ -65,7 +65,7 @@ export function wildernessCell(gx: number, gz: number): readonly WildernessSite[
     const candidate:WildernessSite={code:`${WORLD_SEED}/WILDERNESS/${key}/${attempt}`,name:`${prefix} ${suffix}`,kind,x,z,
       canonicalPosition:{...ll,elevation:surface.groundHeight},radiusM:kind==="forest"?110:kind==="lake"?80:24,
       variant,yaw:(variant%360)*Math.PI/180,description:descriptions[kind]};
-    if(isSunkenStair(candidate)){
+    if(isSunkenStair(candidate)||isForgottenVault(candidate)||isBuriedGate(candidate)){
       // The existing native packet only opens a real single-owner stair.
       // Keep admitted sites at their original position; search only invalid
       // footprints, preserving their seeded identity/variant and yaw.

@@ -89,7 +89,10 @@ test("actual Ash Forgotten Vault gate blocks then its native stairs allow the sa
     now.set(tile.key,installed.collision);
   }
   assert.ok(installed);
-  assert.equal(sunkenStairApproach(wildernessCell(833,31).find(s=>s.code.endsWith("/1"))!),undefined,"seam-crossing Grey Forgotten Vault remains fail-closed");
+  const relocatedGrey=wildernessCell(833,31).find(s=>s.code.endsWith("/1"))!;
+  assert.equal(relocatedGrey.name,"Grey Forgotten Vault");
+  assert.equal(sunkenStairApproach({...relocatedGrey,x:-48887.498563289635,z:7946.501484751701}),undefined,"original native seam remains fail-closed");
+  assert.ok(sunkenStairApproach(relocatedGrey),"bounded safe placement now exposes its actual gate");
   const contact=installed.first.contact;
   let opened=false;
   const outdoor=createInspectionNativeWorld({frame,index:tile=>(opened?now:old).get(tile.key),tileAtSource:p=>inspectionTile(p.x,p.z),
