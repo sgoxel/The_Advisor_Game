@@ -13,6 +13,7 @@ import {withoutCaveLeaf,type UndergroundMouthKind} from "./cave-open-packet.ts";
 import {buildCaveShell,CAVE_CELL_M} from "./cave-shell-mesh.ts";
 import {KERRAN_CAVE_TORCH_ID,bakeKerranCaveTorches,kerranTorchKeepout,planKerranCaveTorches} from "./kerran-cave-torch-pilot.ts";
 import {readStockMineTimber} from "./mine-shell-geometry.ts";
+import {streamedMineSections} from "./mine-route-plan.ts";
 import {shallowMineLanternRoute,planShallowMineLanterns,bakeShallowMineLanterns,mineWorkPropLightTier} from "./mine-lantern-pilot.ts";
 import {isMossVisualPilot,MOSS_TORCH,mossTorchDecoration} from "./moss-cave-visual.ts";
 import {buildCaveContact} from "./cave-shell-contact.ts";
@@ -78,7 +79,8 @@ export function prepareCaveMouthPacket(
   const collisionSource=captureInspectionTileSource(terrain.topVertexCount,opened);
   const collision=collisionSource&&buildInspectionNativeIndex(...collisionSource.layerArgs);
   if(!collision)return;
-  const initial=nearbyCaveSections(plan,plan.entranceId);
+  const initial=kind==="mine"?streamedMineSections(plan,plan.entranceId):nearbyCaveSections(plan,plan.entranceId);
+  if(!initial.length)return;
   const nativeKeepouts=caveNativeDressingKeepouts(kind,opened,tileFrame.local,opening);
   const authoredSections=new WeakMap<object,CaveDressingNativeFixtures>();
   const stockAshSections=new WeakSet<object>();

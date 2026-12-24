@@ -71,7 +71,8 @@ if(isMainThread){
   assert.equal(native.shell,kind==="mine"?"stock-mine":"stock-cave");
   assert.equal(native.stockLights,kind==="cave"?"kerran-baked":"none");
   assert.equal(native.rects.filter(r=>r.kind==="light").length,section.pilotTorches.length);
-  assert.equal(prepared.first.nativeFixtures?.timber.length,0);
+  assert.equal(prepared.first.nativeFixtures?.timber.length,kind==="mine"?12:0,
+    "stock mine preloads both A/B timber stations; caves keep their original entry window");
 
   const commit:CaveDressingCommit={interiorId:mouth.interiorId,outsideSurfaceKey:tile.key,
     ownerSerial:92,displaySerial:92,collisionSerial:92,nativeSerial:15,

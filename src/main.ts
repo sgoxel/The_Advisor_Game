@@ -10,7 +10,7 @@ import { FPS_FOREST_PROMOTION_MS,forestPromotionIndexCount } from "./fps-forest-
 import { INTERIOR_PREWARM_RADIUS_M, InteriorPrewarmResidency } from "./interior-prewarm.ts";
 import { caveSurfaceApproach,type CaveMouthReceipt } from "./cave-mouth-approach.ts";
 import { planCaveInterior,nearbyCaveSections,type CaveInteriorPlan } from "./cave-room-plan.ts";
-import { MINE_ENTRY_VERSION,planMineInterior,type MinePlan } from "./mine-route-plan.ts";
+import { MINE_ENTRY_VERSION,planMineInterior,streamedMineSections,mineStreamFootprintReady,type MinePlan } from "./mine-route-plan.ts";
 import { buildMineShell } from "./mine-shell-geometry.ts";
 import { SUNKEN_STAIR_VERSION } from "./sunken-stair-approach.ts";
 import { sunkenSkirtUniforms } from "./sunken-stair-skirts.ts";
@@ -2813,15 +2813,37 @@ function syncCaveDoor(){
     }
     if(performance.now()<nextCaveSectionCheck)return;
     nextCaveSectionCheck=performance.now()+180;
-    const neighbours=new Set(nearbyCaveSections(d.plan,d.currentSection));
-    const order=d.plan.rooms.filter(r=>neighbours.has(r.id)).map(r=>({id:r.id,dist:Math.hypot(p.acrossM-r.point[0],p.inwardM-r.point[1])}))
-      .sort((a,b)=>a.dist-b.dist||compareText(a.id,b.id));
-    const nearest=order[0],current=order.find(x=>x.id===d.currentSection);
-    if(!nearest||!current||nearest.id===d.currentSection||nearest.dist+.60>=current.dist)return;
-    const selected=nearbyCaveSections(d.plan,nearest.id),signature=[...selected].sort().join("|");
-    if(signature===d.sectionSignature){d.currentSection=nearest.id;return;}
+    let sectionId:string,selected:readonly string[];
+    if(d.target.kind==="mine"){
+      // The installed grid (not Euclidean room proximity) identifies which
+      // section actually owns this floor. The three-link lookahead was
+      // committed before the entry opened; moving one room preloads the
+      // next window while both contact and visible geometry remain intact.
+      const native=d.themedSection.localGround(p.acrossM,p.inwardM,d.target.receipt.interiorId);
+      if(!native||native.owner===d.currentSection||!d.themedSection.loadedSectionIds.includes(native.owner))return;
+      sectionId=native.owner;
+      selected=streamedMineSections(d.plan,sectionId);
+    }else{
+      const neighbours=new Set(nearbyCaveSections(d.plan,d.currentSection));
+      const order=d.plan.rooms.filter(r=>neighbours.has(r.id)).map(r=>({id:r.id,dist:Math.hypot(p.acrossM-r.point[0],p.inwardM-r.point[1])}))
+        .sort((a,b)=>a.dist-b.dist||compareText(a.id,b.id));
+      const nearest=order[0],current=order.find(x=>x.id===d.currentSection);
+      if(!nearest||!current||nearest.id===d.currentSection||nearest.dist+.60>=current.dist)return;
+      sectionId=nearest.id;
+      selected=nearbyCaveSections(d.plan,sectionId);
+    }
+    if(!selected.includes(sectionId))return;
+    const signature=[...selected].sort().join("|");
+    if(signature===d.sectionSignature){d.currentSection=sectionId;return;}
+    // Don't rebuild a packet when even a free upload cannot be admitted.
+    // The old frontier remains a real physical blocker if the budget stalls.
+    if(!caveUploadBudget(0))return;
     const next=d.packet.section(selected);
-    if(!next?.contact.ground(view.pose.feet.x,view.pose.feet.z,d.target.receipt.interiorId,view.pose.feet.y+.03))return;
+    if(!next||next.loadedSectionKey!==signature||
+       !next.contact.ground(view.pose.feet.x,view.pose.feet.z,d.target.receipt.interiorId,view.pose.feet.y+.03))return;
+    if(d.target.kind==="mine"&&(next.localGround(p.acrossM,p.inwardM,d.target.receipt.interiorId)?.owner!==sectionId||
+       !mineStreamFootprintReady(view.pose.feet,INSPECTION_BODY.radiusM,
+         (x,z,reach)=>next.contact.ground(x,z,d.target.receipt.interiorId,reach))))return;
     const instance=d.shell?.render?.meshInstances[0],owner=tileCache.get(d.target.key),old=d.mesh;
     if(!instance||!owner||!old)return;
     const bytes=estimateGeometryBytes({mesh:next.geometry});
@@ -2829,10 +2851,12 @@ function syncCaveDoor(){
     const replacement=makeGeometryMesh(next.geometry);
     if(!replacement)return;
     const delta=bytes-d.sectionBytes;
+    // All preconditions are checked above. The single instance mesh and the
+    // matching physical/owner roster become current in the same JS turn.
+    instance.mesh=replacement;
     d.bytes+=delta;owner.bytes+=delta;cachedGeometryBytes+=delta;
     d.sectionBytes=bytes;d.mesh=replacement;d.contact=next.contact;d.themedSection=next;
-    d.currentSection=nearest.id;d.sectionSignature=signature;
-    instance.mesh=replacement;
+    d.currentSection=sectionId;d.sectionSignature=signature;
     if(old.refCount===0)old.destroy();
     caveDidUpload();
     return;

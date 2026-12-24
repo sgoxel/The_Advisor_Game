@@ -1,4 +1,4 @@
-import {caveFloorAtDepth,type CaveInteriorPlan,type CaveRoom,type CaveLink,nearbyCaveSections} from "./cave-room-plan.ts";
+import {CAVE_FLOOR_GRADE,caveFloorAtDepth,type CaveInteriorPlan,type CaveRoom,type CaveLink,nearbyCaveSections} from "./cave-room-plan.ts";
 import type {CaveMouthFootprint} from "./cave-mouth-approach.ts";
 
 export const MINE_ENTRY_VERSION="mine-mouth-v1";
@@ -82,3 +82,52 @@ export function nearbyMineSections(plan:MinePlan,sectionId:string){
  return nearbyCaveSections(plan.shell,sectionId);
 }
 
+/** One stock mine owner can contain at most eight native rooms. Preload
+ * three connected links in either direction, with the original entrance
+ * pinned independently for an occupied mine's signed exit handoff. On the
+ * unbranched haul line this is a sliding 7-section window (plus the pinned
+ * entrance if it is outside the window). A branch uses true graph edges,
+ * never an inferred spatial shortcut or a global room scan. */
+export const MINE_STREAM_LINK_RADIUS=3;
+export function streamedMineSections(plan:CaveInteriorPlan,currentId:string):readonly string[] {
+ if(plan.recipeVersion!==MINE_ENTRY_VERSION||plan.rooms.length<6||
+    plan.rooms.length>8||plan.links.length>8)return [];
+ const ids=plan.rooms.map(r=>r.id);
+ if(new Set(ids).size!==ids.length||!ids.includes(currentId)||!ids.includes(plan.entranceId))return [];
+ const neighbours=new Map(ids.map(id=>[id,[] as string[]]));
+ const edgeKeys=new Set<string>();
+ for(const link of plan.links){
+  const from=neighbours.get(link.from),to=neighbours.get(link.to);
+  const key=JSON.stringify([link.from,link.to].sort());
+  if(!from||!to||link.from===link.to||edgeKeys.has(key))return [];
+  from.push(link.to);to.push(link.from);edgeKeys.add(key);
+ }
+ // A malformed or disconnected stock plan cannot schedule an arbitrary
+ // remote section even when that section has a plausible nearby centre.
+ const distance=new Map([[currentId,0]]),queue=[currentId];
+ for(let j=0;j<queue.length;j++)for(const id of neighbours.get(queue[j])!){
+  if(distance.has(id))continue;distance.set(id,distance.get(queue[j])!+1);queue.push(id);
+ }
+ if(distance.size!==ids.length)return [];
+ return ids.filter(id=>id===plan.entranceId||distance.get(id)!<=MINE_STREAM_LINK_RADIUS);
+}
+
+
+/** A newly prepared mine roster can replace the old one only if the
+ * actual player footprint remains supported. Probe the same conservative
+ * square enclosing the capsule as inspectionCollision, with enough
+ * reach for the existing native grade; don't invent a floor in a hole. */
+export function mineStreamFootprintReady(
+ feet:Readonly<{x:number;y:number;z:number}>,radiusM:number,
+ ground:(x:number,z:number,reachYM:number)=>Readonly<{heightM:number;walkable:boolean}>|undefined,
+):boolean {
+ if(![feet.x,feet.y,feet.z,radiusM].every(Number.isFinite)||radiusM<=0)return false;
+ const base=ground(feet.x,feet.z,feet.y+.03);
+ if(!base?.walkable||!Number.isFinite(base.heightM))return false;
+ const lift=Math.SQRT2*radiusM*CAVE_FLOOR_GRADE+.03;
+ for(const [dx,dz] of [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]]){
+  const q=ground(feet.x+dx*radiusM,feet.z+dz*radiusM,base.heightM+lift);
+  if(!q?.walkable||!Number.isFinite(q.heightM)||Math.abs(q.heightM-base.heightM)>lift)return false;
+ }
+ return true;
+}
