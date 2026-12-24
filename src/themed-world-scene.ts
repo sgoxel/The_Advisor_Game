@@ -128,7 +128,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  function update(roster:readonly ThemedWorldSource[],focus:Location,quality:ThemedPropQuality,uploadAvailable=true){
   if(disposed)return;
   const changed=roster.length!==sources.size||roster.some(s=>{
-   const p=sources.get(s.id);return !p||p.serial!==s.serial||p.props!==s.props||p.residenceLightRoom!==s.residenceLightRoom;
+   const p=sources.get(s.id);return !p||p.serial!==s.serial||p.props!==s.props||p.residenceLightRoom!==s.residenceLightRoom||p.fungalLights!==s.fungalLights;
   });
   if(changed){sources=new Map(roster.map(s=>[s.id,s]));fungalCandidates=roster.flatMap(s=>s.fungalLights??[]);}
   const moved=lastRebase!==frame.stats.rebases;
