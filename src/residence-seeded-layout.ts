@@ -16,9 +16,9 @@ function ownerRole(source:ResidenceInteriorSource,facts?:ResidenceLayoutFacts){
  * facts only alter the stable hash/weights, never override physical fit.
  * No economic class or wealth is inferred from house size; absent identity
  * or climate falls back to the home SEED and available feature facts. */
-export function chooseSeededResidenceLayout(seed:string,source:ResidenceInteriorSource,w:number,d:number,h:number,facts?:ResidenceLayoutFacts):ResidenceRoomPlan|undefined {
+export function seededResidenceLayoutCandidates(seed:string,source:ResidenceInteriorSource,w:number,d:number,h:number,facts?:ResidenceLayoutFacts):readonly ResidenceRoomPlan[] {
  if(!seed||!source.interiorId.startsWith(seed+"/")||source.authoredStoreys!==1||source.authoredRoomCount!==3||!source.hasWindowOpenings||
-    ![w,d,h].every(Number.isFinite)||w<2.50||d<7.0||h<2.23)return;
+    ![w,d,h].every(Number.isFinite)||w<2.50||d<7.0||h<2.23)return [];
  const role=ownerRole(source,facts),context=source.layoutHints;
  const bits=hash(JSON.stringify([seed,source.interiorId,source.ownerId??null,role??null,context?.houseType??null,context?.urban??null,context?.capacity??null,context?.residents??null,facts?.zone??null,"layout-v1"]));
  const weights:Record<Style,number>={compact:3,I:3,L:3};
@@ -32,14 +32,18 @@ export function chooseSeededResidenceLayout(seed:string,source:ResidenceInterior
  if(2*w-2*HALF_HALL>=3.4&&d>=7.75)candidates.push("L");
  const total=candidates.reduce((s,k)=>s+weights[k],0);let pick=bits%total,selected:Style="compact";
  for(const k of candidates){if(pick<weights[k]){selected=k;break;}pick-=weights[k];}
- const ordered=[selected,...candidates.filter(k=>k!==selected)];
+ const ordered=[selected,...candidates.filter(k=>k!==selected)],result:ResidenceRoomPlan[]=[];
  for(const style of ordered){
   const plan=makeStyle(source.interiorId,w,d,h,style,bits,role);
-  if(plan&&rectangularCirculationBounds(plan,[-w,0,w,d],h))return plan;
+  if(plan&&rectangularCirculationBounds(plan,[-w,0,w,d],h))result.push(plan);
  }
+ return result;
 }
-function makeStyle(home:string,w:number,d:number,h:number,style:Style,bits:number,role:ReturnType<typeof ownerRole>):ResidenceRoomPlan|undefined {
- const base=home+"/FLOOR/0",lobby=style==="compact"?Math.min(d-2.4,d*.56):Math.min(3.2,Math.max(2.7,d*.35));
+export function chooseSeededResidenceLayout(seed:string,source:ResidenceInteriorSource,w:number,d:number,h:number,facts?:ResidenceLayoutFacts){
+ return seededResidenceLayoutCandidates(seed,source,w,d,h,facts)[0];
+}
+function makeStyle(home:string,w:number,d:number,h:number,style:Style,bits:number,role:ReturnType<typeof ownerRole>,deepCompact=false,iDoorFactor=.52):ResidenceRoomPlan|undefined {
+ const base=home+"/FLOOR/0",lobby=style==="compact"?Math.min(d-2.4,d*(deepCompact?.64:.56)):Math.min(3.2,Math.max(2.7,d*.35));
  const purposeA=role==="merchant"||role==="trader"?"trade-storage":role==="blacksmith"||role==="artisan"?"tool-storage":"sleeping";
  const purposeB=role==="farmer"||role==="butcher"||role==="innkeeper"?"storage":role==="merchant"||role==="trader"||role==="blacksmith"||role==="artisan"?"sleeping":"wash";
  const rooms:ResidenceRoomPlan["rooms"][number][]=[{id:base+"/ROOM/0",near:0,far:lobby,lateral:[-w,w],purpose:"shared-living"}],partitions:RoomPartition[]=[],circulation:Rect[]=[],solidWalls:Rect[]=[];
@@ -48,15 +52,18 @@ function makeStyle(home:string,w:number,d:number,h:number,style:Style,bits:numbe
   partitions.push({doorKey:base+"/CONNECTION/0-"+i,floor:0,rooms:[rooms[0].id,rooms[i].id],...(axis==="x"?{axis}:{}),z:at,span,opening:{left:doorCentre-.5,right:doorCentre+.5,height:Math.min(2.1,h-.13)}});
  };
  if(style==="compact"){
-  const split=(bits&256)?.22:-.22;
-  const left=(-w+split)*.5,right=(w+split)*.5;
+  const split=(bits&256)?(deepCompact?.65:.22):-(deepCompact?.65:.22);
+  // Deep compact shares more living space and moves the wide rear room
+  // aperture beside the divider, away from a wall-side retained fixture.
+  const left=deepCompact&&split>0?split-.64:(-w+split)*.5,
+    right=deepCompact&&split<0?split+.64:(w+split)*.5;
   add([-w,lobby,split,d],"z",lobby,[-w,split],left);
   add([split,lobby,w,d],"z",lobby,[split,w],right);
   solidWalls.push([split-.06,lobby+.06,split+.06,d]);
   circulation.push([-HALF_HALL,0,HALF_HALL,lobby-.55],[left-.65,lobby-1.35,right+.65,lobby]);
  }else if(style==="I"){
   solidWalls.push([-w,lobby-.06,-HALF_HALL,lobby+.06],[HALF_HALL,lobby-.06,w,lobby+.06]);
-  const door=lobby+(d-lobby)*.52;
+  const door=lobby+(d-lobby)*iDoorFactor;
   add([-w,lobby,-HALF_HALL,d],"x",-HALF_HALL,[lobby,d],door);
   add([HALF_HALL,lobby,w,d],"x",HALF_HALL,[lobby,d],door);
   circulation.push([-HALF_HALL,0,HALF_HALL,d]);
@@ -90,4 +97,51 @@ export function seededResidenceLayoutPilot(seed:string,source:ResidenceInteriorS
  return seed==="ADVISOR-0126-ALDERWICK"&&verifiedPilots.get(source.interiorId)===tileKey&&
    source.ownerId!==undefined&&source.interiorId.endsWith("/"+source.ownerId.replace("/RESIDENT/","/RESIDENCE/"))&&
    source.hasWindowOpenings===true&&source.closedLeafDetailRange!==undefined&&source.closedLeafDetailRange[1]-source.closedLeafDetailRange[0]===30;
+}
+
+/** Generic first expansion: only source-authoritative native single-storey
+ * three-room homes, established physical windows and exact closed leaf.
+ * This is preparation eligibility, NOT a claim that any template fits. */
+export function eligibleSeededResidenceLayout(seed:string,source:ResidenceInteriorSource,tile:{key:string;size:number;minX:number;minZ:number}){
+ const r=source.closedLeafDetailRange;
+ return !!seed&&source.interiorId.startsWith(seed+"/")&&!!source.ownerId&&
+  source.interiorId.endsWith("/"+source.ownerId.replace("/RESIDENT/","/RESIDENCE/"))&&
+  tile.key.startsWith(seed+"/PLANET/")&&tile.size===2&&
+  [tile.minX,tile.minZ,source.centreX,source.centreZ,source.halfWidthM,source.halfDepthM,source.authoredWallHeightM].every(Number.isFinite)&&
+  source.centreX>=tile.minX&&source.centreX<tile.minX+tile.size&&source.centreZ>=tile.minZ&&source.centreZ<tile.minZ+tile.size&&
+  source.authoredStoreys===1&&source.authoredRoomCount===3&&source.hasWindowOpenings===true&&
+  source.halfWidthM>=2.8&&source.halfWidthM<=4.2&&source.halfDepthM>=3.65&&source.halfDepthM<=4.65&&
+  !!r&&r.every(Number.isSafeInteger)&&r[0]>=0&&[30,36].includes(r[1]-r[0]);
+}
+
+/** Verified first pilots retain their original seed choice. Broad migration
+ * exhausts that same ordered set, then the mirrored L geometry when the
+ * actual short side rooms still meet their minimum physical dimensions. */
+export function seededResidenceMigrationCandidates(seed:string,source:ResidenceInteriorSource,w:number,d:number,h:number,facts?:ResidenceLayoutFacts){
+ const initial=seededResidenceLayoutCandidates(seed,source,w,d,h,facts),result:ResidenceRoomPlan[]=[];
+ if(!initial.length)return result;
+ const bits=hash(JSON.stringify([seed,source.interiorId,source.ownerId,"retained-layout-v1"])),role=ownerRole(source,facts);
+ const add=(plan:ResidenceRoomPlan|undefined)=>{
+  if(plan&&rectangularCirculationBounds(plan,[-w,0,w,d],h)&&!result.some(r=>JSON.stringify(r)===JSON.stringify(plan)))result.push(plan);
+ };
+ for(const plan of initial){
+   add(plan);
+   if(plan.style==="compact"&&w>=2.65){
+     add(makeStyle(source.interiorId,w,d,h,"compact",bits,role,true));
+     add(makeStyle(source.interiorId,w,d,h,"compact",bits^256,role,true));
+   }
+   if(plan.style==="I"){
+     for(const factor of (bits&1)?[.48,.46,.54]:[.54,.46,.48])
+       add(makeStyle(source.interiorId,w,d,h,"I",bits,role,false,factor));
+   }
+   if(plan.style==="L"){
+     add(makeStyle(source.interiorId,w,d,h,"L",bits,role));
+     add(makeStyle(source.interiorId,w,d,h,"L",bits^128,role));
+   }
+ }
+ if(w>=2.5&&d>=7.4&&2*w-2*HALF_HALL>=3.4){
+  add(makeStyle(source.interiorId,w,d,h,"L",bits,role));
+  add(makeStyle(source.interiorId,w,d,h,"L",bits^128,role));
+ }
+ return result;
 }
