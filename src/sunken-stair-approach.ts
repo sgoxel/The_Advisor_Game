@@ -40,12 +40,12 @@ export function sunkenStairApproach(site:Site){
     return {x:wrapSourceX(site.x+(acrossM*c-z*s)*metric.x),z:site.z+(acrossM*s+z*c)*metric.z};
   };
   const anchor=point(0,0),owner=inspectionTile(anchor.x,anchor.z);
-  if(!owner)return;
+  if(!owner||inspectionTile(site.x,site.z)?.key!==owner.key)return;
   // Exactly the authored exterior approach and the full terrain cut. The
   // far end of the landing is already under an intact exterior roof.
   // All corners must share the same projected ground owner; the geometry
   // installation must separately prove clipped triangles and dry step support.
-  for(const a of [-WIDTH_M/2,WIDTH_M/2])for(const b of [-4,SUNKEN_STAIR_APERTURE_DEPTH_M]){
+  for(const a of [-WIDTH_M/2,0,WIDTH_M/2])for(const b of [-4,0,3.5,SUNKEN_STAIR_APERTURE_DEPTH_M]){
     const p=point(a,b);
     if(inspectionTile(p.x,p.z)?.key!==owner.key)return;
   }

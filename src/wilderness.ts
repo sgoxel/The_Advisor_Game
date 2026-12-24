@@ -6,6 +6,8 @@ import { naturalSurfaceAt, drainageSegmentsInBounds } from "./hydrology.ts";
 import { sourceToLonLat, lonLatToSource, wrapSourceX, SOURCE_PRESENTATION_WIDTH, CANONICAL_METRES_PER_SOURCE_UNIT, type CanonicalPosition } from "./planet.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { digest, finalSurfaceAt, WORLD_SEED } from "./world.ts";
+import {isSunkenStair,sunkenStairApproach} from "./sunken-stair-approach.ts";
+import {resolveDungeonStairPlacement} from "./dungeon-stair-placement.ts";
 
 export type WildernessKind = "ruin" | "dungeon" | "cave" | "mine" | "forest" | "lake" | "waterfall" | "cliff" | "hill" | "wild-meadow";
 export type WildernessSite = { code: string; name: string; kind: WildernessKind; x: number; z: number; canonicalPosition: CanonicalPosition; radiusM: number; variant: number; yaw: number; description: string };
@@ -60,9 +62,25 @@ export function wildernessCell(gx: number, gz: number): readonly WildernessSite[
       kind=candidates[variant%candidates.length];
     }
     const prefix=["Raven","Moss","Briar","Grey","Amber","Elder","Thorn","Ash"][variant%8], suffix=names[kind][(variant>>>4)%names[kind].length];
-    sites.push({code:`${WORLD_SEED}/WILDERNESS/${key}/${attempt}`,name:`${prefix} ${suffix}`,kind,x,z,
+    const candidate:WildernessSite={code:`${WORLD_SEED}/WILDERNESS/${key}/${attempt}`,name:`${prefix} ${suffix}`,kind,x,z,
       canonicalPosition:{...ll,elevation:surface.groundHeight},radiusM:kind==="forest"?110:kind==="lake"?80:24,
-      variant,yaw:(variant%360)*Math.PI/180,description:descriptions[kind]});
+      variant,yaw:(variant%360)*Math.PI/180,description:descriptions[kind]};
+    if(isSunkenStair(candidate)){
+      // The existing native packet only opens a real single-owner stair.
+      // Keep admitted sites at their original position; search only invalid
+      // footprints, preserving their seeded identity/variant and yaw.
+      const placed=resolveDungeonStairPlacement(candidate,sunkenStairApproach,finalSurfaceAt,site=>{
+        if(site.x===x&&site.z===z)return true; // already passed original checks
+        const {x:xx,z:zz}=site,scale=sourceUnitsPerMetreAt(zz),near=nearestPlace(xx,zz);
+        if(Math.floor(((xx%SOURCE_PRESENTATION_WIDTH)+SOURCE_PRESENTATION_WIDTH)%SOURCE_PRESENTATION_WIDTH/CELL)!==address||
+           Math.floor(zz/CELL)!==gz)return false;
+        if(near&&Math.hypot(wrapSourceX(xx-near.x)/scale.x,(zz-near.z)/scale.z)<(near.kind==="city"?1650:650))return false;
+        if(sites.some(s=>Math.hypot(wrapSourceX(xx-s.x)/scale.x,(zz-s.z)/scale.z)<220))return false;
+        return ![0,1,2,3,4,5,6,7].some(i=>{const a=i*Math.PI/4,p=finalSurfaceAt(xx+Math.cos(a)*35*scale.x,zz+Math.sin(a)*35*scale.z);return p.material==="Road"||p.material==="Bridge";});
+      });
+      if(!placed)continue; // no fake, permanently sealed named dungeon
+      sites.push(placed);
+    }else sites.push(candidate);
   }
   // Water landmarks are sampled on the actual river network, rather than hoping a random land probe hits a stream.
   for(const segment of drainageSegmentsInBounds(address*CELL,gz*CELL,CELL)) {

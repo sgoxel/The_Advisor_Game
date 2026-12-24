@@ -349,6 +349,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-046 - Make Buried Gate a real enterable underground point of interest](https://github.com/sgoxel/The_Advisor_Game/issues/1302)
 
+#### [WP-S010-005-047 - Ensure generated Sunken Stair sites have real accessible entrances](https://github.com/sgoxel/The_Advisor_Game/issues/1303)
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior
