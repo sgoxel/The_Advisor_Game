@@ -2435,7 +2435,7 @@ function syncResidenceDoorAction(){
   if(inside){
     button.hidden=false;
     button.disabled=Boolean(pendingMobileInteriorOffer);
-    const label=pendingMobileInteriorOffer?"Preparing door…":failedMobileInteriorOffer?"Open door (retry)":view.touch?"Open door":"Open door (E)";
+    const label=pendingMobileInteriorOffer?"Preparing doorâ€¦":failedMobileInteriorOffer?"Open door (retry)":view.touch?"Open door":"Open door (E)";
     if(button.textContent!==label)button.textContent=label;
     return;
   }
