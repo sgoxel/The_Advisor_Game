@@ -28,6 +28,9 @@ export type GenericHomeDressingInput=Readonly<{
  tile:NativeTile; packet:Packet; source:ResidenceInteriorSource;
  installed?:GenericHomeStamp; opened?:GenericHomeStamp;
  access?:GenericHomeAccess; inventory?:GenericHomeInventory;
+ /** Optional measured rectangular room only. Other historical layouts retain
+  * their existing plan dependencies and are admitted by the stream adapter. */
+ roomKeys?:ReadonlySet<string>;
 }>;
 export type GenericHomeDressingReceipt=ResidenceDressingPlacement & Readonly<{
  visual?:typeof BRIAR_ROUND_STOOL_VISUAL;
@@ -427,6 +430,7 @@ function rectangularDressing(input:GenericHomeDressingInput,owner:GenericHomeSta
  const {packet:p,inventory,source}=input,out:GenericHomeDressingReceipt[]=[];
  for(const [i,part] of program.rooms.entries()){
   const rect=part.rect;if(!goodRect(rect))return [];
+  if(input.roomKeys&&!input.roomKeys.has(part.id))continue;
   const token={roomKey:part.id,storey:0},purpose=p.shell.roomPlan?.rooms.find(r=>r.id===part.id)?.purpose;
   const zone:DressingSlot["zone"]=purpose==="storage"?"larder":purpose==="tool-storage"?"hearth-side":
     purpose==="sleeping"?"sleeping":purpose==="trade-storage"?"living":purpose==="wash"?"wash":
@@ -500,5 +504,7 @@ function hearthbrookFurnishedDressing(input:GenericHomeDressingInput,owner:Gener
   const id=JSON.stringify(["home-dressing-v1",owner.seed,owner.interiorId,row.old,0,row.key]);
   out.push({...grant,id,owner,sceneCenterM,worldCenter,worldFront});
  }
- return out;
+ // This named migration is an atomic five-item proof. Validate every native
+ // support and historical receipt before exposing only the requested room.
+ return input.roomKeys?out.filter(r=>input.roomKeys!.has(r.roomKey)):out;
 }

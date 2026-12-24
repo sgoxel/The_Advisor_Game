@@ -55,6 +55,7 @@ import {marketPropRecipe} from "./market-prop-art.ts";
 import {residenceFrontageCurrent,type ResidenceFrontageReceipt} from "./residence-frontage-dressing.ts";
 import {streetDressingModelSize} from "./street-themed-dressing.ts";
 import type {createThemedWorldScene,ThemedWorldSource} from "./themed-world-scene.ts";
+import {createResidenceDressingStream} from "./residence-dressing-stream.ts";
 import {residenceDressingRuntime} from "./residence-dressing-runtime.ts";
 import {planGenericHomeDressing} from "./residence-dressing-generic.ts";
 import {visibleForestVerge} from "./forest-verge-presentation.ts";
@@ -509,7 +510,7 @@ let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:nu
   mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];geometry:Geometry;openedRooms:Set<string>;
   hinges:Map<string,{entity:pc.Entity;state:RoomHinge;portal:RoomPartition;width:number}>;
   exteriorHinge?:{entity:pc.Entity;state:RoomHinge;left:number;depth:number;width:number;contact:ReturnType<typeof prepareExteriorLeaf>;frame:LocalRenderFrame};
-  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;themedPacket?:ResidencePacket}|undefined;
+  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;dressingStream?:{update:(point:{acrossM:number;inwardM:number;aboveFloorM:number},now:number,admit:boolean)=>readonly ThemedWorldSource["props"][number][];evidence:()=>unknown};themedPacket?:ResidencePacket}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
 let residenceOpenDraw:{key:string;serial:number;id:string;mesh:pc.Mesh;original:Uint32Array;road?:ResidenceRoadDraw;
@@ -2470,19 +2471,25 @@ function tryResidenceOpen(){
     // The stock generic renderer emits floor, roof, partitions, windows
     // and stairs only; its known Millwell furnished pack uses its own audit.
     // A new furniture/fixture emitter must supply its real occupancy first.
-    const dressing=packet.livedIn?residenceDressingRuntime(packet,installed,opened):
+    const generate=(roomKeys?:ReadonlySet<string>)=>packet.livedIn?residenceDressingRuntime(packet,installed,opened):
       packet.physicsProps?.length||!access.ok||access.scope!=="camera-only"?[]:
-        planGenericHomeDressing({tile:owner.tile,packet,source,installed,opened,access,
+        planGenericHomeDressing({tile:owner.tile,packet,source,installed,opened,access,roomKeys,
           inventory:{stamp:installed,complete:true,fixtures:[]}});
-    if(dressing.length)shell.themed={id:"residence/"+shell.id,serial:shell.serial,props:dressing.map(d=>{
+    shell.dressingStream=createResidenceDressingStream(packet,shell.id,generate,d=>{
       const c=d.worldCenter,q=d.worldFront,u=sourceUnitsPerMetreAt(c.z);
       const variant:0|1=d.recipe.condition==="maintained"?0:1;
       const art="visual" in d&&d.visual==="briar-round-stool"&&d.recipe.key==="low-stool"
         ? {family:"residence",kind:"low-stool",variant,visual:d.visual} as const
         : {family:"residence" as const,kind:d.recipe.key,variant};
-      return {id:d.id,art,
-        x:c.x,z:c.z,y:c.y,yaw:Math.atan2(wrapX(q.x-c.x)/u.x,(q.z-c.z)/u.z)};
-    })};
+      return {id:d.id,art,x:c.x,z:c.z,y:c.y,yaw:Math.atan2(wrapX(q.x-c.x)/u.x,(q.z-c.z)/u.z)};
+    });
+    // The player just opened the near native leaf; prewarm only the entrance
+    // room while outside, not every rear room. The actual source still obeys
+    // the existing inside-only camera/owner admission and draw budget.
+    if(point.inwardM<.12&&point.inwardM>=-2&&Math.abs(point.acrossM)<=1.3){
+      const props=shell.dressingStream.update({...point,inwardM:.13},performance.now(),true);
+      if(props.length)shell.themed={id:"residence/"+shell.id,serial:shell.serial,props};
+    }
   }
   if(shell.physicsProps?.length&&shell.livedIn) {
     const ownerOpen=residenceOpenDraw,specs=shell.physicsProps,furniture=shell.livedIn;
@@ -5670,12 +5677,14 @@ async function start() {
 
   function verifiedOpenResidenceSource(){
     const view=inspection,draw=residenceDraw,open=residenceOpenDraw;
-    if(!view||!draw?.themed||!draw.entity.enabled||open?.frame!==view.frame||
+    if(!view||!draw?.dressingStream||!draw.entity.enabled||open?.frame!==view.frame||
        open.serial!==draw.serial||open.id!==draw.id||open.key!==draw.key)return;
     const owner=tileCache.get(draw.key);
     if(!owner?.entity.enabled||owner.serial!==draw.serial||owner.workerSeed!==WORLD_SEED)return;
     const feet=inspectionViewPoint(view.frame,view.pose),local=draw.placement.fromWorld({...feet,y:view.pose.feet.y});
     if(local.inwardM<=.12||local.inwardM>=draw.room[3]||local.acrossM<draw.room[0]||local.acrossM>draw.room[2])return;
+    const props=draw.dressingStream.update(local,performance.now(),uploadsThisFrame<streamingBudget.maxUploadsPerFrame);
+    if(props.length&&draw.themed?.props!==props)draw.themed={id:"residence/"+draw.id,serial:draw.serial,props};
     return draw.themed;
   }
   const allowCityDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("city-dressing")!=="off";
@@ -6830,6 +6839,7 @@ async function start() {
         currentFrameUploads:uploadsThisFrame,
         physicsPilot:activePropsPilot?.pilot.report(),
         physicsReach:lastPilotPushProbe,
+        dressingStream:residenceDraw?.dressingStream?.evidence()??null,
         entranceHinge:residenceDraw?.exteriorHinge?{angle:residenceDraw.exteriorHinge.state.angle,visible:residenceDraw.exteriorHinge.entity.enabled&&residenceDraw.entity.enabled}:null,
         roomHinges:residenceDraw?[...residenceDraw.hinges].map(([key,h])=>({key,angle:h.state.angle,target:h.state.target,visible:h.entity.enabled&&residenceDraw!.entity.enabled})):[],
         opened:residenceOpenDraw?{id:residenceOpenDraw.id,key:residenceOpenDraw.key,serial:residenceOpenDraw.serial,clippedRoadTriangles:residenceOpenDraw.road?.triCount??0}:null,

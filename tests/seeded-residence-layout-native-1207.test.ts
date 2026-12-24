@@ -18,6 +18,7 @@ import {INSPECTION_BODY,stepInspection,type InspectionPose} from "../src/inspect
 import {LocalRenderFrame} from "../src/render-frame.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M,sourceToLonLat} from "../src/planet.ts";
 import {climateSampleAt} from "../src/climate.ts";
+import {createResidenceDressingStream} from "../src/residence-dressing-stream.ts";
 import {planGenericHomeDressing} from "../src/residence-dressing-generic.ts";
 import {chooseSeededResidenceLayout,seededResidenceLayoutPilot} from "../src/residence-seeded-layout.ts";
 import type {TileGeometry,Geometry} from "../src/geometry-core.ts";
@@ -136,6 +137,25 @@ for(const site of witnesses)test("actual seeded "+site.style+" layout "+site.nam
   assert.deepEqual(props.map(r=>r.id),planGenericHomeDressing({tile,source:home,packet:other,installed:stamp,opened:stamp,access,inventory:{stamp,complete:true,fixtures:[]}}).map(r=>r.id));
   assert.deepEqual(chooseSeededResidenceLayout(seed,home,w,d,h,layoutFacts),chooseSeededResidenceLayout(seed,home,w,d,h,{identity:{...identity},zone:layoutFacts.zone}));
  }
+ const calls:string[][]=[];
+ const streamed=createResidenceDressingStream(p,home.interiorId,roomKeys=>{
+   assert(roomKeys?.size===1,"one independent actual room plan per update");calls.push([...roomKeys]);
+   return planGenericHomeDressing({tile,source:home,packet:p,installed:stamp,opened:stamp,access,roomKeys,inventory:{stamp,complete:true,fixtures:[]}});
+ },r=>({id:r.id,art:{family:"residence",kind:r.recipe.key,variant:0},x:r.worldCenter.x,y:r.worldCenter.y,z:r.worldCenter.z,yaw:r.yawRad}));
+ assert.equal(calls.length,0,"shell build and door preparation never generate furnishing mesh receipts");
+ assert.equal(streamed.update({acrossM:0,inwardM:-1,aboveFloorM:0},0,true).length,0);assert.equal(calls.length,0);
+ assert.equal(streamed.update({acrossM:0,inwardM:.13,aboveFloorM:0},100,false).length,0);assert.equal(calls.length,0);
+ const warm=streamed.update({acrossM:0,inwardM:.13,aboveFloorM:0},200,true);assert.equal(calls.length,1);assert.equal(calls[0][0],rp.rooms[0].id);
+ assert.equal(streamed.update({acrossM:0,inwardM:.13,aboveFloorM:0},201,true),warm);assert.equal(calls.length,1);
+ let time=400;
+ for(const r of rp.rooms){const [left,right]=r.lateral!;const at={acrossM:(left+right)/2,inwardM:(r.near+r.far)/2,aboveFloorM:0};
+   streamed.update(at,time,true);time+=200;
+ }
+ assert.equal(streamed.evidence().generated.length,rp.rooms.length);assert.equal(calls.length,rp.rooms.length);
+ assert.deepEqual([...streamed.props.map(r=>r.id)].sort(),props.map(r=>r.id).sort(),"progressive room union preserves previous canonical furnishing IDs");
+ const retained=streamed.props;streamed.update({acrossM:0,inwardM:.13,aboveFloorM:0},time,true);assert.equal(streamed.props,retained,"same-owner return retains original placements");
+ for(const row of retained){const a=props.find(p=>p.id===row.id)!;assert.deepEqual([row.x,row.y,row.z],[a.worldCenter.x,a.worldCenter.y,a.worldCenter.z]);}
+ t.diagnostic(JSON.stringify({stream:streamed.evidence(),oneRoomCalls:calls.length,initialProps:warm.length}));
  const point=(x:number,z:number,y=0)=>project(p.placement.toWorld(x,z,y));
  const solid=props.map(({bounds:b})=>{const q=[point(b.x0,b.z0,b.y0),point(b.x0,b.z1,b.y1),point(b.x1,b.z0,b.y0),point(b.x1,b.z1,b.y1)];return {minX:Math.min(...q.map(p=>p.x)),maxX:Math.max(...q.map(p=>p.x)),minY:q[0].y,maxY:q[1].y,minZ:Math.min(...q.map(p=>p.z)),maxZ:Math.max(...q.map(p=>p.z))};});
  const walk=(start:InspectionPose,target:{x:number;z:number})=>{let pose=start;const gap=()=>Math.hypot(pose.feet.x-target.x,pose.feet.z-target.z);for(let i=0;i<290&&gap()>.09;i++){const {x,z}=pose.feet;pose=stepInspection({...pose,yaw:Math.atan2(target.x-x,z-target.z)},{forward:true,back:false,left:false,right:false},1/30,world);assert(pose.grounded);}return {pose,gap:gap()};};
