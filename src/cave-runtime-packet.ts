@@ -1,4 +1,5 @@
 import {ASH_DUNGEON_ID,planAshDungeonDressing} from "./ash-dungeon-dressing.ts";
+import {planDungeonLighting,installedDungeonLamp,bakeDungeonLighting} from "./dungeon-lighting.ts";
 import {buildSunkenStairShell} from "./sunken-stair-plan.ts";
 import type {TileGeometry} from "./geometry-core.ts";
 import type {Tile} from "./world.ts";
@@ -89,6 +90,7 @@ export function prepareCaveMouthPacket(
   const canPilot=kind==="cave"&&createSection===buildCaveShell&&mouth.interiorId===KERRAN_CAVE_TORCH_ID&&
     nativeKeepouts?.length===1&&nativeKeepouts[0].kind==="portal";
   let torchPlan:ReturnType<typeof planKerranCaveTorches>|null=null;
+  let dungeonLighting:ReturnType<typeof planDungeonLighting>|null=null;
   const canMineLantern=kind==="mine"&&Boolean(shallowMineLanternRoute(plan));
   const section=(ids:readonly string[])=>{
     const shell=createSection(plan,ids);
@@ -126,7 +128,17 @@ export function prepareCaveMouthPacket(
     const expansion=kind==="mine"?(shell as NonNullable<ReturnType<typeof buildMineShell>>).extension:undefined;
     const actualMineLanterns=mineLanterns&&expansion?[...mineLanterns,...expansion.lanterns]:mineLanterns;
     const mineBake=canMineLantern&&Boolean(timber);
-    const source=torchGround?mossTorchDecoration(shell.geometry,torchGround.heightM+MOSS_TORCH.aboveFloor):
+    // Plan against the complete bounded stock layout once per doorway, then
+    // retain only fixtures backed by actual loaded native wall/jamb receipts.
+    // No global dynamic lights or changes to cave/mine presentation.
+    const dungeon=kind==="sunken-stair"&&createSection===buildSunkenStairShell&&authenticIds&&
+      !isMossVisualPilot(plan.interiorId,true)?shell as NonNullable<ReturnType<typeof buildSunkenStairShell>>:undefined;
+    if(dungeon&&dungeonLighting===null){
+      const full=buildSunkenStairShell(plan,plan.rooms.map(r=>r.id));
+      dungeonLighting=full?planDungeonLighting(plan,full):undefined;
+    }
+    const dungeonLights=dungeon&&dungeonLighting?dungeonLighting.lamps.filter(l=>installedDungeonLamp(dungeon,l)):[];
+    const source=dungeon&&dungeonLights.length?bakeDungeonLighting(shell.geometry,dungeonLights,dungeon):torchGround?mossTorchDecoration(shell.geometry,torchGround.heightM+MOSS_TORCH.aboveFloor):
       mineBake?bakeShallowMineLanterns(shell.geometry,actualMineLanterns??[],(x,z)=>Boolean(shell.ground(x,z,plan.interiorId)),timber??[],shell.supports):
       lighting?bakeKerranCaveTorches(shell.geometry,pilotTorches,(x,z)=>{
         const owner=shell.ground(x,z,plan.interiorId)?.owner;
@@ -142,14 +154,14 @@ export function prepareCaveMouthPacket(
       pos.set([p.x/SCALE,p.y/SCALE,p.z/SCALE],i);
       norm.set(d.map(q=>q/len),i);
     }
-    // Only supported stock shell producers can certify their fixtures. An
-    // override, stepped shell or shell with an injected light is not safe.
+    // Only supported stock shell producers can certify cave/mine fixtures.
+    // Dungeon high wall fixtures are separately admitted above.
     const shellKind=kind==="cave"&&createSection===buildCaveShell?"stock-cave":timber?"stock-mine":undefined;
     const nativeFixtures=shellKind&&nativeKeepouts&&!torchGround&&authenticIds&&(!canMineLantern||mineLanterns!==undefined)?
       certifyCaveDressingNativeFixtures(shellKind,loadedSectionIds,[...nativeKeepouts,...pilotTorches.map(kerranTorchKeepout),...(mineLanterns??[]).map(l=>l.keepout)],
         timber??[],pilotTorches.length?"kerran-baked":mineLanterns?.length?"mine-baked":"none",Boolean(mineLanterns?.some(l=>l.wallCell))):undefined;
     const result={contact,geometry:{...source,positions:pos,normals:norm},localGround:shell.ground,
-      loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|"),nativeFixtures,pilotTorches,mineLanterns:actualMineLanterns??[],extensionId:expansion?.chunkId,hasBakedTorchMaterial:!!lighting,hasMineLanternMaterial:mineBake};
+      loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|"),nativeFixtures,pilotTorches,mineLanterns:actualMineLanterns??[],extensionId:expansion?.chunkId,dungeonLights,dungeonLightMaxRouteGapM:dungeonLighting?.maxRouteGapM??null,hasBakedTorchMaterial:!!lighting,hasMineLanternMaterial:mineBake};
     if(nativeFixtures)authoredSections.set(result,nativeFixtures);
     if(kind==="sunken-stair"&&createSection===buildSunkenStairShell&&
        plan.recipeVersion===SUNKEN_STAIR_VERSION&&mouth.interiorId===ASH_DUNGEON_ID&&!torchGround&&

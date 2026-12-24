@@ -6835,7 +6835,7 @@ async function start() {
         const frame=inspection?.frame,d=currentCaveDraw(frame);
         return {opened:d?.open??false,section:d?.currentSection??null,side:d?.motion?.currentSide()??"surface",
           mouth:d?.target.receipt.interiorId??pendingCaveDoor?.receipt.interiorId??null,
-          geometryPrepared:Boolean(d?.terrainCut&&d?.shell),extensionId:d?.themedSection.extensionId??null,dungeonArchetype:d?.plan.dungeonArchetype??null,serial:d?.target.serial??null,surfacePaused:deepSurfacePaused,sunShadows:sun.light!.castShadows,
+          geometryPrepared:Boolean(d?.terrainCut&&d?.shell),extensionId:d?.themedSection.extensionId??null,dungeonArchetype:d?.plan.dungeonArchetype??null,dungeonLights:d?.themedSection.dungeonLights.length??0,dungeonLightMaxRouteGapM:d?.themedSection.dungeonLightMaxRouteGapM??null,serial:d?.target.serial??null,surfacePaused:deepSurfacePaused,sunShadows:sun.light!.castShadows,
           pending:Boolean(pendingCaveDoor),failure:caveFailure?.receipt.interiorId??null,
           lookout:currentMineLookout()?.mouth.interiorId??null,lookoutCoverageReady:Boolean(currentMineLookoutUniforms()),
           lookoutCoarseBackfaceCull:coarseTerrainMaterial?.cull===pc.CULLFACE_BACK,

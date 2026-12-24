@@ -149,6 +149,13 @@ export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly s
       const i=Math.floor(x/S),j=Math.floor(z/S);
       return j>=0?nearestOwner((i+.5)*S,(j+.5)*S):undefined;
     },
+    // Dungeon fixtures have their own explicit native-wall receipt; ordinary
+    // cave/mine callers keep their original non-stepped wall policy below.
+    loadedDungeonWall(i:number,j:number,di:number,dj:number){
+      if(!stair||j<0||Math.abs(di)+Math.abs(dj)!==1||(j===0&&dj===-1))return;
+      const cell=loaded.get(key(i,j));
+      if(cell&&!nearestOwner((i+di+.5)*S,(j+dj+.5)*S))return cell.owner;
+    },
     loadedNativeWall(i:number,j:number,di:number,dj:number){
       if(stair||j<0||Math.abs(di)+Math.abs(dj)!==1||(j===0&&dj===-1))return;
       const cell=loaded.get(key(i,j));

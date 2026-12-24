@@ -38,6 +38,10 @@ test("three exact seeded exterior receipts propagate distinct native plans, surf
   const loaded=nearbyCaveSections(plan,hall.id);assert(loaded.length<=7);
   const shell=buildSunkenStairShell(plan,loaded)!;assert(shell);
   const section=packet.section(loaded);assert(section);assert.deepEqual(section.loadedSectionIds,[...loaded].sort());
+  assert(section.dungeonLightMaxRouteGapM!==null&&section.dungeonLightMaxRouteGapM<=9.8);
+  assert(section.dungeonLights.length>0&&section.dungeonLights.every(l=>loaded.includes(l.owner)));
+  assert(packet.first.dungeonLights.length>0&&packet.first.dungeonLights.every(l=>packet.initial.includes(l.owner)));
+  assert(section.geometry.colors.some((v,i)=>i%4===3&&unpackMineSurface(v).kind===MINE_SURFACE_KIND.fixture&&unpackMineSurface(v).emission>0));
   const again=buildSunkenStairShell(plan,loaded)!;assert.deepEqual(shell.geometry,again.geometry);
   assert(shell.geometry.colors.every((v,i)=>i%4!==3||unpackMineSurface(v).kind===MINE_SURFACE_KIND.stone));
   assert(shell.geometry.indices.length<=24000*6);assert(shell.geometry.colors.some((c,i)=>i%4!==3&&c>80));
