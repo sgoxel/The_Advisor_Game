@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {nativeBorderGateFrame,gateFrameLocalToSource,appendNativeBorderGateFrame,buildNativeBorderGateFrame} from "../src/border-gate-frame-runtime.ts";
 import {pilotBorderWatchtowerSource,towerLocalToSource} from "../src/border-watchtower-source.ts";
 import {appendNativeBorderTower,borderTowerOwnsPoint,borderTowerDoorApproach,type BorderTowerPacketReceipt} from "../src/border-watchtower-runtime.ts";
 import {inspectionTile,inspectionHalo} from "../src/inspection-view.ts";
@@ -43,6 +44,7 @@ test("actual border tower normal worker packet installs one owner and native cur
   // Same native feature sources used by normal worker are clear of the owner.
   for(const f of vegetationForTile(t).features)assert.ok(dist(f)>10);
   for(const f of forestCoverForTile(t).patches)assert.ok(dist(f)-f.radiusM>5);
+  appendNativeBorderGateFrame(t,data);
   convertTileGeometryToEnu(t,data);
   const stored=captureInspectionTileSource(n.replaced?n.surfaceVertices:0,data);assert(stored,t.key);
   const index=buildInspectionNativeIndex(...stored.layerArgs);assert(index,t.key);loaded.set(t.key,index);
@@ -88,4 +90,53 @@ test("actual border tower normal worker packet installs one owner and native cur
  const a=render(.8,0),b=render(2,0);
  assert.equal(world.clear({...a,y:y+3},{...b,y:y+3},INSPECTION_BODY),false);
  current=false;assert.equal(world.ground(upper.x,upper.z,.26,upper.y+.02),undefined);
+});
+
+
+test("actual international border frame uses distinct native owner; road stays normally traversable both directions",()=>{
+ const g=nativeBorderGateFrame();assert(g);const p=pilotBorderWatchtowerSource()!;
+ assert.notEqual(g.nativeOwner,p.nativeOwner);assert.equal(g.crossingCode,p.crossingCode);
+ const tile=inspectionTile(g.centre.x,g.centre.z)!;assert.equal(tile.key,g.nativeOwner);
+ const frame=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2);
+ const cells=new Map(inspectionHalo(tile)!.map(t=>[t.key,t]));
+ for(const z of [-8,8]){const q=gateFrameLocalToSource(g,0,z);for(const t of inspectionHalo(inspectionTile(q.x,q.z)!)!)cells.set(t.key,t);}
+ const loaded=new Map<string,NonNullable<ReturnType<typeof buildInspectionNativeIndex>>>();
+ const before=finalSurfaceAt(g.centre.x,g.centre.z);
+ assert.equal(before.groundMaterialOwnerId,g.roadCode);
+ const geometry=buildNativeBorderGateFrame(g);
+ for(let i=0;i<geometry.positions.length;i+=3){
+  const q=gateFrameLocalToSource(g,geometry.positions[i],geometry.positions[i+2]);
+  assert.equal(inspectionTile(q.x,q.z)?.key,g.nativeOwner);
+ }
+ for(const t of cells.values()){
+  const n=rebuildNaturalSurface(t,empty());let data=buildTile(t,{skipBaseTerrain:n.replaced});
+  if(n.replaced)data.terrain=n.geometry;data=refineTileSurfacePresentation(t,data,n.replaced,n.waterBoundary4);
+  appendCriticalSiteGeometry(t,data);appendWildernessGeometry(t,data);appendNativeBorderTower(t,data);
+  const count=data.structures.indices.length;appendNativeBorderGateFrame(t,data);appendNativeBorderGateFrame(t,data);
+  if(t.key===tile.key){assert.equal(data.structures.indices.length-count,geometry.indices.length);assert.equal(data.inspectionBorderGate?.id,g.id);assert.equal(data.inspectionTowerTops,undefined);}
+  else{assert.equal(data.structures.indices.length,count);assert.equal(data.inspectionBorderGate,undefined);}
+  const clearance=(q:{x:number;z:number})=>{const dx=(q.x-g.centre.x)/g.unitsX,dz=(q.z-g.centre.z)/g.unitsZ,
+   x=dx*g.across.x+dz*g.across.z,z=dx*g.along.x+dz*g.along.z;return Math.hypot(Math.max(0,Math.abs(x)-6.32),Math.max(0,z-2.05,-1-z));};
+  for(const f of vegetationForTile(t).features)assert.ok(clearance(f)>2);
+  for(const f of forestCoverForTile(t).patches)assert.ok(clearance(f)-f.radiusM>.30);
+  convertTileGeometryToEnu(t,data);const stored=captureInspectionTileSource(n.replaced?n.surfaceVertices:0,data);assert(stored);
+  const index=buildInspectionNativeIndex(...stored.layerArgs);assert(index);loaded.set(t.key,index);
+ }
+ const world=createInspectionNativeWorld({frame,tileAtSource:q=>inspectionTile(q.x,q.z),index:t=>loaded.get(t.key),neighbourhood:inspectionHalo,
+  classifySupport:q=>{const s=finalSurfaceAt(q.x,q.z);return s.walkable&&s.water.kind==="none"?{kind:"dry"}:undefined;}});
+ const render=(x:number,z:number)=>{const q=gateFrameLocalToSource(g,x,z),v=frame.sourceToRender(q.x,q.z);return {x:v.x*SCALE,z:v.z*SCALE};};
+ const a=render(0,-6),b=render(0,6),first=world.ground(a.x,a.z,.26);assert(first?.walkable);
+ let pose:InspectionPose={feet:{...a,y:first.heightM},yaw:0,pitch:0,verticalMps:0,grounded:true};
+ const walk=(target:{x:number;z:number})=>{
+  for(let i=0;i<220;i++){
+   const dx=target.x-pose.feet.x,dz=target.z-pose.feet.z,dist=Math.hypot(dx,dz);if(dist<.045)break;
+   pose=stepInspection({...pose,yaw:Math.atan2(dx,-dz)},{forward:true,back:false,left:false,right:false,analog:{forward:Math.min(1,dist/.08)}},.025,world);
+  }
+  assert.ok(Math.hypot(pose.feet.x-target.x,pose.feet.z-target.z)<.10);
+ };
+ walk(b);walk(a);
+ const near=render(4.3,0),past=render(6.5,0);
+ assert.equal(world.clear({...near,y:g.baseYM},{...past,y:g.baseYM},INSPECTION_BODY),false,"actual stone pier should block");
+ assert.deepEqual(finalSurfaceAt(g.centre.x,g.centre.z),before);
+ console.log({gateOwner:g.nativeOwner,towerOwner:g.towerOwner,triangles:geometry.indices.length/3,clearWidthM:g.clearWidthM,clearHeightM:g.clearHeightM,roadReturn:pose.feet});
 });

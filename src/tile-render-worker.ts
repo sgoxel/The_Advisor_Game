@@ -1,3 +1,4 @@
+import {appendNativeBorderGateFrame} from "./border-gate-frame-runtime.ts";
 import {appendNativeBorderTower} from "./border-watchtower-runtime.ts";
 import {prepareReleasedNativeSwampPigment} from "./swamp-biome.ts";
 import { vegetationForTile } from "./vegetation.ts";
@@ -77,7 +78,7 @@ export async function renderTileJob(job: TileJob, started: number) {
       const patches=fpsForestCoverForTile(tile).patches;
       if(patches.length)data.fpsDistantCanopy=buildFpsLeafyForestPilot(tile,patches,"proxy");
     }
-    if(job.kind==='detail'){ appendCriticalSiteGeometry(tile,data); appendWildernessGeometry(tile,data); appendNativeBorderTower(tile,data); }
+    if(job.kind==='detail'){ appendCriticalSiteGeometry(tile,data); appendWildernessGeometry(tile,data); appendNativeBorderTower(tile,data); appendNativeBorderGateFrame(tile,data); }
     const precision = convertTileGeometryToEnu(tile, data), transfer: Transferable[] = [];
     if(job.kind==='detail'){
       confirmMerchantVergeTerrain(tile,data,natural.surfaceVertices);

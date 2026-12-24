@@ -463,6 +463,7 @@ type CachedTile = {
   noFpsForest?:boolean;
   inspectionSource?:InspectionTileSource;
   inspectionBorderTower?:TileGeometry["inspectionBorderTower"];
+  inspectionBorderGate?:TileGeometry["inspectionBorderGate"];
   caveSource?:{data:TileGeometry;topVertices:number;bytes:number};
   kind: TileJobKind;
   tile: Tile;
@@ -934,7 +935,7 @@ function offerInspection(touch=false, startup=false){
     frame, tileAtSource:p=>inspectionTile(p.x,p.z), neighbourhood:inspectionHalo,
     index(tile){
       const r=tileCache.get(tile.key);
-      if(r?.inspectionBorderTower&&!r.entity.findByName("structures")?.enabled)return;
+      if((r?.inspectionBorderTower||r?.inspectionBorderGate)&&!r.entity.findByName("structures")?.enabled)return;
       if(caveDraw?.open&&caveDraw.target.key===tile.key&&currentCaveDraw(frame)===caveDraw)
         return caveDraw.packet.collision;
       return r?.entity.enabled&&r.kind==="detail"&&r.tile.size===2&&r.workerSeed===WORLD_SEED
@@ -3297,6 +3298,7 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
       serial: uploadSerial,
       billboardInput,inspectionSource,caveSource,
       inspectionBorderTower:inspectionSource?next.data.inspectionBorderTower:undefined,
+      inspectionBorderGate:inspectionSource?next.data.inspectionBorderGate:undefined,
       chimneyMouths: next.data.chimneyMouths,streetlampPools,
       fieldCropFields: next.data.fieldCropFields,
       marketDressing: next.data.marketDressing,poiDressing:next.data.poiDressing,streetDressing:next.data.streetDressing,civicDressing:next.data.civicDressing,cafeDressing:next.data.cafeDressing,frontageDressing,
