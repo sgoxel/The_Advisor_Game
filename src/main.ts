@@ -249,6 +249,7 @@ import {
   streamingBudgetForPool,
   UPLOAD_FRAME_BUDGET_MS,
   offerReadyResidenceDrawFirst,
+  offerPendingResidenceDoorFirst,
   type StreamingBudget,
 } from "./streaming.ts";
 import { nextPixelRatio, RESOLUTION_DECISION_SECONDS } from "./render-resolution.ts";
@@ -6457,10 +6458,16 @@ async function start() {
       // At a grounded entrance the ready room needs the same one-upload
       // slot as background terrain. Offer it first, never a second slot.
       // syncResidenceDraw still enforces every owner/plan/ground/memory gate.
+      const cavePriority=Boolean(deepSurfacePaused||caveDraw?.open||pendingCaveDoor);
       const earlyResidence=offerReadyResidenceDrawFirst(
-        Boolean(inspection?.pose.grounded),Boolean(residenceDraw),Boolean(lastResidencePrewarm),
-        Boolean(deepSurfacePaused||caveDraw?.open||pendingCaveDoor));
+        Boolean(inspection?.pose.grounded),Boolean(residenceDraw),Boolean(lastResidencePrewarm),cavePriority);
+      const earlyDoor=offerPendingResidenceDoorFirst(
+        Boolean(inspection?.pose.grounded),Boolean(residenceDraw),
+        Boolean(pendingResidenceDoor&&pendingResidenceDoor.frame===inspection?.frame),cavePriority);
       if(earlyResidence)syncResidenceDraw();
+      // Road clipping and leaf activation each use their own later frame,
+      // still inside the same one-upload cap and the normal reach checks.
+      if(earlyDoor)syncResidenceDoorAction();
       processStreaming(material,uploadStarted);updateFpsForest(material);
       if(!deepSurfacePaused)updateFpsForestPromotions(performance.now());
       for (const key of new Set([...activeKeys,...(lodTransition?.oldKeys??[])])){
@@ -6471,7 +6478,7 @@ async function start() {
       if(!earlyResidence&&(inspection||residenceDraw))syncResidenceDraw();
       if(!deepSurfacePaused)syncCaveDoor();
       syncSunkenSkirtPresentation();
-      syncResidenceDoorAction();
+      if(!earlyDoor)syncResidenceDoorAction();
       if(!deepSurfacePaused)refreshBuildingGlow(simulation.tick,uploadStarted);
     }
     updateThemedWorld();

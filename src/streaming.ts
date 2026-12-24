@@ -88,6 +88,15 @@ export function offerReadyResidenceDrawFirst(
   return groundedInspection&&!hasExistingDraw&&hasPrewarmWitness&&!cavePriority;
 }
 
+/** A player's already-pending exterior door gets the same early offer
+ * once its shell exists. The real door function revalidates reach, owner,
+ * frame, road preparation and collision before any bounded upload. */
+export function offerPendingResidenceDoorFirst(
+  groundedInspection:boolean,hasExistingDraw:boolean,hasMatchingPendingIntent:boolean,cavePriority:boolean,
+):boolean{
+  return groundedInspection&&hasExistingDraw&&hasMatchingPendingIntent&&!cavePriority;
+}
+
 export type GeometryBufferSet = Record<
   string,
   {
