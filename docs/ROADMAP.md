@@ -345,6 +345,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-043 - Keep exterior scenery visible from actual underground entrance](https://github.com/sgoxel/The_Advisor_Game/issues/1299)
 
+#### [WP-S010-005-045 - Make Forgotten Vault a real enterable underground point of interest](https://github.com/sgoxel/The_Advisor_Game/issues/1301)
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior

@@ -19,10 +19,16 @@ export function isSunkenStair(site:Pick<Site,"kind"|"variant">){
   return site.kind==="dungeon"&&Number.isInteger(site.variant)&&site.variant>=0&&((site.variant>>>4)%3)===0;
 }
 
+/** Forgotten Vaults use the same authored exterior gate and certified stepped shaft.
+ * Preserve their immutable archetype identity; only the existing geometry recipe is shared. */
+export function isForgottenVault(site:Pick<Site,"kind"|"variant">){
+  return site.kind==="dungeon"&&Number.isInteger(site.variant)&&site.variant>=0&&((site.variant>>>4)%3)===1;
+}
+
 /** Keep the source gate and exterior approach. Candidate geometry remains fail-closed
  * until this full stair footprint can be clipped and installed by one live owner. */
 export function sunkenStairApproach(site:Site){
-  if(!isSunkenStair(site)||!site.code||![site.x,site.z,site.yaw,site.canonicalPosition.elevation].every(Number.isFinite))return;
+  if(!(isSunkenStair(site)||isForgottenVault(site))||!site.code||![site.x,site.z,site.yaw,site.canonicalPosition.elevation].every(Number.isFinite))return;
   const metric=sourceUnitsPerMetreAt(site.z),c=Math.cos(site.yaw),s=Math.sin(site.yaw);
   const point=(acrossM:number,inwardM:number)=>{
     const z=inwardM+SUNKEN_STAIR_LEAF_OFFSET_M;
