@@ -124,4 +124,3 @@ export function appendNativeBorderGateFrame(tile:Tile,data:TileGeometry){
  data.structures=mergeGeometry(data.structures,{positions,indices,normals:g.normals.slice(),colors:g.colors.slice()});
  data.inspectionBorderGate=r;
 }
-
