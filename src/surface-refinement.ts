@@ -6,8 +6,9 @@ import { terrainTint } from "./geometry.ts";
 import { roads, type Road } from "./geography.ts";
 import { siteAccessRoads } from "./sites.ts";
 import { roadFragmentsInBounds, clippedStationRange } from "./continuity-corridor.ts";
-import { CANONICAL_METRES_PER_SOURCE_UNIT, SOURCE_PRESENTATION_WIDTH } from "./planet.ts";
+import { CANONICAL_METRES_PER_SOURCE_UNIT, SOURCE_PRESENTATION_WIDTH, wrapSourceX } from "./planet.ts";
 import { finalSurfaceAt, finalSurfaceRenderChannelsAt, type Tile } from "./world.ts";
+import {WORLD_SURFACE} from "./world-metal.ts";
 
 /**
  * Fine presentation refinement for player-relevant prepared/water boundaries.
@@ -20,6 +21,10 @@ const LEGACY_BRIDGE_RGB = [115, 88, 56] as const;
 export const REFINED_BRIDGE_RGB = [108, 79, 45] as const;
 export const BRIDGE_FASCIA_RGB = [102, 74, 43] as const;
 export const BRIDGE_UNDERSIDE_RGB = [88, 62, 35] as const;
+export const BRIDGE_END_RGB = [127, 89, 50] as const;
+export const BRIDGE_DECK_DEPTH_M = .80;
+export const BRIDGE_RAIL_CAP_DEPTH_M=.12;
+export const BRIDGE_RAIL_RIM_RGB=[153,112,65] as const;
 export const REFINED_ROAD_RGB = [143, 122, 84] as const;
 export const REFINED_BRIDGE_HALF_WIDTH_SOURCE = 7 / CANONICAL_METRES_PER_SOURCE_UNIT;
 export const REFINED_ROAD_HALF_WIDTH_SOURCE = 3 / CANONICAL_METRES_PER_SOURCE_UNIT;
@@ -37,6 +42,7 @@ type ExtraGeometry = {
   colors: number[];
   indices: number[];
   uvs?: number[];
+  opaqueAlpha?:number;
   /** Per-tile exact SEED albedo reuse; repeated triangle corners share the same source coordinate. */
   roadTintCache?: Map<string, ReturnType<typeof terrainTint>>;
 };
@@ -102,7 +108,7 @@ function pushTriangle(
     extra.normals.push(...n);
     const road=Boolean(extra.uvs)&&sourceTint[0]===ROAD_COVERAGE_RGB[0]&&sourceTint[1]===ROAD_COVERAGE_RGB[1]&&sourceTint[2]===ROAD_COVERAGE_RGB[2],
       tint=road?roadBaseTint(extra.roadTintCache!,point[0],point[2]):sourceTint;
-    extra.colors.push(tint[0],tint[1],tint[2],extra.uvs?(road?255:0):255);
+    extra.colors.push(tint[0],tint[1],tint[2],extra.uvs?(road?255:0):(extra.opaqueAlpha??255));
     if (extra.uvs)
       extra.uvs.push(
         point[0] / SOURCE_PRESENTATION_WIDTH + 0.5,
@@ -408,6 +414,25 @@ function addOwnedDryBridgeLanding(
   }
 }
 
+/** True contiguous road station on either side of the emitted deck section.
+ * At a polyline fragment join resolve the actual adjacent fragment and its
+ * own station count, never extrapolate the current tangent or tile boundary. */
+function adjacentBridgeBank(road:Road,shiftX:number,index:number,count:number,direction:-1|1,station:(i:number)=>ReturnType<typeof finalSurfaceAt>){
+ const neighbour=index+direction;let x:number,z:number;
+ const dry=(s:ReturnType<typeof finalSurfaceAt>)=>!selectedRoadBridgeDeck(s,road.code)&&s.water.kind==="none"&&s.deckHeight===null&&s.walkable&&s.groundMaterial==="Road"&&s.contributingModifierIds.includes(road.code);
+ if(neighbour>=0&&neighbour<count)return dry(station(neighbour));
+ else {
+  const path=road.centerline; if(!path||path.length<3)return false;
+  const equal=(p:{x:number;z:number},X:number,Z:number)=>Math.abs(wrapSourceX(p.x-X))<1e-8&&Math.abs(p.z-Z)<1e-8;
+  let at=-1;
+  for(let i=0;i<path.length-1;i++)if(equal(path[i],road.fromX,road.fromZ)&&equal(path[i+1],road.toX,road.toZ)){if(at!==-1)return false;at=i;}
+  if(at<0)return false;const j=at+direction;if(j<0||j+1>=path.length)return false;
+  const a=path[j],b=path[j+1],dx=wrapSourceX(b.x-a.x),dz=b.z-a.z,segments=Math.max(1,Math.ceil(Math.hypot(dx,dz)));
+  const t=direction<0?1-.5/segments:.5/segments;x=wrapSourceX(a.x+dx*t);z=a.z+dz*t;
+ }
+ return dry(finalSurfaceAt(x,z));
+}
+
 function addRoadAndBridgeRibbons(
   tile: Tile,
   ground: ExtraGeometry,
@@ -432,6 +457,15 @@ function addRoadAndBridgeRibbons(
     // only when the prior station actually passed the tile clip.
     let previousEnd: ReturnType<typeof finalSurfaceAt> | undefined;
     let previousIndex = -2;
+    const midpoints=new Map<number,ReturnType<typeof finalSurfaceAt>>();
+    const station=(i:number)=>{
+      const cached=midpoints.get(i);if(cached)return cached;
+      const t0=i/segmentCount,t1=(i+1)/segmentCount,
+        x0=road.fromX+shiftX+vx*t0,x1=road.fromX+shiftX+vx*t1,
+        z0=road.fromZ+vz*t0,z1=road.fromZ+vz*t1,
+        hit=finalSurfaceAt((x0+x1)/2,(z0+z1)/2);
+      midpoints.set(i,hit);return hit;
+    };
     for (let index = first; index < last; index++) {
       const t0 = index / segmentCount,
         t1 = (index + 1) / segmentCount,
@@ -448,7 +482,7 @@ function addRoadAndBridgeRibbons(
         mz >= tile.minZ + tile.size
       )
         continue;
-      const middle = finalSurfaceAt(mx, mz);
+      const middle = station(index);midpoints.delete(index-2);
       // The deck-midpoint test can span a mixed wet/dry bank station. The
       // original narrow road ribbon rejects that entire station on one wet
       // corner, leaving an abrupt pale wedge next to an otherwise legal deck.
@@ -478,14 +512,20 @@ function addRoadAndBridgeRibbons(
         pushQuad(prepared, tile, a, b, c, d, REFINED_BRIDGE_RGB);
         if (tile.size === 2) bridgeTops.push([firstTop, prepared.indices.length, road.code]);
         // The existing upper edge is shared exactly, including on grades.
-        // Adjacent stations meet at their common cross-section; do not add
-        // internal end walls or another coplanar walking surface.
-        const below = ([x, y, z]: Point): Point => [x, y - 0.48, z],
+        // Adjacent stations meet at their common cross-section. Only a
+        // proven contiguous dry road bank may close a terminal fascia.
+        const below = ([x, y, z]: Point): Point => [x, y - BRIDGE_DECK_DEPTH_M, z],
           a0 = below(a), b0 = below(b), c0 = below(c), d0 = below(d);
         const firstShell = prepared.indices.length;
         pushQuad(prepared, tile, a, a0, b0, b, BRIDGE_FASCIA_RGB);
         pushQuad(prepared, tile, c, c0, d0, d, BRIDGE_FASCIA_RGB);
         pushQuad(prepared, tile, d0, c0, b0, a0, BRIDGE_UNDERSIDE_RGB);
+        // Cap normals face the real outward bank, never the next interior
+        // station or arbitrary clipped tile. Faces remain render-only.
+        const bankStart=adjacentBridgeBank(road,shiftX,index,segmentCount,-1,station),
+          bankEnd=adjacentBridgeBank(road,shiftX,index,segmentCount,1,station);
+        if(bankStart)pushQuad(prepared,tile,a,d,d0,a0,BRIDGE_END_RGB);
+        if(bankEnd)pushQuad(prepared,tile,b,b0,c0,c,BRIDGE_END_RGB);
         if (tile.size === 2) bridgeShell.push([firstShell, prepared.indices.length]);
         // Contrasting timber rail surfaces stay legible against the deck in 3D.
         // Narrow edge strips make the crossing read as a bridge without adding
@@ -496,6 +536,26 @@ function addRoadAndBridgeRibbons(
         const rail = roadNormalSource(vx, vz, (road.fromZ + road.toZ) / 2, .7),
           railHeightM = 1.15,
           edgeTint: RGB = [181, 143, 92];
+        // The existing rail-cap top was itself a zero-thickness strip. Close
+        // the projecting outer edge and underside without touching the top,
+        // inner rail collision or passage width. Exact same cap footprint.
+        const rimFirst=prepared.indices.length;
+        for(const side of [1,-1]){
+          const innerA:Point=[x0+side*bridgeNx,y0+railHeightM,z0+side*bridgeNz],
+            innerB:Point=[x1+side*bridgeNx,y1+railHeightM,z1+side*bridgeNz],
+            outerA:Point=[innerA[0]+side*rail.x,innerA[1],innerA[2]+side*rail.z],
+            outerB:Point=[innerB[0]+side*rail.x,innerB[1],innerB[2]+side*rail.z],
+            low=(p:Point):Point=>[p[0],p[1]-BRIDGE_RAIL_CAP_DEPTH_M,p[2]],
+            iA=low(innerA),iB=low(innerB),oA=low(outerA),oB=low(outerB);
+          const rim=(a:Point,b:Point,c:Point,d:Point)=>side===1?
+            pushQuad(prepared,tile,a,b,c,d,BRIDGE_RAIL_RIM_RGB):
+            pushQuad(prepared,tile,d,c,b,a,BRIDGE_RAIL_RIM_RGB);
+          rim(outerA,oA,oB,outerB);
+          rim(iA,iB,oB,oA);
+          if(bankStart)rim(outerA,innerA,iA,oA);
+          if(bankEnd)rim(outerB,oB,iB,innerB);
+        }
+        if(tile.size===2)bridgeShell.push([rimFirst,prepared.indices.length]);
         pushQuad(
           prepared,
           tile,
@@ -635,6 +695,9 @@ export function refineTileSurfacePresentation(
 
   const ground = emptyExtra(true),
     prepared = emptyExtra(false);
+  // All existing refined road bridges use the stock timber deck/rail recipe.
+  // Other masonry emitters are untouched; this explicit tag replaces hue/normal guessing.
+  prepared.opaqueAlpha=WORLD_SURFACE.wood;
   if (!preserveGround) addGroundRefinement(tile, ground, resolution, matches.length > 0 && waterBoundary);
   const bridgeTops: OwnedBridgeTopRange[] = [];
   const bridgeShell: StructureSurfaceRange[] = [];
