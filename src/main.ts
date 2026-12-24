@@ -56,7 +56,7 @@ import {MEDIEVAL_WORLD_PROP_RECIPES} from "./medieval-world-prop-recipes.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
 import {beginDoorInspection,inspectionEntryPlanAt,type InspectionDoorCandidateReceipt} from "./inspection-entry-target.ts";
-import {INSPECTION_BODY,inspectionWheelAction,lookInspection,stepInspection,inspectionStepDuration,type InspectionCollision,type InspectionPose,type InspectionKeys} from "./inspection-locomotion.ts";
+import {INSPECTION_BODY,inspectionWheelAction,lookInspection,lookTouchInspection,stepInspection,inspectionStepDuration,type InspectionCollision,type InspectionPose,type InspectionKeys} from "./inspection-locomotion.ts";
 import {inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionNearCandidates,inspectionRecenterMotion,inspectionStreamRefresh,inspectionTile,inspectionViewLine,inspectionViewPoint,inspectionVerticalFov,inspectionTerrainCoverageView,INSPECTION_LENS} from "./inspection-view.ts";
 import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
 import {captureInspectionTileSource,createInspectionDetailCache,type InspectionTileSource} from "./inspection-detail-cache.ts";
@@ -3803,7 +3803,7 @@ function setupControls() {
   if(phoneInspectionSupported){
     touchInspectionHud=mountTouchInspection(canvas,touchInspectionInput,
       ()=>!!inspection?.touch&&!touchInspectionBlocked(),
-      (dx,dy)=>{if(inspection?.touch)inspection.pose=lookInspection(inspection.pose,dx,dy);},
+      (dx,dy)=>{if(inspection?.touch)inspection.pose=lookTouchInspection(inspection.pose,dx,dy);},
       {
         scope:()=>activePropsPilot?.pilot,
         run:action=>{interactNearbyPilotProp(action);},

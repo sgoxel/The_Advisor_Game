@@ -63,14 +63,26 @@ export function inspectionWheelAction(mode: 'disabled' | 'map' | 'immersive', at
   return mode === 'map' && atCloseLimit && deltaY < 0 ? 'enter' : 'map';
 }
 
+const MOUSE_LOOK_GAIN = .0022;
+const TOUCH_LOOK_GAIN = MOUSE_LOOK_GAIN * 2;
+function rotateInspection(pose: InspectionPose, yawDelta:number, pitchDelta:number): InspectionPose {
+  const tau = Math.PI * 2, limit = Math.PI * (85 / 180);
+  const yaw = (((pose.yaw + yawDelta + Math.PI) % tau) + tau) % tau - Math.PI;
+  const pitch = Math.max(-limit, Math.min(limit, pose.pitch - pitchDelta));
+  return {...pose, yaw, pitch};
+}
 export function lookInspection(pose: InspectionPose, dx: number, dy: number): InspectionPose {
   if (!Number.isFinite(dx) || !Number.isFinite(dy)) return pose;
-  const tau = Math.PI * 2, limit = Math.PI * (85 / 180), gain = .0022;
-  // Bound single-event spikes such as browser recentering or a suspended frame.
-  const delta = (n: number) => Math.max(-96, Math.min(96, n)) * gain;
-  const yaw = (((pose.yaw + delta(dx) + Math.PI) % tau) + tau) % tau - Math.PI;
-  const pitch = Math.max(-limit, Math.min(limit, pose.pitch - delta(dy)));
-  return {...pose, yaw, pitch};
+  // Preserve desktop pointer-lock recenter/spike protection and gain.
+  const delta = (n: number) => Math.max(-96, Math.min(96, n)) * MOUSE_LOOK_GAIN;
+  return rotateInspection(pose,delta(dx),delta(dy));
+}
+/** Touch delivers bounded absolute canvas pointer coordinates, not pointer-lock
+ * recenter deltas. A captured swipe keeps its full travelled CSS-pixel distance
+ * even when the browser coalesces events on a slow phone. */
+export function lookTouchInspection(pose: InspectionPose, dx: number, dy: number): InspectionPose {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return pose;
+  return rotateInspection(pose,dx*TOUCH_LOOK_GAIN,dy*TOUCH_LOOK_GAIN);
 }
 
 const acceptable = (floor: InspectionGround | undefined): floor is InspectionGround =>
