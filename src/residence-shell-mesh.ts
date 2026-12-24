@@ -2,7 +2,7 @@ import {roomDoorRect} from "./residence-door-frame.ts";
 import {WORLD_SURFACE} from "./world-metal.ts";
 import type {ResidenceLivedInPlan,FurnitureBox} from "./residence-lived-in-plan.ts";
 import type {Geometry,StructureSurfaceRange} from "./geometry-core.ts";
-import type {planResidenceShell} from "./residence-shell.ts";
+import {residenceDoorPartitions,residenceDoorFloorYM,type planResidenceShell} from "./residence-shell.ts";
 import type {ResidenceEntryPlan} from "./residence-entry-plan.ts";
 import type {ResidenceEntryWorldPoint} from "./residence-entry-placement.ts";
 
@@ -78,19 +78,22 @@ export function buildResidenceShellMesh(
    const w=shell.floors[0].panels[0][2],divider=shell.roomPlan?.divider;
    if(divider)box(divider[0],0,divider[1],divider[2],shell.ceiling.yM,divider[3],WALL);
    for(const wall of shell.roomPlan?.solidWalls??[])box(wall[0],0,wall[1],wall[2],shell.ceiling.yM,wall[3],WALL);
-   for(const partition of shell.roomPlan?.partitions??[]){
-     const {opening:{left,right,height}}=partition,y=shell.ceiling.yM;
+   for(const partition of residenceDoorPartitions(shell)){
+     const {opening:{left,right,height}}=partition,floorYM=residenceDoorFloorYM(shell,partition);
+     if(floorYM===undefined)return;
+     const nextFloor=shell.floors[partition.floor+1],y=nextFloor?nextFloor.yM-shell.slabThicknessM:shell.ceiling.yM;
+     if(y-floorYM<height+.10)return;
      if(partition.axis==="x"&&!partition.span)return;
      const [startX,endX]=partition.span??[-w,w];
      if(partition.axis==="x"&&(![startX,endX,left,right,partition.z].every(Number.isFinite)||startX>left||endX<right||left>=right))return;
      const doorBox=(a:number,b:number,thick:number,low:number,high:number,rgb:readonly number[])=>{
        const r=roomDoorRect(partition,a,b,-thick,thick);box(r[0],low,r[1],r[2],high,r[3],rgb);
      };
-     doorBox(startX,left,.06,0,y,WALL);
-     doorBox(right,endX,.06,0,y,WALL);
-     doorBox(left,right,.06,height,y,WALL);
+     doorBox(startX,left,.06,floorYM,y,WALL);
+     doorBox(right,endX,.06,floorYM,y,WALL);
+     doorBox(left,right,.06,floorYM+height,y,WALL);
      const start=indices.length;
-     doorBox(left,right,.04,0,height,LEAF);
+     doorBox(left,right,.04,floorYM,floorYM+height,LEAF);
      roomLeaves.push({doorKey:partition.doorKey,start,end:indices.length});
    }
    if(livedIn){

@@ -16,7 +16,10 @@ const {LazySimulation}=await import("../src/simulation.ts");
 const {planGenericHomeDressing}=await import("../src/residence-dressing-generic.ts");
 const {residenceDressingRooms,createResidenceDressingStream}=await import("../src/residence-dressing-stream.ts");
 const {residenceRoomPendant}=await import("../src/residence-room-light.ts");
-const {verifyStockFloorRoutes}=await import("../src/residence-layout-admission.ts");
+const {residenceDoorsOnFloor,residenceDoorFloorYM}=await import("../src/residence-shell.ts");
+const {roomDoorCoordinates,selectReachableRoomDoor}=await import("../src/residence-door-frame.ts");
+const {startRoomHinge}=await import("../src/residence-door-hinge.ts");
+const {verifyStockFloorRoutes,retainedFixtureClearOfDoorSweep}=await import("../src/residence-layout-admission.ts");
 const {residenceFootSupport}=await import("../src/residence-foot-support.ts");
 const {buildResidenceWalkContact}=await import("../src/residence-walk-contact.ts");
 const {inspectionCollision}=await import("../src/inspection-contact.ts");
@@ -139,4 +142,76 @@ for(const site of sites)test("stock two-floor independent native furnishings "+s
  travel("back",q=>q.feet.z<.55&&q.feet.y<.03&&q.grounded);
  travel("right",q=>q.feet.x<=.02);travel("back",q=>q.feet.z<-.7&&q.grounded);
  assert.equal(stream.evidence().generated.length,2);
+ // The two bounded admitted owners get one actual upstairs private sleeping
+ // room, not an invented six-room house. All other stock owners remain stock.
+ const candidate=buildResidenceTileShell(tile,WORLD_SEED,source,{outsideY:sample(-.2),insideY:sample(.2)},{groundFloorRenderLiftM:.035,layoutFacts:{identity}})!;
+ if(site.role==="noble"){assert.equal(candidate.shell.upperRoomPlan,undefined);return;}
+ const rp=candidate.shell.upperRoomPlan;assert(rp&&rp.rooms.length===2&&rp.partitions.length===1);
+ const privateRoom=rp.rooms.find(r=>r.purpose==="sleeping")!,door=rp.partitions[0];assert(privateRoom&&door.floor===1&&door.axis==="x");
+ assert.deepEqual(candidate.shell.floors,p.shell.floors);assert.deepEqual(candidate.shell.stairs,p.shell.stairs);
+ assert.deepEqual(candidate.mesh.supports,p.mesh.supports);
+ assert.deepEqual(residenceDoorsOnFloor(candidate.shell,0),[]);assert.deepEqual(residenceDoorsOnFloor(candidate.shell,2.8),[door]);assert.deepEqual(residenceDoorsOnFloor(candidate.shell,1.4),[]);
+ assert.equal(residenceDoorFloorYM(candidate.shell,door),2.8);
+ const leaf=candidate.mesh.roomLeaves.find(r=>r.doorKey===door.doorKey)!;assert.equal(leaf.end-leaf.start,36);
+ const localY=Array.from(candidate.mesh.geometry.indices.slice(leaf.start,leaf.end),i=>candidate.mesh.geometry.positions[i*3+1]*M);
+ assert(Math.abs(Math.min(...localY)-candidate.placement.toWorld(0,0,2.8).y)<.003&&Math.abs(Math.max(...localY)-candidate.placement.toWorld(0,0,4.9).y)<.003);
+ const newInput={...themed,packet:candidate},newRows=planGenericHomeDressing(newInput);
+ assert.deepEqual(newRows.map(r=>({...r,roomKey:rows.find(q=>q.id===r.id)?.roomKey})),rows,"all established stock and themed fixtures exactly retained");
+ for(const r of newRows.filter(r=>r.storey===1)){
+   assert.equal(r.roomKey,privateRoom.id);assert(r.bounds.x1<=-.96);
+   assert(retainedFixtureClearOfDoorSweep(door,r.bounds,2.8),"full continuous upper leaf swing must clear historical furniture");
+ }
+ const newRooms=residenceDressingRooms(candidate,source.interiorId);assert.deepEqual(newRooms.map(r=>r.storey),[0,1,1]);
+ const oldUpperLamp=residenceRoomPendant(p,tile,rooms[1],source.interiorId)!;
+ const newUpperLamp=residenceRoomPendant(candidate,tile,newRooms[1],source.interiorId)!;
+ assert(newUpperLamp&&oldUpperLamp.id===newUpperLamp.id&&oldUpperLamp.x===newUpperLamp.x&&oldUpperLamp.z===newUpperLamp.z&&oldUpperLamp.y===newUpperLamp.y);
+ assert(residenceRoomPendant(candidate,tile,newRooms[2],source.interiorId),"new private room owns a real ceiling light");
+ const calls2:string[][]=[];
+ const progressive=createResidenceDressingStream(candidate,house.code,keys=>{assert(keys);calls2.push([...keys]);return planGenericHomeDressing({...newInput,roomKeys:keys});},
+   r=>({id:r.id,art:{family:"residence",kind:r.recipe.key,variant:0},x:r.worldCenter.x,y:r.worldCenter.y,z:r.worldCenter.z,yaw:r.yawRad}),r=>residenceRoomPendant(candidate,tile,r,house.code));
+ progressive.update({acrossM:0,inwardM:1,aboveFloorM:0},0,true);
+ assert.deepEqual(calls2,[[newRooms[0].key]]);
+ assert(progressive.props.every(r=>!r.id.includes("/FLOOR/1/")),"never plan upstairs at actual ground entry");
+ progressive.update({acrossM:0,inwardM:5.05,aboveFloorM:2.8},200,true);
+ assert.deepEqual(calls2,[[newRooms[0].key],[newRooms[1].key]]);
+ assert(!progressive.props.some(r=>r.id.includes("sleeping-pallet")),"landing generation alone must not generate private sleeping props");
+ progressive.update({acrossM:0,inwardM:5.05,aboveFloorM:2.8},400,true);
+ assert.deepEqual(calls2,[[newRooms[0].key],[newRooms[1].key],[newRooms[2].key]]);
+ assert.equal(progressive.props.length,newRows.length+3);
+ let angle=0;
+ const nativeOrigin=candidate.placement.toWorld(0,0,0),frame2=new LocalRenderFrame(nativeOrigin.x,nativeOrigin.z);
+ const project=(x:number,z:number,y:number)=>{const v=candidate.placement.toWorld(x,z,y),q=frame2.sourceToRender(v.x,v.z,v.y);return{x:q.x*M,y:v.y,z:q.z*M};};
+ const local=(x:number,z:number)=>candidate.placement.fromWorld({...frame2.renderToSource(x/M,z/M),y:nativeOrigin.y});
+ const boxes=newRows.map(({bounds:b})=>{const corners=[project(b.x0,b.z0,b.y0),project(b.x0,b.z1,b.y1),project(b.x1,b.z0,b.y0),project(b.x1,b.z1,b.y1)];
+  return{minX:Math.min(...corners.map(v=>v.x)),maxX:Math.max(...corners.map(v=>v.x)),minY:corners[0].y,maxY:corners[1].y,minZ:Math.min(...corners.map(v=>v.z)),maxZ:Math.max(...corners.map(v=>v.z))};});
+ const candidateContact=buildResidenceWalkContact(candidate.shell,candidate.floor.floorY,{project,local},()=>angle,"left",()=>boxes)!;assert(candidateContact);
+ const collision=inspectionCollision({supports:(x,z)=>candidateContact.ground(x,z,INSPECTION_BODY.radiusM,candidate.floor.floorY+3)?.hit,solids:candidateContact.solids});
+ const mid=(door.opening.left+door.opening.right)/2,a=project(0,mid,2.8),B=project(-2.1,mid,2.8);
+ const groundA=project(0,mid,0),groundB=project(-1.25,mid,0);
+ assert.equal(collision.clear(groundA,groundB,INSPECTION_BODY),true,"upper leaf never blocks ground path");
+ assert.equal(collision.clear(a,B,INSPECTION_BODY),false,"actual closed upper leaf prevents entering sleeping room");
+ const selected=selectReachableRoomDoor(residenceDoorsOnFloor(candidate.shell,2.8),{acrossM:0,inwardM:mid},{acrossM:-1,inwardM:mid},0,()=>false,q=>collision.clear(a,project(q.x,q.z,2.8),INSPECTION_BODY)===true);
+ assert.equal(selected?.doorKey,door.doorKey,"ordinary aimed upper E/tap offer");
+ const side=roomDoorCoordinates(door,{acrossM:0,inwardM:mid});angle=startRoomHinge(side.normal,side.plane).target;
+ assert.equal(collision.clear(a,B,INSPECTION_BODY),true,"open leaf admits same native route");
+ assert.equal(collision.clear(B,a,INSPECTION_BODY),true,"same door return");
+ assert.equal(collision.ground(B.x,B.z,INSPECTION_BODY.radiusM)?.heightM,candidate.floor.floorY+2.8);
+ // The open leaf may occupy the straight-side aisle. Search a bounded
+ // native body-width route around the actual hinge and occupied boxes.
+ const cell=.15,queue:Array<{x:number;z:number;path:number[][]}>=[{x:-2.1,z:mid,path:[[-2.1,mid]]}],seen=new Set<string>();
+ let reached:number[][]|undefined;
+ while(queue.length&&!reached){
+   const node=queue.shift()!,key=Math.round(node.x/cell)+"/"+Math.round(node.z/cell);
+   if(seen.has(key))continue;seen.add(key);
+   if(node.z>=4.35&&node.z<=4.65&&node.x>=-2.7&&node.x<=-1.3){reached=node.path;break;}
+   for(const [dx,dz] of [[cell,0],[-cell,0],[0,cell],[0,-cell]]){
+     const x=node.x+dx,z=node.z+dz;
+     if(x< -3.30||x> -1.30||z<.45||z>8.55||seen.has(Math.round(x/cell)+"/"+Math.round(z/cell)))continue;
+     const from=project(node.x,node.z,2.8),to=project(x,z,2.8);
+     if(collision.clear(from,to,INSPECTION_BODY)===true&&collision.clear(to,from,INSPECTION_BODY)===true)queue.push({x,z,path:[...node.path,[x,z]]});
+   }
+ }
+ assert(reached,"a real bidirectional swept route exists from upper door to between historic wash and pallet");
+ console.log(JSON.stringify({roomOwner:house.code,privateRoute:reached}));
+
 });

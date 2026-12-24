@@ -1,7 +1,7 @@
 import {verifyRetainedResidenceRoutes} from "./residence-layout-admission.ts";
 import {chooseSeededResidenceLayout,seededResidenceLayoutPilot,eligibleSeededResidenceLayout,seededResidenceMigrationCandidates,HEARTHBROOK_FURNISHED_HOME,type ResidenceLayoutFacts} from "./residence-seeded-layout.ts";
 import {planGenericHomeDressing,verifyIronleyCompactHost,type RetainedResidenceFixture} from "./residence-dressing-generic.ts";
-import {IRONLEY_COMPACT_ACTOR,IRONLEY_COMPACT_HOME,IRONLEY_COMPACT_SEED,IRONLEY_COMPACT_TILE} from "./residence-room-plan.ts";
+import {IRONLEY_COMPACT_ACTOR,IRONLEY_COMPACT_HOME,IRONLEY_COMPACT_SEED,IRONLEY_COMPACT_TILE,planUpperPrivateRoom} from "./residence-room-plan.ts";
 import { LocalRenderFrame } from "./render-frame.ts";
 import { buildResidenceEntryFloor } from "./residence-entry-floor.ts";
 import { buildResidenceEntryPlan } from "./residence-entry-plan.ts";
@@ -13,6 +13,16 @@ import { planMillwellLivedIn } from "./residence-lived-in-plan.ts";
 import { planMillwellPhysicsProps } from "./prop-physics-pilot.ts";
 import type { Tile } from "./world.ts";
 
+const UPPER_PILOT_SEED="ADVISOR-0126-ALDERWICK";
+const upperPilotCases=[
+ {home:UPPER_PILOT_SEED+"/v5/F/0/0/1/0/"+UPPER_PILOT_SEED+"/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/1/VILLAGE/0/RESIDENCE/12",tile:UPPER_PILOT_SEED+"/PLANET/v5/F1/L21/1614264/597269/PATCH",role:"artisan"},
+ {home:UPPER_PILOT_SEED+"/v5/F/0/0/0/"+UPPER_PILOT_SEED+"/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/0/RESIDENCE/0",tile:UPPER_PILOT_SEED+"/PLANET/v5/F1/L21/1464212/726424/PATCH",role:"innkeeper"},
+] as const;
+export function stockUpperPrivatePilot(seed:string,source:ResidenceInteriorSource,tile:Pick<Tile,"key"|"size">){
+ if(seed!==UPPER_PILOT_SEED||tile.size!==2||source.authoredStoreys!==2||source.authoredRoomCount!==6||
+   !source.hasUpperLeftWindowOpenings||!source.closedLeafDetailRange||source.closedLeafDetailRange[1]-source.closedLeafDetailRange[0]!==30)return;
+ return upperPilotCases.find(c=>c.home===source.interiorId&&c.tile===tile.key);
+}
 export type ResidenceTileShellPacket=Readonly<{
  portalKey:string;tileKey:string;
  shell:NonNullable<ReturnType<typeof planResidenceShell>>;
@@ -77,9 +87,16 @@ export function buildResidenceTileShell(
       }
     }
   }
-  const shell=stock;
+  const upperPilot=stockUpperPrivatePilot(campaignSeed,source,tile),upperIdentity=options.layoutFacts?.identity;
+  const upperRoomPlan=upperPilot&&upperIdentity&&upperIdentity.code===source.ownerId&&upperIdentity.homeOwner===upperIdentity.code&&
+    source.interiorId.endsWith("/"+upperIdentity.homeBuilding)&&upperIdentity.role===upperPilot.role?
+    planUpperPrivateRoom(source.interiorId,plan.floor.halfWidthM,plan.floor.depthM,stock.clearHeightM,upperPilot.role):undefined;
+  let shell=upperRoomPlan?{...stock,upperRoomPlan}:stock;
   const livedIn=planMillwellLivedIn(campaignSeed,source,plan,shell.roomPlan);
-  const mesh=shellMesh(shell,livedIn);
+  let mesh=shellMesh(shell,livedIn);
+  if(upperRoomPlan&&(!mesh||mesh.roomLeaves.length!==1||mesh.roomLeaves[0].end-mesh.roomLeaves[0].start!==36)){
+    shell=stock;mesh=shellMesh(shell,livedIn);
+  }
   if(!mesh)return;
   // Descriptor-only. Exact tile and seam stay the authority; rendering and
   // collision are not swapped here, and no module/asset is requested.

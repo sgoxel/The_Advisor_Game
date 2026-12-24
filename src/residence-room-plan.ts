@@ -2,7 +2,7 @@
  * Metres in the already-loaded residence coordinate system, not world units. */
 export interface RoomPartition {
   readonly doorKey: string;
-  readonly floor: 0;
+  readonly floor: number;
   readonly rooms: readonly [string, string];
   /** Historic plane-coordinate field: on a legacy/Z wall it is Z; on an explicit X wall it is X. Do not read directly for hinges. */
   readonly z: number;
@@ -12,7 +12,7 @@ export interface RoomPartition {
 }
 export interface ResidenceRoomPlan {
   readonly rooms: ReadonlyArray<Readonly<{ id: string; near: number; far: number; lateral?: readonly [number, number]; purpose?: "shared-living"|"sleeping"|"wash"|"storage"|"trade-storage"|"tool-storage" }>>;
-  readonly layout?: "ironley-compact"|"circulation-rects";
+  readonly layout?: "ironley-compact"|"circulation-rects"|"upper-private";
   readonly style?: "compact"|"I"|"L";
   /** Explicit common walk strips; no furniture can occupy these. */
   readonly circulation?: readonly (readonly [number,number,number,number])[];
@@ -75,4 +75,16 @@ export function planIronleyCompact(homeId:string,storeys:number,count:number|und
   opening:{left:x-HALF_DOOR,right:x+HALF_DOOR,height:Math.min(2.1,h-.13)},
  }));
  return {rooms,partitions,layout:"ironley-compact",divider:[division-half,z+.06,division+half,d]};
+}
+
+/** One bounded upper room for the two native owner envelopes whose existing
+ * stock furnishing slots have been independently certified. Never claim a
+ * third storey or the authored six-room programme. */
+export function planUpperPrivateRoom(home:string,w:number,d:number,h:number,role:"artisan"|"innkeeper"):ResidenceRoomPlan|undefined{
+ if(!home||Math.abs(w-3.7)>1e-8||Math.abs(d-9)>1e-8||Math.abs(h-2.63)>1e-8)return;
+ const key=home+"/FLOOR/1",plane=-.9,mid=role==="artisan"?6.65:7.15;
+ const hall={id:key+"/OPEN-HALL",near:0,far:d,lateral:[plane+.06,w] as const,purpose:"shared-living" as const};
+ const room={id:key+"/PRIVATE-SLEEPING",near:0,far:d,lateral:[-w,plane-.06] as const,purpose:"sleeping" as const};
+ return {layout:"upper-private",rooms:[hall,room],partitions:[{doorKey:key+"/CONNECTION/0-1",floor:1,
+   rooms:[hall.id,room.id],axis:"x",z:plane,span:[0,d],opening:{left:mid-.5,right:mid+.5,height:2.1}}]};
 }

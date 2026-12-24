@@ -36,8 +36,9 @@ export function residenceRoomPendant(packet:Packet,tile:Pick<Tile,"key"|"minX"|"
  if(roof-floor.yM-RESIDENCE_PENDANT_SIZE_M[1]<1.88||Math.abs(floor.yM-room.floorYM)>.001)return;
  const [l,n,r,f]=room.rect;if(Math.min(r-l,f-n)<1.2||Math.max(r-l,f-n)>10)return;
  const frame=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2);
- for(const [u,v] of [[.5,.5],[.5,.35],[.35,.5],[.65,.5],[.5,.65]]){
-  const x=l+(r-l)*u,z=n+(f-n)*v;
+ const candidates=[...(room.preferredLantern?[room.preferredLantern]:[]),
+   ...[[.5,.5],[.5,.35],[.35,.5],[.65,.5],[.5,.65]].map(([u,v])=>[l+(r-l)*u,n+(f-n)*v] as const)];
+ for(const [x,z] of candidates){
   let good=true;
   for(const dx of [-.14,0,.14])for(const dz of [-.14,0,.14]){
    if(!actualPlane(packet,frame,x+dx,z+dz,floor.yM,true)||!actualPlane(packet,frame,x+dx,z+dz,roof,false))good=false;

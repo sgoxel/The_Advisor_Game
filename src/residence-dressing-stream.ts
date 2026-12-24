@@ -4,13 +4,17 @@ import type {ThemedWorldProp} from "./themed-world-scene.ts";
 type Packet=NonNullable<ReturnType<typeof buildResidenceTileShell>>;
 type Row=Readonly<{roomKey:string;storey:number;id:string}>;
 type Point=Readonly<{acrossM:number;inwardM:number;aboveFloorM:number}>;
-export type ResidenceDressingStreamRoom=Readonly<{key:string;storey:number;rect:readonly [number,number,number,number];floorYM:number}>;
+export type ResidenceDressingStreamRoom=Readonly<{key:string;storey:number;rect:readonly [number,number,number,number];floorYM:number;preferredLantern?:readonly [number,number]}>;
 export const HOME_DRESSING_STREAM=Object.freeze({lookaheadM:2.5,verticalLookaheadM:1.20,intervalMs:125,maxRooms:12});
 /** Rooms/floors come from the actual prepared shell, not a generated box or a
  * new owner. Legacy full-floor halls use stable existing furnishing room IDs. */
 export function residenceDressingRooms(packet:Pick<Packet,"shell">,interiorId:string):readonly ResidenceDressingStreamRoom[]{
  const {shell}=packet,outer=shell.floors[0]?.panels[0];if(!interiorId||!outer||shell.floors.length>3)return [];
- const result:ResidenceDressingStreamRoom[]=shell.roomPlan?shell.roomPlan.rooms.map(r=>({key:r.id,storey:0,rect:[r.lateral?.[0]??outer[0],r.near,r.lateral?.[1]??outer[2],r.far],floorYM:0})):
+ const result:ResidenceDressingStreamRoom[]=shell.upperRoomPlan?
+    [{key:interiorId+"/FLOOR/0/OPEN-HALL",storey:0,rect:outer,floorYM:0},
+     ...shell.upperRoomPlan.rooms.map(r=>({key:r.id,storey:1,rect:[r.lateral![0],r.near,r.lateral![1],r.far] as const,
+      floorYM:shell.floors[1].yM,...(r.id.endsWith("/OPEN-HALL")?{preferredLantern:[0,(outer[1]+outer[3])*.5] as const}:{})}))]:
+    shell.roomPlan?shell.roomPlan.rooms.map(r=>({key:r.id,storey:0,rect:[r.lateral?.[0]??outer[0],r.near,r.lateral?.[1]??outer[2],r.far],floorYM:0})):
   shell.floors.map(f=>({key:interiorId+"/FLOOR/"+f.level+"/OPEN-HALL",storey:f.level,rect:outer,floorYM:f.yM}));
  if(result.length>HOME_DRESSING_STREAM.maxRooms||new Set(result.map(r=>r.key)).size!==result.length||result.some(r=>!r.key||![...r.rect,r.floorYM].every(Number.isFinite)||r.rect[0]>=r.rect[2]||r.rect[1]>=r.rect[3]))return [];
  return result;
@@ -46,7 +50,7 @@ export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,
   if(inside.length)return inside[0].key;
   if(Math.abs(point.aboveFloorM)<=1.2&&packet.shell.roomPlan?.circulation?.some(([l,n,r,f])=>point.acrossM>=l&&point.acrossM<=r&&point.inwardM>=n&&point.inwardM<=f))return rooms[0]?.key;
  },lightSwitches(){return rooms.map((r,i)=>{
-   const purpose=packet.shell.roomPlan?.rooms.find(q=>q.id===r.key)?.purpose;
+   const purpose=(r.storey===1?packet.shell.upperRoomPlan:packet.shell.roomPlan)?.rooms.find(q=>q.id===r.key)?.purpose;
    const label=purpose?purpose.replaceAll("-"," "):`Floor ${r.storey+1} room ${i+1}`;
    return {roomKey:r.key,label,enabled:!lightsOff.has(r.key)};
   });},setRoomLight(key:string,enabled:boolean){
