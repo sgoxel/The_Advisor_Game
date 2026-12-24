@@ -241,7 +241,7 @@ function shrine(g:MedievalWorldPropBuilder,kind:MedievalPoiDressingKind,v:number
       g.box(0,.179,0,.646,.066,.646,iron,METAL);
       const roof=.323,peak:V=[0,roof+v*.041,0],points=[[-.38,.208,-.38],[.38,.208,-.38],[.38,.208,.38],[-.38,.208,.38]] as const;
       for(let i=0;i<4;i++)tri(g,points[(i+1)%4],points[i],peak,brass,METAL);
-      g.box(0,.394+v*.022,0,.056,.11-v*.041,.062,iron,METAL);
+      g.box(0,v===0?.383:.40425,0,.081,v===0?.132:.0925,.062,iron,METAL);
       for(const x of [-.048,.048])g.box(x,.452,0,.023,.096,.029,iron,METAL);
       g.box(0,.489,0,.09,.022,.031,brass,METAL);
       g.box(0,-.134,0,.133,.44,.132,v?lime:amber,CERAMIC);

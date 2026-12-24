@@ -183,7 +183,7 @@ function forest(b:MedievalWorldPropBuilder,kind:MedievalWorldPropKind,v:number){
       b.box(0,-.018,0,.155,.964,.18,DARKWOOD,0);
       b.box(0,.274,.069,.68,.18,.085,ENDGRAIN,0);
       for(const x of [-.24,.24])b.box(x,.267,.119,.037,.029,.017,IRON,1);
-      b.box(v===0?.124:-.124,.269,.129,.113,.028,.011,ROCK,2);
+      b.box(v===0?.124:-.124,.269,.116,.113,.028,.011,ROCK,2);
       rock(b,-.226,-.5,.06,.197,.249,.119,v,SHALE);
       break;
   }

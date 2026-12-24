@@ -311,6 +311,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-027 — Make the Falconcross Town Square west slab approach walkable](https://github.com/sgoxel/The_Advisor_Game/issues/1266)
 
+#### [WP-S010-005-029 — Reconnect detached details on five existing themed props](https://github.com/sgoxel/The_Advisor_Game/issues/1274)
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior
