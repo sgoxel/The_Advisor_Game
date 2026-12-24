@@ -1,3 +1,4 @@
+import {buildMarketFishRack} from "./market-fish-rack-art.ts";
 /** Static street/market art for #1224. Geometry is centered in [-.5,.5].
  * Add half its physical height to a ground anchor. Local +z faces the route.
  * Existing albedo/normal atlas columns: 0 timber/detail, 1 metal, 2 ceramic. */
@@ -8,7 +9,7 @@ export type MarketPropDraw=Readonly<{
  box(x:number,y:number,z:number,w:number,h:number,d:number,color:RGB,band?:Atlas):void;
  quad(a:XYZ,b:XYZ,c:XYZ,d:XYZ,color:RGB,band?:Atlas):void;
 }>;
-export const MARKET_PROP_KINDS=["merchant-stall","striped-awning","market-umbrella","stacked-goods","woven-basket","street-sign","street-bench"] as const;
+export const MARKET_PROP_KINDS=["merchant-stall","striped-awning","market-umbrella","stacked-goods","woven-basket","street-sign","street-bench","fish-drying-rack"] as const;
 export type MarketPropKind=typeof MARKET_PROP_KINDS[number];
 type Scope="market"|"market-frontage"|"street-edge";
 type Placement="merchant-edge"|"frontage-edge"|"furnishing-strip"|"vendor-dressing";
@@ -21,6 +22,7 @@ const definitions={
  "woven-basket":{sizeM:[.47,.40,.47],contexts:["market","market-frontage","street-edge"],clearanceM:.22,placement:"vendor-dressing",maxTriangles:285},
  "street-sign":{sizeM:[.84,1.76,.44],contexts:["street-edge","market-frontage"],clearanceM:.29,placement:"furnishing-strip",maxTriangles:143},
  "street-bench":{sizeM:[1.50,.86,.53],contexts:["street-edge","market-frontage"],clearanceM:.31,placement:"furnishing-strip",maxTriangles:180},
+ "fish-drying-rack":{sizeM:[.94,1.12,.40],contexts:["market"],clearanceM:.24,placement:"vendor-dressing",maxTriangles:144},
 } as const satisfies Record<MarketPropKind,Data>;
 export type MarketPropRecipe=Data & Readonly<{key:MarketPropKind;variant:0|1;variantId:string;
  anchor:"ground-center"; faces:"+z"; footprintHalfM:readonly [number,number]; physics:"static-dressing"}>;
@@ -58,6 +60,7 @@ export function buildMarketProp(draw:MarketPropDraw,recipe:MarketPropRecipe):voi
   for(const x of [-.44,.44])p(x,.025,0,.044,.28,.76,wood);
  }
  switch(recipe.key){
+  case "fish-drying-rack":buildMarketFishRack(draw,recipe.variant);break;
   case "merchant-stall":
    for(const x of [-.425,.425])for(const z of [-.38,.38]){
     const top=z>0?.377:.471;
