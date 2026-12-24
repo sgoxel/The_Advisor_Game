@@ -12,7 +12,7 @@ export type ResidenceDressingDraw=Readonly<{
  quad(a:XYZ,b:XYZ,c:XYZ,d:XYZ,color:RGB,band?:Band):void;
 }>;
 export const RESIDENCE_DRESSING_KINDS=[
- "hearth-tool-basket","food-hutch","folded-linen","washstand","kitchen-rack","travel-trunk","simple-shelf","low-stool",
+ "hearth-tool-basket","food-hutch","folded-linen","washstand","kitchen-rack","travel-trunk","simple-shelf","low-stool","trestle-table","carved-chair","sleeping-pallet",
 ] as const;
 export type ResidenceDressingKind=typeof RESIDENCE_DRESSING_KINDS[number];
 export type ResidenceDressingAnchor="ground-center"|"surface-center"|"wall-lower-back";
@@ -33,6 +33,9 @@ const definitions={
  "travel-trunk":{sizeM:[.75,.56,.43],anchor:"ground-center",zones:["sleeping","living"],doorClearanceM:.28,maxTriangles:310},
  "simple-shelf":{sizeM:[.72,.37,.26],anchor:"wall-lower-back",mountHeightM:1.05,zones:["living","larder","sleeping"],doorClearanceM:.34,maxTriangles:210},
  "low-stool":{sizeM:[.40,.44,.41],anchor:"ground-center",zones:["living"],doorClearanceM:.31,maxTriangles:240},
+ "trestle-table":{sizeM:[.90,.72,.54],anchor:"ground-center",zones:["living"],doorClearanceM:.32,maxTriangles:240},
+ "carved-chair":{sizeM:[.43,.86,.46],anchor:"ground-center",zones:["living"],doorClearanceM:.31,maxTriangles:240},
+ "sleeping-pallet":{sizeM:[.82,.50,1.70],anchor:"ground-center",zones:["sleeping"],doorClearanceM:.35,maxTriangles:180},
 } as const satisfies Record<ResidenceDressingKind,Definition>;
 
 export type ResidenceDressingRecipe=Definition & Readonly<{
@@ -75,6 +78,25 @@ export function buildResidenceDressing(draw:ResidenceDressingDraw,recipe:Residen
   }
  }
  switch(recipe.key){
+  case "trestle-table":
+  case "carved-chair":
+   // Already-published recognisable shared atlas timber models.
+   buildMedievalWoodVariant({box:b,pot(){throw new RangeError("unexpected vessel in residence timber");}},
+     recipe.key==="trestle-table"?"table":"chair",recipe.key==="trestle-table"?1:0);
+   break;
+  case "sleeping-pallet":
+   // Medieval low wooden sleeping pallet, slatted floor support, straw
+   // mattress, folded dyed blanket and a visible cloth head pillow.
+   // All components meet the physical envelope; never a single solid cube.
+   for(const x of [-.413,.413])for(const z of [-.42,.42])b(x,-.325,z,.15,.35,.14,end,0);
+   for(const x of [-.41,.41])b(x,-.16,0,.13,.20,.94,oak,0);
+   for(const z of [-.42,-.14,.14,.42])b(0,-.065,z,.86,.09,.15,end,0);
+   b(0,.07,0,.90,.19,.90,willow,0);
+   b(0,.184,.115,.88,.055,.60,kept?clothBlue:clothDye,0);
+   b(0,.15,.42,.88,.123,.07,kept?clothBlue:clothDye,0);
+   b(0,.239,-.333,.54,.15,.19,clothPlain,0);
+   b(0,.328,-.414,.84,.344,.085,oak,0);
+   break;
   case "low-stool":
    // Same timber silhouette and atlas as the stock chair/1 art; this
    // residence recipe carries no dynamic body or persistence contract.

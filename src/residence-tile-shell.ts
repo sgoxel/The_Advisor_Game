@@ -60,7 +60,7 @@ export function buildResidenceTileShell(
           const stamp={tileKey:tile.key,seed:campaignSeed,interiorId:source.interiorId,serial:1};
           const access={ok:true as const,scope:"camera-only" as const,actor:identity.code,home:identity.homeBuilding,portal:identity.homeBuilding+"/ENTRANCE"};
           const preserved=planGenericHomeDressing({tile,packet:candidate,source,installed:stamp,opened:stamp,access,inventory:{stamp,complete:true,fixtures:[]}});
-          if(preserved.length===5)return candidate;
+          if(preserved.length>=5)return candidate;
         }
       }
     }
