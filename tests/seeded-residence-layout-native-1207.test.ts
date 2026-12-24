@@ -20,7 +20,11 @@ import {CANONICAL_METRES_PER_SOURCE_UNIT as M,sourceToLonLat} from "../src/plane
 import {climateSampleAt} from "../src/climate.ts";
 import {planGenericHomeDressing} from "../src/residence-dressing-generic.ts";
 import {chooseSeededResidenceLayout,seededResidenceLayoutPilot} from "../src/residence-seeded-layout.ts";
-import type {TileGeometry} from "../src/geometry-core.ts";
+import type {TileGeometry,Geometry} from "../src/geometry-core.ts";
+import {WORLD_SURFACE} from "../src/world-metal.ts";
+import {buildResidenceShellMesh} from "../src/residence-shell-mesh.ts";
+import {retainResidenceLeaf} from "../src/residence-detail-leaf.ts";
+import {litSurfaceKind,SURFACE_KIND} from "../src/surface-detail.ts";
 const seed="ADVISOR-0126-ALDERWICK";
 const witnesses=[
  {name:"Moss House",x:-48949.5081983319,z:11606.877119181345,style:"compact",role:"merchant",urban:false},
@@ -34,7 +38,7 @@ for(const site of witnesses)test("actual seeded "+site.style+" layout "+site.nam
  const observations=new Map<string,Tile>();for(const point of [...plan.candidates,{x,z}])for(const q of inspectionHalo(inspectionTile(point.x,point.z)!)!)observations.set(q.key,q);
  type Packet={data?:TileGeometry;natural?:{surfaceVertices:number};error?:string};
  type Index=NonNullable<ReturnType<typeof buildInspectionNativeIndex>>;
- let packet:Packet|undefined,source:NonNullable<TileGeometry["residenceInteriorSources"]>[number]|undefined;
+ let packet:Packet|undefined,ownerGeometry:TileGeometry|undefined,source:NonNullable<TileGeometry["residenceInteriorSources"]>[number]|undefined;
  const before=globalThis.fetch,self=Object.getOwnPropertyDescriptor(globalThis,"self"),indices=new Map<string,Index>();
  Object.defineProperty(globalThis,"self",{configurable:true,value:{postMessage(q:Packet){packet=q;}}});
  globalThis.fetch=async input=>{const url=typeof input==="string"?new URL(input):input instanceof URL?input:new URL(input.url);if(url.protocol!=="file:")throw new Error("CPU test offline");return new Response(await readFile(url));};
@@ -42,7 +46,7 @@ for(const site of witnesses)test("actual seeded "+site.style+" layout "+site.nam
   const {renderTileJob}=await import("../src/tile-render-worker.ts");
   for(const [key,q] of observations){packet=undefined;await renderTileJob({tile:q,kind:"detail",includeResidenceInteriorSources:true},performance.now());
    const p=packet as Packet|undefined;assert(p?.data&&p.natural,p?.error);const c=captureInspectionTileSource(p.natural.surfaceVertices,p.data)!;assert(c);const idx=buildInspectionNativeIndex(...c.layerArgs);assert(idx);indices.set(key,idx);
-   if(key===tile.key)source=p.data.residenceInteriorSources?.find(r=>r.interiorId===f.code);
+   if(key===tile.key){ownerGeometry=p.data;source=p.data.residenceInteriorSources?.find(r=>r.interiorId===f.code);}
   }
  }finally{globalThis.fetch=before;if(self)Object.defineProperty(globalThis,"self",self);else Reflect.deleteProperty(globalThis,"self");}
  assert(source?.ownerId&&source.hasWindowOpenings&&seededResidenceLayoutPilot(seed,source,tile.key),JSON.stringify({tile:tile.key,feature:f.code,source}));
@@ -61,6 +65,35 @@ for(const site of witnesses)test("actual seeded "+site.style+" layout "+site.nam
  const rp=p.shell.roomPlan;assert.equal(rp?.layout,"circulation-rects");assert.equal(rp?.style,site.style);assert(rp);
  const other=buildResidenceTileShell(tile,seed,home,seam,options)!;assert.deepEqual(other.shell.roomPlan,rp);
  const entry=buildResidenceEntryPlan(seed,home)!;
+ // Material-slice verification on the exact normal native admission above.
+ // Do not change the geometry, contact or three existing layout selections.
+ const g=p.mesh.geometry,alpha=(mesh:Geometry)=>mesh.colors.filter((_,i)=>i%4===3);
+ const floorTag=entry.floor.material==="plank"?WORLD_SURFACE.wood:WORLD_SURFACE.stone;
+ const wallTag=entry.wallFinish==="timber"?WORLD_SURFACE.wood:WORLD_SURFACE.plaster;
+ const wallRGB=entry.wallFinish==="timber"?[159,132,100]:[178,172,149];
+ const ceilingRGB=entry.wallFinish==="timber"?[135,113,88]:[153,148,130];
+ const flags=new Set(alpha(g)),tagAt=(i:number)=>g.colors[g.indices[i]*4+3];
+ const materialFaces=(rgb:number[],tag:number)=>{let count=0;for(let i=0;i<g.indices.length;i+=3){const j=g.indices[i]*4;if(rgb.every((v,n)=>g.colors[j+n]===v)){
+   for(let n=0;n<3;n++)assert.equal(tagAt(i+n),tag);count++;}}return count;};
+ const walls=materialFaces(wallRGB,wallTag),ceilings=materialFaces(ceilingRGB,wallTag);assert(walls>0&&ceilings>0);
+ assert.equal(flags.has(255),false,"all opaque shell faces have authored material identity");
+ for(const [a,b] of p.mesh.supports)for(let i=a;i<b;i++)assert.equal(tagAt(i),floorTag);
+ for(const r of p.mesh.roomLeaves)for(let i=r.start;i<r.end;i++)assert.equal(tagAt(i),WORLD_SURFACE.doorWood);
+ assert.equal(litSurfaceKind([55,43,34],0,WORLD_SURFACE.doorWood),SURFACE_KIND.wood);
+ assert(ownerGeometry&&home.closedLeafDetailRange);
+ const leaf=retainResidenceLeaf(ownerGeometry.detail,home.closedLeafDetailRange);assert(leaf&&leaf.indices.length===30);
+ assert(alpha(leaf).every(tag=>tag===WORLD_SURFACE.doorWood));
+ assert(alpha(ownerGeometry.structures).includes(WORLD_SURFACE.plaster));
+ for(const layer of [ownerGeometry.residenceGlass,ownerGeometry.nightGlow,ownerGeometry.lampPools])
+  if(layer)assert(!alpha(layer).some(a=>[WORLD_SURFACE.doorWood,WORLD_SURFACE.plaster,WORLD_SURFACE.stone].includes(a as 228|232|236)));
+ const projectLocal=(x:number,z:number,y:number)=>({x,y,z:-z});
+ const wood=buildResidenceShellMesh(p.shell,projectLocal,.035,true,undefined,{floor:"plank",wall:"timber"})!;
+ const stone=buildResidenceShellMesh(p.shell,projectLocal,.035,true,undefined,{floor:"flagstone",wall:"limewash"})!;
+ for(const k of ["positions","normals","indices"] as const)assert.deepEqual(wood.geometry[k],stone.geometry[k]);
+ assert.deepEqual(wood.supports,stone.supports);assert.deepEqual(wood.roomLeaves,stone.roomLeaves);
+ assert.equal(wood.geometry.colors.byteLength,stone.geometry.colors.byteLength);
+ const materialReceipt={floor:entry.floor.material,wall:entry.wallFinish,walls,ceilings,flags:[...flags],vertices:g.positions.length/3,triangles:g.indices.length/3,colorBytes:g.colors.byteLength};
+
  const legacy=planResidenceShell(entry,1,home.authoredWallHeightM!,{homeId:home.interiorId,roomCount:3})!;
  for(const k of ["floors","ceiling","walls","opening","stairs"] as const)assert.deepEqual(p.shell[k],legacy[k],"unchanged exterior, windows/floor/stair authority");
  const w=entry.floor.halfWidthM,d=entry.floor.depthM,h=p.shell.clearHeightM;
@@ -95,5 +128,5 @@ for(const site of witnesses)test("actual seeded "+site.style+" layout "+site.nam
   if(hall){retreat=at(retreat,centre,lobbyEnd-.65);retreat=at(retreat,0,lobbyEnd-.65);}
   retreat=at(retreat,0,1.2);assert(walk(retreat,start.feet).gap<.09);
  }
- t.diagnostic(JSON.stringify({site,source:home.interiorId,owner:home.ownerId,door:plan.door,ownerTile:tile.key,stance:plan.candidates[0],footY:insideY,rooms:rp.rooms,partitions:rp.partitions,fixtures:props.map(r=>({room:r.roomKey,kind:r.recipe.key,center:r.centerM}))}));
+ t.diagnostic(JSON.stringify({site,source:home.interiorId,owner:home.ownerId,door:plan.door,ownerTile:tile.key,stance:plan.candidates[0],footY:insideY,rooms:rp.rooms,partitions:rp.partitions,materials:materialReceipt,fixtures:props.map(r=>({room:r.roomKey,kind:r.recipe.key,center:r.centerM}))}));
 });

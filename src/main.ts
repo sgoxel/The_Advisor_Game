@@ -349,6 +349,7 @@ let projectionTransition = 0,
   detailedMaxHorizontalM = 0,
   detailedMaxFloat32ErrorM = 0;
 let residenceInteriorMaterial:pc.StandardMaterial|undefined;
+let homeInteriorSurfaceMaterial:pc.StandardMaterial|undefined;
 let mossCaveMaterial:pc.StandardMaterial|undefined;
 let kerranCaveTorchMaterial:pc.StandardMaterial|undefined;
 let shallowMineLanternMaterial:pc.StandardMaterial|undefined,dungeonStoneMaterial:pc.StandardMaterial|undefined;
@@ -2303,7 +2304,7 @@ function offerResidenceDoor(aimedInteriorOnly=false){
   const view=inspection,roomTarget=view&&reachableInteriorDoor(view,aimedInteriorOnly),draw=residenceDraw;
   if(roomTarget&&draw&&view){
     if(draw.hinges.has(roomTarget.doorKey))return true;
-    const owner=tileCache.get(draw.key),material=residenceInteriorMaterial,range=draw.roomLeaves.find(r=>r.doorKey===roomTarget.doorKey);
+    const owner=tileCache.get(draw.key),material=homeInteriorSurfaceMaterial,range=draw.roomLeaves.find(r=>r.doorKey===roomTarget.doorKey);
     const portal=draw.plan.roomPlan?.partitions.find(p=>p.doorKey===roomTarget.doorKey);
     if(!owner||owner.serial!==draw.serial||!material||!range||!portal||
        uploadsThisFrame>=streamingBudget.maxUploadsPerFrame)return false;
@@ -2591,7 +2592,7 @@ function holdOpenResidence(current:InspectionSession,point:{x:number;z:number}):
 }
 
 function syncResidenceDraw() {
-  const pool=residencePrewarm,current=inspection,witness=lastResidencePrewarm,material=residenceInteriorMaterial;
+  const pool=residencePrewarm,current=inspection,witness=lastResidencePrewarm,material=homeInteriorSurfaceMaterial;
   if(!current||!material||!inspectionAtLimit()||caveDraw?.open||pendingCaveDoor){
     clearResidenceDraw();
     return;
@@ -4673,9 +4674,14 @@ async function start() {
   };
   const material = (worldMaterial = makeWorldMaterial());
   material.update();
-  // Indoor panels must not be classified as soil/stone by the outdoor shader.
-  // One shared lit, vertex-coloured material for the existing room draw only.
+  // Authored home panel identities take priority over outdoor colour heuristics.
+  // Keep the old plain underground template isolated: cave baked channels do
+  // not share the opaque home material flags or procedural response.
   if(inspectionDetail){
+    homeInteriorSurfaceMaterial=makeWorldMaterial();
+    homeInteriorSurfaceMaterial.name="Authored residence procedural surfaces";
+    homeInteriorSurfaceMaterial.setParameter("sdTime",0);
+    homeInteriorSurfaceMaterial.update();
     residenceInteriorMaterial=makeWorldMaterial(false);
     residenceInteriorMaterial.update();
     mossCaveMaterial=makeWorldMaterial(false);

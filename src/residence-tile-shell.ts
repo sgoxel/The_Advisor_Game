@@ -31,7 +31,7 @@ export function buildResidenceTileShell(
   const storeys=source.authoredStoreys??1, height=source.authoredWallHeightM??2.8,
     roomProgram={homeId:source.interiorId,roomCount:source.authoredRoomCount};
   const shellMesh=(shell:NonNullable<ReturnType<typeof planResidenceShell>>,livedIn?:ReturnType<typeof planMillwellLivedIn>)=>
-    buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,source.hasWindowOpenings===true,livedIn);
+    buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,source.hasWindowOpenings===true,livedIn,{floor:plan.floor.material,wall:plan.wallFinish});
   // Both apertures and the retained measured rack wall must exist in the
   // actual candidate mesh before this owner can replace its stock layout.
   if(campaignSeed===IRONLEY_COMPACT_SEED&&tile.key===IRONLEY_COMPACT_TILE&&tile.size===2&&
