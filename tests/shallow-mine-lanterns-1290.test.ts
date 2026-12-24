@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {mineNativeSurfaceKinds,packedMineSurface,unpackMineSurface,mineSurfaceSeedPhase,MINE_SURFACE_KIND} from "../src/mine-surface-encoding.ts";
+import {mineSurfaceChunks} from "../src/mine-surface-material.ts";
 import {themedMineLightTier} from "../src/themed-world-scene.ts";
 import {buildTile,type Geometry} from "../src/geometry-core.ts";
 import {rebuildNaturalSurface} from "../src/natural-surface-mesh.ts";
@@ -31,9 +33,9 @@ test("exact shallow mine authentic stock posts, route endpoints and stable strea
  for(const room of mine.shell.rooms){const ids=nearbyCaveSections(mine.shell,room.id),section=packet.section(ids);assert(section?.hasMineLanternMaterial&&section.nativeFixtures);const wanted=lanterns.filter(l=>ids.includes(l.owner));assert.deepEqual(section.mineLanterns.map(l=>l.id),wanted.map(l=>l.id));assert.equal(section.nativeFixtures.stockLights,wanted.length?"mine-baked":"none");assert.equal(section.nativeFixtures.rects.filter(r=>r.kind==="light").length,wanted.length);const stock=buildMineShell(mine,ids);assert(stock);assert.equal(section.geometry.indices.length-stock.geometry.indices.length,80*3*wanted.length);assert.deepEqual(section.mineLanterns,packet.section([...ids].reverse())?.mineLanterns);}
 });
 test("baked emission is bounded, never through unloaded cells, exterior or stock beam; exact material mesh and finite normals",()=>{
- const bake=bakeShallowMineLanterns(allShell.geometry,lanterns,(x,z)=>!!g(x,z),allTimber);assert.equal((bake.indices.length-allShell.geometry.indices.length)/3,480);assert(bake.normals.every(Number.isFinite));
+ const bake=bakeShallowMineLanterns(allShell.geometry,lanterns,(x,z)=>!!g(x,z),allTimber,allShell.supports);assert.equal((bake.indices.length-allShell.geometry.indices.length)/3,480);assert(bake.normals.every(Number.isFinite));
  for(let i=allShell.geometry.normals.length;i<bake.normals.length;i+=3)assert(Math.abs(Math.hypot(bake.normals[i],bake.normals[i+1],bake.normals[i+2])-1)<1e-5);
- for(let i=0;i<allShell.geometry.positions.length;i+=3)if(allShell.geometry.positions[i+2]<=0)assert.equal(bake.colors[i/3*4+3],0);
+ for(let i=0;i<allShell.geometry.positions.length;i+=3)if(allShell.geometry.positions[i+2]<=0)assert.equal(unpackMineSurface(bake.colors[i/3*4+3]).emission,0);
  const l=lanterns.find(l=>l.mount)!,floor=[0,caveFloorAtDepth(l.head[2]),l.head[2]] as const;assert(mineLanternGlow(floor,[0,1,0],l,(x,z)=>!!g(x,z),allTimber)>0);
  assert.equal(mineLanternGlow(floor,[0,1,0],l,()=>false,allTimber),0);
  const block={...l.mount,x0:-.8,x1:-.5,y0:-2,y1:2,z0:l.head[2]-.2,z1:l.head[2]+.2};assert.equal(mineLanternGlow(floor,[0,1,0],l,(x,z)=>!!g(x,z),[...allTimber,block]),0);
@@ -42,7 +44,7 @@ test("baked emission is bounded, never through unloaded cells, exterior or stock
  const entryGlow=mineLanternGlow(entryFloor,[0,1,0],entryLamp,(x,z)=>!!g(x,z),allTimber);
  assert(entryGlow>.035, "entry glow="+entryGlow);
  assert.equal(mineLanternGlow([0,0,-.1],[0,1,0],entryLamp,()=>true,allTimber),0);
- const amberCount=Array.from(bake.colors.slice(allShell.geometry.colors.length)).filter((v,i)=>i%4===3&&v===210).length;assert.equal(amberCount,36*lanterns.length);
+ const amberCount=Array.from(bake.colors.slice(allShell.geometry.colors.length)).filter((v,i)=>i%4===3&&v===packedMineSurface(MINE_SURFACE_KIND.fixture,210/255)).length;assert.equal(amberCount,36*lanterns.length);
 });
 test("unrecognized, missing, foreign or occupied post fails closed; exact work props preserved",()=>{
  assert.equal(planShallowMineLanterns(mine.shell,allIds,allTimber.filter(q=>q.frameId!==lanterns[3].frameId),g,[],allShell.loadedNativeWall),undefined);
@@ -69,4 +71,24 @@ test("only eligible natural mine art consumes four bounded tier values, exterior
  for(let i=1;i<=4;i++)assert.equal(themedMineLightTier({...row,mineLightTier:i}),i);
  for(const mineLightTier of [undefined,NaN,0,5,.5])assert.equal(themedMineLightTier({...row,mineLightTier}),0);
  assert.equal(themedMineLightTier({...row,art:{family:"medieval",kind:"barrel",variant:0},mineLightTier:3}),0);
+});
+
+test("mine surface tags reuse existing vertex alpha and preserve native contact, RGB and baked energy",()=>{
+ const base=allShell.geometry,tags=mineNativeSurfaceKinds(base,allShell.supports,allTimber.length);assert(tags);
+ assert(tags.includes(MINE_SURFACE_KIND.earth)&&tags.includes(MINE_SURFACE_KIND.stone)&&tags.includes(MINE_SURFACE_KIND.timber));
+ const bake=bakeShallowMineLanterns(base,lanterns,(x,z)=>!!g(x,z),allTimber,allShell.supports);
+ assert.deepEqual(bake.positions.slice(0,base.positions.length),base.positions);assert.deepEqual(bake.normals.slice(0,base.normals.length),base.normals);assert.deepEqual(bake.indices.slice(0,base.indices.length),base.indices);assert.equal(bake.uvs,base.uvs);
+ for(let i=0;i<tags.length;i++){
+  const a=i*4,xyz=i*3,d=unpackMineSurface(bake.colors[a+3]);assert.equal(d.kind,tags[i]);assert.deepEqual(bake.colors.slice(a,a+3),base.colors.slice(a,a+3));
+  const pt=[base.positions[xyz],base.positions[xyz+1],base.positions[xyz+2]] as const,n=[base.normals[xyz],base.normals[xyz+1],base.normals[xyz+2]] as const;
+  const expected=165/255*Math.max(0,...lanterns.map(l=>mineLanternGlow(pt,n,l,(x,z)=>!!g(x,z),allTimber)));assert(Math.abs(d.emission-expected)<=.5/63+1e-9);
+ }
+ for(let i=base.colors.length+3;i<bake.colors.length;i+=4)assert.equal(unpackMineSurface(bake.colors[i]).kind,MINE_SURFACE_KIND.fixture);
+ const phase=mineSurfaceSeedPhase(id);assert.deepEqual(phase,mineSurfaceSeedPhase(id));assert.notDeepEqual(phase,mineSurfaceSeedPhase(id+"-other"));assert(phase.every(Number.isFinite));
+ for(const lang of [false,true]){
+  const c=mineSurfaceChunks(lang);
+  assert(c.main.includes("mineStoneOrigin")&&c.main.includes("mineStonePhase")&&c.main.includes("mineEnergy")&&c.main.includes("smoothstep(.036,.19,fp)")&&c.main.includes(lang?"dpdx":"dFdx"));
+  assert(c.emission.includes("mineEnergy*sdMul")); // selfsame reflectance in diffuse and baked emission
+  assert(c.main.includes("(1.0-fixture)")&&c.main.includes("sdGrad"));
+ }
 });
