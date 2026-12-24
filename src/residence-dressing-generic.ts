@@ -1,3 +1,4 @@
+import {retainedFixtureClearOfDoorSweep} from "./residence-layout-admission.ts";
 import {buildWindowWallFaces,residenceWindowPlan} from "./residence-window-plan.ts";
 import {roomDoorPoint} from "./residence-door-frame.ts";
 import {HEARTHBROOK_FURNISHED_HOME,HEARTHBROOK_FURNISHED_TILE} from "./residence-seeded-layout.ts";
@@ -39,6 +40,7 @@ export type GenericHomeDressingReceipt=ResidenceDressingPlacement & Readonly<{
  owner:GenericHomeStamp;sceneCenterM:readonly [number,number,number];
  worldCenter:ResidenceEntryWorldPoint;worldFront:ResidenceEntryWorldPoint;
 }>;
+export type RetainedResidenceFixture=Pick<GenericHomeDressingReceipt,"id"|"slotKey"|"centerM"|"yawRad"|"recipe"|"bounds">;
 const EPS=.001,STANDARD_CAP=2,EXTERIOR_APERTURE_M=.68;
 const BRIAR_HOME="ADVISOR-0126-KERRAN/v5/F/0/0/0/0/ADVISOR-0126-KERRAN/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/0/VILLAGE/0/RESIDENCE/27";
 const BRIAR_UPPER_SUPPORT="floor/1/panel/1";
@@ -187,6 +189,7 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
   if(!rects)return [];
   const exterior=exclusionsAroundCuts(source,{...shell,roomPlan:undefined},outer,0,0,shell.clearHeightM).filter(e=>e.kind!=="passage");
   if(owner.interiorId===HEARTHBROOK_FURNISHED_HOME)return hearthbrookFurnishedDressing(input,owner,frame,stage[0][0],rects,[...exterior,...rects.exclusions]);
+  if(p.retainedDressing)return retainedRectangularDressing(input,owner,stage[0],rects,[...exterior,...rects.exclusions],p.retainedDressing);
   return rectangularDressing(input,owner,stage[0],rects,[...exterior,...rects.exclusions]);
  }
  if(programme){
@@ -485,7 +488,7 @@ function enrichRectangularDressing(input:GenericHomeDressingInput,owner:GenericH
   if(input.roomKeys&&!input.roomKeys.has(part.id))continue;
   const purpose=plan.rooms.find(r=>r.id===part.id)?.purpose,rect=part.rect;
   const existing=out.filter(r=>r.roomKey===part.id);
-  if(!existing.length||existing.length>=4)continue;
+  if((!existing.length&&!p.retainedDressing)||existing.length>=4)continue;
   const recipes:readonly SupplementalSlot[]=purpose==="shared-living"?[{kind:"trestle-table",zone:"living"},{kind:"carved-chair",zone:"living"}]:
     purpose==="sleeping"?[{kind:"sleeping-pallet",zone:"sleeping"}]:
     purpose==="trade-storage"?[{kind:"food-hutch",zone:"larder"},{kind:"travel-trunk",zone:"living"}]:
@@ -539,6 +542,43 @@ function enrichRectangularDressing(input:GenericHomeDressingInput,owner:GenericH
   }
  }
  return out;
+}
+
+
+/** Re-certify the exact stock fixture poses against the new physical room
+ * bounds and native floor. Rack mounts intentionally fail until an actual
+ * equivalent wall face exists. A single lost/invalid receipt vetoes all. */
+function retainedRectangularDressing(input:GenericHomeDressingInput,owner:GenericHomeStamp,
+ panels:readonly {rect:Rect;key:string;lift:number}[],program:NonNullable<ReturnType<typeof rectangularCirculationBounds>>,
+ base:readonly DressingExclusion[],legacy:readonly RetainedResidenceFixture[]):readonly GenericHomeDressingReceipt[]{
+ const {packet:p,source,inventory}=input,roof=p.shell.clearHeightM,out:GenericHomeDressingReceipt[]=[];
+ if(!inventory||legacy.length<2||legacy.length>3||new Set(legacy.map(r=>r.id)).size!==legacy.length)return [];
+ for(const old of legacy){
+   const v=old.bounds,[x,y,z]=old.centerM,rect:Rect=[v.x0,v.z0,v.x1,v.z1],direction=Math.round(old.yawRad/(Math.PI/2));
+   if(!old.id||!old.slotKey||old.recipe.anchor!=="ground-center"||!validVolume(v)||direction<0||direction>3||
+      !close(old.yawRad,direction*Math.PI/2)||!close(v.y0,0))return [];
+   const part=program.rooms.find(r=>contains(r.rect,rect));if(!part)return [];
+   if(p.shell.roomPlan?.partitions.some(d=>!retainedFixtureClearOfDoorSweep(d,v)))return [];
+   // Interior swept envelopes are replaced ONLY for retained stock objects by
+   // the continuous exact angular proof above. Keep exterior access, wall,
+   // aisle, window and fixture guards. Final native body sweep still vetoes.
+   const exactBase=base.filter(e=>e.kind!=="door"||e.bounds.z0<0);
+   const tokens={roomKey:part.id,storey:0},zone=old.recipe.zones[0];
+   const room:DressingRoom={key:part.id,storey:0,bounds:physicalVolume(part.rect,0,roof),zones:[zone],condition:residenceCondition(source.interiorId)};
+   const panel=panels.find(s=>contains(s.rect,rect));if(!panel)return [];
+   const support:DressingSupport={...tokens,key:panel.key,kind:"floor",y:0,contact:physicalVolume(clip(panel.rect,part.rect),0,roof)};
+   const slot:DressingSlot={...tokens,key:old.slotKey,supportKey:support.key,x,y:0,z,direction:direction as 0|1|2|3,zone,allowed:[old.recipe.key]};
+   const fixtures:DressingExclusion[]=[...inventory.fixtures,...out.map(r=>r.bounds)].map(bounds=>({kind:"fixture",bounds}));
+   const [row]=planResidenceThemedDressing({seed:owner.seed,interiorId:owner.interiorId,room,supports:[support],anchors:[slot],limit:1,exclusions:[...exactBase,...fixtures]});
+   if(!row||row.recipe.variantId!==old.recipe.variantId||row.centerM.some((n,i)=>!close(n,old.centerM[i]))||
+    !close(row.yawRad,old.yawRad)||Object.keys(v).some(k=>!close(v[k as keyof DressingVolume],row.bounds[k as keyof DressingVolume])))return [];
+   const sceneCenterM=[x,y+panel.lift,z] as const,worldCenter=p.placement.toWorld(x,z,y+panel.lift),
+    worldFront=p.placement.toWorld(x+Math.sin(row.yawRad),z+Math.cos(row.yawRad),y+panel.lift);
+   if(![worldCenter,worldFront].every(v=>finite(v.x,v.y,v.z)))return [];
+   out.push({...row,id:old.id,owner,sceneCenterM,worldCenter,worldFront});
+ }
+ const enriched=enrichRectangularDressing(input,owner,panels,program,base,out);
+ return input.roomKeys?enriched.filter(r=>input.roomKeys!.has(r.roomKey)):enriched;
 }
 
 /** Bounded migration of the existing four Hearthbrook object IDs, keeping

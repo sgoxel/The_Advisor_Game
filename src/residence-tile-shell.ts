@@ -1,5 +1,6 @@
-import {chooseSeededResidenceLayout,seededResidenceLayoutPilot,HEARTHBROOK_FURNISHED_HOME,type ResidenceLayoutFacts} from "./residence-seeded-layout.ts";
-import {planGenericHomeDressing,verifyIronleyCompactHost} from "./residence-dressing-generic.ts";
+import {verifyRetainedResidenceRoutes} from "./residence-layout-admission.ts";
+import {chooseSeededResidenceLayout,seededResidenceLayoutPilot,eligibleSeededResidenceLayout,seededResidenceMigrationCandidates,HEARTHBROOK_FURNISHED_HOME,type ResidenceLayoutFacts} from "./residence-seeded-layout.ts";
+import {planGenericHomeDressing,verifyIronleyCompactHost,type RetainedResidenceFixture} from "./residence-dressing-generic.ts";
 import {IRONLEY_COMPACT_ACTOR,IRONLEY_COMPACT_HOME,IRONLEY_COMPACT_SEED,IRONLEY_COMPACT_TILE} from "./residence-room-plan.ts";
 import { LocalRenderFrame } from "./render-frame.ts";
 import { buildResidenceEntryFloor } from "./residence-entry-floor.ts";
@@ -12,13 +13,24 @@ import { planMillwellLivedIn } from "./residence-lived-in-plan.ts";
 import { planMillwellPhysicsProps } from "./prop-physics-pilot.ts";
 import type { Tile } from "./world.ts";
 
+export type ResidenceTileShellPacket=Readonly<{
+ portalKey:string;tileKey:string;
+ shell:NonNullable<ReturnType<typeof planResidenceShell>>;
+ mesh:NonNullable<ReturnType<typeof buildResidenceShellMesh>>;
+ placement:NonNullable<ReturnType<typeof placeResidenceEntry>>;
+ floor:NonNullable<ReturnType<typeof buildResidenceEntryFloor>>;
+ physicsProps:ReturnType<typeof planMillwellPhysicsProps>|undefined;
+ livedIn:ReturnType<typeof planMillwellLivedIn>;
+ retainedDressing?:readonly RetainedResidenceFixture[];
+}>;
+
 /** Renderer packet is relative to the owning exterior tile, not the moving
  * camera frame. Its caller must prove the live tile, seam and entry authority. */
 export function buildResidenceTileShell(
   tile:Tile, campaignSeed:string, source:ResidenceInteriorSource,
   seam:Readonly<{outsideY:number;insideY:number}>,
   options:Readonly<{groundFloorRenderLiftM?:number;preparePhysicsProps?:boolean;layoutFacts?:ResidenceLayoutFacts}>={},
-) {
+):ResidenceTileShellPacket|undefined {
   if(![tile.minX,tile.minZ,tile.size].every(Number.isFinite)||tile.size<=0||tile.size>8)return;
   const plan=buildResidenceEntryPlan(campaignSeed,source);
   if(!plan)return;
@@ -72,5 +84,28 @@ export function buildResidenceTileShell(
   // Descriptor-only. Exact tile and seam stay the authority; rendering and
   // collision are not swapped here, and no module/asset is requested.
   const physicsProps=options.preparePhysicsProps?planMillwellPhysicsProps(campaignSeed,source.interiorId,livedIn):undefined;
-  return {portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor,physicsProps,livedIn};
+  const baseline={portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor,physicsProps,livedIn};
+  // Generic admission is entirely separate from the five verified pilots.
+  // Stock remains authoritative until every original fixture is re-certified.
+  const identity=options.layoutFacts?.identity;
+  if(!livedIn&&!physicsProps?.length&&!seededResidenceLayoutPilot(campaignSeed,source,tile.key)&&
+    eligibleSeededResidenceLayout(campaignSeed,source,tile)&&identity&&identity.code===source.ownerId&&
+    identity.homeOwner===identity.code&&source.interiorId.endsWith("/"+identity.homeBuilding)){
+    const stamp={tileKey:tile.key,seed:campaignSeed,interiorId:source.interiorId,serial:1};
+    const access={ok:true as const,scope:"camera-only" as const,actor:identity.code,home:identity.homeBuilding,portal:identity.homeBuilding+"/ENTRANCE"};
+    const input={tile,source,installed:stamp,opened:stamp,access,inventory:{stamp,complete:true as const,fixtures:[]}};
+    const originals=planGenericHomeDressing({...input,packet:baseline});
+    if(originals.length>=2&&originals.length<=3&&originals.every(r=>r.recipe.anchor==="ground-center")){
+      const retainedDressing:readonly RetainedResidenceFixture[]=originals.map(({id,slotKey,centerM,yawRad,recipe,bounds})=>({id,slotKey,centerM,yawRad,recipe,bounds}));
+      for(const roomPlan of seededResidenceMigrationCandidates(campaignSeed,source,plan.floor.halfWidthM,plan.floor.depthM,stock.clearHeightM,options.layoutFacts)){
+        const shell={...stock,roomPlan},mesh=shellMesh(shell);
+        if(!mesh||mesh.roomLeaves.length!==roomPlan.partitions.length||!mesh.roomLeaves.every(r=>r.end-r.start===36))continue;
+        const candidate={...baseline,shell,mesh,retainedDressing};
+        const preserved=planGenericHomeDressing({...input,packet:candidate});
+        if(originals.every(old=>preserved.some(r=>r.id===old.id&&r.recipe.variantId===old.recipe.variantId&&r.centerM.every((v,i)=>Math.abs(v-old.centerM[i])<.001)))&&
+          roomPlan.rooms.every(room=>preserved.some(r=>r.roomKey===room.id))&&verifyRetainedResidenceRoutes(candidate,preserved))return candidate;
+      }
+    }
+  }
+  return baseline;
 }
