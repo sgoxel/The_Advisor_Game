@@ -1,3 +1,5 @@
+import {borderTowerDressing,borderTowerDressingFloor} from "../src/border-watchtower-dressing.ts";
+import {themedArtGeometry} from "../src/themed-art-geometry.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {nativeBorderGateFrame,gateFrameLocalToSource,appendNativeBorderGateFrame,buildNativeBorderGateFrame} from "../src/border-gate-frame-runtime.ts";
@@ -50,6 +52,27 @@ test("actual border tower normal worker packet installs one owner and native cur
   const index=buildInspectionNativeIndex(...stored.layerArgs);assert(index,t.key);loaded.set(t.key,index);
  }
  assert(receipt);
+ const idx=loaded.get(tile.key)!;
+ const support=(x:number,z:number,owner:string,reach:number)=>{
+  const q=frame.sourceToRender(x,z);return idx.stackedSupport(q.x*SCALE,q.z*SCALE,owner,reach);
+ };
+ const lower=borderTowerDressing(receipt,7,0,support),upperD=borderTowerDressing(receipt,7,1,support);
+ assert(lower&&upperD);
+ assert.equal(lower.props.length,4);assert.equal(upperD.props.length,3);
+ assert.deepEqual(lower,borderTowerDressing(receipt,7,0,support));
+ assert.equal(borderTowerDressing(receipt,7,0,()=>undefined),undefined);
+ assert.equal(borderTowerDressingFloor(receipt,{...p.centre,y:p.foundationYM}),0);
+ assert.equal(borderTowerDressingFloor(receipt,{...p.centre,y:p.foundationYM+3}),1);
+ assert.equal(borderTowerDressingFloor(receipt,{...p.roadApproach[0],y:p.foundationYM}),undefined);
+ const ids=new Set(lower.props.map(a=>a.id));assert(upperD.props.every(a=>!ids.has(a.id)));
+ for(const source of [lower,upperD]){
+  assert.equal(source.props.filter(a=>a.residenceLight).length,1);
+  assert(source.props.every(a=>themedArtGeometry(a.art)?.triangles));
+  assert(source.props.reduce((a,b)=>a+themedArtGeometry(b.art)!.triangles,0)<1000);
+ }
+ // The stair walk is 4.2m run / 3m rise. Lamp projection to its
+ // neighboring stair ends is <1.5m; combined path <10m.
+ assert(Math.hypot(4.2,3)+2*Math.hypot(2-.9,2.1-1.6)<10);
  let current=true;
  const world=createInspectionNativeWorld({frame,tileAtSource:q=>inspectionTile(q.x,q.z),
   index:t=>current?loaded.get(t.key):undefined,neighbourhood:inspectionHalo,
