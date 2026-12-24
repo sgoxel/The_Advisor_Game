@@ -63,3 +63,50 @@ per-floor stream activation and eviction, real hinged/lock behavior,
 furnishings/lighting render, exterior roof silhouette, window visibility,
 actual EVPC/phone performance and normal UI walk, live publication.
 No normal runtime/main or other agent source edits here.
+
+## Runtime integration follow-up (parent ac7f841e)
+
+The exact existing Reedwell runtime and its floor dressing stream are
+reused rather than creating another scene manager. The chateau envelope
+is selected only for the exact existing Lakewell code and seed; its
+native worker receipt is admitted only in the exact size-2 owner tile.
+All ordinary detailed/coarse LOD representations share the new sloped
+roof and 15.5m eaves, while coarse tiles remain cheaply opaque. The
+native fine facade has forty actual glass apertures and the same
+original shared 30-index stock leaf mechanism; the canonical entrance
+coordinates remain untouched in the settlement feature. Both focus and
+closed leaf use the exact front-wall projection.
+
+The actual resident access is denied (no invented actor); the existing
+Debug-only portal uses the shared exterior hinge, prepared shell, native
+contact, floor ownership and cleanup. Interior room partitions and leaf
+ranges use the existing shared room-hinge geometry and collision functions
+on all five actual levels, no global residence storey-cap increase. The
+room-plan array is optional and restricted by the exact native source;
+it extends the existing room enumerator to at most 15 rooms for this
+owner. The admitted stock single-fortification stream retains nearby
+generated rooms for that one open owner, clears when it closes, and
+never generates all the rooms at startup.
+
+Native worker test: 16 real source/contact tiles, exact projected door
+x=-46850.27939467383,z=14122.32058838804; dry normal focus
+x=-46850.376757124584,z=14122.413967982176;
+actual foot12.152472416826468m. Fine owner source and 30 closed leaf
+indices admitted. Levels 15 and 13 emit the same actual roof ridge,
+but no fine source receipt. Native closed exterior denies movement;
+actual projected opened local contact ascends all four flights, the
+fifth-floor private leaf blocks until the hinge receives its ordinary
+86-degree angle, the avatar descends all four flights and returns through
+the original entrance, which blocks again after close.
+
+All 15 rooms' actual floor/roof support meshes certify appropriate
+furnishings/lamps; only current owner/Debug-approved stream can activate
+them. The stream produces 20 original shared medieval furnishing meshes
+and 30 bounded candle lantern receipts (six/floor, gallery four and each
+chamber one). The existing single active dynamic light selector and
+oriented current-room bounce exclude the neighboring/underlying rooms;
+room switches remain scoped to the one open owner. Furnishings use the
+existing decoration stream, not new dynamic physics. Native source
+tests and prior Reedwell source/stream/three-storey tests pass; strict
+TypeScript passes. This is an integration candidate, not proof of
+actual browser render/UI, mobile performance, or live publication.

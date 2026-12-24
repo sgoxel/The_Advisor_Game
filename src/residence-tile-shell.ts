@@ -14,6 +14,7 @@ import { planMillwellPhysicsProps } from "./prop-physics-pilot.ts";
 import {featuresFor,type Tile} from "./world.ts";
 import {planNativeKeepInterior,nativeKeepInteriorSource} from "./keep-native-plan.ts";
 import {WORLD_SURFACE} from "./world-metal.ts";
+import {planNativeChateau,nativeChateauSource,chateauRuntimeShell} from "./chateau-native-plan.ts";
 
 const UPPER_PILOT_SEED="ADVISOR-0126-ALDERWICK";
 const upperPilotCases=[
@@ -56,6 +57,15 @@ export function buildResidenceTileShell(
     roomProgram={homeId:source.interiorId,roomCount:source.authoredRoomCount};
   const shellMesh=(shell:NonNullable<ReturnType<typeof planResidenceShell>>,livedIn?:ReturnType<typeof planMillwellLivedIn>)=>
     buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,residenceFacadeWallOwnership(source),livedIn,{floor:plan.floor.material,wall:plan.wallFinish});
+  if(source.chateauInteriorPilot){
+    const feature=featuresFor(tile).find(f=>f.code===source.interiorId),chateau=feature&&planNativeChateau(campaignSeed,tile,feature);
+    if(!feature||!chateau||source.ownerId||source.authoredStoreys!==chateau.storeys||source.authoredWallHeightM!==chateau.heightM||!source.hasWindowOpenings||!source.closedLeafDetailRange)return;
+    const canonical=nativeChateauSource(chateau,feature);
+    if(!canonical||canonical.entranceX!==source.entranceX||canonical.entranceZ!==source.entranceZ||canonical.centreX!==source.centreX||canonical.centreZ!==source.centreZ||canonical.centreY!==source.centreY)return;
+    const shell=chateauRuntimeShell(chateau,plan.portalKey),mesh=buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,true,undefined,{floor:"flagstone",wall:"limewash"});
+    if(!mesh||mesh.roomLeaves.length!==chateau.roomPortals.length)return;
+    return {portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor,physicsProps:undefined,livedIn:undefined};
+  }
   if(source.keepInteriorPilot){
     const feature=featuresFor(tile).find(f=>f.code===source.interiorId),keep=feature&&planNativeKeepInterior(campaignSeed,tile,feature);
     if(!feature||!keep||source.ownerId||source.authoredStoreys!==3||source.authoredWallHeightM!==10||!source.hasWindowOpenings||!source.closedLeafDetailRange)return;

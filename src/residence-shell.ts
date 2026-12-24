@@ -45,6 +45,7 @@ export function planResidenceShell(base:ResidenceEntryPlan, storeys:number, wall
    slabThicknessM:SLAB,floors:floorSections,ceiling:{yM:wallHeightM-SLAB,panels:panels(w,d)},
    walls:base.wallRuns,opening:base.opening,stairs,
    upperRoomPlan:undefined as ResidenceRoomPlan|undefined,
+   ...({} as {fortificationRoomPlans?:readonly ResidenceRoomPlan[]}),
    roomPlan:roomProgram?
     (roomProgram.ironleyCompact?planIronleyCompact(roomProgram.homeId,storeys,roomProgram.roomCount,w,d,height-SLAB):undefined)
     ??planResidenceRooms(roomProgram.homeId,storeys,roomProgram.roomCount,w,d,height-SLAB):undefined};
@@ -52,7 +53,7 @@ export function planResidenceShell(base:ResidenceEntryPlan, storeys:number, wall
 
 export type ResidenceShell=NonNullable<ReturnType<typeof planResidenceShell>>;
 export function residenceDoorPartitions(shell:ResidenceShell):readonly RoomPartition[]{
- return [...(shell.roomPlan?.partitions??[]),...(shell.upperRoomPlan?.partitions??[])];
+ return [...(shell.roomPlan?.partitions??[]),...(shell.upperRoomPlan?.partitions??[]),...(shell.fortificationRoomPlans??[]).flatMap(p=>p.partitions)];
 }
 export function residenceDoorFloorYM(shell:ResidenceShell,door:RoomPartition):number|undefined{
  const floor=shell.floors[door.floor];return floor?.level===door.floor?floor.yM:undefined;

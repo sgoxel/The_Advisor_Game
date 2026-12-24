@@ -17,7 +17,7 @@ test("actual existing Lakewell Hall owner admits five floors and distinct chatea
  assert.equal(matching.length,1);const f=matching[0];assert.equal(f.name,"Lakewell Hall");
  const stock=buildPropForTest(f,2);
  assert.equal(stock.structures.indices.length/3,40);
- assert.equal(inspectionEntryPlanAt({x:f.x,z:f.z}).kind,"unavailable","stock solid remains unenterable before runtime integration");
+ assert.equal(inspectionEntryPlanAt({x:f.x,z:f.z}).kind,"door","runtime map focus uses certified projected entrance");
  const p=planNativeChateau(WORLD_SEED,tile,f)!;assert(p);
  assert.equal(chateauStoreys(0),4);assert.equal(chateauStoreys(4),5);
  assert.equal(p.storeys,5);assert.deepEqual(p.shell.floors.map(f=>f.yM),[0,3.1,6.2,9.3,12.4]);

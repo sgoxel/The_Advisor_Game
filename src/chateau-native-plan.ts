@@ -8,6 +8,8 @@ import {buildResidenceShellMesh} from "./residence-shell-mesh.ts";
 import {WORLD_SURFACE} from "./world-metal.ts";
 import type {Geometry} from "./geometry-core.ts";
 type Feature=ReturnType<typeof featuresFor>[number];
+import type {ResidenceRoomPlan} from "./residence-room-plan.ts";
+import type {ResidenceInteriorSource} from "./residence-interior-source.ts";
 type Rect=readonly [number,number,number,number];
 export type ChateauBox=readonly [number,number,number,number,number,number];
 type Shell=NonNullable<ReturnType<typeof planResidenceShell>>;
@@ -26,9 +28,9 @@ function panels(w:number,d:number,hole?:Rect):readonly Rect[]{
 /** Real native existing Lakewell Hall owner; separate chateau recipe. The taller
  * envelope is a proposal replacing the stock 10 m solid at all LODs. No
  * second owner, extra footprint or native runtime activation is claimed. */
-export function planNativeChateau(seed:string,tile:Pick<Tile,"key"|"size">,feature:Feature,requestedStoreys?:number){
+export function chateauEnvelope(seed:string,feature:Feature,requestedStoreys?:number){
  const storeys=chateauStoreys(feature.variant);
- if(seed!==CHATEAU_PILOT.seed||tile.key!==CHATEAU_PILOT.tile||tile.size!==2||
+ if(seed!==CHATEAU_PILOT.seed||
  feature.code!==CHATEAU_PILOT.owner||feature.kind!=="keep"||feature.fpsSupplement||feature.widthM!==WIDTH||feature.depthM!==DEPTH||
  !storeys||storeys>5||requestedStoreys!==undefined&&requestedStoreys!==storeys||
  ![feature.x,feature.y,feature.z,feature.entranceX,feature.entranceZ,feature.yawRad].every(Number.isFinite))return;
@@ -90,9 +92,42 @@ export function planNativeChateau(seed:string,tile:Pick<Tile,"key"|"size">,featu
  const roof={left:-7.5,right:7.5,near:0,far:13,eaveY:H,ridgeY:H+2.15,ridgeHalfM:3.6};
  const toWorld=(x:number,z:number,y:number)=>({x:wrapSourceX(feature.x+(x*c+(DEPTH/2-z)*s)*metric.x),
   z:feature.z+(-x*s+(DEPTH/2-z)*c)*metric.z,y:feature.y+y});
- return {owner:feature.code,tile:tile.key,storeys,shell,roof,rooms,roomPortals,doorLeaves,walls,glass,windows,roomWalls,opening,doorX,doorZ,toWorld,wallThicknessM:THICK,heightM:H};
+ return {owner:feature.code,storeys,shell,roof,rooms,roomPortals,doorLeaves,walls,glass,windows,roomWalls,opening,doorX,doorZ,toWorld,wallThicknessM:THICK,heightM:H};
+}
+export function planNativeChateau(seed:string,tile:Pick<Tile,"key"|"size">,feature:Feature,requestedStoreys?:number){
+ if(tile.key!==CHATEAU_PILOT.tile||tile.size!==2)return;
+ const plan=chateauEnvelope(seed,feature,requestedStoreys);return plan?{...plan,tile:tile.key}:undefined;
 }
 type Plan=NonNullable<ReturnType<typeof planNativeChateau>>;
+/** Same wall projection is shared by map focus and the actual closed leaf. */
+export function chateauDoorProjection(f:Pick<Feature,"code"|"x"|"z"|"yawRad"|"widthM"|"depthM"|"entranceX"|"entranceZ"> & {kind:string}){
+ if(f.code!==CHATEAU_PILOT.owner||f.kind!=="keep"||f.widthM!==WIDTH||f.depthM!==DEPTH||![f.x,f.z,f.yawRad,f.entranceX,f.entranceZ].every(Number.isFinite))return;
+ const u=sourceUnitsPerMetreAt(f.z),s=Math.sin(f.yawRad!),c=Math.cos(f.yawRad!),ex=wrapSourceX(f.entranceX!-f.x)/u.x,ez=(f.entranceZ!-f.z)/u.z;
+ const across=ex*c-ez*s,inward=DEPTH/2-(ex*s+ez*c);
+ if(Math.abs(across)>.35||inward<0||inward>THICK)return;
+ return {x:wrapSourceX(f.entranceX!+inward*s*u.x),z:f.entranceZ!+inward*c*u.z,across,inward};
+}
+export function nativeChateauSource(plan:Plan,f:Feature):ResidenceInteriorSource|undefined{
+ const projected=chateauDoorProjection(f);if(!projected)return;
+ const u=sourceUnitsPerMetreAt(f.z);
+ return {interiorId:plan.owner,recipeVersion:"residence-entry-1",centreX:f.x,centreZ:f.z,centreY:f.y,halfWidthM:7.5,halfDepthM:6.5,unitsPerMetreX:u.x,unitsPerMetreZ:u.z,sinYaw:Math.sin(f.yawRad!),cosYaw:Math.cos(f.yawRad!),entranceX:projected.x,entranceZ:projected.z,authoredStoreys:plan.storeys,authoredWallHeightM:plan.heightM,hasWindowOpenings:true,chateauInteriorPilot:true,openingWidthM:plan.shell.opening.widthM,openingHeightM:plan.shell.opening.heightM};
+}
+/** Runtime placement origin is the projected door centre, not footprint
+ * centre. Shift every floor/door/stair/room together. Shared residence
+ * collision and hinge machinery consume this exact shell. */
+export function chateauRuntimeShell(plan:Plan,portalKey:string){
+ const shift=(r:Rect):Rect=>[r[0]-plan.doorX,r[1],r[2]-plan.doorX,r[3]];
+ const floors=plan.shell.floors.map(f=>({...f,panels:f.panels.map(shift),...(f.stairOpening?{stairOpening:shift(f.stairOpening)}:{})}));
+ const stairs=plan.shell.stairs.map(s=>({...s,opening:shift(s.opening),steps:s.steps.map(t=>({...t,tread:shift(t.tread)}))}));
+ const fortificationRoomPlans:ResidenceRoomPlan[]=plan.rooms.map(r=>{
+  const [g,a,b]=[r.gallery,...r.chambers].map(shift),key=plan.owner+"/FLOOR/"+r.level,ids=[key+"/GALLERY",key+"/CHAMBER/0",key+"/CHAMBER/1"];
+  return {rooms:[g,a,b].map((v,i)=>({id:ids[i],near:v[1],far:v[3],lateral:[v[0],v[2]] as const})),
+   solidWalls:[shift([-.11,ROOM_Z+.11,.11,12.58])],
+   partitions:plan.roomPortals.filter(p=>p.level===r.level).map((p,i)=>({doorKey:p.key,floor:r.level,rooms:[ids[0],ids[i+1]],z:p.z,
+     span:i===0?[g[0],-plan.doorX]:[-plan.doorX,g[2]],opening:{left:p.rect.left-plan.doorX,right:p.rect.right-plan.doorX,height:p.rect.top-p.rect.bottom}}))};
+ });
+ return {...plan.shell,portalKey,floors,stairs,ceiling:{...plan.shell.ceiling,panels:plan.shell.ceiling.panels.map(shift)},fortificationRoomPlans};
+}
 /** Candidate CPU mesh from the actual source plan, no native upload. Roof and
  * solid room walls are real boxes; separate glass packet stays transparent. */
 export function chateauCandidateMesh(plan:Plan){

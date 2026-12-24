@@ -2261,7 +2261,7 @@ function sameResidenceIntent(a:ResidenceDoorIntent|undefined,b:ResidenceDoorInte
  * the same side of the leaf prevents offers through solid partitions. */
 function reachableInteriorDoor(view:InspectionSession,aimed=false){
   const draw=residenceDraw,open=residenceOpenDraw;
-  if(!view.pose.grounded||!draw||(!draw.plan.roomPlan&&!draw.plan.upperRoomPlan)||!open||open.frame!==view.frame||
+  if(!view.pose.grounded||!draw||(!draw.plan.roomPlan&&!draw.plan.upperRoomPlan&&!draw.plan.fortificationRoomPlans?.length)||!open||open.frame!==view.frame||
      open.id!==draw.id||open.serial!==draw.serial||!draw.entity.enabled||
      tileCache.get(draw.key)?.serial!==draw.serial)return;
   const point=inspectionViewPoint(view.frame,view.pose),p=draw.placement.fromWorld({...point,y:view.pose.feet.y});
@@ -2578,8 +2578,8 @@ function tryResidenceOpen(){
         planGenericHomeDressing({tile:owner.tile,packet,source,installed,opened,access,roomKeys,
           layoutFacts:packet.shell.storeys===2&&source.ownerId?{identity:simulation.residentIdentityByCode(source.ownerId)}:undefined,
           inventory:{stamp:installed,complete:true,fixtures:[]}});
-    shell.roomLightAccess=access.ok&&access.scope==="camera-only";
-    shell.dressingStream=source.keepInteriorPilot&&residenceOpenDraw.debugOnly?createKeepFloorDressing(packet,owner.tile,source,()=>debugMode.enabled&&residenceOpenDraw?.id===shell.id&&residenceOpenDraw.serial===shell.serial):createResidenceDressingStream(packet,shell.id,generate,d=>{
+    shell.roomLightAccess=access.ok&&access.scope==="camera-only"||Boolean(source.chateauInteriorPilot&&residenceOpenDraw.debugOnly);
+    shell.dressingStream=(source.keepInteriorPilot||source.chateauInteriorPilot)&&residenceOpenDraw.debugOnly?createKeepFloorDressing(packet,owner.tile,source,()=>debugMode.enabled&&residenceOpenDraw?.id===shell.id&&residenceOpenDraw.serial===shell.serial):createResidenceDressingStream(packet,shell.id,generate,d=>{
       const c=d.worldCenter,q=d.worldFront,u=sourceUnitsPerMetreAt(c.z);
       const variant:0|1=d.recipe.condition==="maintained"?0:1;
       const art="visual" in d&&d.visual==="briar-round-stool"&&d.recipe.key==="low-stool"
