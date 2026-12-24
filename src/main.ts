@@ -1,5 +1,6 @@
 import {ASH_DUNGEON_ID,ASH_DUNGEON_SECTION} from "./ash-dungeon-dressing.ts";
 import {undergroundEntranceEnd,pauseSurfacePresentation} from "./underground-surface-presentation.ts";
+import {prepareMineLookoutScope,mineLookoutNearHall,mineLookoutExterior,mineLookoutUniforms,type MineLookoutScope} from "./mine-portal-lookout.ts";
 import {installMossCaveMaterial} from "./moss-cave-material.ts";
 import {installMineSurfaceMaterial} from "./mine-surface-material.ts";
 import {isMossVisualPilot} from "./moss-cave-visual.ts";
@@ -485,7 +486,7 @@ type CaveDraw={
   target:CaveTarget;plan:CaveInteriorPlan;packet:CavePacket; bytes:number;open:boolean;
   terrain:pc.MeshInstance;original:pc.Mesh;structure:pc.Mesh;
   terrainCut?:pc.Mesh;shell?:pc.Entity;mesh?:pc.Mesh;contact:CavePacket["first"]["contact"];themedSection:CavePacket["first"];
-  motion?:ReturnType<typeof cavePhysicalMovement>;currentSection:string;sectionSignature:string;sectionBytes:number;surfaceEntranceEndM?:number;
+  motion?:ReturnType<typeof cavePhysicalMovement>;currentSection:string;sectionSignature:string;sectionBytes:number;surfaceEntranceEndM?:number;mineLookout?:MineLookoutScope;
 };
 let pendingCaveDoor:CaveTarget|undefined, caveDraw:CaveDraw|undefined, caveFailure:CaveTarget|undefined;
 let nextCaveSectionCheck=0,nextCavePacketAttempt=0,deepSurfacePaused=false;
@@ -2658,6 +2659,23 @@ function currentCaveDraw(frame:LocalRenderFrame|undefined) {
   if(d.open&&(!d.shell?.enabled||!d.terrainCut||d.terrain.mesh!==d.terrainCut))return;
   return d;
 }
+/** Current frame's actual owner is checked by currentCaveDraw; only the
+ * witnessed mine's entrance hall retains its outward surface roster. */
+function currentMineLookout(){
+  const view=inspection,draw=view&&currentCaveDraw(view.frame);
+  if(!view||!draw?.mineLookout||deepSurfacePaused||
+     !mineLookoutNearHall(draw.mineLookout,draw.open,draw.motion?.currentSide(),draw.packet.local(view.pose.feet)))return;
+  return draw.mineLookout;
+}
+function currentMineLookoutUniforms(){
+  const scope=currentMineLookout();
+  if(!scope)return;
+  return mineLookoutUniforms(scope,renderFrame,k=>{
+    const tile=tileCache.get(k);
+    return Boolean(tile?.tile.size===2&&tile.kind==="detail"&&tile.workerSeed===WORLD_SEED&&tile.entity.enabled&&
+      tile.entity.findByName("terrain")?.enabled&&inspectionDetail?.get(k,tile.serial));
+  });
+}
 function caveApproaches(session:InspectionSession) {
   const result:Array<{target:CaveTarget;candidate:NonNullable<ReturnType<typeof caveSurfaceApproach>>}>=[];
   if(!session.pose.grounded||!inspectionDetail)return result;
@@ -2781,10 +2799,15 @@ function syncSunkenSkirtPresentation(){
   // Background tiles do not own contact but are retained in desktop FPS and
   // can paint over that actual hole. Clip them only while the exact stair
   // owner is open, including its valid exterior approach.
-  const aperture=current?.target.kind==="sunken-stair"&&current.open?current:undefined;
+  const stairAperture=current?.target.kind==="sunken-stair"&&current.open?current:undefined;
+  // The two certified openings share the background-only signed rect writer.
+  // Mine visibility is admitted only with the current local native fine ring;
+  // withdrawal of that proof clears the mask even without a camera rebase.
+  const mineCut=currentMineLookoutUniforms();
+  const aperture=mineCut?current:stairAperture;
   if(coarseTerrainMaterial&&(aperture!==stairApertureDraw||(aperture&&revision!==stairApertureRebase))){
     stairApertureDraw=aperture;stairApertureRebase=revision;
-    const cut=aperture&&sunkenApertureUniforms(aperture.target.receipt,aperture.plan,renderFrame,aperture.packet.opening);
+    const cut=mineCut??(stairAperture&&sunkenApertureUniforms(stairAperture.target.receipt,stairAperture.plan,renderFrame,stairAperture.packet.opening));
     coarseTerrainMaterial.setParameter("stairApertureOrigin",cut?.origin??inactiveStairSkirt);
     if(cut){coarseTerrainMaterial.setParameter("stairApertureInverse",cut.inverse);coarseTerrainMaterial.setParameter("stairApertureBounds",cut.bounds);}
   }
@@ -2894,9 +2917,10 @@ function syncCaveDoor(){
       structure=(owner.entity.findByName("structures") as pc.Entity|null)?.render?.meshInstances[0]?.mesh;
     if(!packet||!terrain?.mesh||!structure){fail();return;}
     if(!caveUploadBudget(packet.indexBytes))return;
+    const lookout=pending.kind==="mine"?prepareMineLookoutScope(pending.receipt,plan,owner.tile):undefined;
     d=caveDraw={target:pending,plan,packet,terrain,original:terrain.mesh,structure,open:false,
       bytes:packet.indexBytes,contact:packet.first.contact,themedSection:packet.first,sectionBytes:0,currentSection:plan.entranceId,
-      sectionSignature:[...packet.initial].sort().join("|"),surfaceEntranceEndM:undergroundEntranceEnd(plan)};
+      sectionSignature:[...packet.initial].sort().join("|"),surfaceEntranceEndM:undergroundEntranceEnd(plan),mineLookout:lookout};
     owner.bytes+=d.bytes;cachedGeometryBytes+=d.bytes;
   }
   if(!d.terrainCut){
@@ -5517,7 +5541,7 @@ async function start() {
   const allowForestDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("forest-dressing")!=="off";
   function updateForestDemand(){
     const view=inspection;
-    if(!allowForestDressing||!view||!layers.nature||deepSurfacePaused||residenceOpenDraw||caveDraw?.motion?.currentSide()==="underground"){
+    if(!allowForestDressing||!view||!layers.nature||deepSurfacePaused||residenceOpenDraw||(caveDraw?.motion?.currentSide()==="underground"&&!currentMineLookout())){
       forestDemand=undefined;nextForestSurvey=0;return;
     }
     const now=performance.now();
@@ -5672,6 +5696,7 @@ async function start() {
     }):[];
     return exteriorThemedSources;
   }
+  let outwardMineCache:{scope:MineLookoutScope;exterior:readonly ThemedWorldSource[];outward:readonly ThemedWorldSource[]}|undefined;
   function updateThemedWorld(){
     const draw=currentCaveDraw(inspection?.frame);
     const underground=Boolean(draw?.open&&draw.motion?.currentSide()==="underground");
@@ -5680,7 +5705,17 @@ async function start() {
     if(source!==residenceSourceRoster[0])residenceSourceRoster=source?[source]:[];
     const inside=Boolean(source)||underground;
     const close=ready&&projectionTransition<=.001&&!bridgeInspectionAngle&&tileLayerVisible("closeDetail")&&view.halfHeight*CANONICAL_METRES_PER_SOURCE_UNIT<=90;
-    const sources=inside?residenceSourceRoster:updateThemedExterior(Boolean(close));
+    const lookout=underground&&currentMineLookout();
+    let sources:readonly ThemedWorldSource[];
+    if(lookout){
+      const exterior=updateThemedExterior(Boolean(close));
+      if(!outwardMineCache||outwardMineCache.scope!==lookout||outwardMineCache.exterior!==exterior)
+        outwardMineCache={scope:lookout,exterior,outward:mineLookoutExterior(lookout,exterior)};
+      sources=[...residenceSourceRoster,...outwardMineCache.outward];
+    }else{
+      outwardMineCache=undefined;
+      sources=inside?residenceSourceRoster:updateThemedExterior(Boolean(close));
+    }
     if(sources.length&&!themedRequested){
       themedRequested=true;
       void import("./themed-world-scene.ts").then(({createThemedWorldScene})=>{
