@@ -351,6 +351,45 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-047 - Ensure generated Sunken Stair sites have real accessible entrances](https://github.com/sgoxel/The_Advisor_Game/issues/1303)
 
+#### [WP-S010-005-044 - Expand underground worlds with incremental seeded chambers and tunnels](https://github.com/sgoxel/The_Advisor_Game/issues/1300)
+- Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
+
+#### [WP-S010-005-048 - Expand seeded points of interest tenfold with location-themed structures and props](https://github.com/sgoxel/The_Advisor_Game/issues/1304)
+- Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
+
+#### [WP-S010-005-049 - Stream expanded Oldwatch Ruin chunks with actual native support and collision](https://github.com/sgoxel/The_Advisor_Game/issues/1306)
+- Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
+
+#### [WP-S010-005-050 - Connect the shallow mine WORK passage to native streamed expansion terrain](https://github.com/sgoxel/The_Advisor_Game/issues/1307)
+- Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
+
+#### [WP-S010-005-051 - Give Sunken Stair, Forgotten Vault and Buried Gate distinct seeded interior themes](https://github.com/sgoxel/The_Advisor_Game/issues/1309)
+- Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
+
+#### [WP-S010-005-052 - Generate deep underground cities in vast natural cavern halls](https://github.com/sgoxel/The_Advisor_Game/issues/1310)
+- Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
+
+#### [WP-S010-005-053 - Generate luminous crystal and salt cavern biomes](https://github.com/sgoxel/The_Advisor_Game/issues/1311)
+- Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
+
+#### [WP-S010-005-054 - Generate seeded fungal and climbing vine biomes in caves and dark forests](https://github.com/sgoxel/The_Advisor_Game/issues/1313)
+- Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
+
+#### [WP-S010-005-055 - Generate seeded swamp and wet woodland biomes](https://github.com/sgoxel/The_Advisor_Game/issues/1314)
+- Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
+
+#### [WP-S010-005-056 - Generate varied low-poly tree trunks and block solid trunks and low branches](https://github.com/sgoxel/The_Advisor_Game/issues/1315)
+- Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
+
+#### [WP-S010-005-057 - Generate real coastal harbor towns and fishing settlements](https://github.com/sgoxel/The_Advisor_Game/issues/1317)
+- Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
+
+#### [WP-S010-005-058 - Maintain snow-covered polar harbor landscapes with clear roads](https://github.com/sgoxel/The_Advisor_Game/issues/1318)
+- Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
+
+#### [WP-S010-005-059 - Add lightweight wooden harbor ships with walkable boarding stairs](https://github.com/sgoxel/The_Advisor_Game/issues/1319)
+- Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior
