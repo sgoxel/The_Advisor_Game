@@ -48,7 +48,9 @@ export const SURFACE_KIND = Object.freeze({
 /** Display-RGB (0-255) classifier mirrored by the shaders: lit-material kind for a colour and |normal.y|. */
 export function litSurfaceKind(rgb: readonly [number, number, number], ny: number, alpha: number = WORLD_METAL.none): number {
   // Recipe identity wins over heuristics; old untagged/metal geometry is unchanged.
-  if (alpha === WORLD_SURFACE.wood) return SURFACE_KIND.wood;
+  if (alpha === WORLD_SURFACE.wood || alpha === WORLD_SURFACE.doorWood) return SURFACE_KIND.wood;
+  if (alpha === WORLD_SURFACE.plaster) return SURFACE_KIND.plaster;
+  if (alpha === WORLD_SURFACE.stone) return SURFACE_KIND.ashlar;
   if (alpha === WORLD_SURFACE.cloth) return SURFACE_KIND.cloth;
   const [r, g, b] = rgb.map((v) => v / 255), lum = r * .3 + g * .59 + b * .11, sat = Math.max(r, g, b) - Math.min(r, g, b);
   const green = g > r * 1.06 && g > b * 1.12, red = r > g * 1.6 && r > b * 1.6 && sat > .2, brown = r >= g && g >= b && sat > .08 && !red;
@@ -260,6 +262,9 @@ vec4 sdPattern(float kind, vec2 uv, float fp) {
 }
 float sdKindLit(vec3 c, float ny, float tag) {
   if (abs(tag * 255.0 - ${WORLD_SURFACE.wood}.0) < 0.5) return 10.0;
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.doorWood}.0) < 0.5) return 10.0;
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5) return 9.0;
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.stone}.0) < 0.5) return 13.0;
   if (abs(tag * 255.0 - ${WORLD_SURFACE.cloth}.0) < 0.5) return 22.0;
   float lum = dot(c, vec3(0.3, 0.59, 0.11)); float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
   bool green = c.g > c.r * 1.06 && c.g > c.b * 1.12;
@@ -322,13 +327,14 @@ const glslMainStart = (mode: SurfaceDetailMode) => `
   // world-metre 3D noise, so neighboring cliff triangles cannot rotate its UV.
   vec2 sdWallUv = vec2(dot(sdP.xz, sdT), sdNy > 0.2 ? sdP.y / max(length(sdN.xz), 0.2) : sdP.y);
   vec2 sdUv = ${mode === "terrain" ? "sdP.xz" : "sdNy > 0.975 ? sdP.xz : sdWallUv"};
+  ${mode === "lit" ? `if (sdNy < 0.2 && abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.doorWood}.0) < 0.5) sdUv = sdWallUv.yx;` : ""}
   vec3 sdC = pow(max(vVertexColor.rgb, vec3(0.0)), vec3(1.0 / 2.2));
   float sdKind = ${mode === "terrain" ? "sdKindTerrain(sdC, smoothstep(0.68, 0.84, vVertexColor.a), sdNy)" : "sdKindLit(sdC, sdNy, vVertexColor.a)"};
   vec4 sdPat = vec4(1.0, 1.0, 1.0, 0.0);
   if (sdFp < 0.45 && sdKind > 0.5 && sdStrength > 0.0) {
     ${mode === "terrain"
       ? "if (sdKind > 2.5 && sdKind < 3.5) { sdPat = sdRock3D(sdP, sdFp); } else { sdPat = sdPattern(sdKind, sdUv, sdFp); }"
-      : "sdPat = sdPattern(sdKind, sdUv, sdFp);"}
+      : `sdPat = sdPattern(sdKind, sdUv, sdFp); if (abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5) { sdPat.rgb = vec3(1.0) + (sdPat.rgb - vec3(1.0)) * 1.65; sdPat.a *= 1.5; }`}
   }
   float sdBeachMask = ${mode === "terrain" ? "smoothstep(0.015, 0.20, vVertexColor.a) * (1.0 - smoothstep(0.56, 0.66, vVertexColor.a))" : "0.0"};
   float sdFade = (1.0 - smoothstep(0.2, 0.45, sdFp)) * sdStrength;
@@ -586,6 +592,9 @@ fn sdPattern(kind: f32, uv: vec2f, fp: f32) -> vec4f {
 }
 fn sdKindLit(c: vec3f, ny: f32, tag: f32) -> f32 {
   if (abs(tag * 255.0 - ${WORLD_SURFACE.wood}.0) < 0.5) { return 10.0; }
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.doorWood}.0) < 0.5) { return 10.0; }
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5) { return 9.0; }
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.stone}.0) < 0.5) { return 13.0; }
   if (abs(tag * 255.0 - ${WORLD_SURFACE.cloth}.0) < 0.5) { return 22.0; }
   let lum = dot(c, vec3f(0.3, 0.59, 0.11)); let sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
   let green = c.g > c.r * 1.06 && c.g > c.b * 1.12;
@@ -648,14 +657,14 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
   // Physical rock pattern uses continuous 3D position; other terrain retains
   // stable XZ mapping, buildings/props retain their previous wall projection.
   let sdWallUv = vec2f(dot(sdP.xz, sdT), sdWallV);
-  let sdUv = ${mode === "terrain" ? "sdP.xz" : "select(sdWallUv, sdP.xz, sdNy > 0.975)"};
+  ${mode === "terrain" ? "let sdUv = sdP.xz;" : `let sdUv = select(select(sdWallUv, sdWallUv.yx, sdNy < 0.2 && abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.doorWood}.0) < 0.5), sdP.xz, sdNy > 0.975);`}
   let sdC = pow(max(vVertexColor.rgb, vec3f(0.0)), vec3f(1.0 / 2.2));
   let sdKind = ${mode === "terrain" ? "sdKindTerrain(sdC, smoothstep(0.68, 0.84, vVertexColor.a), sdNy)" : "sdKindLit(sdC, sdNy, vVertexColor.a)"};
   var sdPat = vec4f(1.0, 1.0, 1.0, 0.0);
   if (sdFp < 0.45 && sdKind > 0.5 && uniform.sdStrength > 0.0) {
     ${mode === "terrain"
       ? "if (sdKind > 2.5 && sdKind < 3.5) { sdPat = sdRock3D(sdP, sdFp); } else { sdPat = sdPattern(sdKind, sdUv, sdFp); }"
-      : "sdPat = sdPattern(sdKind, sdUv, sdFp);"}
+      : `sdPat = sdPattern(sdKind, sdUv, sdFp); if (abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5) { sdPat = vec4f(vec3f(1.0) + (sdPat.rgb - vec3f(1.0)) * 1.65, sdPat.a * 1.5); }`}
   }
   let sdBeachMask = ${mode === "terrain" ? "smoothstep(0.015, 0.20, vVertexColor.a) * (1.0 - smoothstep(0.56, 0.66, vVertexColor.a))" : "0.0"};
   let sdFade = (1.0 - smoothstep(0.2, 0.45, sdFp)) * uniform.sdStrength;

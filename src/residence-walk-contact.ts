@@ -3,6 +3,7 @@ import type { InspectionGround, InspectionPoint } from "./inspection-locomotion.
 import { residenceFootSupport } from "./residence-foot-support.ts";
 import { buildResidenceShellMesh } from "./residence-shell-mesh.ts";
 import type { planResidenceShell } from "./residence-shell.ts";
+import {roomDoorPoint} from "./residence-door-frame.ts";
 import {rotateRoomLeaf} from "./residence-door-hinge.ts";
 
 type Shell=NonNullable<ReturnType<typeof planResidenceShell>>;
@@ -30,7 +31,7 @@ export function buildResidenceWalkContact(shell:Shell,floorYM:number,transform:T
       minY:Math.min(a.y,b.y,c.y),maxY:Math.max(a.y,b.y,c.y),
       minZ:Math.min(a.z,b.z,c.z),maxZ:Math.max(a.z,b.z,c.z)});
   }
-  const pivots=new Map((shell.roomPlan?.partitions??[]).map(p=>[p.doorKey,transform.project(p.opening.left,p.z,0)]));
+  const pivots=new Map((shell.roomPlan?.partitions??[]).map(p=>{const q=roomDoorPoint(p,p.opening.left,0);return [p.doorKey,transform.project(q.x,q.z,0)] as const;}));
   const origin=transform.project(0,0,0),across=transform.project(1,0,0),depth=transform.project(0,1,0);
   // Match angle orientation even with a test or room using a non-reflected basis.
   const rotationSign=(across.x-origin.x)*(depth.z-origin.z)-(across.z-origin.z)*(depth.x-origin.x)<0?1:-1;

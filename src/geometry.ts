@@ -1636,10 +1636,10 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
         thickness = RESIDENCE_OUTER_THICKNESS_M, sideWidth = (width - gap) / 2;
       const shell = (lx: number, lz: number, w: number, h: number, d: number, bottom = y - .05) => {
         const p = offsetLocal(x, z, yaw, lx, lz);
-        structures.boxYaw(p.x, bottom, p.z, w, h, d, yaw, wall);
+        structures.boxYaw(p.x, bottom, p.z, w, h, d, yaw, authoredSurface(wall,"plaster"));
       };
       if(windowWalls){
-        const wood=color(98,71,52);
+        const wood=authoredSurface(color(98,71,52),"wood");
         for(const surface of windowWalls){
           const angle=yaw+surface.yaw;
           const rect=(target:Builder,span:number,bottom:number,normal:number,w:number,h:number,d:number,tint:RGB)=>{
@@ -1647,7 +1647,7 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
             target.boxYaw(p.x,y+bottom,p.z,w,h,d,angle,tint);
           };
           for(const r of surface.bands)
-            rect(structures,(r.left+r.right)*.5,r.bottom,surface.outer-thickness*.5,r.right-r.left,r.top-r.bottom,thickness,wall);
+            rect(structures,(r.left+r.right)*.5,r.bottom,surface.outer-thickness*.5,r.right-r.left,r.top-r.bottom,thickness,authoredSurface(wall,"plaster"));
           for(const r of surface.windows){
             const centre=(r.left+r.right)*.5,w=r.right-r.left,h=r.top-r.bottom,frame=.045;
             const pane=surface.outer-thickness*.58;
@@ -1674,12 +1674,12 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       const recess = .34, back = depth / 2 - recess, front = depth / 2;
       const inside = offsetLocal(x, z, yaw, 0, back);
       const closedLeafStart = detail.i.length;
-      detail.boxYaw(inside.x, y - .075, inside.z, gap + .04, height + .095, .07, yaw, color(55, 43, 34));
+      detail.boxYaw(inside.x, y - .075, inside.z, gap + .04, height + .095, .07, yaw, authoredSurface(color(55,43,34),"doorWood"));
       closedResidenceLeaf?.([closedLeafStart, detail.i.length]);
       const extension = recess - thickness;
       for (const side of [-1, 1]) {
         const jamb = offsetLocal(x, z, yaw, side * (gap / 2 + .045), front + .015);
-        detail.boxYaw(jamb.x, y, jamb.z, .09, height + .07, .085, yaw, color(107, 75, 49));
+        detail.boxYaw(jamb.x, y, jamb.z, .09, height + .07, .085, yaw, authoredSurface(color(107,75,49),"wood"));
         shell(side * (gap / 2 + .045), front - thickness - extension / 2,
           .09, height, extension);
       }
@@ -1694,7 +1694,7 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
         return [p.x, ground - (feature.y ?? 0) + .065, p.z];
       };
       const left = -gap / 2 - .008, right = gap / 2 + .008, lip = front + .015;
-      structures.quad(sill(left, back), sill(left, lip), sill(right, lip), sill(right, back), color(163, 145, 119));
+      structures.quad(sill(left, back), sill(left, lip), sill(right, lip), sill(right, back), authoredSurface(color(163,145,119),"stone"));
       groundOverlay?.(sillStart, structures.i.length);
     } else {
       structures.boxYaw(x, y - .05, z, width, bodyHeight, depth, yaw, wall);

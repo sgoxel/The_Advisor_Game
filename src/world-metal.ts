@@ -2,9 +2,9 @@
  * Do not apply to terrain, vegetation cards, characters or emissive meshes.
  * All triangle vertices share the same flag; no texture or UV sampling. */
 export const WORLD_METAL = Object.freeze({ iron: 64, brass: 128, none: 255 });
-/** Opaque native recipe identity tags. Both are above the metal-tag interval
+/** Opaque native recipe identity tags. These are above the metal-tag interval
  * and below the untagged 255. Never put them on terrain/glow/foliage. */
-export const WORLD_SURFACE = Object.freeze({ wood: 224, cloth: 240 });
+export const WORLD_SURFACE = Object.freeze({ wood: 224, doorWood: 228, plaster: 232, stone: 236, cloth: 240 });
 export type WorldMaterialAlpha = (typeof WORLD_METAL)[keyof typeof WORLD_METAL] |
   (typeof WORLD_SURFACE)[keyof typeof WORLD_SURFACE];
 

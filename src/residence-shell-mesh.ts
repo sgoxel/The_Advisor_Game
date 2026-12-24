@@ -1,19 +1,30 @@
+import {roomDoorRect} from "./residence-door-frame.ts";
+import {WORLD_SURFACE} from "./world-metal.ts";
 import type {ResidenceLivedInPlan,FurnitureBox} from "./residence-lived-in-plan.ts";
 import type {Geometry,StructureSurfaceRange} from "./geometry-core.ts";
 import type {planResidenceShell} from "./residence-shell.ts";
+import type {ResidenceEntryPlan} from "./residence-entry-plan.ts";
 import type {ResidenceEntryWorldPoint} from "./residence-entry-placement.ts";
 
 type Shell=NonNullable<ReturnType<typeof planResidenceShell>>;
 type Point=readonly [x:number,y:number,z:number];
 export type RoomLeafRange = Readonly<{doorKey:string;start:number;end:number}>;
-const LEAF=[108,72,49,255];
-const FLOOR=[153,120,83,255], WALL=[178,172,149,255], CEILING=[153,148,130,255], STAIR=[124,90,61,255];
+const LEAF=[108,72,49,WORLD_SURFACE.doorWood];
+const STAIR=[124,90,61,WORLD_SURFACE.wood];
+type Finish=Readonly<{floor:ResidenceEntryPlan["floor"]["material"];wall:ResidenceEntryPlan["wallFinish"]}>;
 export function buildResidenceShellMesh(
  shell:Shell, project:(x:number,z:number,y:number)=>ResidenceEntryWorldPoint,
  groundFloorRenderLiftM=0,
  outerWallsFromFacade=false,
  livedIn?:ResidenceLivedInPlan,
+ finish:Finish={floor:"plank",wall:"limewash"},
 ):{geometry:Geometry; supports:readonly StructureSurfaceRange[];roomLeaves:readonly RoomLeafRange[]}|undefined{
+ // The existing seeded plan already authored plank/flagstone and
+ // timber/limewash choices, but the renderer previously ignored them.
+ const plank=livedIn||finish.floor==="plank";
+ const FLOOR=plank?[153,120,83,WORLD_SURFACE.wood]:[149,140,122,WORLD_SURFACE.stone];
+ const WALL=finish.wall==="timber"?[159,132,100,WORLD_SURFACE.wood]:[178,172,149,WORLD_SURFACE.plaster];
+ const CEILING=finish.wall==="timber"?[135,113,88,WORLD_SURFACE.wood]:[153,148,130,WORLD_SURFACE.plaster];
  const a0=project(0,0,0),px=project(1,0,0),pz=project(0,1,0);
  const orientation=(px.x-a0.x)*(pz.z-a0.z)-(px.z-a0.z)*(pz.x-a0.x);
  if(!Number.isFinite(orientation)||orientation===0)return;
@@ -63,22 +74,30 @@ export function buildResidenceShellMesh(
      if(z===z0){z0-=.04;z+=.04}
      box(x0,0,z0,x,shell.ceiling.yM,z,WALL);
    }
-   const w=shell.floors[0].panels[0][2];
+   const w=shell.floors[0].panels[0][2],divider=shell.roomPlan?.divider;
+   if(divider)box(divider[0],0,divider[1],divider[2],shell.ceiling.yM,divider[3],WALL);
+   for(const wall of shell.roomPlan?.solidWalls??[])box(wall[0],0,wall[1],wall[2],shell.ceiling.yM,wall[3],WALL);
    for(const partition of shell.roomPlan?.partitions??[]){
-     const {z,opening:{left,right,height}}=partition,y=shell.ceiling.yM;
-     box(-w,0,z-.06,left,y,z+.06,WALL);
-     box(right,0,z-.06,w,y,z+.06,WALL);
-     box(left,height,z-.06,right,y,z+.06,WALL);
+     const {opening:{left,right,height}}=partition,y=shell.ceiling.yM;
+     if(partition.axis==="x"&&!partition.span)return;
+     const [startX,endX]=partition.span??[-w,w];
+     if(partition.axis==="x"&&(![startX,endX,left,right,partition.z].every(Number.isFinite)||startX>left||endX<right||left>=right))return;
+     const doorBox=(a:number,b:number,thick:number,low:number,high:number,rgb:readonly number[])=>{
+       const r=roomDoorRect(partition,a,b,-thick,thick);box(r[0],low,r[1],r[2],high,r[3],rgb);
+     };
+     doorBox(startX,left,.06,0,y,WALL);
+     doorBox(right,endX,.06,0,y,WALL);
+     doorBox(left,right,.06,height,y,WALL);
      const start=indices.length;
-     box(left,0,z-.04,right,height,z+.04,LEAF);
+     doorBox(left,right,.04,0,height,LEAF);
      roomLeaves.push({doorKey:partition.doorKey,start,end:indices.length});
    }
    if(livedIn){
      // Render-only, appended after the original floor support and door ranges.
      const lift=groundFloorRenderLiftM+.003;
      const worn=livedIn.condition==="worn";
-     const wood=worn?[112,77,47,255]:[141,97,60,255];
-     const end=worn?[153,110,66,255]:[173,127,79,255];
+     const wood=worn?[112,77,47,WORLD_SURFACE.wood]:[141,97,60,WORLD_SURFACE.wood];
+     const end=worn?[153,110,66,WORLD_SURFACE.wood]:[173,127,79,WORLD_SURFACE.wood];
      const furniture=([x,z,X,Z,y]:FurnitureBox,leg:number,top:number)=>{
        box(x,y-top+lift,z,X,y+lift,Z,end);
        for(const a of [x+.045,X-leg-.045]) for(const b of [z+.04,Z-leg-.04])
@@ -94,7 +113,7 @@ export function buildResidenceShellMesh(
        const x=-w+.024+(2*w-.048)*i/22,X=-w+.024+(2*w-.048)*(i+1)/22;
        const bias=((i*17)%7-3)*4;
        quad([[x,lift,pz],[x,lift,qz],[X-.012,lift,qz],[X-.012,lift,pz]],
-         [wood[0]+bias,wood[1]+bias,wood[2]+bias,255]);
+         [wood[0]+bias,wood[1]+bias,wood[2]+bias,WORLD_SURFACE.wood]);
      }
      const wallX=-w+.014, near=n+.72, far=f-.15;
      for(let row=0;row<4;row++){
@@ -103,7 +122,7 @@ export function buildResidenceShellMesh(
          const z=Math.max(near,near+(j-(row%2)*.5)*.48),Z=Math.min(far,near+(j+1-(row%2)*.5)*.48-.022);
          if(Z-z<.09)continue;
          const bias=((row*23+j*11)%6-3)*5;
-         quad([[wallX,y,z],[wallX,Y,z],[wallX,Y,Z],[wallX,y,Z]],[123+bias,116+bias,101+bias,255]);
+         quad([[wallX,y,z],[wallX,Y,z],[wallX,Y,Z],[wallX,y,Z]],[123+bias,116+bias,101+bias,WORLD_SURFACE.stone]);
        }
      }
    }
