@@ -97,7 +97,9 @@ export function buildMedievalWoodVariant(draw:MedievalWoodBuilder,kind:MedievalW
     wood(x,-.01,0,.175,.814,.887,i%2===0?oak:ash);
    }
    planks(.439,.103,.94,.93,5);
-   for(const y of [-.404,.381])for(const z of [-.452,.452])wood(0,y,z,.94,.113,.09,dark);
+   // Preserve the lower sill top (-.3475) and extend its foot to the normalized support plane.
+   for(const z of [-.452,.452])wood(0,-.42375,z,.94,.1525,.09,dark);
+   for(const z of [-.452,.452])wood(0,.381,z,.94,.113,.09,dark);
    for(const x of [-.424,.424])for(const z of [-.448,.448])wood(x,-.026,z,.089,.84,.092,light);
    // Two short sections per step read as chunky cross braces in perspective.
    for(const z of [-.481,.481])for(let i=0;i<5;i++){
