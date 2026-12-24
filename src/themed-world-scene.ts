@@ -220,7 +220,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   // Only one actual visible lantern in the current authorized native room.
   // This is not the outdoor night-light roster and never crosses an inactive home.
   const house=[...sources.values()].find(s=>s.residenceLightRoom);
-  const lamp=house&&selectResidenceLight(house.props,house.residenceLightRoom,active);
+  const lamp=house&&selectResidenceLight(house.props,house.residenceLightRoom,active,p=>{const q=frame.sourceToRender(p.x,p.z,p.y);return Math.hypot(q.x-at.x,q.z-at.z);});
   if(lamp?.residenceLight){
    const l=lamp.residenceLight;if(!pendantLight){pendantLight=new pc.Entity("Current residence candle",app);
     pendantLight.addComponent("light",{type:"spot",castShadows:false,layers:[pc.LAYERID_WORLD]});root.addChild(pendantLight);}

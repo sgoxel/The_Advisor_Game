@@ -2,6 +2,7 @@ import * as pc from "playcanvas";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M} from "./planet.ts";
 import type {LocalRenderFrame} from "./render-frame.ts";
 import type {buildResidenceTileShell} from "./residence-tile-shell.ts";
+import {KEEP_PILOT} from "./keep-native-plan.ts";
 import {residenceDressingRooms} from "./residence-dressing-stream.ts";
 import type {ThemedWorldProp} from "./themed-world-scene.ts";
 type Packet=NonNullable<ReturnType<typeof buildResidenceTileShell>>;
@@ -12,19 +13,20 @@ export type RoomBounce=Readonly<{origin:V;across:V;inward:V;half:V;gain:V}>;
 export function roomBounce(draw:Readonly<{plan:Packet["shell"];placement:Packet["placement"]}>,home:string,lamp:ThemedWorldProp|undefined,frame:LocalRenderFrame):RoomBounce|undefined{
  if(!lamp?.residenceLight||lamp.residenceLight.enabled===false)return;
  const room=residenceDressingRooms({shell:draw.plan},home).find(r=>r.key===lamp.residenceLight!.roomKey);
- if(!room||lamp.id!==room.key+"/ceiling-lantern-v1")return;
+ const keep=home===KEEP_PILOT.id&&draw.plan.storeys===3;
+ if(!room||!(lamp.id===room.key+"/ceiling-lantern-v1"||keep&&lamp.id.startsWith(room.key+"/ceiling-lantern-v1/")&&/\/[0-3]$/.test(lamp.id)))return;
  const [l,n,r,f]=room.rect,upper=draw.plan.floors[room.storey+1],roof=upper?upper.yM-draw.plan.slabThicknessM:draw.plan.ceiling.yM;
  const a=(l+r)/2,b=(n+f)/2,y=(roof+room.floorYM)/2;
  const project=(x:number,z:number,h:number)=>{const q=draw.placement.toWorld(x,z,h);return frame.sourceToRender(q.x,q.z,q.y);};
  const o=project(a,b,y),A=project(a+1,b,y),B=project(a,b+1,y),ax=A.x-o.x,az=A.z-o.z,bx=B.x-o.x,bz=B.z-o.z,d=ax*bz-az*bx;
  if(!Number.isFinite(d)||Math.abs(d)<1e-12)return;
  const half:V=[(r-l)/2,(roof-room.floorYM)/2,(f-n)/2];
- if(half.some(v=>!Number.isFinite(v)||v<=0||v>5))return;
+ if(half.some(v=>!Number.isFinite(v)||v<=0||v>(keep?8:5)))return;
  const loc=draw.placement.fromWorld(lamp);
  if(loc.acrossM<l||loc.acrossM>r||loc.inwardM<n||loc.inwardM>f||Math.abs(loc.aboveFloorM-(roof-.16))>.01)return;
  // Larger rooms have a little less reflected energy; the nearby candle cone
  // still supplies directional variation and the base albedo/normal are kept.
- const k=(lamp.art.variant===0?.88:.71)*Math.min(1,Math.sqrt(18/((r-l)*(f-n))));
+ const k=(lamp.art.variant===0?.88:.71)*Math.min(1,Math.sqrt((keep?72:18)/((r-l)*(f-n))));
  return {origin:[o.x,o.y,o.z],across:[bz/d,0,-bx/d],inward:[-az/d,0,ax/d],half,gain:[k,k*.76,k*.49]};
 }
 export function roomBounceContains(b:RoomBounce,p:V){

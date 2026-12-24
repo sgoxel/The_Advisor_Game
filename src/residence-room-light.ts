@@ -11,7 +11,7 @@ type Packet=NonNullable<ReturnType<typeof buildResidenceTileShell>>;
 export type ResidenceLight=Readonly<{roomKey:string;rangeM:number;outerConeDeg:number;intensity:number;enabled?:boolean;color:readonly [number,number,number]}>;
 // Verify the actual emitted triangle (including correct downward roof and
 // upward floor), not just a planned rectangle or synthetic support ray.
-function actualPlane(packet:Packet,frame:LocalRenderFrame,x:number,z:number,y:number,up:boolean){
+export function residenceActualPlane(packet:Packet,frame:LocalRenderFrame,x:number,z:number,y:number,up:boolean){
  const world=packet.placement.toWorld(x,z,y),p=frame.sourceToRender(world.x,world.z,world.y),g=packet.mesh.geometry;
  const ranges=up?packet.mesh.supports:[[0,g.indices.length] as const];
  for(const [start,end] of ranges)for(let i=start;i+2<end;i+=3){
@@ -41,7 +41,7 @@ export function residenceRoomPendant(packet:Packet,tile:Pick<Tile,"key"|"minX"|"
  for(const [x,z] of candidates){
   let good=true;
   for(const dx of [-.14,0,.14])for(const dz of [-.14,0,.14]){
-   if(!actualPlane(packet,frame,x+dx,z+dz,floor.yM,true)||!actualPlane(packet,frame,x+dx,z+dz,roof,false))good=false;
+   if(!residenceActualPlane(packet,frame,x+dx,z+dz,floor.yM,true)||!residenceActualPlane(packet,frame,x+dx,z+dz,roof,false))good=false;
   }
   if(!good)continue;
   const world=packet.placement.toWorld(x,z,roof-RESIDENCE_PENDANT_SIZE_M[1]*.5);
@@ -58,9 +58,15 @@ export function residenceRoomPendant(packet:Packet,tile:Pick<Tile,"key"|"minX"|"
    residenceLight:{roomKey:room.key,rangeM,outerConeDeg,intensity:maintained?2.6:1.9,color:[1,.72,.36]}};
  }
 }
-export function selectResidenceLight(props:readonly ThemedWorldProp[],room:string|undefined,active:ReadonlySet<string>){
+export function selectResidenceLight(props:readonly ThemedWorldProp[],room:string|undefined,active:ReadonlySet<string>,distance?:(p:ThemedWorldProp)=>number){
  if(!room)return;
  // At most one actual visible room-owned fixture. Static daylight and existing
  // cave/other light paths remain untouched. No light where the model isn't live.
- return props.find(p=>p.art.family==="residence-light"&&p.residenceLight?.roomKey===room&&p.residenceLight.enabled!==false&&active.has(p.id));
+ let best:ThemedWorldProp|undefined,bestDistance:number|undefined;
+ for(const p of props){if(p.art.family!=="residence-light"||p.residenceLight?.roomKey!==room||p.residenceLight.enabled===false||!active.has(p.id))continue;
+  if(!distance)return p;
+  if(!best){best=p;continue;}
+  bestDistance??=distance(best);const d=distance(p);if(d<bestDistance){best=p;bestDistance=d;}
+ }
+ return best;
 }

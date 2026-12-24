@@ -23,8 +23,8 @@ export function residenceDressingRooms(packet:Pick<Packet,"shell">,interiorId:st
  * Generated placements stay admitted for this exact open owner; never delete
  * or recreate a room because the camera turned or moved across its boundary. */
 export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,"shell">,interiorId:string,
- generate:(roomKeys?:ReadonlySet<string>)=>readonly T[],toProp:(row:T)=>ThemedWorldProp,roomFixture?:(room:ResidenceDressingStreamRoom)=>ThemedWorldProp|undefined){
- const rooms=residenceDressingRooms(packet,interiorId),independent=packet.shell.roomPlan?.layout==="circulation-rects"||(!packet.shell.roomPlan&&packet.shell.storeys===2);
+ generate:(roomKeys?:ReadonlySet<string>)=>readonly T[],toProp:(row:T)=>ThemedWorldProp,roomFixture?:(room:ResidenceDressingStreamRoom)=>ThemedWorldProp|readonly ThemedWorldProp[]|undefined,perRoom=false){
+ const rooms=residenceDressingRooms(packet,interiorId),independent=perRoom||packet.shell.roomPlan?.layout==="circulation-rects"||(!packet.shell.roomPlan&&packet.shell.storeys===2);
  const generated=new Set<string>(),ids=new Set<string>(),lightsOff=new Set<string>();let legacy:readonly T[]|undefined,props:readonly ThemedWorldProp[]=[],next=0;
  return {update(point:Point,now:number,admit:boolean){
   if(!admit||![point.acrossM,point.inwardM,point.aboveFloorM,now].every(Number.isFinite)||now<next||point.inwardM<=.12)return props;
@@ -40,7 +40,7 @@ export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,
   const own=rows.filter(q=>q.storey===r.storey&&(q.roomKey===key||(!independent&&rooms.length===1)));
   const add:ThemedWorldProp[]=[];
   for(const row of own){if(ids.has(row.id))continue;const prop=toProp(row);if(prop.id!==row.id)continue;ids.add(prop.id);add.push(prop);}
-  const fixture=roomFixture?.(r);if(fixture&&!ids.has(fixture.id)){ids.add(fixture.id);add.push(fixture.residenceLight?{...fixture,residenceLight:{...fixture.residenceLight,enabled:!lightsOff.has(key)}}:fixture);}
+  const fixture=roomFixture?.(r),fixtures=fixture?("id" in fixture?[fixture]:fixture):[];for(const f of fixtures)if(!ids.has(f.id)){ids.add(f.id);add.push(f.residenceLight?{...f,residenceLight:{...f.residenceLight,enabled:!lightsOff.has(key)}}:f);}
   generated.add(key);if(add.length)props=[...props,...add];
   return props;
  },activeRoom(point:Point){
