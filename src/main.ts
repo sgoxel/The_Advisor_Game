@@ -2,6 +2,7 @@ import {ASH_DUNGEON_ID,ASH_DUNGEON_SECTION} from "./ash-dungeon-dressing.ts";
 import {undergroundEntranceEnd,pauseSurfacePresentation} from "./underground-surface-presentation.ts";
 import {prepareMineLookoutScope,mineLookoutNearHall,mineLookoutExterior,mineLookoutUniforms,type MineLookoutScope} from "./mine-portal-lookout.ts";
 import {installMossCaveMaterial} from "./moss-cave-material.ts";
+import {mineSurfaceSeedPhase} from "./mine-surface-encoding.ts";
 import {installMineSurfaceMaterial} from "./mine-surface-material.ts";
 import {isMossVisualPilot} from "./moss-cave-visual.ts";
 import { holdLeafyForestHalo } from "./fps-leafy-lod.ts";
@@ -347,8 +348,8 @@ let projectionTransition = 0,
 let residenceInteriorMaterial:pc.StandardMaterial|undefined;
 let mossCaveMaterial:pc.StandardMaterial|undefined;
 let kerranCaveTorchMaterial:pc.StandardMaterial|undefined;
-let shallowMineLanternMaterial:pc.StandardMaterial|undefined;
-const mossStoneOrigin=new Float32Array(3),mineStoneOrigin=new Float32Array(3);
+let shallowMineLanternMaterial:pc.StandardMaterial|undefined,dungeonStoneMaterial:pc.StandardMaterial|undefined;
+const mossStoneOrigin=new Float32Array(3),mineStoneOrigin=new Float32Array(3),dungeonStoneOrigin=new Float32Array(3);
 let worldMaterial: pc.StandardMaterial | undefined;
 let foliageCardMaterial: pc.StandardMaterial | undefined;
 /** Alpha-tested woodland leaf cards that also carry the shared canopy breeze. */
@@ -2790,6 +2791,12 @@ function syncSunkenSkirtPresentation(){
       mineStoneOrigin.set([p.x,p.y,p.z]);shallowMineLanternMaterial.setParameter("mineStoneOrigin",mineStoneOrigin);
     }
   }
+  if(current?.shell?.parent&&dungeonStoneMaterial&&current.target.kind==="sunken-stair"&&!isMossVisualPilot(current.plan.interiorId,true)){
+    const p=current.shell.getPosition();
+    if(dungeonStoneOrigin[0]!==Math.fround(p.x)||dungeonStoneOrigin[1]!==Math.fround(p.y)||dungeonStoneOrigin[2]!==Math.fround(p.z)){
+      dungeonStoneOrigin.set([p.x,p.y,p.z]);dungeonStoneMaterial.setParameter("mineStoneOrigin",dungeonStoneOrigin);
+    }
+  }
   // An opened stair is visible from its own threshold, before signed entry
   // switches collision ownership. Hide this cave's below-ground skirt for
   // that small framed threshold too; never extend the rule to outdoor tops.
@@ -2966,7 +2973,15 @@ function syncCaveDoor(){
     const bytes=estimateGeometryBytes({mesh:d.packet.first.geometry});
     if(!caveUploadBudget(bytes))return;
     let caveMaterial=pending.kind==="sunken-stair"&&isMossVisualPilot(d.plan.interiorId,true)?mossCaveMaterial??material:material;
-    if(d.packet.first.hasMineLanternMaterial){
+    if(pending.kind==="sunken-stair"&&!isMossVisualPilot(d.plan.interiorId,true)){
+      // Reuse the existing deterministic stone-only diffuse/normal shader;
+      // no texture bytes, new shader code, extra mesh or runtime light.
+      if(!dungeonStoneMaterial){dungeonStoneMaterial=material.clone();installMineSurfaceMaterial(dungeonStoneMaterial,d.plan.interiorId);
+        dungeonStoneMaterial.name="Seeded dungeon masonry";dungeonStoneMaterial.update();}
+      dungeonStoneMaterial.setParameter("mineStonePhase",new Float32Array(mineSurfaceSeedPhase(d.plan.interiorId)));
+      dungeonStoneMaterial.setParameter("mineStoneOrigin",dungeonStoneOrigin);
+      caveMaterial=dungeonStoneMaterial;
+    }else if(d.packet.first.hasMineLanternMaterial){
       if(!shallowMineLanternMaterial){
         if(!residenceInteriorMaterial){fail();return;}
         const baked=residenceInteriorMaterial.clone();installMineSurfaceMaterial(baked,d.plan.interiorId);baked.update();
@@ -3057,8 +3072,9 @@ function probeResidencePrewarm() {
           return {mine};
         }
         if(cave.target.kind==="sunken-stair"){
+          if(!cave.target.receipt.dungeonArchetype)throw new Error("Missing native dungeon archetype");
           const stair=planSunkenStairInterior(identity.campaignSeed,{interiorId:mouth.interiorId,ownerKey:mouth.outsideSurfaceKey,
-            recipeVersion:SUNKEN_STAIR_VERSION});
+            recipeVersion:SUNKEN_STAIR_VERSION,archetype:cave.target.receipt.dungeonArchetype});
           if(!stair)throw new Error("Invalid Sunken Stair interior plan");
           return {stair};
         }
@@ -6819,7 +6835,7 @@ async function start() {
         const frame=inspection?.frame,d=currentCaveDraw(frame);
         return {opened:d?.open??false,section:d?.currentSection??null,side:d?.motion?.currentSide()??"surface",
           mouth:d?.target.receipt.interiorId??pendingCaveDoor?.receipt.interiorId??null,
-          geometryPrepared:Boolean(d?.terrainCut&&d?.shell),extensionId:d?.themedSection.extensionId??null,serial:d?.target.serial??null,surfacePaused:deepSurfacePaused,sunShadows:sun.light!.castShadows,
+          geometryPrepared:Boolean(d?.terrainCut&&d?.shell),extensionId:d?.themedSection.extensionId??null,dungeonArchetype:d?.plan.dungeonArchetype??null,serial:d?.target.serial??null,surfacePaused:deepSurfacePaused,sunShadows:sun.light!.castShadows,
           pending:Boolean(pendingCaveDoor),failure:caveFailure?.receipt.interiorId??null,
           lookout:currentMineLookout()?.mouth.interiorId??null,lookoutCoverageReady:Boolean(currentMineLookoutUniforms()),
           lookoutCoarseBackfaceCull:coarseTerrainMaterial?.cull===pc.CULLFACE_BACK,

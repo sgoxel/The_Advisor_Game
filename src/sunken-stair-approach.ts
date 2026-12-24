@@ -3,6 +3,7 @@ import { wrapSourceX } from "./planet.ts";
 import { inspectionTile } from "./inspection-view.ts";
 import type { WildernessSite } from "./wilderness.ts";
 
+export type DungeonArchetype="sunken-stair"|"forgotten-vault"|"buried-gate";
 export const SUNKEN_STAIR_VERSION="sunken-stair-v1";
 export const SUNKEN_STAIR_LEAF_OFFSET_M=-5.28;
 export const SUNKEN_STAIR_TREAD_M=.5, SUNKEN_STAIR_RISE_M=.20;
@@ -30,10 +31,15 @@ export function isBuriedGate(site:Pick<Site,"kind"|"variant">){
   return site.kind==="dungeon"&&Number.isInteger(site.variant)&&site.variant>=0&&((site.variant>>>4)%3)===2;
 }
 
+export function dungeonArchetype(site:Pick<Site,"kind"|"variant">):DungeonArchetype|undefined{
+  return isSunkenStair(site)?"sunken-stair":isForgottenVault(site)?"forgotten-vault":isBuriedGate(site)?"buried-gate":undefined;
+}
+
 /** Keep the source gate and exterior approach. Candidate geometry remains fail-closed
  * until this full stair footprint can be clipped and installed by one live owner. */
 export function sunkenStairApproach(site:Site){
-  if(!(isSunkenStair(site)||isForgottenVault(site)||isBuriedGate(site))||!site.code||![site.x,site.z,site.yaw,site.canonicalPosition.elevation].every(Number.isFinite))return;
+  const archetype=dungeonArchetype(site);
+  if(!archetype||!site.code||![site.x,site.z,site.yaw,site.canonicalPosition.elevation].every(Number.isFinite))return;
   const metric=sourceUnitsPerMetreAt(site.z),c=Math.cos(site.yaw),s=Math.sin(site.yaw);
   const point=(acrossM:number,inwardM:number)=>{
     const z=inwardM+SUNKEN_STAIR_LEAF_OFFSET_M;
@@ -52,6 +58,6 @@ export function sunkenStairApproach(site:Site){
   const treads=Array.from({length:STEPS},(_,i)=>({
     section:site.code+"/STAIR/"+(i+1),startM:SUNKEN_STAIR_FLAT_LIP_M+i*TREAD_M,endM:SUNKEN_STAIR_FLAT_LIP_M+(i+1)*TREAD_M,heightM:-(i+1)*RISE_M,
   }));
-  return {interiorId:site.code,recipeVersion:SUNKEN_STAIR_VERSION,ownerKey:owner.key,anchor,point,widthM:WIDTH_M,treads,
+  return {interiorId:site.code,archetype,recipeVersion:SUNKEN_STAIR_VERSION,ownerKey:owner.key,anchor,point,widthM:WIDTH_M,treads,
     landing:{id:site.code+"/LANDING",startM:SUNKEN_STAIR_LANDING_START_M,endM:SUNKEN_STAIR_LANDING_END_M,heightM:-SUNKEN_STAIR_DROP_M}};
 }

@@ -53,6 +53,7 @@ export function prepareCaveMouthPacket(
   kind:UndergroundMouthKind="cave",createSection=buildCaveShell,
 ){
   if(tile.size!==2||tile.key!==mouth.tileKey||plan.interiorId!==mouth.interiorId)return;
+  if(kind==="sunken-stair"&&(!mouth.dungeonArchetype||plan.dungeonArchetype!==mouth.dungeonArchetype))return;
   const tileFrame=cavePortalFrame(mouth,new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2)),
     movement=cavePortalFrame(mouth,sessionFrame);
   if(!tileFrame||!movement)return;

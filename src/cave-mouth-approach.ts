@@ -12,6 +12,7 @@ export interface CaveMouthReceipt {
   readonly thresholdHeightM: number;
   readonly widthM: number;
   readonly heightM: number;
+  readonly dungeonArchetype?:import("./sunken-stair-approach.ts").DungeonArchetype;
   readonly closedStructureRange: readonly [start:number,end:number];
 }
 
