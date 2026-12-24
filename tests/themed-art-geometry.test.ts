@@ -18,7 +18,7 @@ test("every published recipe shape fits one small atlas mesh and carries consist
   ...(Object.keys(MEDIEVAL_POI_DRESSING_ART) as MedievalPoiDressingKind[]).flatMap(kind=>[0,1].map(variant=>({family:"poi" as const,kind,variant}))),
  ];
  // The residence stool adds two condition keys for one shared stock mesh.
- assert.equal(keys.length,109);assert.equal(new Set(keys.map(themedArtId)).size,109);
+ assert.equal(keys.length,111);assert.equal(new Set(keys.map(themedArtId)).size,111);
  for(const key of keys){
   const geo=themedArtGeometry(key);assert(geo,themedArtId(key));
   const n=geo.triangles*3;

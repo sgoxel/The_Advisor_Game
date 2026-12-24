@@ -7,6 +7,7 @@ const LABELS={
  "goods-crate":"stacked-goods",
  "produce-basket":"woven-basket",
  "market-umbrella":"market-umbrella",
+ "fish-rack":"fish-drying-rack",
 } as const satisfies Partial<Record<WorldPropKind,MarketPropKind>>;
 const specs=Object.fromEntries(Object.entries(LABELS).map(([name,kind])=>{
  const [width,,depth]=marketPropRecipe(kind,0).sizeM;
@@ -37,8 +38,21 @@ export function planBazaarSupplement(seed:string,owner:string,width:number,depth
   {x0:-w,z0:rowNorth-1.61,x1:w,z1:rowSouth+1.61},
   ...[-1,1].map(side=>({x0:side*width*.18-2.05,z0:depth*.3-1.9,x1:side*width*.18+2.05,z1:depth*.3+1.85})),
  ];
- const plan=planWorldPropOwner({seed,owner,anchors,limit:36,ownerBounds:{x0:-w+1.35,z0:-d+.58,x1:w-1.35,z1:d-.58},
-   exclusions,recipes:specs,ground:()=>({y:.19,slope:0,wet:false})});
+ const ownerBounds={x0:-w+1.35,z0:-d+.58,x1:w-1.35,z1:d-.58};
+ const ground=()=>({y:.19,slope:0,wet:false});
+ const plan=[...planWorldPropOwner({seed,owner,anchors,limit:36,ownerBounds,exclusions,recipes:specs,ground})];
+ // Reconsider a small number of existing crate slots only, retaining IDs,
+ // base roster and all other accepted padded rectangles. Never squeeze new
+ // models into an occupied aisle or reserve a slot when the rack cannot fit.
+ let racks=0;
+ const eligible=(key:string)=>{let h=2166136261;for(const c of JSON.stringify([seed,owner,key,"smoked-fish-v1"]))h=Math.imul(h^c.charCodeAt(0),16777619);return (h>>>0)%4===0;};
+ for(let i=0;i<plan.length&&racks<2;i++){
+  const p=plan[i];if(p.kind!=="goods-crate"||!p.anchorKey.endsWith("/0")||!eligible(p.anchorKey))continue;
+  const anchor=anchors.find(a=>a.key===p.anchorKey);if(!anchor)continue;
+  const replacement=planWorldPropOwner({seed,owner,ownerBounds,ground,recipes:specs,limit:1,
+   anchors:[{...anchor,allowed:["fish-rack"]}],exclusions:[...exclusions,...plan.filter((_,j)=>j!==i).map(q=>q.bounds)]})[0];
+  if(replacement?.id===p.id){plan[i]=replacement;racks++;}
+ }
  return plan.map(p=>({...p,model:marketPropRecipe(LABELS[p.kind as keyof typeof LABELS],p.variant as 0|1) satisfies MarketPropRecipe}));
 }
 

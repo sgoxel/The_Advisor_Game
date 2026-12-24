@@ -4,7 +4,7 @@ type OneOf=readonly [string,string,...string[]];
 const THEMES={
  home:{use:"inside-edge",kinds:["table","chair","storage-chest","ceramic-plate","painted-jar","hearth-basket"]},
  street:{use:"frontage",kinds:["street-bench","barrel","signpost","basket","bollard","delivery-crate"]},
- market:{use:"stall",kinds:["merchant-table","cloth-awning","market-umbrella","goods-crate","produce-basket","trade-sign"]},
+ market:{use:"stall",kinds:["merchant-table","cloth-awning","market-umbrella","goods-crate","produce-basket","trade-sign","fish-rack"]},
  forest:{use:"ground",kinds:["fallen-branch","moss-rock","ground-fern","fallen-log","leaf-pile","trail-marker"]},
  "cave-natural":{use:"ground",kinds:["stone-cluster","small-stalagmite","gravel-fan","limestone-ridge","loose-boulder"]},
  "mine-worked":{use:"work-edge",kinds:["handcart","tool-rack","hammer","ore-crate","wood-support-offcut","debris-pile"]},
