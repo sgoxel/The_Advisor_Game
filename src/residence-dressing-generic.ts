@@ -1,7 +1,7 @@
-import {retainedFixtureClearOfDoorSweep} from "./residence-layout-admission.ts";
+import {verifyStockFloorRoutes,retainedFixtureClearOfDoorSweep} from "./residence-layout-admission.ts";
 import {buildWindowWallFaces,residenceWindowPlan} from "./residence-window-plan.ts";
 import {roomDoorPoint} from "./residence-door-frame.ts";
-import {HEARTHBROOK_FURNISHED_HOME,HEARTHBROOK_FURNISHED_TILE} from "./residence-seeded-layout.ts";
+import {HEARTHBROOK_FURNISHED_HOME,HEARTHBROOK_FURNISHED_TILE,type ResidenceLayoutFacts} from "./residence-seeded-layout.ts";
 import {rectangularCirculationBounds} from "./residence-circulation-bounds.ts";
 import {IRONLEY_COMPACT_ACTOR,IRONLEY_COMPACT_HOME,IRONLEY_COMPACT_SEED,IRONLEY_COMPACT_TILE} from "./residence-room-plan.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE,wrapSourceX} from "./planet.ts";
@@ -34,6 +34,8 @@ export type GenericHomeDressingInput=Readonly<{
  /** Optional measured rectangular room or stock two-storey open hall. Other historical layouts retain
   * their existing plan dependencies and are admitted by the stream adapter. */
  roomKeys?:ReadonlySet<string>;
+ /** Canonical resident identity from the authorized native owner. */
+ layoutFacts?:ResidenceLayoutFacts;
 }>;
 export type GenericHomeDressingReceipt=ResidenceDressingPlacement & Readonly<{
  visual?:typeof BRIAR_ROUND_STOOL_VISUAL;
@@ -254,7 +256,78 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
  // original two placements unchanged for all other installed rooms.
  const stool=briarUpperStool(input,owner,out,outer,stage[1]);
  if(stool)out.push(stool);
- return scopedTwoFloors?out.filter(row=>input.roomKeys!.has(row.roomKey)):out;
+ // Keep Briar's already witnessed exact three-object installation unchanged.
+ // Other actual stock large-houses may enrich one admitted floor at a time.
+ const enriched=owner.interiorId===BRIAR_HOME?out:enrichStockTwoFloors(input,owner,outer,stage,out);
+ return scopedTwoFloors?enriched.filter(row=>input.roomKeys!.has(row.roomKey)):enriched;
+}
+
+
+
+/** Stock physical two-storey halls, not invented six-room partitions. Extra
+ * fixtures use measured slab panels and exact owner/role, immutable seed slots,
+ * a full-height perimeter veto, original occupied boxes, and actual swept
+ * contact on the central floor lane and existing stair transfer. */
+function enrichStockTwoFloors(input:GenericHomeDressingInput,owner:GenericHomeStamp,outer:Rect,
+ stage:readonly (readonly {rect:Rect;key:string;lift:number}[])[],old:readonly GenericHomeDressingReceipt[]):readonly GenericHomeDressingReceipt[]{
+ const {packet:p,source,inventory,layoutFacts}=input,shell=p.shell,id=layoutFacts?.identity;
+ if(shell.storeys!==2||shell.roomPlan||source.layoutHints?.houseType!=="large-house"||!inventory||
+   !id||id.code!==source.ownerId||id.homeOwner!==id.code||!source.interiorId.endsWith("/"+id.homeBuilding)||
+   shell.stairs.length!==1||shell.stairs[0].steps.length!==14)return old;
+ const out=[...old],w=outer[2]-outer[0],d=outer[3]-outer[1];
+ if(w<6.8||w>9||d<8||d>11)return old;
+ for(const floor of shell.floors){
+   const {level,yM:y}=floor,key=source.interiorId+"/FLOOR/"+level+"/OPEN-HALL";
+   if(input.roomKeys&&!input.roomKeys.has(key))continue;
+   const own=old.filter(r=>r.roomKey===key);
+   if(own.length!==1)continue;
+   const base=exclusionsAroundCuts(source,shell,outer,level,y,y+shell.clearHeightM),token={roomKey:key,storey:level};
+   const supports:DressingSupport[]=stage[level].map(q=>({...token,key:q.key,kind:"floor",y,contact:{x0:q.rect[0],z0:q.rect[1],x1:q.rect[2],z1:q.rect[3]}}));
+   const kinds:readonly SupplementalSlot[]=level===0?[
+     {kind:"trestle-table",zone:"living"},{kind:"carved-chair",zone:"living"},
+     ...(id.role==="artisan"||id.role==="blacksmith"?[{kind:"hearth-tool-basket",zone:"hearth-side"} as const]:
+         id.role==="innkeeper"||id.role==="trader"||id.role==="merchant"||id.role==="farmer"?[{kind:"food-hutch",zone:"larder"} as const]:[])
+   ]:[{kind:"sleeping-pallet",zone:"sleeping"}];
+   const added:GenericHomeDressingReceipt[]=[];
+   let placementHash=2166136261;
+   for(const c of owner.seed+"/"+owner.interiorId+"/"+level+"/"+id.role)placementHash=Math.imul(placementHash^c.charCodeAt(0),16777619);
+   const depthStart=(placementHash>>>0)%5;
+   for(const recipe of kinds){
+     const room:DressingRoom={key,storey:level,bounds:physicalVolume(outer,y,y+shell.clearHeightM),zones:[recipe.zone],condition:residenceCondition(source.interiorId)};
+     const anchors:DressingSlot[]=[];
+     // Fractional wall-side candidates preserve stable, seed-ranked slots.
+     // A full-height window veto is kept on both stock floors (no physical
+     // upstairs apertures yet). Real cutout panels veto unsupported furniture.
+     for(const [a,fx] of [.19,.81,.32,.68].entries())for(const [b,fz] of [.18,.82,.36,.64,.50].entries()){
+       const x=outer[0]+fx*w,z=outer[1]+fz*d,panel=stage[level].find(q=>contains(q.rect,[x,z,x,z]));
+       if(!panel)continue;
+       for(const direction of [0,1] as const)anchors.push({...token,key:"floor-set/"+recipe.kind+"/"+a+"/"+b+"/"+direction,
+         supportKey:panel.key,zone:recipe.zone,allowed:[recipe.kind],x,y,z,direction,priority:5-((b+depthStart)%5)});
+     }
+     if(recipe.kind==="carved-chair"){
+       const table=added.find(r=>r.recipe.key==="trestle-table");
+       if(table){const [x,,z]=table.centerM,b=table.bounds,gap=.43;
+         for(const [i,[sx,sz,direction]] of [[x,b.z0-gap,0],[b.x0-gap,z,1],[x,b.z1+gap,2],[b.x1+gap,z,3]].entries()){
+          const panel=stage[level].find(q=>contains(q.rect,[sx,sz,sx,sz]));if(panel)anchors.push({...token,key:"floor-set/table-seat/"+i,
+           supportKey:panel.key,zone:recipe.zone,allowed:[recipe.kind],x:sx,y,z:sz,direction:direction as 0|1|2|3,priority:20-i});
+         }
+       }
+     }
+     // Preserve the original occupied envelopes and test the actual shared
+     // body routes below; placement gap alone is not proof of access.
+     const fixtures:DressingExclusion[]=[...inventory.fixtures,...own.map(r=>r.bounds),...added.map(r=>r.bounds)].map(bounds=>({kind:"fixture",bounds}));
+     const [row]=planResidenceThemedDressing({seed:owner.seed,interiorId:owner.interiorId,room,supports,anchors,limit:1,exclusions:[...base,...fixtures]});
+     if(!row)continue;
+     const lift=stage[level].find(q=>q.key===row.supportKey)?.lift;if(lift===undefined)continue;
+     const [x,a,z]=row.centerM,sceneCenterM=[x,a+lift,z] as const,worldCenter=p.placement.toWorld(x,z,a+lift),
+       worldFront=p.placement.toWorld(x+Math.sin(row.yawRad),z+Math.cos(row.yawRad),a+lift);
+     if(![worldCenter,worldFront].every(v=>finite(v.x,v.y,v.z)))continue;
+     const grant={...row,owner,sceneCenterM,worldCenter,worldFront};
+     if(verifyStockFloorRoutes(p,level,[...own,...added,grant]))added.push(grant);
+   }
+   out.push(...added);
+ }
+ return out;
 }
 
 /** Geometry, roster and occupied bounds come from the same installed shell.

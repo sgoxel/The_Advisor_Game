@@ -87,3 +87,39 @@ export function retainedFixtureClearOfDoorSweep(portal:RoomPartition,
  }
  return true;
 }
+
+/** Only the requested real floor is considered. Sweep actual rotated native
+ * contact and conservative furniture boxes through the broad centre route and
+ * lateral landing connection; all stair-flight exclusions remain independent
+ * in the placement planner. No second floor furnishing generation is needed. */
+export function verifyStockFloorRoutes(packet:ResidenceTileShellPacket,level:number,fixtures:readonly GenericHomeDressingReceipt[]){
+ const {shell,placement,floor}=packet,slab=shell.floors[level],flight=shell.stairs[0];
+ if(shell.storeys!==2||shell.roomPlan||!slab||!flight||fixtures.length>5||fixtures.some(r=>r.storey!==level))return false;
+ const origin=placement.toWorld(0,0,0),frame=new LocalRenderFrame(origin.x,origin.z);
+ const point=(x:number,z:number,y=slab.yM)=>{
+   const w=placement.toWorld(x,z,y),r=frame.sourceToRender(w.x,w.z,w.y);
+   return {x:r.x*M,z:r.z*M,y:w.y};
+ };
+ const boxes=fixtures.map(({bounds:b})=>{
+   const q=[point(b.x0,b.z0,b.y0),point(b.x0,b.z1,b.y1),point(b.x1,b.z0,b.y0),point(b.x1,b.z1,b.y1)];
+   return {minX:Math.min(...q.map(p=>p.x)),maxX:Math.max(...q.map(p=>p.x)),minY:q[0].y,maxY:q[1].y,minZ:Math.min(...q.map(p=>p.z)),maxZ:Math.max(...q.map(p=>p.z))};
+ });
+ const contact=buildResidenceWalkContact(shell,floor.floorY,{project:point,
+   local:(x,z)=>placement.fromWorld({...frame.renderToSource(x/M,z/M),y:floor.floorY})},undefined,true,()=>boxes);
+ if(!contact)return false;
+ const height=floor.floorY+slab.yM,world=inspectionCollision({
+  supports:(x,z)=>contact.ground(x,z,INSPECTION_BODY.radiusM,height+.06)?.hit,solids:b=>contact.solids(b)
+ });
+ const [,near,,far]=shell.floors[0].panels[0],z=level===0?flight.startZM-.35:flight.endZM+.50;
+ const stairX=(flight.opening[0]+flight.opening[2])/2;
+ // Ground entrance and full central hall; upstairs full central hall and
+ // landing cross-route. Keep the contact at the same actual floor Y.
+ const testRoute=([a,b]:readonly [ReturnType<typeof point>,ReturnType<typeof point>])=>{
+   if(world.clear(a,b,INSPECTION_BODY)!==true||world.clear(b,a,INSPECTION_BODY)!==true)return false;
+   const steps=Math.ceil(Math.hypot(a.x-b.x,a.z-b.z)/.20);
+   for(let i=0;i<=steps;i++){const t=i/Math.max(1,steps),g=world.ground(a.x+(b.x-a.x)*t,a.z+(b.z-a.z)*t,INSPECTION_BODY.radiusM);
+    if(!g||Math.abs(g.heightM-height)>.06)return false;}
+   return true;
+ };
+ return testRoute([point(0,near+.82),point(0,far-.82)])&&(level===0?[.62,.66,.70,.74,.78,.82].some(z=>testRoute([point(0,z),point(stairX,z)])):testRoute([point(0,z),point(stairX,z)]));
+}

@@ -2556,6 +2556,7 @@ function tryResidenceOpen(){
     const generate=(roomKeys?:ReadonlySet<string>)=>packet.livedIn?residenceDressingRuntime(packet,installed,opened):
       packet.physicsProps?.length||!access.ok||access.scope!=="camera-only"?[]:
         planGenericHomeDressing({tile:owner.tile,packet,source,installed,opened,access,roomKeys,
+          layoutFacts:packet.shell.storeys===2&&source.ownerId?{identity:simulation.residentIdentityByCode(source.ownerId)}:undefined,
           inventory:{stamp:installed,complete:true,fixtures:[]}});
     shell.roomLightAccess=access.ok&&access.scope==="camera-only";
     shell.dressingStream=createResidenceDressingStream(packet,shell.id,generate,d=>{
