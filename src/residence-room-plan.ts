@@ -4,13 +4,19 @@ export interface RoomPartition {
   readonly doorKey: string;
   readonly floor: 0;
   readonly rooms: readonly [string, string];
+  /** Historic plane-coordinate field: on a legacy/Z wall it is Z; on an explicit X wall it is X. Do not read directly for hinges. */
   readonly z: number;
+  readonly axis?: "x"|"z";
   readonly span?: readonly [left: number, right: number];
   readonly opening: Readonly<{ left: number; right: number; height: number }>;
 }
 export interface ResidenceRoomPlan {
   readonly rooms: ReadonlyArray<Readonly<{ id: string; near: number; far: number; lateral?: readonly [number, number] }>>;
-  readonly layout?: "ironley-compact";
+  readonly layout?: "ironley-compact"|"circulation-rects";
+  /** Explicit common walk strips; no furniture can occupy these. */
+  readonly circulation?: readonly (readonly [number,number,number,number])[];
+  /** Additional continuous native partition rectangles. */
+  readonly solidWalls?: readonly (readonly [number,number,number,number])[];
   readonly divider?: readonly [left: number, near: number, right: number, far: number];
   readonly partitions: readonly RoomPartition[];
 }

@@ -1,3 +1,5 @@
+import {roomDoorCoordinates,roomDoorPoint,roomDoorPlayer,roomDoorApproach} from "./residence-door-frame.ts";
+import type {RoomPartition} from "./residence-room-plan.ts";
 import {ASH_DUNGEON_ID,ASH_DUNGEON_SECTION} from "./ash-dungeon-dressing.ts";
 import {undergroundEntranceEnd,pauseSurfacePresentation} from "./underground-surface-presentation.ts";
 import {prepareMineLookoutScope,mineLookoutNearHall,mineLookoutExterior,mineLookoutUniforms,type MineLookoutScope} from "./mine-portal-lookout.ts";
@@ -503,7 +505,7 @@ let pendingResidenceDoor:ResidenceDoorIntent|undefined;
 type ResidencePacket = NonNullable<ReturnType<typeof buildResidenceTileShell>>;
 let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:number;
   mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];geometry:Geometry;openedRooms:Set<string>;
-  hinges:Map<string,{entity:pc.Entity;state:RoomHinge;left:number;depth:number;width:number}>;
+  hinges:Map<string,{entity:pc.Entity;state:RoomHinge;portal:RoomPartition;width:number}>;
   exteriorHinge?:{entity:pc.Entity;state:RoomHinge;left:number;depth:number;width:number;contact:ReturnType<typeof prepareExteriorLeaf>;frame:LocalRenderFrame};
   placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;themedPacket?:ResidencePacket}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
@@ -2246,16 +2248,9 @@ function reachableInteriorDoor(view:InspectionSession,aimed=false){
   let result:{doorKey:string;distance:number}|undefined;
   for(const portal of draw.plan.roomPlan.partitions){
     if(draw.openedRooms.has(portal.doorKey))continue;
-    const centre=(portal.opening.left+portal.opening.right)/2;
-    const side=p.inwardM<portal.z?-1:1,distance=Math.hypot(p.acrossM-centre,p.inwardM-portal.z);
-    if(distance>1.6||Math.abs(p.acrossM-centre)>.63||(result&&distance>=result.distance))continue;
-    if(ahead){
-      const direction=ahead.inwardM-p.inwardM;
-      if(Math.abs(direction)<.05||Math.abs(view.pose.pitch)>.80)continue;
-      const t=(portal.z-p.inwardM)/direction,cross=p.acrossM+(ahead.acrossM-p.acrossM)*t;
-      if(t<=0||t>1.75||cross<portal.opening.left||cross>portal.opening.right)continue;
-    }
-    const target=draw.placement.toWorld(centre,portal.z+side*.52,p.aboveFloorM);
+    const approach=roomDoorApproach(portal,p,ahead,view.pose.pitch);
+    if(!approach||(result&&approach.distance>=result.distance))continue;
+    const distance=approach.distance,target=draw.placement.toWorld(approach.target.x,approach.target.z,p.aboveFloorM);
     const local=view.frame.sourceToRender(target.x,target.z,target.y),m=CANONICAL_METRES_PER_SOURCE_UNIT;
     if(view.world.clear(view.pose.feet,{x:local.x*m,z:local.z*m,y:target.y},INSPECTION_BODY)!==true)continue;
     result={doorKey:portal.doorKey,distance};
@@ -2296,11 +2291,8 @@ function updateResidenceRoomHinges(view:InspectionSession,dt:number,keys?:Inspec
       caveDidUpload();
     }
     if(Math.abs(p.aboveFloorM)>.35)continue;
-    const next=advanceRoomHinge(h.state,dt,{across:p.acrossM-h.left,depth:p.inwardM-h.depth,
-      dx:(probe.acrossM-p.acrossM)*10,dz:(probe.inwardM-p.inwardM)*10,
-      // The existing swept body is a horizontal square; its projection
-      // onto a rotated leaf can reach sqrt(2) times the half width.
-      radius:INSPECTION_BODY.radiusM*Math.SQRT2},h.width);
+    // A horizontal square swept body projects at most sqrt(2) times its half width.
+    const next=advanceRoomHinge(h.state,dt,roomDoorPlayer(h.portal,p,probe,INSPECTION_BODY.radiusM*Math.SQRT2),h.width);
     if(next.angle!==h.state.angle)h.entity.setLocalEulerAngles(0,next.angle,0);
     h.state=next;
   }
@@ -2317,7 +2309,7 @@ function offerResidenceDoor(aimedInteriorOnly=false){
     const g=draw.geometry,indices=g.indices.slice(range.start,range.end);
     const min=Math.min(...indices),max=Math.max(...indices)+1;
     const frame=new LocalRenderFrame(owner.tile.minX+owner.tile.size/2,owner.tile.minZ+owner.tile.size/2);
-    const at=draw.placement.toWorld(portal.opening.left,portal.z,0),pivot=frame.sourceToRender(at.x,at.z,at.y);
+    const hinge=roomDoorPoint(portal,portal.opening.left,0),at=draw.placement.toWorld(hinge.x,hinge.z,0),pivot=frame.sourceToRender(at.x,at.z,at.y);
     const positions=g.positions.slice(min*3,max*3);
     for(let i=0;i<positions.length;i+=3){positions[i]-=pivot.x;positions[i+1]-=pivot.y;positions[i+2]-=pivot.z;}
     for(let i=0;i<indices.length;i++)indices[i]-=min;
@@ -2333,8 +2325,9 @@ function offerResidenceDoor(aimedInteriorOnly=false){
     entity.setLocalPosition(pivot.x,pivot.y,pivot.z);
     const point=inspectionViewPoint(view.frame,view.pose);
     const player=draw.placement.fromWorld({...point,y:view.pose.feet.y});
-    draw.hinges.set(roomTarget.doorKey,{entity,state:startRoomHinge(player.inwardM,portal.z),
-      left:portal.opening.left,depth:portal.z,width:portal.opening.right-portal.opening.left});
+    const side=roomDoorCoordinates(portal,player);
+    draw.hinges.set(roomTarget.doorKey,{entity,state:startRoomHinge(side.normal,side.plane),
+      portal,width:portal.opening.right-portal.opening.left});
     owner.bytes+=bytes;draw.bytes+=bytes;cachedGeometryBytes+=bytes;
     caveDidUpload();
     return true;

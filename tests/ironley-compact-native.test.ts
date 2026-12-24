@@ -8,7 +8,7 @@ import {buildResidenceEntryPlan} from "../src/residence-entry-plan.ts";
 import {buildResidenceTileShell} from "../src/residence-tile-shell.ts";
 import {buildResidenceShellMesh} from "../src/residence-shell-mesh.ts";
 import {planResidenceShell} from "../src/residence-shell.ts";
-import {ROOM_HINGE_LIMIT_DEG,rotateRoomLeaf} from "../src/residence-door-hinge.ts";
+import {ROOM_HINGE_LIMIT_DEG,rotateRoomLeaf,startRoomHinge} from "../src/residence-door-hinge.ts";
 import {buildResidenceWalkContact} from "../src/residence-walk-contact.ts";
 import {LazySimulation} from "../src/simulation.ts";
 import {buildInspectionNativeIndex} from "../src/inspection-native-index.ts";
@@ -19,6 +19,9 @@ import {LocalRenderFrame} from "../src/render-frame.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M} from "../src/planet.ts";
 import {planGenericHomeDressing,verifyIronleyCompactHost} from "../src/residence-dressing-generic.ts";
 import {IRONLEY_COMPACT_ACTOR,IRONLEY_COMPACT_HOME,IRONLEY_COMPACT_TILE} from "../src/residence-room-plan.ts";
+import {roomDoorApproach,roomDoorCoordinates,roomDoorPlayer,roomDoorPoint} from "../src/residence-door-frame.ts";
+import {rectangularCirculationBounds} from "../src/residence-circulation-bounds.ts";
+import type {ResidenceRoomPlan} from "../src/residence-room-plan.ts";
 import type {TileGeometry} from "../src/geometry-core.ts";
 
 const x=-48946.87182514745,z=11613.9552240047;
@@ -176,5 +179,43 @@ test("native Ironley owner reaches each private room independently, retaining it
   const exit=walk(common.pose,start.feet);assert(exit.gap<.085);
   witnesses.push({door:door.doorKey,closedGap:shut.gap,roomGap:room.gap,exitGap:exit.gap});
  }
- t.diagnostic(JSON.stringify({packets:indices.size,footY:insideY,originalStance:plan.candidates[0],ownedFixtureCount:rows.length,witnesses}));
+ // Non-activated alternative on the very same actual native house packet.
+ // Both new X-facing doors use the real mesh/pivot and native collision,
+ // not a second stock doorway or a hypothetical unrelated rectangle.
+ const common=compact.rooms[0].id,privateA=compact.rooms[1].id,privateB=compact.rooms[2].id;
+ const alternative:ResidenceRoomPlan={layout:"circulation-rects",rooms:[
+  {id:common,near:0,far:2.9,lateral:[-3.2,3.2]},
+  {id:privateA,near:2.9,far:8.7,lateral:[-3.2,-.7]},
+  {id:privateB,near:2.9,far:8.7,lateral:[.7,3.2]},
+ ],circulation:[[-.7,0,.7,8.7]],solidWalls:[[-3.2,2.84,-.7,2.96],[.7,2.84,3.2,2.96]],partitions:[
+  {doorKey:common+"/x-left",floor:0,axis:"x",z:-.7,rooms:[common,privateA],span:[2.9,8.7],opening:{left:4.7,right:5.7,height:2.1}},
+  {doorKey:common+"/x-right",floor:0,axis:"x",z:.7,rooms:[common,privateB],span:[2.9,8.7],opening:{left:4.7,right:5.7,height:2.1}},
+ ]};
+ const shell={...p.shell,roomPlan:alternative},mesh=buildResidenceShellMesh(shell,(x,z,y)=>{const w=p.placement.toWorld(x,z,y);return ownerFrame.sourceToRender(w.x,w.z,w.y);},.035,true);
+ assert(mesh);assert.equal(mesh.roomLeaves.length,2);assert(mesh.roomLeaves.every(r=>r.end-r.start===36));assert.deepEqual(mesh.supports,p.mesh.supports);
+ const rects=rectangularCirculationBounds(alternative,[-3.2,0,3.2,8.7],shell.clearHeightM);assert(rects);
+ const rectRows=planGenericHomeDressing({...input,packet:{...p,shell,mesh}});assert(rectRows.length>0,"native measured rectangular rooms admit safe furniture");
+ for(const row of rectRows){const r=rects.rooms.find(v=>v.id===row.roomKey)!;assert(r&&row.bounds.x0>=r.rect[0]-.001&&row.bounds.x1<=r.rect[2]+.001&&row.bounds.z0>=r.rect[1]-.001&&row.bounds.z1<=r.rect[3]+.001);
+  assert(row.bounds.x1<-.7||row.bounds.x0>.7,"no furnishing in clear central route");}
+ assert.equal(rectangularCirculationBounds({...alternative,circulation:[[-2,3,0,8.7]]},[-3.2,0,3.2,8.7],shell.clearHeightM),undefined);
+ assert.equal(rectangularCirculationBounds({...alternative,partitions:[...alternative.partitions.slice(0,1),{...alternative.partitions[1],rooms:[privateA,privateB]}]},[-3.2,0,3.2,8.7],shell.clearHeightM),undefined);
+ const xFixtures=rectRows.map(({bounds:b})=>{const q=[point(b.x0,b.z0,b.y0),point(b.x0,b.z1,b.y1),point(b.x1,b.z0,b.y0),point(b.x1,b.z1,b.y1)];
+  return {minX:Math.min(...q.map(p=>p.x)),maxX:Math.max(...q.map(p=>p.x)),minY:q[0].y,maxY:q[1].y,minZ:Math.min(...q.map(p=>p.z)),maxZ:Math.max(...q.map(p=>p.z))};});
+ active=buildResidenceWalkContact(shell,p.floor.floorY,{project:point,local:(x,z)=>p.placement.fromWorld({...frame.renderToSource(x/M,z/M),y:p.floor.floorY})},key=>angles.get(key)??0,true,()=>xFixtures);assert(active);
+ const corridor=walk(start,point(0,5.35));assert(corridor.gap<.085,"native corridor accessible with both X leaves closed");
+ for(const [i,door] of alternative.partitions.entries()){
+  const player={acrossM:0,inwardM:5.35},c=roomDoorCoordinates(door,player),aim=roomDoorApproach(door,player,{acrossM:door.z*2,inwardM:5.35});
+  assert(aim&&Math.abs(aim.target.z-5.2)<1e-10,"normal aimed X-door offer");
+  assert(!roomDoorApproach(door,player,{acrossM:-door.z*2,inwardM:5.35}),"aim away does not offer");
+  assert.deepEqual(roomDoorPoint(door,door.opening.left,0),{x:door.z,z:door.opening.left});
+  const motion=roomDoorPlayer(door,player,{acrossM:door.z*.1,inwardM:5.4},.22);assert(motion.across>0&&Math.abs(motion.dx-.5)<1e-9);
+  const x=i===0?-1.45:1.45,goal=point(x,5.35);
+  assert(walk(corridor.pose,goal).gap>.70,"native X leaf blocks when closed");
+  const angle=startRoomHinge(c.normal,c.plane).target;angles.set(door.doorKey,angle);
+  const entered=walk(corridor.pose,goal);assert(entered.gap<.085,JSON.stringify({door,angle,entered}));
+  assert.equal(world.clear(point(0,5.35),point(-x,5.35),INSPECTION_BODY),false,"other X leaf stays closed");
+  const back=walk(entered.pose,point(0,5.35));assert(back.gap<.085);angles.clear();
+  assert(walk(back.pose,start.feet).gap<.085,"actual same native exterior return");
+ }
+ t.diagnostic(JSON.stringify({packets:indices.size,footY:insideY,originalStance:plan.candidates[0],ownedFixtureCount:rows.length,witnesses,axisXRectangularFixtureCount:rectRows.length}));
 });
