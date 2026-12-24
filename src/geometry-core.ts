@@ -1,3 +1,4 @@
+import {swampTerrainTint,type NativeSwampPigmentTile} from "./swamp-biome.ts";
 import type { StreetlampPoolAnchor } from "./streetlamp-local.ts";
 import type {ChimneyMouth} from "./chimney-smoke.ts";
 import { roadWidthM, roadNormalSource } from "./road-dimensions.ts";
@@ -488,7 +489,7 @@ export function closeDryReliefMidpointNeeded(
   return allDry && Math.abs(middle - (a + b + c + d) / 4) > 0.05;
 }
 
-export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrain?:boolean} = {}): TileGeometry {
+export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrain?:boolean;swamp?:NativeSwampPigmentTile} = {}): TileGeometry {
   if (!options.terrainOnly) registerContinuityPatch(t.minX + t.size / 2, t.minZ + t.size / 2);
   const terrain = new Builder(),
     structures = new Builder(),
@@ -563,10 +564,10 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
     // Every tint vertex was constructed by point() above: preserve the exact
     // original height, footprint and road flags for both tile kinds.
     const sampled = gridSamples.get(`${p[0]}/${p[2]}`)!;
-    return sampled.tint ?? (sampled.tint = terrainTint(
-      p[0], p[2], t.size, p[1], options.terrainOnly ? step : 0,
-      !options.terrainOnly, sampled.surface,
-    ));
+    if(sampled.tint)return sampled.tint;
+    const stock=terrainTint(p[0],p[2],t.size,p[1],options.terrainOnly?step:0,
+      !options.terrainOnly,sampled.surface);
+    return sampled.tint=options.swamp?swampTerrainTint(options.swamp,p[0],p[2],sampled.surface,stock):stock;
   };
   // Refine only sharp material boundaries. Four bounded subdivision levels keep
   // thin shore margins from being stretched across an entire coarse quad.

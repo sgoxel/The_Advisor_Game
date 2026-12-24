@@ -88,14 +88,14 @@ export function nativeSwampSampleAt(x:number,z:number):NativeSwampSample|undefin
   return {x,z,standDensity,groundY:ground.groundHeight,bank,
     wetness:swampWetness({ground,climate,standDensity,slope,bankEdgeSource:bank.edgeSource,floodStageY:bank.stageY})};
 }
-export type NativeSwampTile=Readonly<{
+export type NativeSwampPigmentTile=Readonly<{
   seed:string;key:string;minX:number;minZ:number;size:number;
-  theme:"wet-woodland"|"forest"|"other";samples:readonly NativeSwampSample[];
-  wetProbeCount:number;meanWetness:number;nativeTreeCount:number;
+  samples:readonly NativeSwampSample[];
+  wetProbeCount:number;meanWetness:number;
 }>;
 /** The nine exact samples share their perimeter with adjoining native fine
  * tiles. Theme categorization never clips pigment at tile boundaries. */
-export function planNativeSwampTile(tile:Tile):NativeSwampTile|undefined {
+export function planNativeSwampPigmentTile(tile:Tile):NativeSwampPigmentTile|undefined {
   const t=canonicalForestDressingTile(tile);if(!t)return;
   const samples:NativeSwampSample[]=[];
   for(let j=0;j<3;j++)for(let i=0;i<3;i++){
@@ -104,17 +104,35 @@ export function planNativeSwampTile(tile:Tile):NativeSwampTile|undefined {
   }
   const wetProbeCount=samples.filter(s=>s.wetness>=.25).length,
     meanWetness=samples.reduce((a,b)=>a+b.wetness,0)/SWAMP_TILE_PROBE_LIMIT;
-  // Do not relabel a clearing, water channel or a sparse fringe as dense swamp.
-  const nativeTreeCount=forestCoverForTile(t).patches.length;
   return {seed:WORLD_SEED,key:t.key,minX:t.minX,minZ:t.minZ,size:t.size,
-    theme:wetProbeCount>=5&&meanWetness>=.25&&nativeTreeCount>=4?"wet-woodland":nativeTreeCount?"forest":"other",
-    samples,wetProbeCount,meanWetness,nativeTreeCount};
+    samples,wetProbeCount,meanWetness};
+}
+/** Fast negative-only worker preflight. The square encloses every grid
+ * point plus its full supported river distance, so a dry rejection cannot
+ * cut a positive shared edge. Worker calls this just once per detail tile. */
+export function prepareNativeSwampPigment(tile:Tile):NativeSwampPigmentTile|undefined {
+  const t=canonicalForestDressingTile(tile);if(!t)return;
+  const r=MAX_FRESHWATER_DISTANCE_SOURCE;
+  if(!drainageSegmentsInBounds(t.minX-r,t.minZ-r,t.size+2*r).length)return;
+  const plan=planNativeSwampPigmentTile(t);
+  return plan&&plan.samples.some(s=>s.wetness>0)?plan:undefined;
+}
+export type NativeSwampTile=NativeSwampPigmentTile&Readonly<{
+  theme:"wet-woodland"|"forest"|"other";nativeTreeCount:number;
+}>;
+export function planNativeSwampTile(tile:Tile):NativeSwampTile|undefined {
+  const pigment=planNativeSwampPigmentTile(tile);if(!pigment)return;
+  // The renderer does not require a repeated forest tree enumeration.
+  // Biome/prop callers can instead use their canonical forest receipt.
+  const nativeTreeCount=forestCoverForTile(tile).patches.length;
+  return {...pigment,nativeTreeCount,
+    theme:pigment.wetProbeCount>=5&&pigment.meanWetness>=.25&&nativeTreeCount>=4?"wet-woodland":nativeTreeCount?"forest":"other"};
 }
 /** Render only native-owned dry terrain with interpolated pigment; the
  * current authoritative point is supplied by the terrain presenter so roads,
  * bridges, water and reservations remain untouched even between sample points.
  * No new texture, geometry, draw, water surface, collision or tree identity. */
-export function sampleSwampMaterial(tile:NativeSwampTile,x:number,z:number,ground:SwampGround,
+export function sampleSwampMaterial(tile:NativeSwampPigmentTile,x:number,z:number,ground:SwampGround,
   originalColor:RGB,originalRoughness:number,originalNormalStrength:number){
   const unchanged={color:originalColor,roughness:originalRoughness,normalStrength:originalNormalStrength,wetness:0};
   if(tile.seed!==WORLD_SEED||tile.samples.length!==SWAMP_TILE_PROBE_LIMIT||!permitsSwampGround(ground)||
@@ -127,6 +145,24 @@ export function sampleSwampMaterial(tile:NativeSwampTile,x:number,z:number,groun
   const s=(i:number,j:number)=>tile.samples[j*3+i].wetness;
   const w=lerp(lerp(s(i,j),s(i+1,j),tx),lerp(s(i,j+1),s(i+1,j+1),tx),tz);
   if(w<=1e-6||!Number.isFinite(w)||w>1)return unchanged;
-  const mud:RGB=[76,55,36],color=originalColor.map((c,i)=>Math.round(lerp(c,mud[i],w*.86))) as unknown as RGB;
+  // Existing terrain shader classifiers (both GLSL and WGSL) already have
+  // wet mud detail. This brown pigment stays in their mud saturation/luma band
+  // rather than accidentally selecting rock or desert dunes. Dry fringe blends.
+  const mud:RGB=[100,64,35],strength=1-(1-w)**3;
+  const color=originalColor.map((c,i)=>Math.round(lerp(c,mud[i],strength))) as unknown as RGB;
   return {color,roughness:lerp(originalRoughness,.47,w),normalStrength:lerp(originalNormalStrength,.34,w),wetness:w};
+}
+
+/** The render-channel result already carries these composed ground facts.
+ * Its public narrow type omits them; use an explicit structural check and
+ * fail closed if a future sparse channel ever stops supplying them. No
+ * additional native composed surface/slope request per emitted vertex. */
+export function swampTerrainTint(tile:NativeSwampPigmentTile|undefined,x:number,z:number,
+  surface:Pick<SwampGround,"groundHeight"|"groundMaterial"|"water"|"vegetationDensityScale">,
+  original:RGB):[number,number,number] {
+  const g=surface as Partial<SwampGround>;
+  if(!tile||!g.material||!g.traversal||typeof g.walkable!=="boolean"||
+    !("deckHeight" in g)||!("reservedUse" in g)||!("groundMaterialOwnerId" in g))
+    return [...original];
+  return [...sampleSwampMaterial(tile,x,z,g as SwampGround,original,.85,.5).color];
 }

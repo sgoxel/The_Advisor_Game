@@ -1,3 +1,4 @@
+import {swampTerrainTint,type NativeSwampPigmentTile} from "./swamp-biome.ts";
 import type { Geometry } from "./geometry.ts";
 import { landformAt, nearbyLandforms, wildernessTerrainAt } from './wilderness-terrain.ts';
 import { sourceUnitsPerMetreAt } from './physical-scale.ts';
@@ -191,19 +192,19 @@ type NaturalSurfaceMesh = {
 
 class NaturalSurfaceBudgetExceeded extends RangeError {}
 
-export function rebuildNaturalSurface(tile: Tile, original: Geometry): NaturalSurfaceMesh {
-  if (tile.size !== 256 && tile.size !== 512 && tile.size !== 1024 && tile.size !== 2048) return buildNaturalSurface(tile, original, false);
+export function rebuildNaturalSurface(tile: Tile, original: Geometry,swamp?:NativeSwampPigmentTile): NaturalSurfaceMesh {
+  if (tile.size !== 256 && tile.size !== 512 && tile.size !== 1024 && tile.size !== 2048) return buildNaturalSurface(tile, original, false,swamp);
   try {
-    return buildNaturalSurface(tile, original, true);
+    return buildNaturalSurface(tile, original, true,swamp);
   } catch (error) {
     // Forest refinement is optional: it cannot displace canonical shoreline,
     // bank or road geometry when the unchanged terrain budget is exhausted.
     if (!(error instanceof NaturalSurfaceBudgetExceeded)) throw error;
-    return buildNaturalSurface(tile, original, false);
+    return buildNaturalSurface(tile, original, false,swamp);
   }
 }
 
-function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment: boolean): NaturalSurfaceMesh {
+function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment: boolean,swamp?:NativeSwampPigmentTile): NaturalSurfaceMesh {
   const unchanged = {
     geometry: original,
     replaced: false,
@@ -299,7 +300,7 @@ function buildNaturalSurface(tile: Tile, original: Geometry, refineForestPigment
         return point.tint = natural.map((value,i)=>value+(shorelineSand[i]-value)*visibility);
       }
     }
-    if (point.wet !== "lake") return point.tint=natural;
+    if (point.wet !== "lake") return point.tint=swamp&&point.wet==="none"?swampTerrainTint(swamp,point.x,point.z,point.surface,natural):natural;
     const depth = Math.abs(shoreDistance(point));
     const broad = Math.sin(point.x * 1.27 + point.z * 0.53),
       small = Math.sin(point.x * 3.8 - point.z * 2.1 + broad * 0.8);
