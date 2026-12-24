@@ -36,7 +36,7 @@ export function buildMedievalWoodVariant(draw:MedievalWoodBuilder,kind:MedievalW
   case "plank-workbench":
    planks(.435,.13,.99,.96,5);
    for(const x of [-.40,.40]) for(const z of [-.35,.35])wood(x,-.052,z,.14,.896,.145,dark);
-   for(const z of [-.36,.36])wood(0,.293,z,.86,.145,.09,ash);
+   for(const z of [-.36,.36])wood(0,.298,z,.86,.145,.09,ash);
    planks(-.255,.09,.88,.72,4);
    wood(.35,.205,.419,.22,.16,.092,dark); metal(.35,.195,.467,.12,.035,.032,iron);
    break;

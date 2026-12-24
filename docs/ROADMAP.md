@@ -313,6 +313,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-028 — Ground braced wooden crate feet on their support plane](https://github.com/sgoxel/The_Advisor_Game/issues/1271)
 
+#### [WP-S010-005-029 — Reconnect detached details on five existing themed props](https://github.com/sgoxel/The_Advisor_Game/issues/1274)
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior

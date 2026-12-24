@@ -20,10 +20,10 @@ const oak:Colour=[167,110,59],stave:Colour=[129,81,45],smoke:Colour=[104,70,48],
 // Reserve a little area at axis closures rather than feeding zero-radius
 // quads to the shared flat-normal builder. The cap is visually closed.
 const R=.001;
-function handle(b:MedievalVesselBuilder,side:1|-1,y:number,z:number,join:number,outer:number,tall:number,thick:number,c:Colour,tex:number){
-  const span=outer-join;
+function handle(b:MedievalVesselBuilder,side:1|-1,y:number,z:number,join:number,outer:number,tall:number,thick:number,c:Colour,tex:number,upperJoin=join){
   for(const v of [-1,1]){
-    b.box(side*(join+outer)/2,y+v*(tall-thick)/2,z,span,thick,.083,c,tex);
+    const inner=v===1?upperJoin:join;
+    b.box(side*(inner+outer)/2,y+v*(tall-thick)/2,z,outer-inner,thick,.083,c,tex);
   }
   b.box(side*(outer-thick/2),y,z,thick,tall,.083,c,tex);
 }
@@ -51,8 +51,8 @@ function jug(b:MedievalVesselBuilder,kind:number){
       [.072,.36],[.194,.292],[.289,.19],[.433,.15],[.479,.186],[.5,.186],
       [.5,.115],[.44,.109],[.36,R]];
     b.pot(rings,10,(_s,r)=>[r===3||r===7||r===9?cream:r>=11?rust:terra,CLAY]);
-    handle(b,1,.17,0,.245,.477,.356,.068,rust,CLAY);
-    handle(b,-1,.17,0,.245,.477,.356,.068,rust,CLAY);
+    handle(b,1,.17,0,.245,.477,.356,.068,rust,CLAY,.16);
+    handle(b,-1,.17,0,.245,.477,.356,.068,rust,CLAY,.16);
   }else{
     const rings:readonly Ring[]=[[-.5,R],[-.5,.28],[-.415,.337],[-.34,.326],[-.31,.311],
       [.331,.343],[.382,.364],[.455,.367],[.5,.342],[.5,.272],[.42,.26],[-.34,.231],[-.34,R]];
