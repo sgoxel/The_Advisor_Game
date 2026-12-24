@@ -4,7 +4,10 @@ import type {Tile} from "./world-core.ts";
 import {FUNGAL_BUDGET} from "./fungal-biome.ts";
 export type FungalGroundSource=Readonly<{id:string;x:number;z:number;world:readonly[number,number,number];color:readonly[number,number,number];rangeM:number;intensity:number}>;
 export const EMPTY_FUNGAL_GROUND:readonly FungalGroundSource[]=Object.freeze([]);
-export const FUNGAL_GROUND_GAIN=.72;
+// Measured midnight A/B at .72 gave +1.76 display-luma around the actual
+// ground. Sixfold gain targets ~10.6/255 in the same local footprint, while
+// keeping the existing 3.5 m cutoff and smooth zero at its edge.
+export const FUNGAL_GROUND_GAIN=4.32;
 export const FUNGAL_GROUND_MAX=3;
 const valid=(l:FungalGroundSource)=>!!l.id&&[l.x,l.z,...l.world,...l.color,l.intensity,l.rangeM].every(Number.isFinite)&&
  l.rangeM===FUNGAL_BUDGET.lightRangeM&&l.intensity===FUNGAL_BUDGET.lightIntensity&&l.color.every(c=>c>=0&&c<=255);
@@ -57,7 +60,7 @@ export const FUNGAL_GROUND_GLSL=`
  if(fgCount>0.0){
   vec3 fgRgb=vec3(0.0);
   ${indices.map(i=>`if(fgCount>${i}.0) fgRgb+=fgContribution(vPositionW,fgPos${i},fgColor${i});`).join("\n  ")}
-  gl_FragColor.rgb+=max(vVertexColor.rgb*clamp(sdMul,vec3(0.3),vec3(1.3)),vec3(0.025))*fgRgb;
+  gl_FragColor.rgb+=max(vVertexColor.rgb*clamp(sdMul,vec3(0.3),vec3(1.3)),vec3(0.025))*min(fgRgb,vec3(1.6));
  }
 #endif
 `;
@@ -66,7 +69,7 @@ export const FUNGAL_GROUND_WGSL=`
  if(uniform.fgCount>0.0){
   var fgRgb=vec3f(0.0);
   ${indices.map(i=>`if(uniform.fgCount>${i}.0){ fgRgb+=fgContribution(vPositionW,uniform.fgPos${i},uniform.fgColor${i}); }`).join("\n  ")}
-  output.color=vec4f(output.color.rgb+max(vVertexColor.rgb*clamp(sdMul,vec3f(0.3),vec3f(1.3)),vec3f(0.025))*fgRgb,output.color.a);
+  output.color=vec4f(output.color.rgb+max(vVertexColor.rgb*clamp(sdMul,vec3f(0.3),vec3f(1.3)),vec3f(0.025))*min(fgRgb,vec3f(1.6)),output.color.a);
  }
 #endif
 `;

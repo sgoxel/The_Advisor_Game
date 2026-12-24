@@ -20,6 +20,8 @@ test("three-source bounded physical light and adjacent native tile scope with un
  assert.equal(groundFungalForTile(owner,[{...source,rangeM:40}]).length,0);
  const near=fungalGroundAttenuation(source,at(0,0,0)),mid=fungalGroundAttenuation(source,at(2,0,0));
  assert(near>mid&&mid>0&&near<FUNGAL_BUDGET.lightIntensity*FUNGAL_GROUND_GAIN);
+ assert.equal(FUNGAL_GROUND_GAIN,4.32); // prior measured .72 gave 1.76/255; target ~10.6 before actual night proof
+ assert.equal(fungalGroundAttenuation(source,at(3.51,0,0)),0);
  assert.equal(fungalGroundAttenuation(source,at(3.5,0,0)),0);assert.equal(fungalGroundAttenuation(source,at(0,1,0)),0);
  const params=new Map<string,unknown>(),mesh={setParameter(n:string,v:number|number[]){params.set(n,v);}};
  applyFungalGround(mesh,[source]);assert.equal(params.get("fgCount"),1);

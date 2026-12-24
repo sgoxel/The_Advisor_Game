@@ -1,3 +1,4 @@
+import {isLuminousFungalCap,FUNGAL_CAP_EMISSION_GLSL,FUNGAL_CAP_EMISSION_WGSL,FUNGAL_OMNI_GAIN} from "./fungal-light-tone.ts";
 import {EMPTY_FUNGAL_GROUND,type FungalGroundSource} from "./fungal-ground-light.ts";
 import * as pc from "playcanvas";
 import {selectResidenceLight,type ResidenceLight} from "./residence-room-light.ts";
@@ -44,6 +45,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  root.enabled=false;parent.addChild(root);
  let surface:ReturnType<typeof createMedievalPropSurface>|undefined;
  const mineMaterials=new Map<number,pc.StandardMaterial>();
+ let luminousCapMaterial:pc.StandardMaterial|undefined;
  let pendantMaterial:pc.StandardMaterial|undefined,pendantLight:pc.Entity|undefined,pendantId:string|undefined;
  const fungalLights:pc.Entity[]=[];let fungalLightIds:string[]=[],fungalCandidates:readonly ForestFungalWorldLight[]=[];
  let groundLights=EMPTY_FUNGAL_GROUND,groundKey="";
@@ -114,6 +116,14 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
       `void getEmission(){dEmission=vec3(1.7,.98,.31)*smoothstep(.36,.65,vVertexColor.r);}`);
     pendantMaterial.update();}
    material=pendantMaterial;
+  }
+  if(isLuminousFungalCap(first.row.art)){
+   if(!luminousCapMaterial){luminousCapMaterial=surface.material.clone();luminousCapMaterial.name="Shared luminous mushroom caps";
+    luminousCapMaterial.emissive.set(1,1,1);luminousCapMaterial.emissiveVertexColor=true;luminousCapMaterial.emissiveVertexColorChannel="rgb";
+    luminousCapMaterial.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("emissivePS",FUNGAL_CAP_EMISSION_GLSL);
+    luminousCapMaterial.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("emissivePS",FUNGAL_CAP_EMISSION_WGSL);
+    luminousCapMaterial.update();}
+   material=luminousCapMaterial;
   }
   const instance=new pc.MeshInstance(mesh,material);
   const buffer=new pc.VertexBuffer(device,format,1,{usage:pc.BUFFER_DYNAMIC});
@@ -224,7 +234,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   for(let i=0;i<lights.length;i++){
    const l=lights[i];let e=fungalLights[i];
    if(!e){e=new pc.Entity("Shared fungal light",app);e.addComponent("light",{type:"omni",castShadows:false,layers:[pc.LAYERID_WORLD],range:elevationToRenderY(l.rangeM)});root.addChild(e);fungalLights[i]=e;}
-   const p=frame.sourceToRender(l.x,l.z,l.y);e.setLocalPosition(p.x,p.y,p.z);e.light!.color=new pc.Color(l.color[0]/255,l.color[1]/255,l.color[2]/255);e.light!.intensity=l.intensity;e.enabled=true;
+   const p=frame.sourceToRender(l.x,l.z,l.y);e.setLocalPosition(p.x,p.y,p.z);e.light!.color=new pc.Color(l.color[0]/255,l.color[1]/255,l.color[2]/255);e.light!.intensity=l.intensity*FUNGAL_OMNI_GAIN;e.enabled=true;
   }
   for(let i=lights.length;i<fungalLights.length;i++)fungalLights[i].enabled=false;fungalLightIds=lights.map(l=>l.id);
   if(lights.length||groundLights.length){
@@ -240,7 +250,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  function dispose(){
   if(disposed)return;disposed=true;app.off("destroy",dispose);
   for(const [key,b] of groups)release(key,b);
-  root.destroy();pendantMaterial?.destroy();for(const m of mineMaterials.values())m.destroy();mineMaterials.clear();surface?.dispose();surface=undefined;
+  root.destroy();luminousCapMaterial?.destroy();pendantMaterial?.destroy();for(const m of mineMaterials.values())m.destroy();mineMaterials.clear();surface?.dispose();surface=undefined;
   dimensions.clear();sources.clear();active.clear();stats.clear();buckets.clear();nextOwned=0;
  }
  app.once("destroy",dispose);
