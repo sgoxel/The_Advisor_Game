@@ -11,6 +11,7 @@ import { FPS_FOREST_PROMOTION_MS,forestPromotionIndexCount } from "./fps-forest-
 import { INTERIOR_PREWARM_RADIUS_M, InteriorPrewarmResidency } from "./interior-prewarm.ts";
 import { caveSurfaceApproach,type CaveMouthReceipt } from "./cave-mouth-approach.ts";
 import { planCaveInterior,nearbyCaveSections,type CaveInteriorPlan } from "./cave-room-plan.ts";
+import {prepareFirstMineExtension,type PreparedMineExtension} from "./mine-expansion-native.ts";
 import { MINE_ENTRY_VERSION,planMineInterior,streamedMineSections,mineStreamFootprintReady,type MinePlan } from "./mine-route-plan.ts";
 import { buildMineShell } from "./mine-shell-geometry.ts";
 import { SUNKEN_STAIR_VERSION } from "./sunken-stair-approach.ts";
@@ -489,7 +490,7 @@ type CaveDraw={
   motion?:ReturnType<typeof cavePhysicalMovement>;currentSection:string;sectionSignature:string;sectionBytes:number;surfaceEntranceEndM?:number;mineLookout?:MineLookoutScope;
 };
 let pendingCaveDoor:CaveTarget|undefined, caveDraw:CaveDraw|undefined, caveFailure:CaveTarget|undefined;
-let nextCaveSectionCheck=0,nextCavePacketAttempt=0,deepSurfacePaused=false;
+let nextCaveSectionCheck=0,nextCavePacketAttempt=0,nextMineExtensionProbe=0,deepSurfacePaused=false;
 let stairSkirtDraw:CaveDraw|undefined, stairSkirtRebase=-1;
 let stairApertureDraw:CaveDraw|undefined,stairApertureRebase=-1;
 const inactiveStairSkirt=new Float32Array(4);
@@ -2846,14 +2847,18 @@ function syncCaveDoor(){
     }
     if(performance.now()<nextCaveSectionCheck)return;
     nextCaveSectionCheck=performance.now()+180;
-    let sectionId:string,selected:readonly string[];
+    let sectionId:string,selected:readonly string[],retryExtension=false;
     if(d.target.kind==="mine"){
       // The installed grid (not Euclidean room proximity) identifies which
       // section actually owns this floor. The three-link lookahead was
       // committed before the entry opened; moving one room preloads the
       // next window while both contact and visible geometry remain intact.
       const native=d.themedSection.localGround(p.acrossM,p.inwardM,d.target.receipt.interiorId);
-      if(!native||native.owner===d.currentSection||!d.themedSection.loadedSectionIds.includes(native.owner))return;
+      if(!native||!d.themedSection.loadedSectionIds.includes(native.owner))return;
+      retryExtension=!d.themedSection.extensionId&&d.target.receipt.interiorId===
+        "ADVISOR-0126-ALDERWICK/COUNTRYSIDE/-194/30/0/ENTRANCE"&&native.owner.endsWith("/MINE/WORK")&&performance.now()>=nextMineExtensionProbe;
+      if(native.owner===d.currentSection&&!retryExtension)return;
+      if(retryExtension)nextMineExtensionProbe=performance.now()+2500;
       sectionId=native.owner;
       selected=streamedMineSections(d.plan,sectionId);
     }else{
@@ -2867,12 +2872,12 @@ function syncCaveDoor(){
     }
     if(!selected.includes(sectionId))return;
     const signature=[...selected].sort().join("|");
-    if(signature===d.sectionSignature){d.currentSection=sectionId;return;}
+    if(signature===d.sectionSignature&&!retryExtension){d.currentSection=sectionId;return;}
     // Don't rebuild a packet when even a free upload cannot be admitted.
     // The old frontier remains a real physical blocker if the budget stalls.
     if(!caveUploadBudget(0))return;
     const next=d.packet.section(selected);
-    if(!next||next.loadedSectionKey!==signature||
+    if(!next||(retryExtension&&signature===d.sectionSignature&&!next.extensionId)||next.loadedSectionKey!==signature||
        !next.contact.ground(view.pose.feet.x,view.pose.feet.z,d.target.receipt.interiorId,view.pose.feet.y+.03))return;
     if(d.target.kind==="mine"&&(next.localGround(p.acrossM,p.inwardM,d.target.receipt.interiorId)?.owner!==sectionId||
        !mineStreamFootprintReady(view.pose.feet,INSPECTION_BODY.radiusM,
@@ -2921,8 +2926,24 @@ function syncCaveDoor(){
     const plan=mine?.shell??stair??(pending.kind==="cave"&&"cave" in readyPlan?readyPlan.cave:undefined);
     if(!plan)return;
     if(!caveUploadBudget(source.bytes*2))return;
+    // The first expansion is admitted only once real current native terrain
+    // indices above all its cells agree. Preserve the original closed WORK
+    // face while data is unavailable; retry when the ordinary viewer reaches WORK.
+    let mineExpansion:PreparedMineExtension|undefined;
+    const mineRoofFrames=new Map<string,LocalRenderFrame>();
+    const nativeRoof=(x:number,z:number)=>{
+      const tile=inspectionTile(x,z),row=tile&&tileCache.get(tile.key);
+      if(!tile||!row?.entity.enabled||row.kind!=="detail"||row.workerSeed!==WORLD_SEED||!row.entity.findByName("terrain")?.enabled)return;
+      const index=inspectionDetail?.get(tile.key,row.serial);if(!index)return;
+      let f=mineRoofFrames.get(tile.key);if(!f){f=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2);mineRoofFrames.set(tile.key,f);}
+      const r=f.sourceToRender(x,z);
+      return index.support(r.x*CANONICAL_METRES_PER_SOURCE_UNIT,r.z*CANONICAL_METRES_PER_SOURCE_UNIT)?.heightM;
+    };
     const packet=prepareCaveMouthPacket(owner.tile,source.data,source.topVertices,pending.receipt,plan,view.frame,
-      pending.kind,mine?(_plan,ids)=>buildMineShell(mine,ids):stair?buildSunkenStairShell:undefined);
+      pending.kind,mine?(_plan,ids)=>{
+        if(ids.includes(mine.workChamber)&&!mineExpansion)mineExpansion=prepareFirstMineExtension(WORLD_SEED,pending.receipt,nativeRoof);
+        return buildMineShell(mine,ids,mineExpansion);
+      }:stair?buildSunkenStairShell:undefined);
     const terrain=(owner.entity.findByName("terrain") as pc.Entity|null)?.render?.meshInstances[0],
       structure=(owner.entity.findByName("structures") as pc.Entity|null)?.render?.meshInstances[0]?.mesh;
     if(!packet||!terrain?.mesh||!structure){fail();return;}
@@ -6798,7 +6819,7 @@ async function start() {
         const frame=inspection?.frame,d=currentCaveDraw(frame);
         return {opened:d?.open??false,section:d?.currentSection??null,side:d?.motion?.currentSide()??"surface",
           mouth:d?.target.receipt.interiorId??pendingCaveDoor?.receipt.interiorId??null,
-          geometryPrepared:Boolean(d?.terrainCut&&d?.shell),serial:d?.target.serial??null,surfacePaused:deepSurfacePaused,sunShadows:sun.light!.castShadows,
+          geometryPrepared:Boolean(d?.terrainCut&&d?.shell),extensionId:d?.themedSection.extensionId??null,serial:d?.target.serial??null,surfacePaused:deepSurfacePaused,sunShadows:sun.light!.castShadows,
           pending:Boolean(pendingCaveDoor),failure:caveFailure?.receipt.interiorId??null,
           lookout:currentMineLookout()?.mouth.interiorId??null,lookoutCoverageReady:Boolean(currentMineLookoutUniforms()),
           lookoutCoarseBackfaceCull:coarseTerrainMaterial?.cull===pc.CULLFACE_BACK,

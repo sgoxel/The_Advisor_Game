@@ -12,6 +12,7 @@ import {buildCaveTerrainVariant} from "./cave-terrain-variant.ts";
 import {withoutCaveLeaf,type UndergroundMouthKind} from "./cave-open-packet.ts";
 import {buildCaveShell,CAVE_CELL_M} from "./cave-shell-mesh.ts";
 import {KERRAN_CAVE_TORCH_ID,bakeKerranCaveTorches,kerranTorchKeepout,planKerranCaveTorches} from "./kerran-cave-torch-pilot.ts";
+import type {buildMineShell} from "./mine-shell-geometry.ts";
 import {readStockMineTimber} from "./mine-shell-geometry.ts";
 import {streamedMineSections} from "./mine-route-plan.ts";
 import {shallowMineLanternRoute,planShallowMineLanterns,bakeShallowMineLanterns,mineWorkPropLightTier} from "./mine-lantern-pilot.ts";
@@ -121,9 +122,11 @@ export function prepareCaveMouthPacket(
     const timber=kind==="mine"?readStockMineTimber(shell):undefined;
     const mineLanterns=canMineLantern&&authenticIds&&timber&&nativeKeepouts?
       planShallowMineLanterns(plan,loadedSectionIds,timber,(x,z)=>shell.ground(x,z,plan.interiorId),nativeKeepouts,shell.loadedNativeWall):undefined;
+    const expansion=kind==="mine"?(shell as NonNullable<ReturnType<typeof buildMineShell>>).extension:undefined;
+    const actualMineLanterns=mineLanterns&&expansion?[...mineLanterns,...expansion.lanterns]:mineLanterns;
     const mineBake=canMineLantern&&Boolean(timber);
     const source=torchGround?mossTorchDecoration(shell.geometry,torchGround.heightM+MOSS_TORCH.aboveFloor):
-      mineBake?bakeShallowMineLanterns(shell.geometry,mineLanterns??[],(x,z)=>Boolean(shell.ground(x,z,plan.interiorId)),timber??[],shell.supports):
+      mineBake?bakeShallowMineLanterns(shell.geometry,actualMineLanterns??[],(x,z)=>Boolean(shell.ground(x,z,plan.interiorId)),timber??[],shell.supports):
       lighting?bakeKerranCaveTorches(shell.geometry,pilotTorches,(x,z)=>{
         const owner=shell.ground(x,z,plan.interiorId)?.owner;
         return owner&&lighting.owners.has(owner)?owner:undefined;
@@ -145,7 +148,7 @@ export function prepareCaveMouthPacket(
       certifyCaveDressingNativeFixtures(shellKind,loadedSectionIds,[...nativeKeepouts,...pilotTorches.map(kerranTorchKeepout),...(mineLanterns??[]).map(l=>l.keepout)],
         timber??[],pilotTorches.length?"kerran-baked":mineLanterns?.length?"mine-baked":"none",Boolean(mineLanterns?.some(l=>l.wallCell))):undefined;
     const result={contact,geometry:{...source,positions:pos,normals:norm},localGround:shell.ground,
-      loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|"),nativeFixtures,pilotTorches,mineLanterns:mineLanterns??[],hasBakedTorchMaterial:!!lighting,hasMineLanternMaterial:mineBake};
+      loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|"),nativeFixtures,pilotTorches,mineLanterns:actualMineLanterns??[],extensionId:expansion?.chunkId,hasBakedTorchMaterial:!!lighting,hasMineLanternMaterial:mineBake};
     if(nativeFixtures)authoredSections.set(result,nativeFixtures);
     if(kind==="sunken-stair"&&createSection===buildSunkenStairShell&&
        plan.recipeVersion===SUNKEN_STAIR_VERSION&&mouth.interiorId===ASH_DUNGEON_ID&&!torchGround&&

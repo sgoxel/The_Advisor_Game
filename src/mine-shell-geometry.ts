@@ -1,3 +1,4 @@
+import {appendFirstMineExtension,type PreparedMineExtension} from "./mine-expansion-native.ts";
 import type {Geometry} from "./geometry-core.ts";
 import {buildCaveShell} from "./cave-shell-mesh.ts";
 import {caveFloorAtDepth} from "./cave-room-plan.ts";
@@ -18,12 +19,14 @@ export const readStockMineTimber=(shell:object)=>stockTimber.get(shell);
  * braces are physical faces in the same mesh used by the collision caster,
  * and never tagged as floors. No rail is removed, and no outside terrain
  * render data is mutated. */
-export function buildMineShell(plan:MinePlan,activeSectionIds:readonly string[]){
- const shell=buildCaveShell(plan.shell,activeSectionIds);
- if(!shell)return;
+export function buildMineShell(plan:MinePlan,activeSectionIds:readonly string[],admission?:PreparedMineExtension){
+ const native=buildCaveShell(plan.shell,activeSectionIds);
+ if(!native)return;
+ const extended=admission&&appendFirstMineExtension(native,admission,activeSectionIds);
+ const shell=extended??native;
  const geometry=shell.geometry,frames=plan.braces.filter(f=>activeSectionIds.includes(f.section));
  if(!frames.length){
-  const result={...shell,braces:[]};stockTimber.set(result,noTimber);return result;
+  const result={...shell,extension:extended?.extension,braces:[]};stockTimber.set(result,noTimber);return result;
  }
  if(frames.length>8)return;
  const positions:number[]=[],normals:number[]=[],colors:number[]=[],indices:number[]=[];
@@ -61,7 +64,7 @@ export function buildMineShell(plan:MinePlan,activeSectionIds:readonly string[])
  };
  const braced:Geometry={positions:expand(geometry.positions,positions),normals:expand(geometry.normals,normals),
   colors:expand(geometry.colors,colors),indices:expand(geometry.indices,indices)};
- const result={...shell,geometry:braced,braces:frames};
+ const result={...shell,extension:extended?.extension,geometry:braced,braces:frames};
  stockTimber.set(result,Object.freeze(occupied));
  return result;
 }
