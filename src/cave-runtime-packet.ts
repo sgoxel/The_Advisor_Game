@@ -13,6 +13,7 @@ import {withoutCaveLeaf,type UndergroundMouthKind} from "./cave-open-packet.ts";
 import {buildCaveShell,CAVE_CELL_M} from "./cave-shell-mesh.ts";
 import {KERRAN_CAVE_TORCH_ID,bakeKerranCaveTorches,kerranTorchKeepout,planKerranCaveTorches} from "./kerran-cave-torch-pilot.ts";
 import {readStockMineTimber} from "./mine-shell-geometry.ts";
+import {shallowMineLanternRoute,planShallowMineLanterns,bakeShallowMineLanterns} from "./mine-lantern-pilot.ts";
 import {isMossVisualPilot,MOSS_TORCH,mossTorchDecoration} from "./moss-cave-visual.ts";
 import {buildCaveContact} from "./cave-shell-contact.ts";
 import {CAVE_FLOOR_GRADE,caveFloorAtDepth,nearbyCaveSections,type CaveInteriorPlan} from "./cave-room-plan.ts";
@@ -83,6 +84,7 @@ export function prepareCaveMouthPacket(
   const canPilot=kind==="cave"&&createSection===buildCaveShell&&mouth.interiorId===KERRAN_CAVE_TORCH_ID&&
     nativeKeepouts?.length===1&&nativeKeepouts[0].kind==="portal";
   let torchPlan:ReturnType<typeof planKerranCaveTorches>|null=null;
+  const canMineLantern=kind==="mine"&&Boolean(shallowMineLanternRoute(plan));
   const section=(ids:readonly string[])=>{
     const shell=createSection(plan,ids);
     const contact=shell&&buildCaveContact(shell,movement);
@@ -113,7 +115,12 @@ export function prepareCaveMouthPacket(
     }
     const lighting=canPilot&&authenticIds?torchPlan:undefined;
     const pilotTorches=lighting?.lamps.filter(l=>shell.loadedNativeWall(...l.cell)===l.owner)??[];
+    const timber=kind==="mine"?readStockMineTimber(shell):undefined;
+    const mineLanterns=canMineLantern&&authenticIds&&timber&&nativeKeepouts?
+      planShallowMineLanterns(plan,loadedSectionIds,timber,(x,z)=>shell.ground(x,z,plan.interiorId),nativeKeepouts):undefined;
+    const mineBake=canMineLantern&&Boolean(timber);
     const source=torchGround?mossTorchDecoration(shell.geometry,torchGround.heightM+MOSS_TORCH.aboveFloor):
+      mineBake?bakeShallowMineLanterns(shell.geometry,mineLanterns??[],(x,z)=>Boolean(shell.ground(x,z,plan.interiorId)),timber??[]):
       lighting?bakeKerranCaveTorches(shell.geometry,pilotTorches,(x,z)=>{
         const owner=shell.ground(x,z,plan.interiorId)?.owner;
         return owner&&lighting.owners.has(owner)?owner:undefined;
@@ -130,13 +137,12 @@ export function prepareCaveMouthPacket(
     }
     // Only supported stock shell producers can certify their fixtures. An
     // override, stepped shell or shell with an injected light is not safe.
-    const timber=kind==="mine"?readStockMineTimber(shell):undefined;
     const shellKind=kind==="cave"&&createSection===buildCaveShell?"stock-cave":timber?"stock-mine":undefined;
-    const nativeFixtures=shellKind&&nativeKeepouts&&!torchGround&&authenticIds?
-      certifyCaveDressingNativeFixtures(shellKind,loadedSectionIds,[...nativeKeepouts,...pilotTorches.map(kerranTorchKeepout)],
-        timber??[],pilotTorches.length?"kerran-baked":"none"):undefined;
+    const nativeFixtures=shellKind&&nativeKeepouts&&!torchGround&&authenticIds&&(!canMineLantern||mineLanterns!==undefined)?
+      certifyCaveDressingNativeFixtures(shellKind,loadedSectionIds,[...nativeKeepouts,...pilotTorches.map(kerranTorchKeepout),...(mineLanterns??[]).map(l=>l.keepout)],
+        timber??[],pilotTorches.length?"kerran-baked":mineLanterns?.length?"mine-baked":"none"):undefined;
     const result={contact,geometry:{...source,positions:pos,normals:norm},localGround:shell.ground,
-      loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|"),nativeFixtures,pilotTorches,hasBakedTorchMaterial:!!lighting};
+      loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|"),nativeFixtures,pilotTorches,mineLanterns:mineLanterns??[],hasBakedTorchMaterial:!!lighting||mineBake};
     if(nativeFixtures)authoredSections.set(result,nativeFixtures);
     if(kind==="sunken-stair"&&createSection===buildSunkenStairShell&&
        plan.recipeVersion===SUNKEN_STAIR_VERSION&&mouth.interiorId===ASH_DUNGEON_ID&&!torchGround&&

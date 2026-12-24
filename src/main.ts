@@ -5446,7 +5446,8 @@ async function start() {
       }
     }else if(section.nativeFixtures?.shell!==(draw.target.kind==="mine"?"stock-mine":"stock-cave")||
       (section.nativeFixtures.stockLights!=="none"&&
-       !(section.nativeFixtures.stockLights==="kerran-baked"&&section.pilotTorches.length>0))){
+       !(section.nativeFixtures.stockLights==="kerran-baked"&&section.pilotTorches.length>0)&&
+       !(section.nativeFixtures.stockLights==="mine-baked"&&section.mineLanterns.length>0))){
       cachedCaveThemed=undefined;return;
     }
     if(cachedCaveThemed?.draw===draw&&cachedCaveThemed.section===section&&cachedCaveThemed.id===id)return cachedCaveThemed.source;
