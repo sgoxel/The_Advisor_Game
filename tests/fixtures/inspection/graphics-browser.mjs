@@ -80,7 +80,7 @@ try {
   assert.equal(entered.fps.farM,1000);
   assert.equal(entered.fps.shadowDistanceM,60);
   assert.equal(entered.graphics.preferences.quality,"auto");
-  assert.equal(entered.fps.fovDeg,mobile?124:2*Math.atan(9/16)*180/Math.PI);
+  assert.equal(entered.fps.fovDeg,mobile?2*Math.atan(landscape.height/landscape.width)*180/Math.PI:2*Math.atan(9/16)*180/Math.PI);
   assert.equal(entered.pointer,mobile?null:"world");
   proof.entered=entered;
   proof.default995m=coverageAt(entered,995);
