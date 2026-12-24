@@ -1,3 +1,5 @@
+import {EMPTY_FUNGAL_GROUND,groundFungalForTile,applyFungalGround} from "./fungal-ground-light.ts";
+import {installFungalGroundTerrain} from "./surface-presentation.ts";
 import {FOREST_BIOME_RELEASE_SEED,marshReleaseOwner,fungalForestReleaseOwner} from "./forest-biome-release.ts";
 import {seededResidenceLayoutPilot,eligibleSeededResidenceLayout} from "./residence-seeded-layout.ts";
 import {roomDoorCoordinates,roomDoorPoint,roomDoorPlayer,selectReachableRoomDoor} from "./residence-door-frame.ts";
@@ -4827,6 +4829,7 @@ async function start() {
   residenceGlassMaterial.cull=pc.CULLFACE_NONE;
   residenceGlassMaterial.update();
   terrainMaterial = createTerrainMaterial(globe.surface);
+  installFungalGroundTerrain(terrainMaterial);
   forestTerrainMaterial = createTerrainMaterial(globe.surface, true);
   midForestTerrainMaterial = createTerrainMaterial(globe.surface, true);
   coarseTerrainMaterial = createTerrainMaterial(globe.surface,false,true);
@@ -5728,6 +5731,24 @@ async function start() {
   const allowMarketDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("market-dressing")!=="off";
   let themedScene:ReturnType<typeof createThemedWorldScene>|undefined,themedRequested=false;
   let themedPriorityFrame=0;
+  let fungalGroundLast=EMPTY_FUNGAL_GROUND,fungalGroundKeys:readonly string[]|undefined,fungalGroundUpload=-1;
+  let fungalGroundMeshes=new Set<pc.MeshInstance>();
+  function syncFungalGround(){
+    const lights=themedScene?.activeFungalGround()??EMPTY_FUNGAL_GROUND;
+    if(!lights.length&&!fungalGroundMeshes.size)return;
+    if(lights===fungalGroundLast&&activeKeys===fungalGroundKeys&&meshGroupUploads===fungalGroundUpload)return;
+    fungalGroundLast=lights;fungalGroundKeys=activeKeys;fungalGroundUpload=meshGroupUploads;
+    const next=new Set<pc.MeshInstance>();
+    if(lights.length)for(const key of activeKeys){
+      const r=tileCache.get(key);if(!r?.entity.enabled||r.kind!=="detail"||r.workerSeed!==WORLD_SEED||r.tile.size!==2)continue;
+      const local=groundFungalForTile(r.tile,lights);if(!local.length)continue;
+      const child=r.entity.findByName("terrain") as pc.Entity|null,mesh=child?.render?.meshInstances[0];
+      if(!child?.enabled||!mesh?.visible||mesh.material!==terrainMaterial)continue;
+      applyFungalGround(mesh,local);next.add(mesh);
+    }
+    for(const mesh of fungalGroundMeshes)if(!next.has(mesh))applyFungalGround(mesh,EMPTY_FUNGAL_GROUND);
+    fungalGroundMeshes=next;
+  }
   let bounceKey="",bounceReceipt:{id:string;roomKey:string;owner:string}|undefined;
   let residenceSourceRoster:readonly ThemedWorldSource[]=[];
   let caveThemedSerial=0;
@@ -5932,6 +5953,7 @@ async function start() {
     }
     themedScene?.update(sources,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,graphicsPreferences.quality,
       uploadsThisFrame<streamingBudget.maxUploadsPerFrame);
+    syncFungalGround();
     // Only the actually admitted, current room light can supply shell bounce.
     // Update its small uniform receipt once on switch, room/owner or frame rebase.
     const activeLamp=themedScene?.activeResidenceLightId(),house=residenceDraw;

@@ -1,3 +1,4 @@
+import {EMPTY_FUNGAL_GROUND,type FungalGroundSource} from "./fungal-ground-light.ts";
 import * as pc from "playcanvas";
 import {selectResidenceLight,type ResidenceLight} from "./residence-room-light.ts";
 import {activeForestFungalLights,type ForestFungalWorldLight} from "./forest-fungal-runtime.ts";
@@ -45,6 +46,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  const mineMaterials=new Map<number,pc.StandardMaterial>();
  let pendantMaterial:pc.StandardMaterial|undefined,pendantLight:pc.Entity|undefined,pendantId:string|undefined;
  const fungalLights:pc.Entity[]=[];let fungalLightIds:string[]=[],fungalCandidates:readonly ForestFungalWorldLight[]=[];
+ let groundLights=EMPTY_FUNGAL_GROUND,groundKey="";
  let sources=new Map<string,ThemedWorldSource>(),active=new Set<string>(),nextOwned=0,duplicates=0;
  const buckets=new Map<number,Map<number,VisibleProp[]>>(),groups=new Map<string,Batch>();
  const stats=new Map<string,number|undefined>();
@@ -225,6 +227,15 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    const p=frame.sourceToRender(l.x,l.z,l.y);e.setLocalPosition(p.x,p.y,p.z);e.light!.color=new pc.Color(l.color[0]/255,l.color[1]/255,l.color[2]/255);e.light!.intensity=l.intensity;e.enabled=true;
   }
   for(let i=lights.length;i<fungalLights.length;i++)fungalLights[i].enabled=false;fungalLightIds=lights.map(l=>l.id);
+  if(lights.length||groundLights.length){
+   const key=lights.map(l=>l.id+":"+l.x+":"+l.y+":"+l.z+":"+l.color.join(",")).join("|")+":"+frame.stats.rebases;
+   if(key!==groundKey){groundKey=key;
+    groundLights=lights.length?lights.flatMap((l,i):FungalGroundSource[]=>{
+     const e=fungalLights[i];if(!e?.enabled||!e.light?.enabled||!active.has(l.propId))return [];
+     const p=e.getPosition();return [{id:l.id,x:l.x,z:l.z,world:[p.x,p.y,p.z],color:l.color,rangeM:l.rangeM,intensity:l.intensity}];
+    }):EMPTY_FUNGAL_GROUND;
+   }
+  }
  }
  function dispose(){
   if(disposed)return;disposed=true;app.off("destroy",dispose);
@@ -233,7 +244,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   dimensions.clear();sources.clear();active.clear();stats.clear();buckets.clear();nextOwned=0;
  }
  app.once("destroy",dispose);
- return {update,dispose,activeResidenceLightId:()=>pendantId,hasDeferredUploads:()=>deferred,fungalPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="fungal").map(p=>p.row):[]),marshPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="marsh").map(p=>p.row):[]),evidence(){
+ return {update,dispose,activeFungalGround:()=>groundLights,activeResidenceLightId:()=>pendantId,hasDeferredUploads:()=>deferred,fungalPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="fungal").map(p=>p.row):[]),marshPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="marsh").map(p=>p.row):[]),evidence(){
   let triangles=0,instanceBytes=0;
   for(const b of groups.values()){
    triangles+=b.rows.length*(b.rows[0]?.triangles??0);instanceBytes+=b.data.byteLength;

@@ -1,3 +1,4 @@
+import {FUNGAL_GROUND_GLSL_DECL,FUNGAL_GROUND_WGSL_DECL,FUNGAL_GROUND_GLSL,FUNGAL_GROUND_WGSL} from "./fungal-ground-light.ts";
 import * as pc from "playcanvas";
 import { CANONICAL_METRES_PER_SOURCE_UNIT, PLANET_RADIUS } from "./planet.ts";
 import { LON_SEGMENTS, LAT_SEGMENTS } from "./globe-view.ts";
@@ -283,4 +284,16 @@ export function createTerrainMaterial(surface: pc.Texture, forestBlend = false, 
   installLodCoverage(material, "terrain",coarseAperture);
   material.update();
   return material;
+}
+
+/** Install only on the near canonical terrain material; coarse/background
+ * terrain and every lit prop retain their existing shader and light path. */
+export function installFungalGroundTerrain(material:pc.StandardMaterial){
+ material.setParameter("fgCount",0);for(let i=0;i<3;i++){material.setParameter("fgPos"+i,[0,0,0,0]);material.setParameter("fgColor"+i,[0,0,0,0]);}
+ const gl=material.getShaderChunks(pc.SHADERLANGUAGE_GLSL),wg=material.getShaderChunks(pc.SHADERLANGUAGE_WGSL);
+ gl.set("litUserDeclarationPS",(gl.get("litUserDeclarationPS")??"")+"\n"+FUNGAL_GROUND_GLSL_DECL);
+ wg.set("litUserDeclarationPS",(wg.get("litUserDeclarationPS")??"")+"\n"+FUNGAL_GROUND_WGSL_DECL);
+ gl.set("outlineOutputPS",TERRAIN_APPLY_SHADOW_GLSL+FUNGAL_GROUND_GLSL);
+ wg.set("outlineOutputPS",TERRAIN_APPLY_SHADOW_WGSL+FUNGAL_GROUND_WGSL);
+ material.update();
 }
