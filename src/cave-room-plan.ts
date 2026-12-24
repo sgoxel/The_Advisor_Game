@@ -9,6 +9,7 @@ export type CaveLink = Readonly<{id:string; from:string; to:string; widthM:numbe
 export type CaveInteriorPlan = Readonly<{
   interiorId:string; recipeVersion:string; shape:"s-corridor"|"branched-hall";
   topology?:"tree"|"loop";
+  dungeonArchetype?:import("./sunken-stair-approach.ts").DungeonArchetype;
   entranceId:string; rooms:readonly CaveRoom[]; links:readonly CaveLink[];
 }>;
 

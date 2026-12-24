@@ -1,4 +1,6 @@
 import {ASH_DUNGEON_ID,planAshDungeonDressing} from "./ash-dungeon-dressing.ts";
+import {planDungeonLighting,installedDungeonLamp,bakeDungeonLighting} from "./dungeon-lighting.ts";
+import {makeSunkenShaftCoping,appendSunkenShaftCoping} from "./sunken-shaft-coping.ts";
 import {buildSunkenStairShell} from "./sunken-stair-plan.ts";
 import type {TileGeometry} from "./geometry-core.ts";
 import type {Tile} from "./world.ts";
@@ -12,6 +14,7 @@ import {buildCaveTerrainVariant} from "./cave-terrain-variant.ts";
 import {withoutCaveLeaf,type UndergroundMouthKind} from "./cave-open-packet.ts";
 import {buildCaveShell,CAVE_CELL_M} from "./cave-shell-mesh.ts";
 import {KERRAN_CAVE_TORCH_ID,bakeKerranCaveTorches,kerranTorchKeepout,planKerranCaveTorches} from "./kerran-cave-torch-pilot.ts";
+import type {buildMineShell} from "./mine-shell-geometry.ts";
 import {readStockMineTimber} from "./mine-shell-geometry.ts";
 import {streamedMineSections} from "./mine-route-plan.ts";
 import {shallowMineLanternRoute,planShallowMineLanterns,bakeShallowMineLanterns,mineWorkPropLightTier} from "./mine-lantern-pilot.ts";
@@ -52,6 +55,7 @@ export function prepareCaveMouthPacket(
   kind:UndergroundMouthKind="cave",createSection=buildCaveShell,
 ){
   if(tile.size!==2||tile.key!==mouth.tileKey||plan.interiorId!==mouth.interiorId)return;
+  if(kind==="sunken-stair"&&(!mouth.dungeonArchetype||plan.dungeonArchetype!==mouth.dungeonArchetype))return;
   const tileFrame=cavePortalFrame(mouth,new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2)),
     movement=cavePortalFrame(mouth,sessionFrame);
   if(!tileFrame||!movement)return;
@@ -87,9 +91,22 @@ export function prepareCaveMouthPacket(
   const canPilot=kind==="cave"&&createSection===buildCaveShell&&mouth.interiorId===KERRAN_CAVE_TORCH_ID&&
     nativeKeepouts?.length===1&&nativeKeepouts[0].kind==="portal";
   let torchPlan:ReturnType<typeof planKerranCaveTorches>|null=null;
+  let dungeonLighting:ReturnType<typeof planDungeonLighting>|null=null;
   const canMineLantern=kind==="mine"&&Boolean(shallowMineLanternRoute(plan));
+  const rim:{geometry:ReturnType<typeof makeSunkenShaftCoping>|null;contact?:ReturnType<typeof buildCaveContact>}={geometry:null};
   const section=(ids:readonly string[])=>{
-    const shell=createSection(plan,ids);
+    const rawShell=createSection(plan,ids);
+    const stairShell=rawShell&&kind==="sunken-stair"&&createSection===buildSunkenStairShell&&!isMossVisualPilot(plan.interiorId,true)?
+      rawShell as NonNullable<ReturnType<typeof buildSunkenStairShell>>:undefined;
+    if(stairShell&&rim.geometry===null){
+      const coat=makeSunkenShaftCoping(stairShell,(a,b)=>{
+        const p=tileFrame.project(a,b,0),hit=collision.support(p.x,p.z);
+        return hit&&hit.heightM-mouth.thresholdHeightM;
+      });
+      rim.contact=coat&&buildCaveContact({...stairShell,geometry:coat,supports:[],stepRisers:[]},tileFrame);
+      rim.geometry=rim.contact?coat:undefined;
+    }
+    const shell=stairShell&&rim.geometry?appendSunkenShaftCoping(stairShell,rim.geometry):rawShell;
     const contact=shell&&buildCaveContact(shell,movement);
     if(!shell||!contact)return;
     const loadedSectionIds=Object.freeze([...new Set(ids)].sort());
@@ -121,9 +138,21 @@ export function prepareCaveMouthPacket(
     const timber=kind==="mine"?readStockMineTimber(shell):undefined;
     const mineLanterns=canMineLantern&&authenticIds&&timber&&nativeKeepouts?
       planShallowMineLanterns(plan,loadedSectionIds,timber,(x,z)=>shell.ground(x,z,plan.interiorId),nativeKeepouts,shell.loadedNativeWall):undefined;
+    const expansion=kind==="mine"?(shell as NonNullable<ReturnType<typeof buildMineShell>>).extension:undefined;
+    const actualMineLanterns=mineLanterns&&expansion?[...mineLanterns,...expansion.lanterns]:mineLanterns;
     const mineBake=canMineLantern&&Boolean(timber);
-    const source=torchGround?mossTorchDecoration(shell.geometry,torchGround.heightM+MOSS_TORCH.aboveFloor):
-      mineBake?bakeShallowMineLanterns(shell.geometry,mineLanterns??[],(x,z)=>Boolean(shell.ground(x,z,plan.interiorId)),timber??[],shell.supports):
+    // Plan against the complete bounded stock layout once per doorway, then
+    // retain only fixtures backed by actual loaded native wall/jamb receipts.
+    // No global dynamic lights or changes to cave/mine presentation.
+    const dungeon=kind==="sunken-stair"&&createSection===buildSunkenStairShell&&authenticIds&&
+      !isMossVisualPilot(plan.interiorId,true)?shell as NonNullable<ReturnType<typeof buildSunkenStairShell>>:undefined;
+    if(dungeon&&dungeonLighting===null){
+      const full=buildSunkenStairShell(plan,plan.rooms.map(r=>r.id));
+      dungeonLighting=full?planDungeonLighting(plan,full):undefined;
+    }
+    const dungeonLights=dungeon&&dungeonLighting?dungeonLighting.lamps.filter(l=>installedDungeonLamp(dungeon,l)):[];
+    const source=dungeon&&dungeonLights.length?bakeDungeonLighting(shell.geometry,dungeonLights,dungeon):torchGround?mossTorchDecoration(shell.geometry,torchGround.heightM+MOSS_TORCH.aboveFloor):
+      mineBake?bakeShallowMineLanterns(shell.geometry,actualMineLanterns??[],(x,z)=>Boolean(shell.ground(x,z,plan.interiorId)),timber??[],shell.supports):
       lighting?bakeKerranCaveTorches(shell.geometry,pilotTorches,(x,z)=>{
         const owner=shell.ground(x,z,plan.interiorId)?.owner;
         return owner&&lighting.owners.has(owner)?owner:undefined;
@@ -138,14 +167,14 @@ export function prepareCaveMouthPacket(
       pos.set([p.x/SCALE,p.y/SCALE,p.z/SCALE],i);
       norm.set(d.map(q=>q/len),i);
     }
-    // Only supported stock shell producers can certify their fixtures. An
-    // override, stepped shell or shell with an injected light is not safe.
+    // Only supported stock shell producers can certify cave/mine fixtures.
+    // Dungeon high wall fixtures are separately admitted above.
     const shellKind=kind==="cave"&&createSection===buildCaveShell?"stock-cave":timber?"stock-mine":undefined;
     const nativeFixtures=shellKind&&nativeKeepouts&&!torchGround&&authenticIds&&(!canMineLantern||mineLanterns!==undefined)?
       certifyCaveDressingNativeFixtures(shellKind,loadedSectionIds,[...nativeKeepouts,...pilotTorches.map(kerranTorchKeepout),...(mineLanterns??[]).map(l=>l.keepout)],
         timber??[],pilotTorches.length?"kerran-baked":mineLanterns?.length?"mine-baked":"none",Boolean(mineLanterns?.some(l=>l.wallCell))):undefined;
     const result={contact,geometry:{...source,positions:pos,normals:norm},localGround:shell.ground,
-      loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|"),nativeFixtures,pilotTorches,mineLanterns:mineLanterns??[],hasBakedTorchMaterial:!!lighting,hasMineLanternMaterial:mineBake};
+      loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|"),nativeFixtures,pilotTorches,mineLanterns:actualMineLanterns??[],extensionId:expansion?.chunkId,dungeonLights,dungeonLightMaxRouteGapM:dungeonLighting?.maxRouteGapM??null,hasBakedTorchMaterial:!!lighting,hasMineLanternMaterial:mineBake};
     if(nativeFixtures)authoredSections.set(result,nativeFixtures);
     if(kind==="sunken-stair"&&createSection===buildSunkenStairShell&&
        plan.recipeVersion===SUNKEN_STAIR_VERSION&&mouth.interiorId===ASH_DUNGEON_ID&&!torchGround&&
@@ -179,6 +208,14 @@ export function prepareCaveMouthPacket(
       localGround:installed.localGround,activeSolids:installed.contact.solids},commit,portalMovement);
   }
 
-  return {collision,terrain:opened.terrain,structures:opened.structures,opening:Object.freeze(opening),first,section,local,movement,initial,dressing,ashDressing,
-    indexBytes:collision.estimatedBytes};
+  // Exterior motion uses the same visible rim triangles (tile metric frame),
+  // not a second approximating box. The ordinary native support is unchanged.
+  const pairedCollision=rim.contact&&rim.geometry?{...collision,
+    estimatedBytes:collision.estimatedBytes+rim.geometry.indices.length/3*320,
+    obstacles(bounds:Parameters<typeof collision.obstacles>[0]){
+      const stock=collision.obstacles(bounds),shoulder=rim.contact?.solids(bounds,mouth.interiorId);
+      return stock&&shoulder?[...stock,...shoulder]:undefined;
+    }}:collision;
+  return {collision:pairedCollision,terrain:opened.terrain,structures:opened.structures,opening:Object.freeze(opening),first,section,local,movement,initial,dressing,ashDressing,
+    indexBytes:pairedCollision.estimatedBytes};
 }

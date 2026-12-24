@@ -170,7 +170,7 @@ export function appendWildernessGeometry(tile: Tile, data: TileGeometry) {
           const {x:sourceX,z:sourceZ}=stair.anchor;
           const height=finalSurfaceAt(sourceX,sourceZ);
           if(height.walkable&&height.water.kind==="none")sunkenStairMouths.push({interiorId:site.code,tileKey:tile.key,sourceX,sourceZ,
-            yawRad:site.yaw,thresholdHeightM:height.groundHeight,widthM:3.6,heightM:3.4,
+            yawRad:site.yaw,thresholdHeightM:height.groundHeight,widthM:3.6,heightM:3.4,dungeonArchetype:stair.archetype,
             closedStructureRange:[data.structures.indices.length+leafStart,data.structures.indices.length+body.indexCount]});
         }
         for(let i=0;i<4;i++){

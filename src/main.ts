@@ -2,6 +2,7 @@ import {ASH_DUNGEON_ID,ASH_DUNGEON_SECTION} from "./ash-dungeon-dressing.ts";
 import {undergroundEntranceEnd,pauseSurfacePresentation} from "./underground-surface-presentation.ts";
 import {prepareMineLookoutScope,mineLookoutNearHall,mineLookoutExterior,mineLookoutUniforms,type MineLookoutScope} from "./mine-portal-lookout.ts";
 import {installMossCaveMaterial} from "./moss-cave-material.ts";
+import {mineSurfaceSeedPhase} from "./mine-surface-encoding.ts";
 import {installMineSurfaceMaterial} from "./mine-surface-material.ts";
 import {isMossVisualPilot} from "./moss-cave-visual.ts";
 import { holdLeafyForestHalo } from "./fps-leafy-lod.ts";
@@ -9,8 +10,9 @@ import { installFpsLeafyWind } from "./fps-leafy-wind-material.ts";
 import { leafyWindCullPad,leafyWindClock } from "./fps-leafy-wind.ts";
 import { FPS_FOREST_PROMOTION_MS,forestPromotionIndexCount } from "./fps-forest-promotion.ts";
 import { INTERIOR_PREWARM_RADIUS_M, InteriorPrewarmResidency } from "./interior-prewarm.ts";
-import { caveSurfaceApproach,type CaveMouthReceipt } from "./cave-mouth-approach.ts";
+import { caveDryLipReady,caveSurfaceApproach,type CaveMouthReceipt } from "./cave-mouth-approach.ts";
 import { planCaveInterior,nearbyCaveSections,type CaveInteriorPlan } from "./cave-room-plan.ts";
+import {prepareFirstMineExtension,type PreparedMineExtension} from "./mine-expansion-native.ts";
 import { MINE_ENTRY_VERSION,planMineInterior,streamedMineSections,mineStreamFootprintReady,type MinePlan } from "./mine-route-plan.ts";
 import { buildMineShell } from "./mine-shell-geometry.ts";
 import { SUNKEN_STAIR_VERSION } from "./sunken-stair-approach.ts";
@@ -346,8 +348,8 @@ let projectionTransition = 0,
 let residenceInteriorMaterial:pc.StandardMaterial|undefined;
 let mossCaveMaterial:pc.StandardMaterial|undefined;
 let kerranCaveTorchMaterial:pc.StandardMaterial|undefined;
-let shallowMineLanternMaterial:pc.StandardMaterial|undefined;
-const mossStoneOrigin=new Float32Array(3),mineStoneOrigin=new Float32Array(3);
+let shallowMineLanternMaterial:pc.StandardMaterial|undefined,dungeonStoneMaterial:pc.StandardMaterial|undefined;
+const mossStoneOrigin=new Float32Array(3),mineStoneOrigin=new Float32Array(3),dungeonStoneOrigin=new Float32Array(3);
 let worldMaterial: pc.StandardMaterial | undefined;
 let foliageCardMaterial: pc.StandardMaterial | undefined;
 /** Alpha-tested woodland leaf cards that also carry the shared canopy breeze. */
@@ -489,7 +491,7 @@ type CaveDraw={
   motion?:ReturnType<typeof cavePhysicalMovement>;currentSection:string;sectionSignature:string;sectionBytes:number;surfaceEntranceEndM?:number;mineLookout?:MineLookoutScope;
 };
 let pendingCaveDoor:CaveTarget|undefined, caveDraw:CaveDraw|undefined, caveFailure:CaveTarget|undefined;
-let nextCaveSectionCheck=0,nextCavePacketAttempt=0,deepSurfacePaused=false;
+let nextCaveSectionCheck=0,nextCavePacketAttempt=0,nextMineExtensionProbe=0,deepSurfacePaused=false;
 let stairSkirtDraw:CaveDraw|undefined, stairSkirtRebase=-1;
 let stairApertureDraw:CaveDraw|undefined,stairApertureRebase=-1;
 const inactiveStairSkirt=new Float32Array(4);
@@ -2693,9 +2695,8 @@ function caveApproaches(session:InspectionSession) {
       if(sameCaveTarget(target,caveFailure))continue;
       const f=cavePortalFrame(receipt,session.frame);
       if(!f)continue;
-      const p=f.local(feet.x,feet.z),dry=f.project(0,-.55,0);
-      const outside=session.native.portalSurfacePoint(dry.x,dry.z);
-      if(!outside?.walkable||Math.abs(outside.heightM-dry.y)>.12)continue;
+      const p=f.local(feet.x,feet.z);
+      if(!caveDryLipReady(receipt,f.project,session.native.portalSurfacePoint))continue;
       const candidate=caveSurfaceApproach(caveMouthFootprint(receipt),
         {...p,feetHeightM:feet.y,grounded:true,surfaceKey:key});
       if(candidate&&candidate.distanceSquaredM<INTERIOR_PREWARM_RADIUS_M**2)
@@ -2789,6 +2790,12 @@ function syncSunkenSkirtPresentation(){
       mineStoneOrigin.set([p.x,p.y,p.z]);shallowMineLanternMaterial.setParameter("mineStoneOrigin",mineStoneOrigin);
     }
   }
+  if(current?.shell?.parent&&dungeonStoneMaterial&&current.target.kind==="sunken-stair"&&!isMossVisualPilot(current.plan.interiorId,true)){
+    const p=current.shell.getPosition();
+    if(dungeonStoneOrigin[0]!==Math.fround(p.x)||dungeonStoneOrigin[1]!==Math.fround(p.y)||dungeonStoneOrigin[2]!==Math.fround(p.z)){
+      dungeonStoneOrigin.set([p.x,p.y,p.z]);dungeonStoneMaterial.setParameter("mineStoneOrigin",dungeonStoneOrigin);
+    }
+  }
   // An opened stair is visible from its own threshold, before signed entry
   // switches collision ownership. Hide this cave's below-ground skirt for
   // that small framed threshold too; never extend the rule to outdoor tops.
@@ -2846,14 +2853,18 @@ function syncCaveDoor(){
     }
     if(performance.now()<nextCaveSectionCheck)return;
     nextCaveSectionCheck=performance.now()+180;
-    let sectionId:string,selected:readonly string[];
+    let sectionId:string,selected:readonly string[],retryExtension=false;
     if(d.target.kind==="mine"){
       // The installed grid (not Euclidean room proximity) identifies which
       // section actually owns this floor. The three-link lookahead was
       // committed before the entry opened; moving one room preloads the
       // next window while both contact and visible geometry remain intact.
       const native=d.themedSection.localGround(p.acrossM,p.inwardM,d.target.receipt.interiorId);
-      if(!native||native.owner===d.currentSection||!d.themedSection.loadedSectionIds.includes(native.owner))return;
+      if(!native||!d.themedSection.loadedSectionIds.includes(native.owner))return;
+      retryExtension=!d.themedSection.extensionId&&d.target.receipt.interiorId===
+        "ADVISOR-0126-ALDERWICK/COUNTRYSIDE/-194/30/0/ENTRANCE"&&native.owner.endsWith("/MINE/WORK")&&performance.now()>=nextMineExtensionProbe;
+      if(native.owner===d.currentSection&&!retryExtension)return;
+      if(retryExtension)nextMineExtensionProbe=performance.now()+2500;
       sectionId=native.owner;
       selected=streamedMineSections(d.plan,sectionId);
     }else{
@@ -2867,12 +2878,12 @@ function syncCaveDoor(){
     }
     if(!selected.includes(sectionId))return;
     const signature=[...selected].sort().join("|");
-    if(signature===d.sectionSignature){d.currentSection=sectionId;return;}
+    if(signature===d.sectionSignature&&!retryExtension){d.currentSection=sectionId;return;}
     // Don't rebuild a packet when even a free upload cannot be admitted.
     // The old frontier remains a real physical blocker if the budget stalls.
     if(!caveUploadBudget(0))return;
     const next=d.packet.section(selected);
-    if(!next||next.loadedSectionKey!==signature||
+    if(!next||(retryExtension&&signature===d.sectionSignature&&!next.extensionId)||next.loadedSectionKey!==signature||
        !next.contact.ground(view.pose.feet.x,view.pose.feet.z,d.target.receipt.interiorId,view.pose.feet.y+.03))return;
     if(d.target.kind==="mine"&&(next.localGround(p.acrossM,p.inwardM,d.target.receipt.interiorId)?.owner!==sectionId||
        !mineStreamFootprintReady(view.pose.feet,INSPECTION_BODY.radiusM,
@@ -2921,8 +2932,24 @@ function syncCaveDoor(){
     const plan=mine?.shell??stair??(pending.kind==="cave"&&"cave" in readyPlan?readyPlan.cave:undefined);
     if(!plan)return;
     if(!caveUploadBudget(source.bytes*2))return;
+    // The first expansion is admitted only once real current native terrain
+    // indices above all its cells agree. Preserve the original closed WORK
+    // face while data is unavailable; retry when the ordinary viewer reaches WORK.
+    let mineExpansion:PreparedMineExtension|undefined;
+    const mineRoofFrames=new Map<string,LocalRenderFrame>();
+    const nativeRoof=(x:number,z:number)=>{
+      const tile=inspectionTile(x,z),row=tile&&tileCache.get(tile.key);
+      if(!tile||!row?.entity.enabled||row.kind!=="detail"||row.workerSeed!==WORLD_SEED||!row.entity.findByName("terrain")?.enabled)return;
+      const index=inspectionDetail?.get(tile.key,row.serial);if(!index)return;
+      let f=mineRoofFrames.get(tile.key);if(!f){f=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2);mineRoofFrames.set(tile.key,f);}
+      const r=f.sourceToRender(x,z);
+      return index.support(r.x*CANONICAL_METRES_PER_SOURCE_UNIT,r.z*CANONICAL_METRES_PER_SOURCE_UNIT)?.heightM;
+    };
     const packet=prepareCaveMouthPacket(owner.tile,source.data,source.topVertices,pending.receipt,plan,view.frame,
-      pending.kind,mine?(_plan,ids)=>buildMineShell(mine,ids):stair?buildSunkenStairShell:undefined);
+      pending.kind,mine?(_plan,ids)=>{
+        if(ids.includes(mine.workChamber)&&!mineExpansion)mineExpansion=prepareFirstMineExtension(WORLD_SEED,pending.receipt,nativeRoof);
+        return buildMineShell(mine,ids,mineExpansion);
+      }:stair?buildSunkenStairShell:undefined);
     const terrain=(owner.entity.findByName("terrain") as pc.Entity|null)?.render?.meshInstances[0],
       structure=(owner.entity.findByName("structures") as pc.Entity|null)?.render?.meshInstances[0]?.mesh;
     if(!packet||!terrain?.mesh||!structure){fail();return;}
@@ -2945,7 +2972,15 @@ function syncCaveDoor(){
     const bytes=estimateGeometryBytes({mesh:d.packet.first.geometry});
     if(!caveUploadBudget(bytes))return;
     let caveMaterial=pending.kind==="sunken-stair"&&isMossVisualPilot(d.plan.interiorId,true)?mossCaveMaterial??material:material;
-    if(d.packet.first.hasMineLanternMaterial){
+    if(pending.kind==="sunken-stair"&&!isMossVisualPilot(d.plan.interiorId,true)){
+      // Reuse the existing deterministic stone-only diffuse/normal shader;
+      // no texture bytes, new shader code, extra mesh or runtime light.
+      if(!dungeonStoneMaterial){dungeonStoneMaterial=material.clone();installMineSurfaceMaterial(dungeonStoneMaterial,d.plan.interiorId);
+        dungeonStoneMaterial.name="Seeded dungeon masonry";dungeonStoneMaterial.update();}
+      dungeonStoneMaterial.setParameter("mineStonePhase",new Float32Array(mineSurfaceSeedPhase(d.plan.interiorId)));
+      dungeonStoneMaterial.setParameter("mineStoneOrigin",dungeonStoneOrigin);
+      caveMaterial=dungeonStoneMaterial;
+    }else if(d.packet.first.hasMineLanternMaterial){
       if(!shallowMineLanternMaterial){
         if(!residenceInteriorMaterial){fail();return;}
         const baked=residenceInteriorMaterial.clone();installMineSurfaceMaterial(baked,d.plan.interiorId);baked.update();
@@ -3036,8 +3071,9 @@ function probeResidencePrewarm() {
           return {mine};
         }
         if(cave.target.kind==="sunken-stair"){
+          if(!cave.target.receipt.dungeonArchetype)throw new Error("Missing native dungeon archetype");
           const stair=planSunkenStairInterior(identity.campaignSeed,{interiorId:mouth.interiorId,ownerKey:mouth.outsideSurfaceKey,
-            recipeVersion:SUNKEN_STAIR_VERSION});
+            recipeVersion:SUNKEN_STAIR_VERSION,archetype:cave.target.receipt.dungeonArchetype});
           if(!stair)throw new Error("Invalid Sunken Stair interior plan");
           return {stair};
         }
@@ -6798,7 +6834,7 @@ async function start() {
         const frame=inspection?.frame,d=currentCaveDraw(frame);
         return {opened:d?.open??false,section:d?.currentSection??null,side:d?.motion?.currentSide()??"surface",
           mouth:d?.target.receipt.interiorId??pendingCaveDoor?.receipt.interiorId??null,
-          geometryPrepared:Boolean(d?.terrainCut&&d?.shell),serial:d?.target.serial??null,surfacePaused:deepSurfacePaused,sunShadows:sun.light!.castShadows,
+          geometryPrepared:Boolean(d?.terrainCut&&d?.shell),extensionId:d?.themedSection.extensionId??null,dungeonArchetype:d?.plan.dungeonArchetype??null,dungeonLights:d?.themedSection.dungeonLights.length??0,dungeonLightMaxRouteGapM:d?.themedSection.dungeonLightMaxRouteGapM??null,serial:d?.target.serial??null,surfacePaused:deepSurfacePaused,sunShadows:sun.light!.castShadows,
           pending:Boolean(pendingCaveDoor),failure:caveFailure?.receipt.interiorId??null,
           lookout:currentMineLookout()?.mouth.interiorId??null,lookoutCoverageReady:Boolean(currentMineLookoutUniforms()),
           lookoutCoarseBackfaceCull:coarseTerrainMaterial?.cull===pc.CULLFACE_BACK,

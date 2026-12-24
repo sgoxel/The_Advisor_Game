@@ -68,7 +68,8 @@ export function wildernessCell(gx: number, gz: number): readonly WildernessSite[
     if(isSunkenStair(candidate)||isForgottenVault(candidate)||isBuriedGate(candidate)){
       // The existing native packet only opens a real single-owner stair.
       // Keep admitted sites at their original position; search only invalid
-      // footprints, preserving their seeded identity/variant and yaw.
+      // footprints, preserving seeded identity and variant; the witnessed
+      // Kerran Grey Vault has a narrowly scoped ten-degree gate orientation.
       const placed=resolveDungeonStairPlacement(candidate,sunkenStairApproach,finalSurfaceAt,site=>{
         if(site.x===x&&site.z===z)return true; // already passed original checks
         const {x:xx,z:zz}=site,scale=sourceUnitsPerMetreAt(zz),near=nearestPlace(xx,zz);
