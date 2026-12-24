@@ -7,7 +7,7 @@ import {themedArtGeometry,themedArtId,type ThemedArtKey} from "./themed-art-geom
 import {selectThemedRenderProps,THEMED_PROP_BUDGETS,type ThemedPropQuality} from "./themed-render-budget.ts";
 export type ThemedWorldProp=Readonly<{
  id:string;art:ThemedArtKey;x:number;z:number;
- /** Absolute elevation of the mesh centre, not of its support. */ y:number; yaw:number;
+ /** Absolute elevation of the mesh centre, not of its support. */ y:number; yaw:number;mineLightTier?:number;
 }>;
 export type ThemedWorldSource=Readonly<{id:string;serial:number;props:readonly ThemedWorldProp[]}>;
 type Location=Readonly<{x:number;z:number}>;
@@ -15,9 +15,15 @@ type VisibleProp={row:ThemedWorldProp;point:RenderPoint;group:string;triangles:n
 type Batch={entity:pc.Entity;mesh:pc.Mesh;instance:pc.MeshInstance;capacity:number;data:Float32Array;buffer:pc.VertexBuffer;rows:readonly VisibleProp[]};
 const CELL=elevationToRenderY(16),UNIT=elevationToRenderY(1),ATLAS_BASE_BYTES=24576;
 const order=(a:string,b:string)=>a<b?-1:a>b?1:0;
+/** Only the two exact mine model families can enter the bounded static
+ * material tiers. Distinct group keys never mix them with unlit receipts. */
+export function themedMineLightTier(row:ThemedWorldProp){
+ return row.art.family==="natural"&&(row.art.kind==="mine-water-pail-grade18"||row.art.kind==="mine-sample-tub-grade18")&&
+  Number.isInteger(row.mineLightTier)&&row.mineLightTier!>=1&&row.mineLightTier!<=4?row.mineLightTier!:0;
+}
 function sameRow(a:VisibleProp,b:VisibleProp){
  const x=a.row,y=b.row;
- return x===y||(x.id===y.id&&x.x===y.x&&x.y===y.y&&x.z===y.z&&x.yaw===y.yaw);
+ return x===y||(x.id===y.id&&x.x===y.x&&x.y===y.y&&x.z===y.z&&x.yaw===y.yaw&&themedMineLightTier(x)===themedMineLightTier(y));
 }
 /** The caller passes only the active game's authoritative, current sources.
  * An indoors/underground transition replaces the source roster, rather than
@@ -27,6 +33,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  const root=new pc.Entity("Themed world props",app);
  root.enabled=false;parent.addChild(root);
  let surface:ReturnType<typeof createMedievalPropSurface>|undefined;
+ const mineMaterials=new Map<number,pc.StandardMaterial>();
  let sources=new Map<string,ThemedWorldSource>(),active=new Set<string>(),nextOwned=0,duplicates=0;
  const buckets=new Map<number,Map<number,VisibleProp[]>>(),groups=new Map<string,Batch>();
  const stats=new Map<string,number|undefined>();
@@ -38,9 +45,9 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    for(const row of source.props){
     if(!row.id||![row.x,row.y,row.z,row.yaw].every(Number.isFinite))continue;
     if(ids.has(row.id)){duplicates++;continue;}
-    const group=themedArtId(row.art);
-    if(!stats.has(group))stats.set(group,themedArtGeometry(row.art)?.triangles);
-    const triangles=stats.get(group);if(!triangles)continue;
+    const artId=themedArtId(row.art),tier=themedMineLightTier(row),group=artId+(tier?"/mine-lit-"+tier:"");
+    if(!stats.has(artId))stats.set(artId,themedArtGeometry(row.art)?.triangles);
+    const triangles=stats.get(artId);if(!triangles)continue;
     const point=frame.sourceToRender(row.x,row.z,row.y);
     if(!Number.isFinite(point.x+point.y+point.z))continue;
     ids.add(row.id);
@@ -68,7 +75,21 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   mesh.setColors32(geometry.colors);mesh.setUvs(0,geometry.uvs);mesh.update(pc.PRIMITIVE_TRIANGLES);
   const s=geometry.sizeM.map(elevationToRenderY) as [number,number,number];
   surface??=createMedievalPropSurface(device);
-  const instance=new pc.MeshInstance(mesh,surface.material);
+  const tier=themedMineLightTier(first.row);
+  let material=surface.material;
+  if(tier){
+   material=mineMaterials.get(tier)??surface.material.clone();
+   if(!mineMaterials.has(tier)){
+    // The shared albedo and vertex colour remain the reflectance; this
+    // low-cost static fill preserves wood, iron and ore tonal differences.
+    const k=.18+.10*tier;
+    material.emissive.set(k,k*.82,k*.64);
+    material.emissiveMap=surface.material.diffuseMap;
+    material.emissiveVertexColor=true;material.emissiveVertexColorChannel="rgb";
+    material.update();mineMaterials.set(tier,material);
+   }
+  }
+  const instance=new pc.MeshInstance(mesh,material);
   const buffer=new pc.VertexBuffer(device,format,1,{usage:pc.BUFFER_DYNAMIC});
   instance.setInstancing(buffer,false);instance.instancingCount=0;
   const entity=new pc.Entity("Themed prop: "+first.group,app);
@@ -145,7 +166,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  function dispose(){
   if(disposed)return;disposed=true;app.off("destroy",dispose);
   for(const [key,b] of groups)release(key,b);
-  root.destroy();surface?.dispose();surface=undefined;
+  root.destroy();for(const m of mineMaterials.values())m.destroy();mineMaterials.clear();surface?.dispose();surface=undefined;
   dimensions.clear();sources.clear();active.clear();stats.clear();buckets.clear();nextOwned=0;
  }
  app.once("destroy",dispose);
@@ -156,7 +177,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   }
   return {count:active.size,draws:[...groups.values()].filter(b=>b.rows.length>0).length,triangles,instanceBytes,uploads,
    ids:[...active].sort(order),
-   models:[...groups].filter(([,b])=>b.rows.length>0).map(([key,b])=>({key,count:b.rows.length,
+   models:[...groups].filter(([,b])=>b.rows.length>0).map(([,b])=>({key:themedArtId(b.rows[0].row.art),mineLightTier:themedMineLightTier(b.rows[0].row),count:b.rows.length,
     first:{x:b.rows[0].row.x,z:b.rows[0].row.z,y:b.rows[0].row.y}})).sort((a,b)=>order(a.key,b.key)),
    ownedReceipts:nextOwned,duplicateReceipts:duplicates,atlasBaseBytes:surface?ATLAS_BASE_BYTES:0};
  }};

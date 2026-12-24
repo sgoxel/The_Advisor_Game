@@ -5468,7 +5468,7 @@ async function start() {
     const props:ThemedWorldSource["props"]=isAsh?draw.packet.ashDressing(WORLD_SEED,section,stamp):
       draw.packet.dressing(WORLD_SEED,section,stamp).map(row=>({
         id:row.id,art:{family:"natural" as const,kind:row.model,variant:row.variant},x:row.x,z:row.z,
-        y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[row.model].heightM*.5,yaw:row.yaw,
+        y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[row.model].heightM*.5,yaw:row.yaw,mineLightTier:row.mineLightTier,
       }));
     const source:ThemedWorldSource|undefined=props.length?{id:draw.target.kind+"/"+receipt.interiorId,serial:nativeSerial,props}:undefined;
     cachedCaveThemed={draw,section,id,source};return source;

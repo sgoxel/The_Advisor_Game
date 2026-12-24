@@ -22,7 +22,7 @@ export type CaveDressingCommit=Readonly<{
   fixtures:Readonly<{complete:boolean;nativeSerial:number;rects:readonly UndergroundDressingKeepout[]}>;
 }>;
 export type CaveDressingWorldReceipt=Omit<UndergroundDressingReceipt,"floorYM">&Readonly<{
-  y:number;
+  y:number;mineLightTier?:number;
 }>;
 export type CaveDressingNativeFixtures=Readonly<{
   shell:"stock-cave"|"stock-mine";
@@ -76,10 +76,10 @@ export function caveNativeDressingKeepouts(kind:UndergroundMouthKind,data:TileGe
 }
 export function certifyCaveDressingNativeFixtures(shell:CaveDressingNativeFixtures["shell"],
   roster:readonly string[],mouthFixtures:readonly UndergroundDressingKeepout[],
-  timber:readonly MineTimberBox[],stockLights:CaveDressingNativeFixtures["stockLights"]="none"):CaveDressingNativeFixtures|undefined {
+  timber:readonly MineTimberBox[],stockLights:CaveDressingNativeFixtures["stockLights"]="none",confirmedMineWallLight=false):CaveDressingNativeFixtures|undefined {
   if(timber.length>24||timber.length%3||mouthFixtures.length+timber.length>32||
      (stockLights==="kerran-baked"&&(shell!=="stock-cave"||!mouthFixtures.some(r=>r.kind==="light")))||
-     (stockLights==="mine-baked"&&(shell!=="stock-mine"||!timber.length||!mouthFixtures.some(r=>r.kind==="light")))||
+     (stockLights==="mine-baked"&&(shell!=="stock-mine"||(!timber.length&&!confirmedMineWallLight)||!mouthFixtures.some(r=>r.kind==="light")))||
      timber.some(q=>!roster.includes(q.sectionId)||!q.frameId||
        ![q.x0,q.y0,q.z0,q.x1,q.y1,q.z1].every(Number.isFinite)||q.x0>=q.x1||q.y0>=q.y1||q.z0>=q.z1))return;
   // Conservatively reserve the real footprint of each member, including

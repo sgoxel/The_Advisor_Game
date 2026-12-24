@@ -329,6 +329,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-036 - Light the shallow mine haul route with timber-post oil lanterns](https://github.com/sgoxel/The_Advisor_Game/issues/1290)
 
+#### [WP-S010-005-037 - Make the shallow mine entry and work props readable at midnight](https://github.com/sgoxel/The_Advisor_Game/issues/1292)
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior

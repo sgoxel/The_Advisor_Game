@@ -2,12 +2,14 @@ import {caveFloorAtDepth,type CaveInteriorPlan} from "./cave-room-plan.ts";
 import type {Geometry} from "./geometry-core.ts";
 import {MINE_ENTRY_VERSION} from "./mine-route-plan.ts";
 import type {MineTimberBox} from "./mine-shell-geometry.ts";
-import type {UndergroundDressingKeepout} from "./underground-themed-dressing.ts";
+import type {UndergroundDressingKeepout,UndergroundDressingReceipt} from "./underground-themed-dressing.ts";
+import {SHALLOW_ORE_TUB,SHALLOW_WATER_PAIL} from "./mine-grade-rack.ts";
 
 export const SHALLOW_MINE_LANTERN_ID="ADVISOR-0126-ALDERWICK/COUNTRYSIDE/-194/30/0/ENTRANCE";
 const names=["THRESHOLD","ENTRY","TIMBER-A","TIMBER-B","TIMBER-C","WORK"] as const;
 const depths=[0,4.2,8,12.7,17.4,22.6] as const;
 const stations=[{section:"TIMBER-A",z:6.95},{section:"TIMBER-B",z:11.65},{section:"TIMBER-C",z:16.35},{section:"TIMBER-C",z:18.45}] as const;
+const entryStation={section:"ENTRY",z:3.75} as const;
 const near=(a:number,b:number,eps=1e-4)=>Math.abs(a-b)<=eps;
 type P=readonly [number,number,number];
 type Ground=(x:number,z:number)=>{owner:string;heightM:number;slope:number}|undefined;
@@ -16,15 +18,27 @@ export const shallowMineLanternRoute=(p:CaveInteriorPlan)=>{
  if(p.interiorId!==SHALLOW_MINE_LANTERN_ID||p.recipeVersion!==MINE_ENTRY_VERSION||p.shape!=="s-corridor"||p.topology!=="tree"||p.rooms.length!==6||p.links.length!==5)return;
  const prefix=p.interiorId+"/MINE/",rooms=names.map((name,i)=>p.rooms.find(r=>r.id===prefix+name&&near(r.point[0],0)&&near(r.point[1],depths[i])&&near(r.point[2],caveFloorAtDepth(depths[i]))));
  if(!rooms.every(r=>!!r)||rooms[0]!.id!==p.entranceId||rooms.slice(0,-1).some((r,i)=>!p.links.some(l=>l.from===r!.id&&l.to===rooms[i+1]!.id&&near(l.grade,-.18))))return;
- const length=(z:number)=>Math.hypot(z,caveFloorAtDepth(z)),route=[0,...stations.map(s=>length(s.z)),length(depths[5])];
+ const length=(z:number)=>Math.hypot(z,caveFloorAtDepth(z)),route=[0,length(entryStation.z),...stations.map(s=>length(s.z)),length(depths[5])];
  const gaps=route.slice(1).map((v,i)=>v-route[i]);if(gaps.some(g=>g<=0||g>9.8))return;
- return {totalM:route.at(-1)!,gaps,stations};
+ return {totalM:route.at(-1)!,gaps,stations:[entryStation,...stations]};
 };
 const intersects=(a:UndergroundDressingKeepout,b:UndergroundDressingKeepout)=>a.x0<b.x1&&a.x1>b.x0&&a.z0<b.z1&&a.z1>b.z0;
 /** Actual emitted stock post receipt, not synthetic walls or uninstalled section plans. */
 export function planShallowMineLanterns(plan:CaveInteriorPlan,ids:readonly string[],timber:readonly MineTimberBox[],ground:Ground,reserved:readonly UndergroundDressingKeepout[],wallOwner:(i:number,j:number,di:number,dj:number)=>string|undefined):readonly MineLantern[]|undefined{
  if(!shallowMineLanternRoute(plan)||new Set(ids).size!==ids.length||!ids.every(i=>plan.rooms.some(r=>r.id===i)))return;
  const result:MineLantern[]=[];
+ // Behind the aperture's narrow 1.55m corridor, the actual widened ENTRY
+ // has a native left wall at x=-2. Mount outside the reserved mouth footprint.
+ const entry=plan.interiorId+"/MINE/ENTRY";
+ if(ids.includes(entry)){
+  const cell=[-4,7,-1,0] as const,x=-2-.006+.063,z=entryStation.z;
+  if(wallOwner(...cell)!==entry)return;
+  const support=ground(x+.04,z);
+  if(!support||support.owner!==entry||!near(support.slope,.18)||!near(support.heightM,caveFloorAtDepth(z)))return;
+  const y=support.heightM+1.65,k:UndergroundDressingKeepout={kind:"light",x0:x-.063,x1:x+.063,z0:z-.06,z1:z+.06};
+  if(reserved.some(r=>intersects(k,r)))return;
+  result.push({id:entry+"/lantern-v1/entry-wall",owner:entry,frameId:entry+"/wall/-4/7/-1/0",center:[x,y,z],head:[x+.052,y,z],stationM:Math.hypot(z,caveFloorAtDepth(z)),facingX:1,wallCell:cell,keepout:k});
+ }
  for(const st of stations){
   const owner=plan.interiorId+"/MINE/"+st.section;if(!ids.includes(owner))continue;
   const matches=timber.filter(q=>q.kind==="left-post"&&q.sectionId===owner&&near((q.z0+q.z1)/2,st.z));if(matches.length!==1)return;
@@ -52,9 +66,19 @@ export function planShallowMineLanterns(plan:CaveInteriorPlan,ids:readonly strin
 /** Native floor/cell visibility plus actual stock beam occlusion, no runtime lights. */
 export function mineLanternGlow(point:P,normal:P,lamp:MineLantern,allowed:(x:number,z:number)=>boolean,beams:readonly MineTimberBox[]){
  const [x,y,z]=point,[nx,ny,nz]=normal,[lx,ly,lz]=lamp.head,dx=lx-x,dy=ly-y,dz=lz-z,d=Math.hypot(dx,dy,dz);
- if(z<3.6||d<.01||d>=5.8||!allowed(x+nx*.045+dx*.008,z+nz*.045+dz*.008))return 0;
+ if(z<=0||d<.01||d>=5.8||!allowed(x+nx*.045+dx*.008,z+nz*.045+dz*.008))return 0;
  for(let t=Math.min(.12,.14/d);t<1;t+=.25/d){const a=x+dx*t,b=y+dy*t,c=z+dz*t;if(!allowed(a,c)||beams.some(q=>a>q.x0+.002&&a<q.x1-.002&&b>q.y0+.002&&b<q.y1-.002&&c>q.z0+.002&&c<q.z1-.002))return 0;}
- const lambert=Math.max(0,(dx*nx+dy*ny+dz*nz)/d),f=1-d/5.8;return Math.pow(f,1.4)*(.18+.82*lambert)*Math.min(1,(z-3.6)/.6);
+ const lambert=Math.max(0,(dx*nx+dy*ny+dz*nz)/d),f=1-d/5.8;return Math.pow(f,1.4)*(.18+.82*lambert)*Math.min(1,z/.65);
+}
+/** Only the two authentic WORK art receipts receive a quantised static
+ * contribution from the actual loaded work wall fixture. No fallback ambient. */
+export function mineWorkPropLightTier(row:UndergroundDressingReceipt,lamps:readonly MineLantern[],ground:Ground,beams:readonly MineTimberBox[]):number|undefined{
+ const work=SHALLOW_MINE_LANTERN_ID+"/MINE/WORK",recipe=row.model===SHALLOW_WATER_PAIL.model?SHALLOW_WATER_PAIL:row.model===SHALLOW_ORE_TUB.model?SHALLOW_ORE_TUB:undefined;
+ if(!recipe||row.interiorId!==SHALLOW_MINE_LANTERN_ID||row.sectionId!==work||!near(row.x,recipe.x)||!near(row.z,recipe.z)||ground(row.x,row.z)?.owner!==work)return;
+ const lamp=lamps.find(l=>l.owner===work&&l.id===work+"/lantern-v1/work-wall"&&l.wallCell);
+ if(!lamp)return;
+ const f=mineLanternGlow([row.x,row.floorYM+recipe.heightM*.55,row.z],[0,1,0],lamp,(x,z)=>ground(x,z)?.owner===work,beams);
+ return f>0?Math.min(4,Math.ceil(f*10)):undefined;
 }
 /** Six closed low-poly iron/glass boxes and a closed roof (80 triangles each).
  * Baked into the existing shell's vertex-colored material, not contact data. */
