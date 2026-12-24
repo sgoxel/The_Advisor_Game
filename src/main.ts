@@ -5887,7 +5887,7 @@ async function start() {
     const key=lamp&&house?house.serial+":"+lamp.id+":"+renderFrame.stats.rebases:"";
     if(key!==bounceKey&&homeInteriorSurfaceMaterial){
       bounceKey=key;
-      const fill=house?.themedPacket&&lamp?roomBounce(house.themedPacket,house.id,lamp,renderFrame):undefined;
+      const fill=house&&lamp?roomBounce(house,house.id,lamp,renderFrame):undefined;
       bounceReceipt=fill&&house&&lamp?.residenceLight?{id:lamp.id,roomKey:lamp.residenceLight.roomKey,owner:house.id}:undefined;
       applyResidenceBounce(homeInteriorSurfaceMaterial,fill);
     }

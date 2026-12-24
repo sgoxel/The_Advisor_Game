@@ -211,15 +211,18 @@ for(const site of witnesses)test("actual seeded "+site.style+" layout "+site.nam
    const loc=p.placement.fromWorld(row);assert(Math.abs(loc.aboveFloorM-(p.shell.ceiling.yM-.16))<.0001);assert(loc.aboveFloorM-.16>=1.88);
    const room=residenceDressingRooms(p,home.interiorId).find(r=>r.key===light.roomKey)!;
    const [l,n,R,f]=room.rect,a=loc.acrossM,z=loc.inwardM,radius=light.rangeM*Math.tan(light.outerConeDeg*Math.PI/180);
-   const bounce=roomBounce(p,home.interiorId,{...row,residenceLight:{...light,enabled:true}},frame);assert(bounce);
+   // Entry transfers and clears the full themed packet. Only the retained native shell/placement survive in the draw.
+   const openedPlacement:{plan:typeof p.shell;placement:typeof p.placement;themedPacket?:typeof p}={plan:p.shell,placement:p.placement,themedPacket:p};
+   openedPlacement.themedPacket=undefined;assert.equal(openedPlacement.themedPacket,undefined);
+   const bounce=roomBounce(openedPlacement,home.interiorId,{...row,residenceLight:{...light,enabled:true}},frame);assert(bounce);
    const sample=(x:number,z:number,y:number)=>{const q=p.placement.toWorld(x,z,y),v=frame.sourceToRender(q.x,q.z,q.y);return [v.x,v.y,v.z] as const;};
    for(const X of [l+.08,(l+R)/2,R-.08])for(const Z of [n+.08,(n+f)/2,f-.08])assert(roomBounceContains(bounce,sample(X,Z,room.floorYM)),"all nine actual room floor samples inside fill");
    for(const [X,Z,Y] of [[l-.12,z,room.floorYM],[R+.12,z,room.floorYM],[a,n-.12,room.floorYM],[a,f+.12,room.floorYM],[a,z,room.floorYM-.12],[a,z,p.shell.ceiling.yM+.12]])assert(!roomBounceContains(bounce,sample(X,Z,Y)),"no bounce beyond room or slab");
-   assert.equal(roomBounce(p,home.interiorId,{...row,residenceLight:{...light,enabled:false}},frame),undefined);
+   assert.equal(roomBounce(openedPlacement,home.interiorId,{...row,residenceLight:{...light,enabled:false}},frame),undefined);
    for(const other of residenceDressingRooms(p,home.interiorId).filter(q=>q.key!==room.key)){
     const [L,N,U,F]=other.rect;assert(!roomBounceContains(bounce,sample((L+U)/2,(N+F)/2,other.floorYM)),"other actual room stays unlit");
    }
-   const rebased=new LocalRenderFrame(tile.minX+tile.size*.55,tile.minZ+tile.size*.45), rb=roomBounce(p,home.interiorId,{...row,residenceLight:{...light,enabled:true}},rebased);assert(rb);
+   const rebased=new LocalRenderFrame(tile.minX+tile.size*.55,tile.minZ+tile.size*.45), rb=roomBounce(openedPlacement,home.interiorId,{...row,residenceLight:{...light,enabled:true}},rebased);assert(rb);
    const c=p.placement.toWorld(a,z,room.floorYM),rv=rebased.sourceToRender(c.x,c.z,c.y);assert(roomBounceContains(rb,[rv.x,rv.y,rv.z]),"same native room after render origin changes");
    assert(residenceBounceEmission(false).includes("dVertexNormalW")&&residenceBounceEmission(true).includes("dVertexNormalW"));
    assert(radius<=Math.min(a-l,R-a,z-n,f-z)-.12+1e-5,"light cone stays inside actual room walls");

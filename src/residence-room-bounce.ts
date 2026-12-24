@@ -9,18 +9,18 @@ type V=readonly [number,number,number];
 export type RoomBounce=Readonly<{origin:V;across:V;inward:V;half:V;gain:V}>;
 /** One current room and one already rendered, enabled lantern; no room mesh,
  * extra light, texture, shadow pass or distant preview generation is added. */
-export function roomBounce(packet:Packet,home:string,lamp:ThemedWorldProp|undefined,frame:LocalRenderFrame):RoomBounce|undefined{
+export function roomBounce(draw:Readonly<{plan:Packet["shell"];placement:Packet["placement"]}>,home:string,lamp:ThemedWorldProp|undefined,frame:LocalRenderFrame):RoomBounce|undefined{
  if(!lamp?.residenceLight||lamp.residenceLight.enabled===false)return;
- const room=residenceDressingRooms(packet,home).find(r=>r.key===lamp.residenceLight!.roomKey);
+ const room=residenceDressingRooms({shell:draw.plan},home).find(r=>r.key===lamp.residenceLight!.roomKey);
  if(!room||lamp.id!==room.key+"/ceiling-lantern-v1")return;
- const [l,n,r,f]=room.rect,upper=packet.shell.floors[room.storey+1],roof=upper?upper.yM-packet.shell.slabThicknessM:packet.shell.ceiling.yM;
+ const [l,n,r,f]=room.rect,upper=draw.plan.floors[room.storey+1],roof=upper?upper.yM-draw.plan.slabThicknessM:draw.plan.ceiling.yM;
  const a=(l+r)/2,b=(n+f)/2,y=(roof+room.floorYM)/2;
- const project=(x:number,z:number,h:number)=>{const q=packet.placement.toWorld(x,z,h);return frame.sourceToRender(q.x,q.z,q.y);};
+ const project=(x:number,z:number,h:number)=>{const q=draw.placement.toWorld(x,z,h);return frame.sourceToRender(q.x,q.z,q.y);};
  const o=project(a,b,y),A=project(a+1,b,y),B=project(a,b+1,y),ax=A.x-o.x,az=A.z-o.z,bx=B.x-o.x,bz=B.z-o.z,d=ax*bz-az*bx;
  if(!Number.isFinite(d)||Math.abs(d)<1e-12)return;
  const half:V=[(r-l)/2,(roof-room.floorYM)/2,(f-n)/2];
  if(half.some(v=>!Number.isFinite(v)||v<=0||v>5))return;
- const loc=packet.placement.fromWorld(lamp);
+ const loc=draw.placement.fromWorld(lamp);
  if(loc.acrossM<l||loc.acrossM>r||loc.inwardM<n||loc.inwardM>f||Math.abs(loc.aboveFloorM-(roof-.16))>.01)return;
  // Larger rooms have a little less reflected energy; the nearby candle cone
  // still supplies directional variation and the base albedo/normal are kept.
