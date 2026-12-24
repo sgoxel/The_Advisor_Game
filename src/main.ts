@@ -10,7 +10,7 @@ import { installFpsLeafyWind } from "./fps-leafy-wind-material.ts";
 import { leafyWindCullPad,leafyWindClock } from "./fps-leafy-wind.ts";
 import { FPS_FOREST_PROMOTION_MS,forestPromotionIndexCount } from "./fps-forest-promotion.ts";
 import { INTERIOR_PREWARM_RADIUS_M, InteriorPrewarmResidency } from "./interior-prewarm.ts";
-import { caveSurfaceApproach,type CaveMouthReceipt } from "./cave-mouth-approach.ts";
+import { caveDryLipReady,caveSurfaceApproach,type CaveMouthReceipt } from "./cave-mouth-approach.ts";
 import { planCaveInterior,nearbyCaveSections,type CaveInteriorPlan } from "./cave-room-plan.ts";
 import {prepareFirstMineExtension,type PreparedMineExtension} from "./mine-expansion-native.ts";
 import { MINE_ENTRY_VERSION,planMineInterior,streamedMineSections,mineStreamFootprintReady,type MinePlan } from "./mine-route-plan.ts";
@@ -2695,9 +2695,8 @@ function caveApproaches(session:InspectionSession) {
       if(sameCaveTarget(target,caveFailure))continue;
       const f=cavePortalFrame(receipt,session.frame);
       if(!f)continue;
-      const p=f.local(feet.x,feet.z),dry=f.project(0,-.55,0);
-      const outside=session.native.portalSurfacePoint(dry.x,dry.z);
-      if(!outside?.walkable||Math.abs(outside.heightM-dry.y)>.12)continue;
+      const p=f.local(feet.x,feet.z);
+      if(!caveDryLipReady(receipt,f.project,session.native.portalSurfacePoint))continue;
       const candidate=caveSurfaceApproach(caveMouthFootprint(receipt),
         {...p,feetHeightM:feet.y,grounded:true,surfaceKey:key});
       if(candidate&&candidate.distanceSquaredM<INTERIOR_PREWARM_RADIUS_M**2)
