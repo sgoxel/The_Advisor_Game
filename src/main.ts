@@ -1,3 +1,4 @@
+import {seededResidenceLayoutPilot} from "./residence-seeded-layout.ts";
 import {roomDoorCoordinates,roomDoorPoint,roomDoorPlayer,roomDoorApproach} from "./residence-door-frame.ts";
 import type {RoomPartition} from "./residence-room-plan.ts";
 import {ASH_DUNGEON_ID,ASH_DUNGEON_SECTION} from "./ash-dungeon-dressing.ts";
@@ -2626,7 +2627,12 @@ function syncResidenceDraw() {
   if(outsideY===undefined||insideY===undefined)return;
   // Draw the room floor clear of the equal-depth terrain. Do not lift
   // native support, the exterior threshold, the ceiling or upper floors.
-  const packet=buildResidenceTileShell(owner.tile,WORLD_SEED,source,{outsideY,insideY},{groundFloorRenderLiftM:.035,preparePhysicsProps:true});
+  const layoutFacts=seededResidenceLayoutPilot(WORLD_SEED,source,owner.tile.key)?{
+    identity:source.ownerId&&simulation.residenceCameraAccess(source.ownerId,source).ok?
+      simulation.residentIdentityByCode(source.ownerId):undefined,
+    zone:climateSampleAt(sourceToLonLat(source.centreX,source.centreZ),source.centreY).zone,
+  }:undefined;
+  const packet=buildResidenceTileShell(owner.tile,WORLD_SEED,source,{outsideY,insideY},{groundFloorRenderLiftM:.035,preparePhysicsProps:true,layoutFacts});
   if(!packet)return;
   const bytes=estimateGeometryBytes({mesh:packet.mesh.geometry});
   const memory=terrainAdmissionEstimate();

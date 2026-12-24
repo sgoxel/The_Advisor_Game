@@ -421,7 +421,13 @@ function rectangularDressing(input:GenericHomeDressingInput,owner:GenericHomeSta
  const {packet:p,inventory,source}=input,out:GenericHomeDressingReceipt[]=[];
  for(const [i,part] of program.rooms.entries()){
   const rect=part.rect;if(!goodRect(rect))return [];
-  const token={roomKey:part.id,storey:0},zone=i===0?"living":i===1?"wash":"larder";
+  const token={roomKey:part.id,storey:0},purpose=p.shell.roomPlan?.rooms.find(r=>r.id===part.id)?.purpose;
+  const zone:DressingSlot["zone"]=purpose==="storage"?"larder":purpose==="tool-storage"?"hearth-side":
+    purpose==="sleeping"?"sleeping":purpose==="trade-storage"?"living":purpose==="wash"?"wash":
+    purpose==="shared-living"?"living":i===0?"living":i===1?"wash":"larder";
+  const allowed:DressingSlot["allowed"]=purpose==="storage"?["food-hutch"]:purpose==="tool-storage"?["hearth-tool-basket"]:
+    purpose==="sleeping"?["washstand","travel-trunk"]:purpose==="trade-storage"?["travel-trunk"]:
+    purpose==="wash"?["washstand"]:purpose==="shared-living"?["low-stool","travel-trunk"]:i===0?["travel-trunk"]:i===1?["washstand"]:["food-hutch"];
   const room:DressingRoom={key:part.id,storey:0,bounds:physicalVolume(rect,0,p.shell.clearHeightM),zones:[zone],condition:residenceCondition(source.interiorId)};
   const proof=panels.map(s=>({...s,rect:clip(s.rect,rect)})).filter(s=>goodRect(s.rect));
   const supports:DressingSupport[]=proof.map(s=>({...token,key:s.key,kind:"floor",y:0,contact:physicalVolume(s.rect,0,p.shell.clearHeightM)}));
@@ -430,7 +436,7 @@ function rectangularDressing(input:GenericHomeDressingInput,owner:GenericHomeSta
    const x=side<0?rect[0]+1.04:rect[2]-1.04,z=rect[1]+at*(rect[3]-rect[1]);
    const panel=proof.find(s=>contains(s.rect,[x,z,x,z]));if(!panel)continue;
    slots.push({...token,key:`rect-wall/${side}/${k}`,supportKey:panel.key,x,y:0,z,direction:side<0?1:3,priority:4-k,
-     zone,allowed:[i===0?"travel-trunk":i===1?"washstand":"food-hutch"]});
+     zone,allowed});
   }
   const fixtures:DressingExclusion[]=[...inventory!.fixtures,...out.map(r=>r.bounds)].map(bounds=>({kind:"fixture",bounds}));
   for(const row of planResidenceThemedDressing({seed:owner.seed,interiorId:owner.interiorId,room,supports,anchors:slots,limit:1,exclusions:[...base,...fixtures]})){

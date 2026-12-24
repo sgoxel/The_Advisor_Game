@@ -15,7 +15,10 @@ type ResidenceFeature = Readonly<{
   yawRad?: number;
   entranceX?: number;
   entranceZ?: number;
-  house?: { wallHeightM: number; storeys?:number; roomCount?:number };
+  house?: { wallHeightM: number; storeys?:number; roomCount?:number; houseType?: "shack"|"cottage"|"townhouse"|"large-house" };
+  urban?:boolean;
+  capacity?:number;
+  residents?:number;
   fpsSupplement?: boolean;
   service?: string;
   shop?: string;
@@ -40,6 +43,8 @@ export interface ResidenceInteriorSource {
   /** Authored room count; absent when the owning feature did not supply a valid program. */
   readonly authoredRoomCount?: number;
   readonly authoredWallHeightM?:number;
+  /** Only fields directly supplied by the canonical owning feature. */
+  readonly layoutHints?:Readonly<{houseType?: "shack"|"cottage"|"townhouse"|"large-house";urban?:boolean;capacity?:number;residents?:number}>;
   readonly hasWindowOpenings?:true;
   readonly openingWidthM: number;
   readonly openingHeightM: number;
@@ -64,8 +69,14 @@ export function residenceInteriorSource(feature: ResidenceFeature, tileSize: num
       widthM <= 0 || depthM <= 0 || wallHeightM <= .3) return;
   const roomCount = feature.house?.roomCount;
   const units = sourceUnitsPerMetreAt(z);
+  const hints:NonNullable<ResidenceInteriorSource["layoutHints"]>={
+    ...(feature.house?.houseType?{houseType:feature.house.houseType}:{}),
+    ...(typeof feature.urban==="boolean"?{urban:feature.urban}:{}),
+    ...(Number.isSafeInteger(feature.capacity)&&feature.capacity!>=0?{capacity:feature.capacity}:{}),
+    ...(Number.isSafeInteger(feature.residents)&&feature.residents!>=0?{residents:feature.residents}:{}),
+  };
   const source: ResidenceInteriorSource = {
-    interiorId: feature.code, ...(feature.ownerId?{ownerId:feature.ownerId}:{}), recipeVersion: "residence-entry-1",
+    interiorId: feature.code, ...(Object.keys(hints).length?{layoutHints:hints}:{}), ...(feature.ownerId?{ownerId:feature.ownerId}:{}), recipeVersion: "residence-entry-1",
     centreX: x, centreY: y, centreZ: z, halfWidthM: widthM / 2, halfDepthM: depthM / 2,
     unitsPerMetreX: units.x, unitsPerMetreZ: units.z, sinYaw: Math.sin(yawRad), cosYaw: Math.cos(yawRad),
     entranceX, entranceZ, authoredStoreys:feature.house?.storeys??1, authoredWallHeightM:wallHeightM,

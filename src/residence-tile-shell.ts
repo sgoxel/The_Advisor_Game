@@ -1,3 +1,4 @@
+import {chooseSeededResidenceLayout,seededResidenceLayoutPilot,type ResidenceLayoutFacts} from "./residence-seeded-layout.ts";
 import {verifyIronleyCompactHost} from "./residence-dressing-generic.ts";
 import {IRONLEY_COMPACT_ACTOR,IRONLEY_COMPACT_HOME,IRONLEY_COMPACT_SEED,IRONLEY_COMPACT_TILE} from "./residence-room-plan.ts";
 import { LocalRenderFrame } from "./render-frame.ts";
@@ -16,7 +17,7 @@ import type { Tile } from "./world.ts";
 export function buildResidenceTileShell(
   tile:Tile, campaignSeed:string, source:ResidenceInteriorSource,
   seam:Readonly<{outsideY:number;insideY:number}>,
-  options:Readonly<{groundFloorRenderLiftM?:number;preparePhysicsProps?:boolean}>={},
+  options:Readonly<{groundFloorRenderLiftM?:number;preparePhysicsProps?:boolean;layoutFacts?:ResidenceLayoutFacts}>={},
 ) {
   if(![tile.minX,tile.minZ,tile.size].every(Number.isFinite)||tile.size<=0||tile.size>8)return;
   const plan=buildResidenceEntryPlan(campaignSeed,source);
@@ -43,8 +44,17 @@ export function buildResidenceTileShell(
         return {portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor,physicsProps:undefined,livedIn:undefined};
     }
   }
-  const shell=planResidenceShell(plan,storeys,height,roomProgram);
-  if(!shell)return;
+  const stock=planResidenceShell(plan,storeys,height,roomProgram);
+  if(!stock)return;
+  if(tile.size===2&&seededResidenceLayoutPilot(campaignSeed,source,tile.key)){
+    const roomPlan=chooseSeededResidenceLayout(campaignSeed,source,plan.floor.halfWidthM,plan.floor.depthM,stock.clearHeightM,options.layoutFacts);
+    if(roomPlan){
+      const shell={...stock,roomPlan},mesh=shellMesh(shell);
+      if(mesh&&mesh.roomLeaves.length===roomPlan.partitions.length&&mesh.roomLeaves.every(r=>r.end-r.start===36))
+        return {portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor,physicsProps:undefined,livedIn:undefined};
+    }
+  }
+  const shell=stock;
   const livedIn=planMillwellLivedIn(campaignSeed,source,plan,shell.roomPlan);
   const mesh=shellMesh(shell,livedIn);
   if(!mesh)return;
