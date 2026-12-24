@@ -24,7 +24,7 @@ export function themedMineLightTier(row:ThemedWorldProp){
 }
 function sameRow(a:VisibleProp,b:VisibleProp){
  const x=a.row,y=b.row;
- return x===y||(x.id===y.id&&x.x===y.x&&x.y===y.y&&x.z===y.z&&x.yaw===y.yaw&&themedMineLightTier(x)===themedMineLightTier(y));
+ return x===y||(x.id===y.id&&x.x===y.x&&x.y===y.y&&x.z===y.z&&x.yaw===y.yaw&&themedMineLightTier(x)===themedMineLightTier(y)&&x.residenceLight?.enabled===y.residenceLight?.enabled);
 }
 /** The caller passes only the active game's authoritative, current sources.
  * An indoors/underground transition replaces the source roster, rather than
@@ -47,7 +47,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    for(const row of source.props){
     if(!row.id||![row.x,row.y,row.z,row.yaw].every(Number.isFinite))continue;
     if(ids.has(row.id)){duplicates++;continue;}
-    const artId=themedArtId(row.art),tier=themedMineLightTier(row),group=artId+(tier?"/mine-lit-"+tier:"");
+    const artId=themedArtId(row.art),tier=themedMineLightTier(row),group=artId+(tier?"/mine-lit-"+tier:"")+(row.art.family==="residence-light"&&row.residenceLight?.enabled===false?"/unlit":"");
     if(!stats.has(artId))stats.set(artId,themedArtGeometry(row.art)?.triangles);
     const triangles=stats.get(artId);if(!triangles)continue;
     const point=frame.sourceToRender(row.x,row.z,row.y);
@@ -91,7 +91,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
     material.update();mineMaterials.set(tier,material);
    }
   }
-  if(first.row.art.family==="residence-light"){
+  if(first.row.art.family==="residence-light"&&first.row.residenceLight?.enabled!==false){
    if(!pendantMaterial){pendantMaterial=surface.material.clone();pendantMaterial.name="Shared candle lantern";
     pendantMaterial.emissive.set(.38,.22,.10);pendantMaterial.emissiveMap=surface.material.diffuseMap;
     pendantMaterial.emissiveVertexColor=true;pendantMaterial.emissiveVertexColorChannel="rgb";pendantMaterial.update();}
@@ -176,9 +176,11 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   const lamp=house&&selectResidenceLight(house.props,house.residenceLightRoom,active);
   if(lamp?.residenceLight){
    const l=lamp.residenceLight;if(!pendantLight){pendantLight=new pc.Entity("Current residence candle",app);
-    pendantLight.addComponent("light",{type:"omni",castShadows:false,layers:[pc.LAYERID_WORLD]});root.addChild(pendantLight);}
+    pendantLight.addComponent("light",{type:"spot",castShadows:false,layers:[pc.LAYERID_WORLD]});root.addChild(pendantLight);}
    const p=frame.sourceToRender(lamp.x,lamp.z,lamp.y-.12);pendantLight.setLocalPosition(p.x,p.y,p.z);
+   pendantLight.setLocalEulerAngles(0,0,0);
    pendantLight.light!.range=elevationToRenderY(l.rangeM);pendantLight.light!.intensity=l.intensity;
+   pendantLight.light!.outerConeAngle=l.outerConeDeg;pendantLight.light!.innerConeAngle=l.outerConeDeg*.6;
    pendantLight.light!.color=new pc.Color(...l.color);pendantLight.enabled=true;pendantId=lamp.id;
   }else{if(pendantLight)pendantLight.enabled=false;pendantId=undefined;}
  }

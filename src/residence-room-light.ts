@@ -8,7 +8,7 @@ import {residenceCondition} from "./residence-lived-in-plan.ts";
 import type {Tile} from "./world.ts";
 
 type Packet=NonNullable<ReturnType<typeof buildResidenceTileShell>>;
-export type ResidenceLight=Readonly<{roomKey:string;rangeM:number;intensity:number;color:readonly [number,number,number]}>;
+export type ResidenceLight=Readonly<{roomKey:string;rangeM:number;outerConeDeg:number;intensity:number;enabled?:boolean;color:readonly [number,number,number]}>;
 // Verify the actual emitted triangle (including correct downward roof and
 // upward floor), not just a planned rectangle or synthetic support ray.
 function actualPlane(packet:Packet,frame:LocalRenderFrame,x:number,z:number,y:number,up:boolean){
@@ -45,13 +45,21 @@ export function residenceRoomPendant(packet:Packet,tile:Pick<Tile,"key"|"minX"|"
   if(!good)continue;
   const world=packet.placement.toWorld(x,z,roof-RESIDENCE_PENDANT_SIZE_M[1]*.5);
   const maintained=residenceCondition(home)==="maintained";
+  // Shadowless omni would illuminate through a partition. The admitted
+  // downward cone cannot reach outside the actual room rectangle, and
+  // terminates at the real floor, above the lower slab. A lens remains
+  // softly emissive, but only this cone supplies dynamic illumination.
+  const rangeM=roof-RESIDENCE_PENDANT_SIZE_M[1]*.5-.12-floor.yM+.06;
+  const clear=Math.min(x-l,r-x,z-n,f-z)-.12;
+  if(rangeM<=0||clear<=0)return;
+  const outerConeDeg=Math.min(55,Math.atan2(clear,rangeM)*180/Math.PI);
   return {id:room.key+"/ceiling-lantern-v1",art:{family:"residence-light",kind:"suspended-candle-lantern",variant:maintained?0:1},...world,yaw:0,
-   residenceLight:{roomKey:room.key,rangeM:Math.min(5.2,Math.hypot(r-l,f-n)*.5+1.2),intensity:maintained?.78:.58,color:[1,.72,.36]}};
+   residenceLight:{roomKey:room.key,rangeM,outerConeDeg,intensity:maintained?.78:.58,color:[1,.72,.36]}};
  }
 }
 export function selectResidenceLight(props:readonly ThemedWorldProp[],room:string|undefined,active:ReadonlySet<string>){
  if(!room)return;
  // At most one actual visible room-owned fixture. Static daylight and existing
  // cave/other light paths remain untouched. No light where the model isn't live.
- return props.find(p=>p.art.family==="residence-light"&&p.residenceLight?.roomKey===room&&active.has(p.id));
+ return props.find(p=>p.art.family==="residence-light"&&p.residenceLight?.roomKey===room&&p.residenceLight.enabled!==false&&active.has(p.id));
 }

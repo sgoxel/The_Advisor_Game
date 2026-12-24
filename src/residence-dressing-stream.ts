@@ -21,7 +21,7 @@ export function residenceDressingRooms(packet:Pick<Packet,"shell">,interiorId:st
 export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,"shell">,interiorId:string,
  generate:(roomKeys?:ReadonlySet<string>)=>readonly T[],toProp:(row:T)=>ThemedWorldProp,roomFixture?:(room:ResidenceDressingStreamRoom)=>ThemedWorldProp|undefined){
  const rooms=residenceDressingRooms(packet,interiorId),independent=packet.shell.roomPlan?.layout==="circulation-rects";
- const generated=new Set<string>(),ids=new Set<string>();let legacy:readonly T[]|undefined,props:readonly ThemedWorldProp[]=[],next=0;
+ const generated=new Set<string>(),ids=new Set<string>(),lightsOff=new Set<string>();let legacy:readonly T[]|undefined,props:readonly ThemedWorldProp[]=[],next=0;
  return {update(point:Point,now:number,admit:boolean){
   if(!admit||![point.acrossM,point.inwardM,point.aboveFloorM,now].every(Number.isFinite)||now<next||point.inwardM<=.12)return props;
   const dist=(r:ResidenceDressingStreamRoom)=>{const [l,n,R,f]=r.rect,dx=Math.max(l-point.acrossM,0,point.acrossM-R),dz=Math.max(n-point.inwardM,0,point.inwardM-f),dy=Math.abs(point.aboveFloorM-r.floorYM);return {r,h:Math.hypot(dx,dz),v:dy};};
@@ -36,7 +36,7 @@ export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,
   const own=rows.filter(q=>q.storey===r.storey&&(q.roomKey===key||(!independent&&rooms.length===1)));
   const add:ThemedWorldProp[]=[];
   for(const row of own){if(ids.has(row.id))continue;const prop=toProp(row);if(prop.id!==row.id)continue;ids.add(prop.id);add.push(prop);}
-  const fixture=roomFixture?.(r);if(fixture&&!ids.has(fixture.id)){ids.add(fixture.id);add.push(fixture);}
+  const fixture=roomFixture?.(r);if(fixture&&!ids.has(fixture.id)){ids.add(fixture.id);add.push(fixture.residenceLight?{...fixture,residenceLight:{...fixture.residenceLight,enabled:!lightsOff.has(key)}}:fixture);}
   generated.add(key);if(add.length)props=[...props,...add];
   return props;
  },activeRoom(point:Point){
@@ -45,5 +45,15 @@ export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,
     point.acrossM>=r.rect[0]&&point.acrossM<=r.rect[2]&&point.inwardM>=r.rect[1]&&point.inwardM<=r.rect[3]);
   if(inside.length)return inside[0].key;
   if(Math.abs(point.aboveFloorM)<=1.2&&packet.shell.roomPlan?.circulation?.some(([l,n,r,f])=>point.acrossM>=l&&point.acrossM<=r&&point.inwardM>=n&&point.inwardM<=f))return rooms[0]?.key;
- },get props(){return props;},evidence(){return {roomCount:rooms.length,generated:[...generated],renderReceiptIds:[...ids],independent};}};
+ },lightSwitches(){return rooms.map((r,i)=>{
+   const purpose=packet.shell.roomPlan?.rooms.find(q=>q.id===r.key)?.purpose;
+   const label=purpose?purpose.replaceAll("-"," "):`Floor ${r.storey+1} room ${i+1}`;
+   return {roomKey:r.key,label,enabled:!lightsOff.has(r.key)};
+  });},setRoomLight(key:string,enabled:boolean){
+  if(!rooms.some(r=>r.key===key))return false;
+  if(enabled)lightsOff.delete(key);else lightsOff.add(key);
+  if(props.some(p=>p.residenceLight?.roomKey===key&&p.residenceLight.enabled!==enabled))
+    props=props.map(p=>p.residenceLight?.roomKey===key?{...p,residenceLight:{...p.residenceLight,enabled}}:p);
+  return true;
+ },get props(){return props;},evidence(){return {roomCount:rooms.length,generated:[...generated],renderReceiptIds:[...ids],lightSwitchOff:[...lightsOff],independent};}};
 }

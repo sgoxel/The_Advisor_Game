@@ -511,7 +511,7 @@ let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:nu
   mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];geometry:Geometry;openedRooms:Set<string>;
   hinges:Map<string,{entity:pc.Entity;state:RoomHinge;portal:RoomPartition;width:number}>;
   exteriorHinge?:{entity:pc.Entity;state:RoomHinge;left:number;depth:number;width:number;contact:ReturnType<typeof prepareExteriorLeaf>;frame:LocalRenderFrame};
-  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;dressingStream?:{update:(point:{acrossM:number;inwardM:number;aboveFloorM:number},now:number,admit:boolean)=>readonly ThemedWorldSource["props"][number][];activeRoom:(point:{acrossM:number;inwardM:number;aboveFloorM:number})=>string|undefined;evidence:()=>unknown};themedPacket?:ResidencePacket}|undefined;
+  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;dressingStream?:{update:(point:{acrossM:number;inwardM:number;aboveFloorM:number},now:number,admit:boolean)=>readonly ThemedWorldSource["props"][number][];activeRoom:(point:{acrossM:number;inwardM:number;aboveFloorM:number})=>string|undefined;lightSwitches:()=>readonly {roomKey:string;label:string;enabled:boolean}[];setRoomLight:(key:string,enabled:boolean)=>boolean;evidence:()=>unknown};roomLightAccess?:boolean;themedPacket?:ResidencePacket}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
 let residenceOpenDraw:{key:string;serial:number;id:string;mesh:pc.Mesh;original:Uint32Array;road?:ResidenceRoadDraw;
@@ -2344,13 +2344,60 @@ function offerResidenceDoor(aimedInteriorOnly=false){
   pendingResidenceDoor=target;
   return true;
 }
+let residenceLightPanel:HTMLElement|undefined,residenceLightMenu:HTMLElement|undefined,residenceLightTitle:HTMLButtonElement|undefined;
+let residenceLightOpen=false,residenceLightOwner="",residenceLightSignature="";
+function currentResidenceLightBoard(){
+  const view=inspection,draw=residenceDraw,open=residenceOpenDraw;
+  if(!view?.pose.grounded||!draw?.dressingStream||!draw.roomLightAccess||!draw.entity.enabled||
+     open?.frame!==view.frame||open.key!==draw.key||open.id!==draw.id||open.serial!==draw.serial)return;
+  const owner=tileCache.get(draw.key);if(!owner?.entity.enabled||owner.serial!==draw.serial||owner.workerSeed!==WORLD_SEED)return;
+  const pt=inspectionViewPoint(view.frame,view.pose),local=draw.placement.fromWorld({...pt,y:view.pose.feet.y});
+  // Central switch board is usable only inside the actual entrance hall at
+  // arm's reach. Not a global settings switch or access bypass.
+  if(local.inwardM<.13||local.inwardM>1.85||Math.abs(local.acrossM)>1.5||Math.abs(local.aboveFloorM)>.45)return;
+  return draw;
+}
+function toggleResidenceLightBoard(){
+  if(!currentResidenceLightBoard())return false;
+  residenceLightOpen=!residenceLightOpen;syncResidenceLightControls();return true;
+}
+function switchResidenceRoom(index:number){
+  const draw=currentResidenceLightBoard(),state=draw?.dressingStream?.lightSwitches()[index];
+  if(!state||!residenceLightOpen)return false;
+  draw!.dressingStream!.setRoomLight(state.roomKey,!state.enabled);
+  syncResidenceLightControls();return true;
+}
+function syncResidenceLightControls(){
+  const draw=currentResidenceLightBoard();
+  if(!draw){if(residenceLightPanel)residenceLightPanel.hidden=true;residenceLightOpen=false;residenceLightOwner="";residenceLightSignature="";return;}
+  const key=draw.id+"/"+draw.serial;
+  if(key!==residenceLightOwner){residenceLightOwner=key;residenceLightOpen=false;residenceLightSignature="";}
+  if(!residenceLightPanel){
+    const panel=document.createElement("section"),title=document.createElement("button"),menu=document.createElement("div");
+    panel.id="residence-room-lights";panel.setAttribute("aria-label","Entrance room light controls");
+    Object.assign(panel.style,{position:"fixed",left:"14px",top:"125px",zIndex:"35",maxWidth:"260px",background:"#171c18ee",color:"white",padding:"8px",borderRadius:"8px",border:"1px solid #9e895c",font:"14px system-ui"});
+    Object.assign(title.style,{minHeight:"44px",color:"inherit",background:"transparent",border:"1px solid #9e895c",borderRadius:"5px",padding:"6px 10px"});
+    title.type="button";title.addEventListener("click",toggleResidenceLightBoard);
+    menu.hidden=true;panel.append(title,menu);document.body.append(panel);residenceLightPanel=panel;residenceLightTitle=title;residenceLightMenu=menu;
+  }
+  residenceLightPanel.hidden=false;residenceLightTitle!.textContent=inspection?.touch?"Room lights":"Room lights (L)";
+  residenceLightTitle!.setAttribute("aria-expanded",String(residenceLightOpen));residenceLightMenu!.hidden=!residenceLightOpen;
+  if(!residenceLightOpen)return;
+  const states=draw.dressingStream!.lightSwitches(),signature=JSON.stringify(states);
+  if(signature===residenceLightSignature)return;residenceLightSignature=signature;
+  const buttons=states.map((row,i)=>{const b=document.createElement("button");b.type="button";b.setAttribute("aria-pressed",String(row.enabled));
+    b.textContent=`${i+1}. ${row.label}: ${row.enabled?"ON":"OFF"}`;
+    Object.assign(b.style,{display:"block",width:"100%",minHeight:"44px",marginTop:"4px",color:"white",background:row.enabled?"#43533d":"#454545",border:"1px solid #9e895c",borderRadius:"4px",textAlign:"left"});
+    b.addEventListener("click",()=>switchResidenceRoom(i));return b;});
+  residenceLightMenu!.replaceChildren(...buttons);
+}
 let nextResidenceDoorActionCheck=0;
 function syncResidenceDoorAction(){
   const button=residenceDoorAction,view=inspection,now=performance.now();
   if(!button)return;
-  if(!view){pendingResidenceDoor=undefined;button.hidden=true;return;}
+  if(!view){syncResidenceLightControls();pendingResidenceDoor=undefined;button.hidden=true;return;}
   if(now<nextResidenceDoorActionCheck)return;
-  nextResidenceDoorActionCheck=now+120;
+  nextResidenceDoorActionCheck=now+120;syncResidenceLightControls();
   const inside=reachableInteriorDoor(view);
   if(inside){
     button.hidden=false;
@@ -2476,6 +2523,7 @@ function tryResidenceOpen(){
       packet.physicsProps?.length||!access.ok||access.scope!=="camera-only"?[]:
         planGenericHomeDressing({tile:owner.tile,packet,source,installed,opened,access,roomKeys,
           inventory:{stamp:installed,complete:true,fixtures:[]}});
+    shell.roomLightAccess=access.ok&&access.scope==="camera-only";
     shell.dressingStream=createResidenceDressingStream(packet,shell.id,generate,d=>{
       const c=d.worldCenter,q=d.worldFront,u=sourceUnitsPerMetreAt(c.z);
       const variant:0|1=d.recipe.condition==="maintained"?0:1;
@@ -4243,6 +4291,8 @@ function setupControls() {
     if ($<HTMLDialogElement>("graphics-settings").open) return;
     if((event.code==="KeyF"||event.code==="KeyG")&&!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&
       document.activeElement===canvas&&document.pointerLockElement===canvas&&interactNearbyPilotProp(event.code==="KeyG"?"toss":"push")){event.preventDefault();return;}
+    if(!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&document.activeElement===canvas&&document.pointerLockElement===canvas&&
+       (event.code==="KeyL"?toggleResidenceLightBoard():/^Digit[1-9]$/.test(event.code)&&switchResidenceRoom(Number(event.code.slice(-1))-1))){event.preventDefault();return;}
     if(event.code==="KeyE"&&!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&
        document.activeElement===canvas&&document.pointerLockElement===canvas&&offerResidenceDoor()){
       event.preventDefault();return;
