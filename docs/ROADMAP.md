@@ -335,6 +335,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-038 - Restore readable seeded mine wall, floor and timber surface detail](https://github.com/sgoxel/The_Advisor_Game/issues/1293)
 
+#### [WP-S010-005-039 - Correct chair and market awning material classification](https://github.com/sgoxel/The_Advisor_Game/issues/1294)
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior

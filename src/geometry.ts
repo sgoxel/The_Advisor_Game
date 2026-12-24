@@ -40,12 +40,14 @@ import { CANONICAL_METRES_PER_SOURCE_UNIT, SOURCE_PRESENTATION_WIDTH } from "./p
 import { metresToSource, sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { assetFor, type AssetMesh } from "./asset-meshes.ts";
 
-import { WORLD_METAL, type WorldMaterialAlpha } from "./world-metal.ts";
+import { WORLD_METAL, WORLD_SURFACE, type WorldMaterialAlpha } from "./world-metal.ts";
 
 type Point = [number, number, number];
 type RGB = readonly [number, number, number, WorldMaterialAlpha?];
 const color = (r: number, g: number, b: number): RGB => [r, g, b];
 const exposed = (r:number, g:number, b:number, metal:"iron"|"brass"="iron"):RGB => [r,g,b,WORLD_METAL[metal]];
+const authoredSurface = (tint: RGB, material: keyof typeof WORLD_SURFACE): RGB =>
+  [tint[0], tint[1], tint[2], WORLD_SURFACE[material]];
 const PAVEMENT = color(168, 158, 134);
 
 class Builder {
@@ -281,7 +283,7 @@ function addServiceGeometry(structures: Builder, detail: Builder, service: strin
     structures.boxYaw(x, y - .05, z, width, 4.15, depth, yaw, plaster);
     structures.boxYaw(x, y + BUTCHER_ROOF.bottomM, z, width * BUTCHER_ROOF.footprintScale, BUTCHER_ROOF.thicknessM, depth * BUTCHER_ROOF.footprintScale, yaw, roof);
     const awning = offsetLocal(x, z, yaw, 0, depth * .56);
-    detail.boxYaw(awning.x, y + 2.45, awning.z, width * .72, .16, 2.2, yaw, color(153, 83, 59));
+    detail.boxYaw(awning.x, y + 2.45, awning.z, width * .72, .16, 2.2, yaw, authoredSurface(color(153, 83, 59), "cloth"));
     return;
   }
   if (service === "inn") {
@@ -403,6 +405,7 @@ const CHAIRS = [DARK_WOOD, color(58, 78, 64), color(70, 58, 50), color(120, 46, 
 /** Chair facing local +z: seat 0.45 m, back 0.9 m; 22 triangles. */
 function addChair(f: Frame, lx: number, lz: number, dyaw: number, tint: RGB) {
   const c = sub(f, lx, lz, dyaw), ref = pt(c, 0, .2, 0);
+  tint = authoredSurface(tint, "wood");
   cuboid(c, 0, .41, 0, .42, .05, .4, tint);
   cuboid(c, 0, .46, -.18, .42, .44, .04, tint, false);
   polygon(c.b, [pt(c, -.19, 0, .18), pt(c, .19, 0, .18), pt(c, .19, .41, .18), pt(c, -.19, .41, .18)], ref, tint);
@@ -416,7 +419,7 @@ function addTable(f: Frame, lx: number, lz: number, r: number, tint: RGB) {
 /** Parasol 2.3 m high with a striped 8-panel canopy; 14 triangles. */
 function addUmbrella(f: Frame, lx: number, lz: number, r: number, cloth: readonly [RGB, RGB]) {
   prism(f, lx, 0, lz, .03, 2.2, 3, color(214, 206, 188), false);
-  coneAt(f, lx, 1.92, lz, r, .38, 8, cloth[0], cloth[1]);
+  coneAt(f, lx, 1.92, lz, r, .38, 8, authoredSurface(cloth[0], "cloth"), authoredSurface(cloth[1], "cloth"));
 }
 /** Table with `chairs` chairs evenly around it, starting at angle theta0 (0 = chairs on local ±z). */
 function addTableSet(f: Frame, lx: number, lz: number, chairs: number, r: Rand, options: { theta0?: number; tableR?: number; umbrellaR?: number } = {}) {
@@ -626,9 +629,9 @@ function addStall(f: Frame, lx: number, lz: number, dyaw: number, w: number, r: 
   const below = pt(c, 0, 1, 0);
   for (let k = 0; k < bands; k++) {
     const x0 = -w / 2 - .05 + k * (w + .1) / bands, x1 = x0 + (w + .1) / bands;
-    polygon(c.b, [pt(c, x0, backY, backZ), pt(c, x1, backY, backZ), pt(c, x1, frontY, frontZ), pt(c, x0, frontY, frontZ)], below, k % 2 ? stripe : cloth);
+    polygon(c.b, [pt(c, x0, backY, backZ), pt(c, x1, backY, backZ), pt(c, x1, frontY, frontZ), pt(c, x0, frontY, frontZ)], below, authoredSurface(k % 2 ? stripe : cloth, "cloth"));
   }
-  polygon(c.b, [pt(c, -w / 2 - .05, frontY - .2, frontZ), pt(c, w / 2 + .05, frontY - .2, frontZ), pt(c, w / 2 + .05, frontY, frontZ), pt(c, -w / 2 - .05, frontY, frontZ)], pt(c, 0, frontY, 0), cloth);
+  polygon(c.b, [pt(c, -w / 2 - .05, frontY - .2, frontZ), pt(c, w / 2 + .05, frontY - .2, frontZ), pt(c, w / 2 + .05, frontY, frontZ), pt(c, -w / 2 - .05, frontY, frontZ)], pt(c, 0, frontY, 0), authoredSurface(cloth, "cloth"));
 }
 /** Octagonal stone fountain: step, basin with water, column and top bowl; ~125 triangles. */
 function addFountain(f: Frame, lx: number, lz: number, radius: number) {
@@ -1460,7 +1463,7 @@ function addShopFront(f: Frame, w: number, d: number, wallHeight: number, shop: 
   const r = seeded(variant ^ (shop === "cafe" ? 0xcafe : 0x4e57)), [cloth, stripe] = pick(r, CLOTHS), front = d / 2,
     top = Math.min(2.65, wallHeight - .12), low = top - .3, aw = Math.max(1.2, Math.min(w - .6, 5.2)), bands = 5, below = pt(f, 0, 0, front + .4);
   for (let k = 0; k < bands; k++) {
-    const x0 = -aw / 2 + k * aw / bands, x1 = x0 + aw / bands, tint = k % 2 ? stripe : cloth;
+    const x0 = -aw / 2 + k * aw / bands, x1 = x0 + aw / bands, tint = authoredSurface(k % 2 ? stripe : cloth, "cloth");
     // Even with a real doorway, an unbroken *overhead* café awning hid
     // the original returning resident at the canonical owned front wall.
     // Keep shade at the sides, opening a 1.9 m clear sightline/entrance

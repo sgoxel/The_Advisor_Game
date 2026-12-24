@@ -1,4 +1,5 @@
 import { CANONICAL_METRES_PER_SOURCE_UNIT, CANONICAL_PLANET_CIRCUMFERENCE } from "./planet.ts";
+import { WORLD_METAL, WORLD_SURFACE } from "./world-metal.ts";
 import { STAIR_SKIRT_VERTICAL_NORMAL_Y, STAIR_SKIRT_GROUND_GAP_M } from "./sunken-skirt-rules.ts";
 
 /**
@@ -41,11 +42,14 @@ const M = CANONICAL_METRES_PER_SOURCE_UNIT.toFixed(6);
 export const SURFACE_KIND = Object.freeze({
   none: 0, grass: 1, dirt: 2, rock: 3, road: 4, sand: 5, snow: 6, paving: 7, brick: 8, plaster: 9,
   wood: 10, roof: 11, foliage: 12, ashlar: 13, water: 14, dunes: 15, cracked: 16, mud: 17, forestFloor: 18,
-  meadow: 19, metal: 20, glass: 21,
+  meadow: 19, metal: 20, glass: 21, cloth: 22,
 });
 
 /** Display-RGB (0-255) classifier mirrored by the shaders: lit-material kind for a colour and |normal.y|. */
-export function litSurfaceKind(rgb: readonly [number, number, number], ny: number): number {
+export function litSurfaceKind(rgb: readonly [number, number, number], ny: number, alpha: number = WORLD_METAL.none): number {
+  // Recipe identity wins over heuristics; old untagged/metal geometry is unchanged.
+  if (alpha === WORLD_SURFACE.wood) return SURFACE_KIND.wood;
+  if (alpha === WORLD_SURFACE.cloth) return SURFACE_KIND.cloth;
   const [r, g, b] = rgb.map((v) => v / 255), lum = r * .3 + g * .59 + b * .11, sat = Math.max(r, g, b) - Math.min(r, g, b);
   const green = g > r * 1.06 && g > b * 1.12, red = r > g * 1.6 && r > b * 1.6 && sat > .2, brown = r >= g && g >= b && sat > .08 && !red;
   const metal = sat < .06 && lum < .3;
@@ -246,9 +250,17 @@ vec4 sdPattern(float kind, vec2 uv, float fp) {
     float streak = sdNoise(vec2(uv.x * 30.0, uv.y * 2.0));
     return vec4(vec3(1.0 + (streak - 0.5) * 0.12 * sdVis(0.05, fp)), streak * 0.001);
   }
+  if (kind > 21.5 && kind < 22.5) {
+    // Matte cloth: broad uneven dye and fine fabric grain, no masonry joints.
+    float dye = (sdNoise(uv * 2.7) - 0.5) * sdVis(0.36, fp);
+    float clothGrain = (sdNoise(uv * vec2(24.0, 18.0)) - 0.5) * sdVis(0.045, fp);
+    return vec4(vec3(1.0 + dye * 0.18 + clothGrain * 0.16), clothGrain * 0.0015);
+  }
   return vec4(1.0, 1.0, 1.0, 0.0);
 }
-float sdKindLit(vec3 c, float ny) {
+float sdKindLit(vec3 c, float ny, float tag) {
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.wood}.0) < 0.5) return 10.0;
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.cloth}.0) < 0.5) return 22.0;
   float lum = dot(c, vec3(0.3, 0.59, 0.11)); float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
   bool green = c.g > c.r * 1.06 && c.g > c.b * 1.12;
   bool red = c.r > c.g * 1.6 && c.r > c.b * 1.6 && sat > 0.2;
@@ -311,7 +323,7 @@ const glslMainStart = (mode: SurfaceDetailMode) => `
   vec2 sdWallUv = vec2(dot(sdP.xz, sdT), sdNy > 0.2 ? sdP.y / max(length(sdN.xz), 0.2) : sdP.y);
   vec2 sdUv = ${mode === "terrain" ? "sdP.xz" : "sdNy > 0.975 ? sdP.xz : sdWallUv"};
   vec3 sdC = pow(max(vVertexColor.rgb, vec3(0.0)), vec3(1.0 / 2.2));
-  float sdKind = ${mode === "terrain" ? "sdKindTerrain(sdC, smoothstep(0.68, 0.84, vVertexColor.a), sdNy)" : "sdKindLit(sdC, sdNy)"};
+  float sdKind = ${mode === "terrain" ? "sdKindTerrain(sdC, smoothstep(0.68, 0.84, vVertexColor.a), sdNy)" : "sdKindLit(sdC, sdNy, vVertexColor.a)"};
   vec4 sdPat = vec4(1.0, 1.0, 1.0, 0.0);
   if (sdFp < 0.45 && sdKind > 0.5 && sdStrength > 0.0) {
     ${mode === "terrain"
@@ -334,7 +346,7 @@ const glslMainStart = (mode: SurfaceDetailMode) => `
   float sdG = 0.04; float sdS = 0.04;
   if (sdKind > 13.5 && sdKind < 14.5) { sdG = 0.88; sdS = 0.35; }
   else if (sdKind > 19.5 && sdKind < 20.5) { sdG = 0.72; sdS = 0.55; }
-  else if (sdKind > 20.5) { sdG = 0.92; sdS = 0.45; }
+  else if (sdKind > 20.5 && sdKind < 21.5) { sdG = 0.92; sdS = 0.45; }
   else if (sdKind > 10.5 && sdKind < 11.5) { sdG = 0.2; sdS = 0.06; }
   sdGloss = mix(0.04, sdG, sdFade); sdSpec = mix(0.04, sdS, sdFade);
   ${mode === "terrain" ? `
@@ -564,9 +576,17 @@ fn sdPattern(kind: f32, uv: vec2f, fp: f32) -> vec4f {
     let streak = sdNoise(vec2f(uv.x * 30.0, uv.y * 2.0));
     return vec4f(vec3f(1.0 + (streak - 0.5) * 0.12 * sdVis(0.05, fp)), streak * 0.001);
   }
+  if (kind > 21.5 && kind < 22.5) {
+    // Matte cloth: broad uneven dye and fine fabric grain, no masonry joints.
+    let dye = (sdNoise(uv * 2.7) - 0.5) * sdVis(0.36, fp);
+    let clothGrain = (sdNoise(uv * vec2f(24.0, 18.0)) - 0.5) * sdVis(0.045, fp);
+    return vec4f(vec3f(1.0 + dye * 0.18 + clothGrain * 0.16), clothGrain * 0.0015);
+  }
   return vec4f(1.0, 1.0, 1.0, 0.0);
 }
-fn sdKindLit(c: vec3f, ny: f32) -> f32 {
+fn sdKindLit(c: vec3f, ny: f32, tag: f32) -> f32 {
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.wood}.0) < 0.5) { return 10.0; }
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.cloth}.0) < 0.5) { return 22.0; }
   let lum = dot(c, vec3f(0.3, 0.59, 0.11)); let sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
   let green = c.g > c.r * 1.06 && c.g > c.b * 1.12;
   let red = c.r > c.g * 1.6 && c.r > c.b * 1.6 && sat > 0.2;
@@ -630,7 +650,7 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
   let sdWallUv = vec2f(dot(sdP.xz, sdT), sdWallV);
   let sdUv = ${mode === "terrain" ? "sdP.xz" : "select(sdWallUv, sdP.xz, sdNy > 0.975)"};
   let sdC = pow(max(vVertexColor.rgb, vec3f(0.0)), vec3f(1.0 / 2.2));
-  let sdKind = ${mode === "terrain" ? "sdKindTerrain(sdC, smoothstep(0.68, 0.84, vVertexColor.a), sdNy)" : "sdKindLit(sdC, sdNy)"};
+  let sdKind = ${mode === "terrain" ? "sdKindTerrain(sdC, smoothstep(0.68, 0.84, vVertexColor.a), sdNy)" : "sdKindLit(sdC, sdNy, vVertexColor.a)"};
   var sdPat = vec4f(1.0, 1.0, 1.0, 0.0);
   if (sdFp < 0.45 && sdKind > 0.5 && uniform.sdStrength > 0.0) {
     ${mode === "terrain"
@@ -652,7 +672,7 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
   var sdG = 0.04; var sdS = 0.04;
   if (sdKind > 13.5 && sdKind < 14.5) { sdG = 0.88; sdS = 0.35; }
   else if (sdKind > 19.5 && sdKind < 20.5) { sdG = 0.72; sdS = 0.55; }
-  else if (sdKind > 20.5) { sdG = 0.92; sdS = 0.45; }
+  else if (sdKind > 20.5 && sdKind < 21.5) { sdG = 0.92; sdS = 0.45; }
   else if (sdKind > 10.5 && sdKind < 11.5) { sdG = 0.2; sdS = 0.06; }
   sdGloss = mix(0.04, sdG, sdFade); sdSpec = mix(0.04, sdS, sdFade);
   ${mode === "terrain" ? `
