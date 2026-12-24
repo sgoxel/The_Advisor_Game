@@ -1,3 +1,4 @@
+import {buildResidencePendant,RESIDENCE_PENDANT_SIZE_M} from "./residence-pendant-art.ts";
 import {buildCafeServingArt,CAFE_SERVING_LIMITS,type CafeServingKind} from "./cafe-serving-art.ts";
 import {buildHouseholdFrontageArt,HOUSEHOLD_FRONTAGE_ART,type HouseholdFrontageArt} from "./household-frontage-art.ts";
 import {buildMarketProp,marketPropRecipe,MARKET_PROP_KINDS,type MarketPropKind} from "./market-prop-art.ts";
@@ -14,6 +15,7 @@ export type ThemedArtKey= HouseholdFrontageArt|
  {family:"cafe";kind:CafeServingKind;variant:0}|
  {family:"market";kind:MarketPropKind;variant:0|1}|
  {family:"medieval";kind:"barrel"|"wash-basin";variant:0|1}|
+ {family:"residence-light";kind:"suspended-candle-lantern";variant:0|1}|
  {family:"residence";kind:ResidenceDressingKind;variant:0|1;visual?:never}|
  {family:"residence";kind:"low-stool";variant:0|1;visual:typeof BRIAR_ROUND_STOOL_VISUAL}|
  {family:"natural";kind:MedievalWorldPropKind;variant:number}|
@@ -53,6 +55,10 @@ export function themedArtGeometry(art:ThemedArtKey){
     b.quad(ring(j,i+1),ring(j,i),ring(j+1,i),ring(j+1,i+1),col,band);
    }
   }},bowl?"bowl":"barrel",variant);break;
+ }
+ case "residence-light":{
+  if(art.kind!=="suspended-candle-lantern"||variant>1)return undefined;
+  sizeM=RESIDENCE_PENDANT_SIZE_M;maxTriangles=108;emit=b=>buildResidencePendant(b,variant===0?0:1);break;
  }
  case "residence":{
   if(!RESIDENCE_DRESSING_KINDS.includes(art.kind)||art.variant>1)return undefined;

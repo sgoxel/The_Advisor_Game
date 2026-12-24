@@ -1,4 +1,5 @@
 import * as pc from "playcanvas";
+import {selectResidenceLight,type ResidenceLight} from "./residence-room-light.ts";
 import {CAFE_SERVING_RADIUS_M} from "./cafe-table-dressing.ts";
 import {createMedievalPropSurface} from "./medieval-prop-art.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
@@ -7,9 +8,9 @@ import {themedArtGeometry,themedArtId,type ThemedArtKey} from "./themed-art-geom
 import {selectThemedRenderProps,THEMED_PROP_BUDGETS,type ThemedPropQuality} from "./themed-render-budget.ts";
 export type ThemedWorldProp=Readonly<{
  id:string;art:ThemedArtKey;x:number;z:number;
- /** Absolute elevation of the mesh centre, not of its support. */ y:number; yaw:number;mineLightTier?:number;
+ /** Absolute elevation of the mesh centre, not of its support. */ y:number; yaw:number;mineLightTier?:number;residenceLight?:ResidenceLight;
 }>;
-export type ThemedWorldSource=Readonly<{id:string;serial:number;props:readonly ThemedWorldProp[]}>;
+export type ThemedWorldSource=Readonly<{id:string;serial:number;props:readonly ThemedWorldProp[];residenceLightRoom?:string}>;
 type Location=Readonly<{x:number;z:number}>;
 type VisibleProp={row:ThemedWorldProp;point:RenderPoint;group:string;triangles:number};
 type Batch={entity:pc.Entity;mesh:pc.Mesh;instance:pc.MeshInstance;capacity:number;data:Float32Array;buffer:pc.VertexBuffer;rows:readonly VisibleProp[]};
@@ -34,6 +35,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  root.enabled=false;parent.addChild(root);
  let surface:ReturnType<typeof createMedievalPropSurface>|undefined;
  const mineMaterials=new Map<number,pc.StandardMaterial>();
+ let pendantMaterial:pc.StandardMaterial|undefined,pendantLight:pc.Entity|undefined,pendantId:string|undefined;
  let sources=new Map<string,ThemedWorldSource>(),active=new Set<string>(),nextOwned=0,duplicates=0;
  const buckets=new Map<number,Map<number,VisibleProp[]>>(),groups=new Map<string,Batch>();
  const stats=new Map<string,number|undefined>();
@@ -89,6 +91,12 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
     material.update();mineMaterials.set(tier,material);
    }
   }
+  if(first.row.art.family==="residence-light"){
+   if(!pendantMaterial){pendantMaterial=surface.material.clone();pendantMaterial.name="Shared candle lantern";
+    pendantMaterial.emissive.set(.38,.22,.10);pendantMaterial.emissiveMap=surface.material.diffuseMap;
+    pendantMaterial.emissiveVertexColor=true;pendantMaterial.emissiveVertexColorChannel="rgb";pendantMaterial.update();}
+   material=pendantMaterial;
+  }
   const instance=new pc.MeshInstance(mesh,material);
   const buffer=new pc.VertexBuffer(device,format,1,{usage:pc.BUFFER_DYNAMIC});
   instance.setInstancing(buffer,false);instance.instancingCount=0;
@@ -104,7 +112,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  function update(roster:readonly ThemedWorldSource[],focus:Location,quality:ThemedPropQuality,uploadAvailable=true){
   if(disposed)return;
   const changed=roster.length!==sources.size||roster.some(s=>{
-   const p=sources.get(s.id);return !p||p.serial!==s.serial||p.props!==s.props;
+   const p=sources.get(s.id);return !p||p.serial!==s.serial||p.props!==s.props||p.residenceLightRoom!==s.residenceLightRoom;
   });
   if(changed)sources=new Map(roster.map(s=>[s.id,s]));
   const moved=lastRebase!==frame.stats.rebases;
@@ -162,11 +170,22 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   }
   active=new Set([...groups.values()].flatMap(b=>b.rows.map(p=>p.row.id)));
   root.enabled=active.size>0;
+  // Only one actual visible lantern in the current authorized native room.
+  // This is not the outdoor night-light roster and never crosses an inactive home.
+  const house=[...sources.values()].find(s=>s.residenceLightRoom);
+  const lamp=house&&selectResidenceLight(house.props,house.residenceLightRoom,active);
+  if(lamp?.residenceLight){
+   const l=lamp.residenceLight;if(!pendantLight){pendantLight=new pc.Entity("Current residence candle",app);
+    pendantLight.addComponent("light",{type:"omni",castShadows:false,layers:[pc.LAYERID_WORLD]});root.addChild(pendantLight);}
+   const p=frame.sourceToRender(lamp.x,lamp.z,lamp.y-.12);pendantLight.setLocalPosition(p.x,p.y,p.z);
+   pendantLight.light!.range=elevationToRenderY(l.rangeM);pendantLight.light!.intensity=l.intensity;
+   pendantLight.light!.color=new pc.Color(...l.color);pendantLight.enabled=true;pendantId=lamp.id;
+  }else{if(pendantLight)pendantLight.enabled=false;pendantId=undefined;}
  }
  function dispose(){
   if(disposed)return;disposed=true;app.off("destroy",dispose);
   for(const [key,b] of groups)release(key,b);
-  root.destroy();for(const m of mineMaterials.values())m.destroy();mineMaterials.clear();surface?.dispose();surface=undefined;
+  root.destroy();pendantMaterial?.destroy();for(const m of mineMaterials.values())m.destroy();mineMaterials.clear();surface?.dispose();surface=undefined;
   dimensions.clear();sources.clear();active.clear();stats.clear();buckets.clear();nextOwned=0;
  }
  app.once("destroy",dispose);
@@ -179,6 +198,6 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    ids:[...active].sort(order),
    models:[...groups].filter(([,b])=>b.rows.length>0).map(([,b])=>({key:themedArtId(b.rows[0].row.art),mineLightTier:themedMineLightTier(b.rows[0].row),count:b.rows.length,
     first:{x:b.rows[0].row.x,z:b.rows[0].row.z,y:b.rows[0].row.y}})).sort((a,b)=>order(a.key,b.key)),
-   ownedReceipts:nextOwned,duplicateReceipts:duplicates,atlasBaseBytes:surface?ATLAS_BASE_BYTES:0};
+   residenceLightId:pendantId,ownedReceipts:nextOwned,duplicateReceipts:duplicates,atlasBaseBytes:surface?ATLAS_BASE_BYTES:0};
  }};
 }

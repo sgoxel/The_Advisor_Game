@@ -18,7 +18,9 @@ import {INSPECTION_BODY,stepInspection,type InspectionPose} from "../src/inspect
 import {LocalRenderFrame} from "../src/render-frame.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M,sourceToLonLat} from "../src/planet.ts";
 import {climateSampleAt} from "../src/climate.ts";
-import {createResidenceDressingStream} from "../src/residence-dressing-stream.ts";
+import {residenceRoomPendant,selectResidenceLight} from "../src/residence-room-light.ts";
+import {themedArtGeometry} from "../src/themed-art-geometry.ts";
+import {createResidenceDressingStream,residenceDressingRooms} from "../src/residence-dressing-stream.ts";
 import {planGenericHomeDressing} from "../src/residence-dressing-generic.ts";
 import {chooseSeededResidenceLayout,seededResidenceLayoutPilot} from "../src/residence-seeded-layout.ts";
 import type {TileGeometry,Geometry} from "../src/geometry-core.ts";
@@ -156,6 +158,23 @@ for(const site of witnesses)test("actual seeded "+site.style+" layout "+site.nam
  const retained=streamed.props;streamed.update({acrossM:0,inwardM:.13,aboveFloorM:0},time,true);assert.equal(streamed.props,retained,"same-owner return retains original placements");
  for(const row of retained){const a=props.find(p=>p.id===row.id)!;assert.deepEqual([row.x,row.y,row.z],[a.worldCenter.x,a.worldCenter.y,a.worldCenter.z]);}
  t.diagnostic(JSON.stringify({stream:streamed.evidence(),oneRoomCalls:calls.length,initialProps:warm.length}));
+ const fixtureCalls:string[]=[],lampStream=createResidenceDressingStream(p,home.interiorId,()=>[],r=>{throw Error("no furnishings in light-only test")},room=>{
+   fixtureCalls.push(room.key);return residenceRoomPendant(p,tile,room,home.interiorId);
+ });
+ assert.equal(fixtureCalls.length,0);lampStream.update({acrossM:0,inwardM:-1,aboveFloorM:0},0,true);assert.equal(fixtureCalls.length,0);
+ const firstLight=lampStream.update({acrossM:0,inwardM:.13,aboveFloorM:0},200,true);assert.equal(firstLight.length,1);assert.equal(fixtureCalls.length,1);
+ const firstRoom=lampStream.activeRoom({acrossM:0,inwardM:.13,aboveFloorM:0});assert.equal(firstRoom,rp.rooms[0].id);
+ assert.equal(selectResidenceLight(firstLight,firstRoom,new Set()),undefined);assert.equal(selectResidenceLight(firstLight,firstRoom,new Set([firstLight[0].id]))?.id,firstLight[0].id);
+ let lt=500;for(const r of residenceDressingRooms(p,home.interiorId)){
+   const [l,n,R,f]=r.rect;lampStream.update({acrossM:(l+R)/2,inwardM:(n+f)/2,aboveFloorM:r.floorYM},lt,true);lt+=200;
+ }
+ assert.equal(lampStream.props.length,rp.rooms.length);assert.equal(fixtureCalls.length,rp.rooms.length);
+ for(const row of lampStream.props){const light=row.residenceLight!,g=themedArtGeometry(row.art);assert(g&&g.triangles<=108);assert(light.rangeM<=5.2&&light.intensity<=.78);assert.equal(row.art.family,"residence-light");
+   const loc=p.placement.fromWorld(row);assert(Math.abs(loc.aboveFloorM-(p.shell.ceiling.yM-.16))<.0001);assert(loc.aboveFloorM-.16>=1.88);
+ }
+ const original=p.mesh.geometry,invalid={...p,mesh:{...p.mesh,geometry:{...original,normals:Float32Array.from(original.normals.map((v,i)=>i%3===1&&v<-.9?0:v))}}};
+ assert.equal(residenceRoomPendant(invalid,tile,residenceDressingRooms(p,home.interiorId)[0],home.interiorId),undefined,"missing actual downward ceiling rejects fixture");
+ t.diagnostic(JSON.stringify({nativePendantCount:lampStream.props.length,firstFixture:fixtureCalls[0],groups:new Set(lampStream.props.map(p=>p.art.family)).size}));
  const point=(x:number,z:number,y=0)=>project(p.placement.toWorld(x,z,y));
  const solid=props.map(({bounds:b})=>{const q=[point(b.x0,b.z0,b.y0),point(b.x0,b.z1,b.y1),point(b.x1,b.z0,b.y0),point(b.x1,b.z1,b.y1)];return {minX:Math.min(...q.map(p=>p.x)),maxX:Math.max(...q.map(p=>p.x)),minY:q[0].y,maxY:q[1].y,minZ:Math.min(...q.map(p=>p.z)),maxZ:Math.max(...q.map(p=>p.z))};});
  const walk=(start:InspectionPose,target:{x:number;z:number})=>{let pose=start;const gap=()=>Math.hypot(pose.feet.x-target.x,pose.feet.z-target.z);for(let i=0;i<290&&gap()>.09;i++){const {x,z}=pose.feet;pose=stepInspection({...pose,yaw:Math.atan2(target.x-x,z-target.z)},{forward:true,back:false,left:false,right:false},1/30,world);assert(pose.grounded);}return {pose,gap:gap()};};
