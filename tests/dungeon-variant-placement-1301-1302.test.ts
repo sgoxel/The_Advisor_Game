@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {WORLD_SEED,finalSurfaceAt} from "../src/world.ts";
+import {WORLD_SEED,finalSurfaceAt,digest} from "../src/world.ts";
 import {buildTile,type Geometry} from "../src/geometry-core.ts";
 import {wildernessCell,type WildernessSite} from "../src/wilderness.ts";
 import {isForgottenVault,isBuriedGate,sunkenStairApproach} from "../src/sunken-stair-approach.ts";
 import {resolveDungeonStairPlacement,MAX_DUNGEON_STAIR_SHIFT_M} from "../src/dungeon-stair-placement.ts";
 import {inspectionTile} from "../src/inspection-view.ts";
 import {sourceUnitsPerMetreAt} from "../src/physical-scale.ts";
-import {wrapSourceX} from "../src/planet.ts";
+import {wrapSourceX,sourceToLonLat} from "../src/planet.ts";
 import {LocalRenderFrame,convertTileGeometryToEnu} from "../src/render-frame.ts";
 import {rebuildNaturalSurface} from "../src/natural-surface-mesh.ts";
 import {refineTileSurfacePresentation} from "../src/surface-refinement.ts";
@@ -71,9 +71,23 @@ const getSite=(row:Row):WildernessSite=>{
  assert(site&&(row[6]===0?isForgottenVault(site):isBuriedGate(site)),id);return site;
 };
 test("every audited generated Forgotten Vault and Buried Gate has its original identity, valid native owner, and real leaf/contact packet",()=>{
- let moved=0,stayed=0,checkedTreads=0;
+ let moved=0,stayed=0,unsupported=0,checkedTreads=0;
  for(const row of rows){
-  const [gx,gz,attempt,x,z,yaw,,rejected]=row,site=getSite(row),id=site.code;
+  const [gx,gz,attempt,x,z,yaw,,rejected]=row,id=WORLD_SEED+"/WILDERNESS/"+gx+"/"+gz+"/"+attempt;
+  // The original Kerran Grey Vault cannot meet the certified native terrain
+  // admission even without the extra road/cell/neighbor checks. Its marker
+  // must not falsely promise an entrance; the cell admits its next seed candidate.
+  if(id==="ADVISOR-0126-KERRAN/WILDERNESS/895/55/2"){
+   const raw:WildernessSite={code:id,name:"Grey Forgotten Vault",kind:"dungeon",x,z,yaw,variant:digest(WORLD_SEED+"/"+gx+"/"+gz+"/"+attempt+"/FORM"),radiusM:24,description:"audit",
+    canonicalPosition:{...sourceToLonLat(x,z),elevation:finalSurfaceAt(x,z).groundHeight}};
+   assert(isForgottenVault(raw)&&rejected);
+   assert.equal(sunkenStairApproach(raw),undefined);
+   assert.equal(resolveDungeonStairPlacement(raw,sunkenStairApproach,finalSurfaceAt),undefined);
+   assert.equal(wildernessCell(gx,gz).find(s=>s.code===id),undefined);
+   assert.equal(wildernessCell(gx,gz).find(s=>s.code.endsWith("/3"))?.kind,"wild-meadow");
+   unsupported++;continue;
+  }
+  const site=getSite(row);
   assert.equal(site.yaw,yaw);
   const original={...site,x,z};
   assert.equal(Boolean(sunkenStairApproach(original)),!rejected,id+" legacy geometric owner");
@@ -109,8 +123,8 @@ test("every audited generated Forgotten Vault and Buried Gate has its original i
   }
   console.log(JSON.stringify({id,deltaM,leaf:[leaf.sourceX,leaf.sourceZ,leaf.thresholdHeightM,leaf.yawRad],owner:tile.key}));
  }
- assert.equal(moved,rows.filter(r=>r[7]).length);assert.equal(stayed,rows.length-moved);assert.equal(checkedTreads,13*rows.length);
- console.log(JSON.stringify({seed:WORLD_SEED,actualGenerated:rows.length,relocated:moved,untouched:stayed,checkedTreads}));
+ assert.equal(unsupported,WORLD_SEED.endsWith("KERRAN")?1:0);assert.equal(moved,rows.filter(r=>r[7]).length-unsupported);assert.equal(stayed,rows.length-moved-unsupported);assert.equal(checkedTreads,13*(rows.length-unsupported));
+ console.log(JSON.stringify({seed:WORLD_SEED,actualGenerated:rows.length-unsupported,relocated:moved,untouched:stayed,unsupported,checkedTreads}));
 });
 test("bounded resolver refuses wet/foreign or unsupported source and never changes POI kind",()=>{
  const site=getSite(rows[0]),original=finalSurfaceAt(site.x,site.z);
