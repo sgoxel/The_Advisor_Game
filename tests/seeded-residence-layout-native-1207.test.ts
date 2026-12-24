@@ -25,8 +25,10 @@ import {WORLD_SURFACE} from "../src/world-metal.ts";
 import {buildResidenceShellMesh} from "../src/residence-shell-mesh.ts";
 import {retainResidenceLeaf} from "../src/residence-detail-leaf.ts";
 import {litSurfaceKind,SURFACE_KIND} from "../src/surface-detail.ts";
+import {residenceInteriorSource} from "../src/residence-interior-source.ts";
 const seed="ADVISOR-0126-ALDERWICK";
 const witnesses=[
+ {name:"Hearthbrook House",x:-48948.06200933019,z:11616.464628623502,style:"I",role:"artisan",urban:false},
  {name:"Moss House",x:-48949.5081983319,z:11606.877119181345,style:"compact",role:"merchant",urban:false},
  {name:"Mossford House",x:-49784.16513783728,z:11590.702673670985,style:"I",role:"merchant",urban:true},
  {name:"Crowwright House",x:-48943.03651614334,z:11613.260951657412,style:"L",role:"farmer",urban:false},
@@ -47,6 +49,20 @@ for(const site of witnesses)test("actual seeded "+site.style+" layout "+site.nam
   for(const [key,q] of observations){packet=undefined;await renderTileJob({tile:q,kind:"detail",includeResidenceInteriorSources:true},performance.now());
    const p=packet as Packet|undefined;assert(p?.data&&p.natural,p?.error);const c=captureInspectionTileSource(p.natural.surfaceVertices,p.data)!;assert(c);const idx=buildInspectionNativeIndex(...c.layerArgs);assert(idx);indices.set(key,idx);
    if(key===tile.key){ownerGeometry=p.data;source=p.data.residenceInteriorSources?.find(r=>r.interiorId===f.code);}
+  }
+  // A larger home can cross the same fine detail seam even when its exterior
+  // threshold and centre have complete halos. Load the real native owner ring
+  // for every authored footprint corner and the intermediate wall points.
+  if(source&&site.name==="Hearthbrook House"){
+   const q=source,near=0,far=2*q.halfDepthM;
+   const extra=new Map<string,Tile>();
+   for(const a of [-q.halfWidthM,0,q.halfWidthM])for(const b of [near,far/2,far]){
+    const x=q.entranceX+(a*q.cosYaw-b*q.sinYaw)*q.unitsPerMetreX,z=q.entranceZ+(-a*q.sinYaw-b*q.cosYaw)*q.unitsPerMetreZ;
+    for(const t of inspectionHalo(inspectionTile(x,z)!)!)if(!indices.has(t.key))extra.set(t.key,t);
+   }
+   for(const [key,q] of extra){packet=undefined;await renderTileJob({tile:q,kind:"detail",includeResidenceInteriorSources:true},performance.now());
+    const p=packet as Packet|undefined;assert(p?.data&&p.natural,p?.error);const c=captureInspectionTileSource(p.natural.surfaceVertices,p.data)!;assert(c);const idx=buildInspectionNativeIndex(...c.layerArgs);assert(idx);indices.set(key,idx);
+   }
   }
  }finally{globalThis.fetch=before;if(self)Object.defineProperty(globalThis,"self",self);else Reflect.deleteProperty(globalThis,"self");}
  assert(source?.ownerId&&source.hasWindowOpenings&&seededResidenceLayoutPilot(seed,source,tile.key),JSON.stringify({tile:tile.key,feature:f.code,source}));
@@ -102,10 +118,28 @@ for(const site of witnesses)test("actual seeded "+site.style+" layout "+site.nam
  const stamp={tileKey:tile.key,serial:7,seed,interiorId:home.interiorId};
  const props=planGenericHomeDressing({tile,source:home,packet:p,installed:stamp,opened:stamp,access,inventory:{stamp,complete:true,fixtures:[]}});
  assert(props.length>=2,JSON.stringify({site,props,rp}));
+ if(site.name==="Hearthbrook House"){
+  const old=buildResidenceTileShell(tile,seed,home,seam,{groundFloorRenderLiftM:.035})!;
+  assert.notEqual(old.shell.roomPlan?.layout,"circulation-rects","unverified context keeps stock");
+  const oldRows=planGenericHomeDressing({tile,source:home,packet:old,installed:stamp,opened:stamp,access,inventory:{stamp,complete:true,fixtures:[]}});
+  assert.equal(oldRows.length,4);assert.deepEqual(props.slice(0,4).map(r=>[r.id,r.recipe]),oldRows.map(r=>[r.id,r.recipe]));
+  for(let k=0;k<2;k++)assert(props[k].centerM.every((n,i)=>Math.abs(n-oldRows[k].centerM[i])<.00001),"retained exact floor prop position");
+  assert(Math.abs(props[2].centerM[2]-7.42)<.00001,"hutch relocated 0.4524m beyond sweep, stable ID");
+  assert.equal(props.length,5);assert.equal(props[4].roomKey,rp.rooms[2].id);assert.equal(props[4].recipe.key,"travel-trunk");
+  assert.equal(props[3].supportKey,"native-work-front-wall/rear-face");
+  assert.deepEqual(planGenericHomeDressing({tile,source:home,packet:p,installed:stamp,opened:stamp,access,inventory:{stamp,complete:true,fixtures:[props[3].bounds]}}),[],"occupied mount cannot silently drop an object while granting migrated roster");
+  const g=p.mesh.geometry,idx=g.indices.slice();
+  // The actual front-left wall's +z quad follows the ground, roof and three other box faces.
+  const host=2*36+4*6; idx.set(idx.slice(host,host+3),host+3);
+  assert.deepEqual(planGenericHomeDressing({tile,source:home,packet:{...p,mesh:{...p.mesh,geometry:{...g,indices:idx}}},installed:stamp,opened:stamp,access,inventory:{stamp,complete:true,fixtures:[]}}),[],"damaged native rack wall loses certification");
+  assert(Math.abs(props[3].bounds.z0-3.105)<.00001);
+  assert.deepEqual(props.map(r=>r.id),planGenericHomeDressing({tile,source:home,packet:other,installed:stamp,opened:stamp,access,inventory:{stamp,complete:true,fixtures:[]}}).map(r=>r.id));
+  assert.deepEqual(chooseSeededResidenceLayout(seed,home,w,d,h,layoutFacts),chooseSeededResidenceLayout(seed,home,w,d,h,{identity:{...identity},zone:layoutFacts.zone}));
+ }
  const point=(x:number,z:number,y=0)=>project(p.placement.toWorld(x,z,y));
  const solid=props.map(({bounds:b})=>{const q=[point(b.x0,b.z0,b.y0),point(b.x0,b.z1,b.y1),point(b.x1,b.z0,b.y0),point(b.x1,b.z1,b.y1)];return {minX:Math.min(...q.map(p=>p.x)),maxX:Math.max(...q.map(p=>p.x)),minY:q[0].y,maxY:q[1].y,minZ:Math.min(...q.map(p=>p.z)),maxZ:Math.max(...q.map(p=>p.z))};});
  const walk=(start:InspectionPose,target:{x:number;z:number})=>{let pose=start;const gap=()=>Math.hypot(pose.feet.x-target.x,pose.feet.z-target.z);for(let i=0;i<290&&gap()>.09;i++){const {x,z}=pose.feet;pose=stepInspection({...pose,yaw:Math.atan2(target.x-x,z-target.z)},{forward:true,back:false,left:false,right:false},1/30,world);assert(pose.grounded);}return {pose,gap:gap()};};
- const at=(pose:InspectionPose,x:number,z:number)=>{const r=walk(pose,point(x,z));assert(r.gap<.09,JSON.stringify({style:rp.style,x,z,gap:r.gap}));return r.pose;};
+ const at=(pose:InspectionPose,x:number,z:number)=>{const r=walk(pose,point(x,z));assert(r.gap<.09,JSON.stringify({style:rp.style,x,z,gap:r.gap,actual:p.placement.fromWorld({...frame.renderToSource(r.pose.feet.x/M,r.pose.feet.z/M),y:r.pose.feet.y}),angles:[...angles]}));return r.pose;};
  assert(walk(start,point(0,1.2)).gap>.7,"closed native exterior");
  opened=true;active=buildResidenceWalkContact(p.shell,p.floor.floorY,{project:point,local:(x,z)=>p.placement.fromWorld({...frame.renderToSource(x/M,z/M),y:p.floor.floorY})},key=>angles.get(key)??0,true,()=>solid);assert(active);
  let lobby=at(start,0,1.2);const hall=rp.style==="L"?rp.circulation!.at(-1)!:null,centre=hall?(hall[0]+hall[2])/2:0,lobbyEnd=rp.rooms[0].far;
@@ -129,4 +163,31 @@ for(const site of witnesses)test("actual seeded "+site.style+" layout "+site.nam
   retreat=at(retreat,0,1.2);assert(walk(retreat,start.feet).gap<.09);
  }
  t.diagnostic(JSON.stringify({site,source:home.interiorId,owner:home.ownerId,door:plan.door,ownerTile:tile.key,stance:plan.candidates[0],footY:insideY,rooms:rp.rooms,partitions:rp.partitions,materials:materialReceipt,fixtures:props.map(r=>({room:r.roomKey,kind:r.recipe.key,center:r.centerM}))}));
+});
+
+// Two independently authenticated native 6x8 cottages, same seed, footprint,
+// authored occupancy and region. Variation follows actual home/owner facts;
+// a foreign identity can never supply another house's occupation.
+test("same footprint canonical owners pick stable distinct home layouts",()=>{
+ const sim=new LazySimulation();
+ const choose=(x:number,z:number,name:string)=>{
+  const t=inspectionTile(x,z)!,f=featuresFor(t).find(q=>q.kind==="residence"&&q.name===name)!;assert(f);
+  const source=residenceInteriorSource(f,t.size)!;assert(source);
+  const identity=sim.residentIdentityByCode(source.ownerId!)!,access=sim.residenceCameraAccess(source.ownerId,source);
+  assert(access.ok&&identity);
+  const zone=climateSampleAt(sourceToLonLat(source.centreX,source.centreZ),source.centreY).zone;
+  const entry=buildResidenceEntryPlan(seed,source)!;
+  const footprint=[entry.floor.halfWidthM,entry.floor.depthM,2.63] as const;
+  const plan=chooseSeededResidenceLayout(seed,source,...footprint,{identity,zone})!;
+  assert.deepEqual(plan,chooseSeededResidenceLayout(seed,{...source},...footprint,{identity:{...identity},zone}));
+  return {source,identity,zone,footprint,plan};
+ };
+ const moss=choose(-48949.5081983319,11606.877119181345,"Moss House"),
+  oak=choose(-48958.6611101429,11606.306284732935,"Oakfield House");
+ assert.deepEqual(moss.footprint,oak.footprint);assert.deepEqual(moss.source.layoutHints,oak.source.layoutHints);assert.equal(moss.zone,oak.zone);
+ assert.equal(moss.identity.role,"merchant");assert.equal(oak.identity.role,"innkeeper");
+ assert.equal(moss.plan.style,"compact");assert.equal(oak.plan.style,"I");
+ assert.notDeepEqual(moss.plan.rooms.map(r=>r.purpose),oak.plan.rooms.map(r=>r.purpose));
+ assert.deepEqual(chooseSeededResidenceLayout(seed,moss.source,...moss.footprint,{identity:oak.identity,zone:moss.zone}),
+  chooseSeededResidenceLayout(seed,moss.source,...moss.footprint,{zone:moss.zone}));
 });

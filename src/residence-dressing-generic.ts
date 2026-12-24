@@ -1,3 +1,4 @@
+import {HEARTHBROOK_FURNISHED_HOME,HEARTHBROOK_FURNISHED_TILE} from "./residence-seeded-layout.ts";
 import {rectangularCirculationBounds} from "./residence-circulation-bounds.ts";
 import {IRONLEY_COMPACT_ACTOR,IRONLEY_COMPACT_HOME,IRONLEY_COMPACT_SEED,IRONLEY_COMPACT_TILE} from "./residence-room-plan.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE,wrapSourceX} from "./planet.ts";
@@ -180,6 +181,7 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
   const rects=rectangularCirculationBounds(programme,outer,shell.clearHeightM);
   if(!rects)return [];
   const exterior=exclusionsAroundCuts(source,{...shell,roomPlan:undefined},outer,0,0,shell.clearHeightM).filter(e=>e.kind!=="passage");
+  if(owner.interiorId===HEARTHBROOK_FURNISHED_HOME)return hearthbrookFurnishedDressing(input,owner,frame,stage[0][0],rects,[...exterior,...rects.exclusions]);
   return rectangularDressing(input,owner,stage[0],rects,[...exterior,...rects.exclusions]);
  }
  if(programme){
@@ -327,7 +329,11 @@ function verifiedRearPartitionFace(
 ){
  const [leaf]=p.mesh.roomLeaves.filter(v=>v.doorKey===doorKey);
  if(!leaf||leaf.end-leaf.start!==36||!finite(left,right,z,roof)||left>=right||roof<=0)return false;
- const start=leaf.start-48,g=p.mesh.geometry;
+ return verifiedWallFace(p,frame,leaf.start-48,left,right,z,roof);
+}
+
+function verifiedWallFace(p:Pick<Packet,"mesh"|"placement">,frame:LocalRenderFrame,start:number,left:number,right:number,z:number,roof:number){
+ const g=p.mesh.geometry;
  if(!Number.isSafeInteger(start)||start<0||start+6>g.indices.length)return false;
  const origin=p.placement.toWorld(0,z,0),front=p.placement.toWorld(0,z+1,0);
  const a=frame.sourceToRender(origin.x,origin.z,origin.y),b=frame.sourceToRender(front.x,front.z,front.y);
@@ -445,6 +451,54 @@ function rectangularDressing(input:GenericHomeDressingInput,owner:GenericHomeSta
       worldFront=p.placement.toWorld(x+Math.sin(row.yawRad),z+Math.cos(row.yawRad),y+lift);
     if([worldCenter,worldFront].every(v=>finite(v.x,v.y,v.z)))out.push({...row,owner,sceneCenterM,worldCenter,worldFront});
   }
+ }
+ return out;
+}
+
+/** Bounded migration of the existing four Hearthbrook object IDs, keeping
+ * original recipes/condition instead of rerolling them when the layout changes.
+ * Preserve supported floor poses; attach the rack to an actual new solid
+ * partition face, never a guessed corridor wall or door leaf. */
+function hearthbrookFurnishedDressing(input:GenericHomeDressingInput,owner:GenericHomeStamp,frame:LocalRenderFrame,
+ measured:Readonly<{rect:Rect;key:string;lift:number}>|undefined,
+ program:NonNullable<ReturnType<typeof rectangularCirculationBounds>>,base:readonly DressingExclusion[]):readonly GenericHomeDressingReceipt[]{
+ const {packet:p,source,inventory}=input,plan=p.shell.roomPlan,roof=p.shell.clearHeightM;
+ if(!measured||!inventory||owner.tileKey!==HEARTHBROOK_FURNISHED_TILE||plan?.style!=="I"||plan.rooms.length!==3||plan.partitions.length!==2||!plan.partitions.every(d=>d.axis==="x")||
+    !close(measured.rect[0],-3.2)||!close(measured.rect[2],3.2)||!close(measured.rect[3],8.7))return [];
+ const [common,work,privateRoom]=program.rooms;
+ if(!close(work.rect[0],-3.135)||!close(work.rect[2],-.785)||!close(work.rect[1],3.11)||!close(common.rect[3],2.98))return [];
+ const wall=plan.solidWalls?.find(w=>close(w[0],-3.2)&&close(w[2],-.72)&&close(w[3],3.105));
+ if(!wall)return [];
+ const [left,,right,plane]=wall;
+ let host=-1;
+ for(let i=0;i+6<=p.mesh.geometry.indices.length;i+=6)if(verifiedWallFace(p,frame,i,left,right,plane,roof)){
+   if(host!==-1)return [];host=i;
+ }
+ if(host<0)return [];
+ const authored=[
+  {part:common,old:common.id,kind:"travel-trunk",zone:"living",x:-2.16,z:1.6472,key:"wall-side/-1/0"},
+  {part:work,old:work.id,kind:"washstand",zone:"wash",x:-2.16,z:4.5724,key:"wall-side/-1/0"},
+  {part:work,old:privateRoom.id,kind:"food-hutch",zone:"larder",x:-2.16,z:7.42,key:"wall-side/-1/2"},
+  {part:work,old:privateRoom.id,kind:"kitchen-rack",zone:"larder",x:-2.00,z:plane,key:"rear-partition-kitchen-rack"},
+  {part:privateRoom,old:privateRoom.id,kind:"travel-trunk",zone:"sleeping",x:2.16,z:7.42,key:"seeded-sleeping-trunk"}
+ ] as const;
+ const out:GenericHomeDressingReceipt[]=[];
+ for(const row of authored){
+  const mounted=row.kind==="kitchen-rack",part=row.part,tokens={roomKey:part.id,storey:0},
+    rect:Rect=mounted?[left,plane,right,part.rect[3]]:part.rect,
+    room:DressingRoom={key:part.id,storey:0,condition:residenceCondition(source.interiorId),zones:[row.zone],bounds:physicalVolume(rect,0,roof)};
+  const support:DressingSupport=mounted?{...tokens,key:"native-work-front-wall/rear-face",kind:"wall",direction:0,plane,along0:left,along1:right,y0:0,y1:roof}:
+    {...tokens,key:measured.key,kind:"floor",y:0,contact:physicalVolume(clip(rect,measured.rect),0,roof)};
+  const slot:DressingSlot={...tokens,key:row.key,supportKey:support.key,zone:row.zone,allowed:[row.kind],x:row.x,y:mounted?1.19:0,z:row.z,direction:mounted?0:row.x<0?1:3};
+  const exclusions=base.filter(e=>!(mounted&&e.kind==="fixture"&&axisEqual([e.bounds.x0,e.bounds.z0,e.bounds.x1,e.bounds.z1],wall)));
+  const extra:DressingExclusion[]=[...inventory.fixtures,...out.map(r=>r.bounds)].map(bounds=>({kind:"fixture",bounds}));
+  const [grant]=planResidenceThemedDressing({seed:owner.seed,interiorId:owner.interiorId,room,supports:[support],anchors:[slot],exclusions:[...exclusions,...extra],limit:1});
+  if(!grant)return [];
+  const [x,y,z]=grant.centerM,sceneCenterM=[x,y+(mounted?0:measured.lift),z] as const,
+   worldCenter=p.placement.toWorld(x,z,sceneCenterM[1]),worldFront=p.placement.toWorld(x+(mounted?0:row.x<0?1:-1),z+(mounted?1:0),sceneCenterM[1]);
+  if(![worldCenter,worldFront].every(v=>finite(v.x,v.y,v.z)))return [];
+  const id=JSON.stringify(["home-dressing-v1",owner.seed,owner.interiorId,row.old,0,row.key]);
+  out.push({...grant,id,owner,sceneCenterM,worldCenter,worldFront});
  }
  return out;
 }

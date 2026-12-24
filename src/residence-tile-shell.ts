@@ -1,5 +1,5 @@
-import {chooseSeededResidenceLayout,seededResidenceLayoutPilot,type ResidenceLayoutFacts} from "./residence-seeded-layout.ts";
-import {verifyIronleyCompactHost} from "./residence-dressing-generic.ts";
+import {chooseSeededResidenceLayout,seededResidenceLayoutPilot,HEARTHBROOK_FURNISHED_HOME,type ResidenceLayoutFacts} from "./residence-seeded-layout.ts";
+import {planGenericHomeDressing,verifyIronleyCompactHost} from "./residence-dressing-generic.ts";
 import {IRONLEY_COMPACT_ACTOR,IRONLEY_COMPACT_HOME,IRONLEY_COMPACT_SEED,IRONLEY_COMPACT_TILE} from "./residence-room-plan.ts";
 import { LocalRenderFrame } from "./render-frame.ts";
 import { buildResidenceEntryFloor } from "./residence-entry-floor.ts";
@@ -50,8 +50,19 @@ export function buildResidenceTileShell(
     const roomPlan=chooseSeededResidenceLayout(campaignSeed,source,plan.floor.halfWidthM,plan.floor.depthM,stock.clearHeightM,options.layoutFacts);
     if(roomPlan){
       const shell={...stock,roomPlan},mesh=shellMesh(shell);
-      if(mesh&&mesh.roomLeaves.length===roomPlan.partitions.length&&mesh.roomLeaves.every(r=>r.end-r.start===36))
-        return {portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor,physicsProps:undefined,livedIn:undefined};
+      if(mesh&&mesh.roomLeaves.length===roomPlan.partitions.length&&mesh.roomLeaves.every(r=>r.end-r.start===36)){
+        const candidate={portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor,physicsProps:undefined,livedIn:undefined};
+        if(source.interiorId!==HEARTHBROOK_FURNISHED_HOME)return candidate;
+        // A known furnished home may only switch its layout after all four
+        // historic objects and a sleeping-room fixture have measured support.
+        const identity=options.layoutFacts?.identity;
+        if(identity&&identity.code===source.ownerId&&identity.homeOwner===identity.code&&source.interiorId.endsWith("/"+identity.homeBuilding)){
+          const stamp={tileKey:tile.key,seed:campaignSeed,interiorId:source.interiorId,serial:1};
+          const access={ok:true as const,scope:"camera-only" as const,actor:identity.code,home:identity.homeBuilding,portal:identity.homeBuilding+"/ENTRANCE"};
+          const preserved=planGenericHomeDressing({tile,packet:candidate,source,installed:stamp,opened:stamp,access,inventory:{stamp,complete:true,fixtures:[]}});
+          if(preserved.length===5)return candidate;
+        }
+      }
     }
   }
   const shell=stock;
