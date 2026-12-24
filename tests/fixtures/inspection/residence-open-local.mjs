@@ -126,7 +126,7 @@ try{
  report.native=await page.evaluate(()=>advisorWorld.inspectionEvidence());
  assert.equal(report.proof.draw.id,report.proof.last.id);
  assert(Number.isInteger(report.proof.draw.serial)&&report.proof.draw.bytes>0);
- if(!briar)await page.screenshot({path:out+"/door-exterior.png",timeout:35000});
+ if(!briar&&!crate)await page.screenshot({path:out+"/door-exterior.png",timeout:35000});
  report.stage="door-action";
  if(!early){
    assert.equal(report.proof.opened,null);
@@ -147,7 +147,7 @@ try{
  report.access=access;
  assert.equal(report.opened.serial,report.proof.draw.serial);
  assert(report.opened.clippedRoadTriangles>0,"real active structure mesh must contain the clipped overlay");
- if(!briar)await page.screenshot({path:out+"/door-open.png",timeout:35000});
+ if(!briar&&!crate)await page.screenshot({path:out+"/door-open.png",timeout:35000});
  if(briar){
    assert.equal(report.proof.last.storeys,2);
    assert.equal(report.proof.last.stairs,1);
@@ -251,7 +251,14 @@ try{
    assert(report.crate&&report.crate.damage==="intact");
    assert(Number.isFinite(report.crate.centreM[1]));
  }
- await page.screenshot({path:out+"/walk-inside.png",timeout:35000});
+ if(crate){
+   // Only capture the requested room/prop scene after the actual mount.
+   // Intermediate screenshots are not evidence of the crate or the room.
+   const cdp=await context.newCDPSession(page);
+   const capture=await cdp.send("Page.captureScreenshot",{format:"png",fromSurface:true,captureBeyondViewport:false});
+   await writeFile(out+"/walk-inside.png",Buffer.from(capture.data,"base64"));
+   await cdp.detach();
+ }else await page.screenshot({path:out+"/walk-inside.png",timeout:35000});
  report.stage="walk-inside-diagnostic";
  assert.deepEqual(report.errors,[]);
  }
