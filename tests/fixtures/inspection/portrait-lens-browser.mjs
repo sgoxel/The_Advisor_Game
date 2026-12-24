@@ -96,7 +96,13 @@ try{
    assert(Math.abs(interaction.after.horizontalFovDeg-90)<.2);
    assert(interaction.before.pose.grounded&&interaction.after.pose.grounded,'grounded normal look');
    assert.deepEqual(errors,[]);
-   await page.screenshot({path:out+'/landscape-844x390.png',type:'png',timeout:30000});
+   // Capture the compositor surface under the CDP device metrics override.
+   // Playwright page.screenshot() restores its original portrait viewport.
+   const capture=await cdp.send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false});
+   await writeFile(out+'/landscape-844x390.png',Buffer.from(capture.data,'base64'));
+   assert.equal(await page.evaluate(()=>window.innerWidth),844);
+   assert.equal(await page.evaluate(()=>window.innerHeight),390);
+   assert(Math.abs((await page.evaluate(()=>advisorWorld.inspectionEvidence())).horizontalFovDeg-90)<.2);
  }
  await page.locator('#zoom-out').tap({timeout:16000});
  await until(()=>advisorWorld.inspectionEvidence().projection==='orthographic');
