@@ -56,6 +56,7 @@ import {residenceFrontageCurrent,type ResidenceFrontageReceipt} from "./residenc
 import {streetDressingModelSize} from "./street-themed-dressing.ts";
 import type {createThemedWorldScene,ThemedWorldSource} from "./themed-world-scene.ts";
 import {residenceRoomPendant} from "./residence-room-light.ts";
+import {applyResidenceBounce,installResidenceBounce,roomBounce} from "./residence-room-bounce.ts";
 import {createResidenceDressingStream} from "./residence-dressing-stream.ts";
 import {residenceDressingRuntime} from "./residence-dressing-runtime.ts";
 import {planGenericHomeDressing} from "./residence-dressing-generic.ts";
@@ -4772,6 +4773,7 @@ async function start() {
     homeInteriorSurfaceMaterial=makeWorldMaterial();
     homeInteriorSurfaceMaterial.name="Authored residence procedural surfaces";
     homeInteriorSurfaceMaterial.setParameter("sdTime",0);
+    installResidenceBounce(homeInteriorSurfaceMaterial);
     homeInteriorSurfaceMaterial.update();
     residenceInteriorMaterial=makeWorldMaterial(false);
     residenceInteriorMaterial.update();
@@ -5721,6 +5723,7 @@ async function start() {
   const allowMarketDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("market-dressing")!=="off";
   let themedScene:ReturnType<typeof createThemedWorldScene>|undefined,themedRequested=false;
   let themedPriorityFrame=0;
+  let bounceKey="",bounceReceipt:{id:string;roomKey:string;owner:string}|undefined;
   let residenceSourceRoster:readonly ThemedWorldSource[]=[];
   let caveThemedSerial=0;
   let cachedCaveThemed:{draw:CaveDraw;section:CavePacket["first"];id:string;source:ThemedWorldSource|undefined}|undefined;
@@ -5877,6 +5880,17 @@ async function start() {
     }
     themedScene?.update(sources,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,graphicsPreferences.quality,
       uploadsThisFrame<streamingBudget.maxUploadsPerFrame);
+    // Only the actually admitted, current room light can supply shell bounce.
+    // Update its small uniform receipt once on switch, room/owner or frame rebase.
+    const activeLamp=themedScene?.activeResidenceLightId(),house=residenceDraw;
+    const lamp=!underground&&source?.residenceLightRoom&&house?.themed===source&&activeLamp?source.props.find(p=>p.id===activeLamp&&p.residenceLight?.roomKey===source.residenceLightRoom&&p.residenceLight?.enabled!==false):undefined;
+    const key=lamp&&house?house.serial+":"+lamp.id+":"+renderFrame.stats.rebases:"";
+    if(key!==bounceKey&&homeInteriorSurfaceMaterial){
+      bounceKey=key;
+      const fill=house?.themedPacket&&lamp?roomBounce(house.themedPacket,house.id,lamp,renderFrame):undefined;
+      bounceReceipt=fill&&house&&lamp?.residenceLight?{id:lamp.id,roomKey:lamp.residenceLight.roomKey,owner:house.id}:undefined;
+      applyResidenceBounce(homeInteriorSurfaceMaterial,fill);
+    }
   }
 
   let billboardSelectionKey="", billboardTiles:readonly BillboardInput[]=[];
@@ -6916,7 +6930,7 @@ async function start() {
   Object.defineProperty(window, "advisorWorld", {
     value: {
       seed: WORLD_SEED,
-      ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:exteriorThemedSources.length,graphics:themedScene?.evidence()}),themedDressingEvidence:()=>({owners:[...residenceSourceRoster,...exteriorThemedSources].map(t=>t.id),graphics:themedScene?.evidence()})}:{}),
+      ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:exteriorThemedSources.length,graphics:themedScene?.evidence()}),themedDressingEvidence:()=>({owners:[...residenceSourceRoster,...exteriorThemedSources].map(t=>t.id),graphics:themedScene?.evidence(),residenceBounce:bounceReceipt})}:{}),
       ...(residenceLocalEvidence ? { residencePrewarmEvidence: () => ({
         completed: residencePrewarmCompleted, last: lastResidencePrewarm ?? null,
         intentPending:Boolean(pendingResidenceDoor), roadPrepared:residenceDraw?.road!==undefined,

@@ -93,8 +93,15 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   }
   if(first.row.art.family==="residence-light"&&first.row.residenceLight?.enabled!==false){
    if(!pendantMaterial){pendantMaterial=surface.material.clone();pendantMaterial.name="Shared candle lantern";
-    pendantMaterial.emissive.set(.38,.22,.10);pendantMaterial.emissiveMap=surface.material.diffuseMap;
-    pendantMaterial.emissiveVertexColor=true;pendantMaterial.emissiveVertexColorChannel="rgb";pendantMaterial.update();}
+    pendantMaterial.emissive.set(1.0,.83,.52);pendantMaterial.emissiveIntensity=1.5;
+    // The shared atlas still shades the iron, but must not darken the lit panes.
+    pendantMaterial.emissiveVertexColor=true;pendantMaterial.emissiveVertexColorChannel="rgb";
+    // Metal frame vertices have R<=77/255; amber panes start at 230/255.
+    // Emit only those panes, rather than making the entire metal body glow.
+    for(const w of [false,true])pendantMaterial.getShaderChunks(w?pc.SHADERLANGUAGE_WGSL:pc.SHADERLANGUAGE_GLSL).set("emissivePS",w?
+      `fn getEmission(){dEmission=vec3f(1.7,.98,.31)*smoothstep(.36,.65,vVertexColor.r);}`:
+      `void getEmission(){dEmission=vec3(1.7,.98,.31)*smoothstep(.36,.65,vVertexColor.r);}`);
+    pendantMaterial.update();}
    material=pendantMaterial;
   }
   const instance=new pc.MeshInstance(mesh,material);
@@ -180,7 +187,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    const p=frame.sourceToRender(lamp.x,lamp.z,lamp.y-.12);pendantLight.setLocalPosition(p.x,p.y,p.z);
    pendantLight.setLocalEulerAngles(0,0,0);
    pendantLight.light!.range=elevationToRenderY(l.rangeM);pendantLight.light!.intensity=l.intensity;
-   pendantLight.light!.outerConeAngle=l.outerConeDeg;pendantLight.light!.innerConeAngle=l.outerConeDeg*.6;
+   pendantLight.light!.outerConeAngle=l.outerConeDeg;pendantLight.light!.innerConeAngle=l.outerConeDeg*.82;
    pendantLight.light!.color=new pc.Color(...l.color);pendantLight.enabled=true;pendantId=lamp.id;
   }else{if(pendantLight)pendantLight.enabled=false;pendantId=undefined;}
  }
@@ -191,7 +198,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   dimensions.clear();sources.clear();active.clear();stats.clear();buckets.clear();nextOwned=0;
  }
  app.once("destroy",dispose);
- return {update,dispose,hasDeferredUploads:()=>deferred,evidence(){
+ return {update,dispose,activeResidenceLightId:()=>pendantId,hasDeferredUploads:()=>deferred,evidence(){
   let triangles=0,instanceBytes=0;
   for(const b of groups.values()){
    triangles+=b.rows.length*(b.rows[0]?.triangles??0);instanceBytes+=b.data.byteLength;
