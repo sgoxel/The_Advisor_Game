@@ -96,3 +96,10 @@ export function keepFloorContent(plan:NonNullable<ReturnType<typeof planNativeKe
  const key=plan.owner+"/FLOOR/"+floor.level;
  return {floor:floor.level,key,lights:lightAnchors.map(([x,z],i)=>({id:key+"/lantern/"+i,x,z,y:floor.yM+Math.min(2.6,plan.shell.clearHeightM-.16)})),props:props.map((q,i)=>({...q,id:key+"/"+q.kind+"/"+i,y:floor.yM}))};
 }
+
+/** Real native worker receipt; Debug Mode may authorize this actual portal but
+ * no residential owner or simulation permission is invented. */
+export function nativeKeepInteriorSource(plan:NonNullable<ReturnType<typeof planNativeKeepInterior>>,f:MorphologyFeature):import("./residence-interior-source.ts").ResidenceInteriorSource{
+ const u=sourceUnitsPerMetreAt(f.z);
+ return {interiorId:plan.owner,recipeVersion:"residence-entry-1",centreX:f.x,centreZ:f.z,centreY:f.y,halfWidthM:7.5,halfDepthM:6.5,unitsPerMetreX:u.x,unitsPerMetreZ:u.z,sinYaw:Math.sin(f.yawRad!),cosYaw:Math.cos(f.yawRad!),entranceX:f.entranceX!,entranceZ:f.entranceZ!,authoredStoreys:3,authoredWallHeightM:10,hasWindowOpenings:true,keepInteriorPilot:true,openingWidthM:plan.shell.opening.widthM,openingHeightM:plan.shell.opening.heightM};
+}

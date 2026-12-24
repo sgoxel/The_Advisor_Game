@@ -48,6 +48,7 @@ export interface ResidenceInteriorSource {
   readonly hasWindowOpenings?:true;
   /** Native facade owns only upper-left apertures and the continuous left wall. */
   readonly hasUpperLeftWindowOpenings?:true;
+  readonly keepInteriorPilot?:true;
   readonly openingWidthM: number;
   readonly openingHeightM: number;
   /** Half-open offsets in the exact emitted detail index buffer. Not an open-door flag. */
