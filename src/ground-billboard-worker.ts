@@ -1,3 +1,4 @@
+import {borderWatchtowerGrassGuard} from "./border-watchtower-grass.ts";
 import {marshReleaseOwner,fungalForestReleaseOwner} from "./forest-biome-release.ts";
 /** Decorative billboard placements and biome tint. No tile, fauna or resident
  * simulation writes. Never use these sprites as solid features. */
@@ -25,14 +26,14 @@ function build(q:GroundBillboardRequest):GroundBillboardResult|null{
    positions.byteLength+indices.byteLength+colors.byteLength>512*1024)return null;
  const native=tileForPosition(t.minX+t.size/2,t.minZ+t.size/2);
  if(native.key!==t.key||native.minX!==t.minX||native.minZ!==t.minZ)return null;
- const guard=makeBillboardPlacementGuard(t);
- const roots=heroGroundCoverForTile(t,undefined,guard.blocked,guard.settlementCoverAt).plants.slice(0,720)
+ const guard=makeBillboardPlacementGuard(t),blocked=borderWatchtowerGrassGuard(t,guard.blocked);
+ const roots=heroGroundCoverForTile(t,undefined,blocked,guard.settlementCoverAt).plants.slice(0,720)
   .map(plant=>{
    const rgb=terrainTint(plant.x,plant.z,t.size,plant.y,0,true);
    if(plant.kind!=="grass")return {...plant,rgb};
    const radius=wideGrassGuardRadius(plant);
    const wideGrassSafe=radius<=billboardGuardRadius(plant)||
-    billboardFitsGround(plant,undefined,guard.blocked,guard.settlementCoverAt,undefined,radius);
+    billboardFitsGround(plant,undefined,blocked,guard.settlementCoverAt,undefined,radius);
    return {...plant,rgb,wideGrassSafe};
   });
  const origin=tilePatchOrigin(t);
