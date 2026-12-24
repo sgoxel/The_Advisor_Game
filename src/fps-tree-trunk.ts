@@ -91,3 +91,26 @@ export function fpsTrunkSolids(receipt:TrunkContactReceipt,patch:Patch,visibleIn
   }offset=end;
  }return result;
 }
+
+/** Exact current draw authority, separate from the candidate receipt. The
+ * mesh identity and upload serial must both match; never grant invisible
+ * collision from an evicted, disabled, or unrelated replacement. */
+export type PresentedTrunkAuthority=Readonly<{
+ receipt:TrunkContactReceipt;serial:number;currentSerial:number;mesh:object;currentMesh:object|undefined;
+ enabled:boolean;primitiveBase:number;visibleIndices:number;fullIndices:number;
+}>;
+export function presentedFpsTrunkSolids(authority:PresentedTrunkAuthority,patch:Patch,query:InspectionBounds){
+ if(!authority.enabled||!Number.isSafeInteger(authority.serial)||authority.serial<=0||authority.serial!==authority.currentSerial||
+    authority.mesh!==authority.currentMesh||authority.primitiveBase!==0||authority.visibleIndices>authority.fullIndices)return [];
+ return fpsTrunkSolids(authority.receipt,patch,authority.visibleIndices,query);
+}
+
+/** Narrow default native pilot: only the witnessed low-L and high-L trees.
+ * Other stock trunk receipts (including fungal supports) stay untouched. */
+export function activeFpsTrunkPilot(seed:string,owner:string):((id:string)=>boolean)|undefined{
+ const s="ADVISOR-0126-ALDERWICK";if(seed!==s)return;
+ const suffix=owner.slice((s+"/PLANET/v5/F1/L21/").length);
+ if(!owner.startsWith(s+"/PLANET/v5/F1/L21/"))return;
+ const id=suffix==="613151/1874590/PATCH"?"-52482/291414":suffix==="613210/1874573/PATCH"?"-52483/291414":undefined;
+ return id?tree=>tree===s+"/FOREST/TREE/"+id:undefined;
+}

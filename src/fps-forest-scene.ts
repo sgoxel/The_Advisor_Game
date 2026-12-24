@@ -291,15 +291,16 @@ export function buildCloseForestTrees(tile: Tile, trees: readonly ForestCover[],
 
 /** FPS levels share the four-plane cutout exactly. The proxy spends its
  * remaining four triangles on a rooted trunk. Use the two-sided leaf material. */
-export function buildFpsLeafyForestPilot(tile:Tile,trees:readonly FpsLeafyTree[],detail:"leafy"|"mid"|"proxy",variedTrunks=false){
+export function buildFpsLeafyForestPilot(tile:Tile,trees:readonly FpsLeafyTree[],detail:"leafy"|"mid"|"proxy",variedTrunks:boolean|((id:string)=>boolean)=false){
   const builder=new Builder(true),timber:RGB=[78,59,42],trunks:FpsTrunkReceipt[]=[];
   const add=(tree:FpsLeafyTree)=>{
     builder.placeAt(tree.x-tile.minX-tile.size/2,elevationToRenderY(tree.y),
       tree.z-tile.minZ-tile.size/2,tree.z);
     if(detail==="leafy"){
       const first=builder.indexCount,p=closeForestTreeProfile(tree);
-      drawCloseForestTree(builder,tree,timber,true,true,variedTrunks);
-      if(!variedTrunks&&!tree.isolated&&!tree.roadside)trunks.push({id:tree.code,x:tree.x,z:tree.z,y:tree.y,topM:p.firstFoliageM+(p.heightM-p.firstFoliageM)*.52,halfWidthM:.24,endIndex:first+30});
+      const varied=!tree.isolated&&!tree.roadside&&(typeof variedTrunks==="function"?variedTrunks(tree.code):variedTrunks);
+      drawCloseForestTree(builder,tree,timber,true,true,varied);
+      if(!varied&&!tree.isolated&&!tree.roadside)trunks.push({id:tree.code,x:tree.x,z:tree.z,y:tree.y,topM:p.firstFoliageM+(p.heightM-p.firstFoliageM)*.52,halfWidthM:.24,endIndex:first+30});
       return;
     }
     const p=closeForestTreeProfile(tree);
@@ -328,7 +329,7 @@ export function buildFpsLeafyForestPilot(tile:Tile,trees:readonly FpsLeafyTree[]
  * Preserve the existing rock/isolated-tree prefix exactly: the standard
  * builder appends forest stands last (4x side + top box, then crown cones).
  * Do not change the native worker or any authoritative terrain input. */
-export function buildFpsForestGeometry(tile: Tile, forest = forestCoverForTile(tile), woodlandCards = false, leafyPilot: false | "leafy" | "mid" | "proxy" = false, baseGeometry?:VegetationGeometry, convert=true, preparedVegetation?:ReturnType<typeof vegetationForTile>,variedTrunks=false) {
+export function buildFpsForestGeometry(tile: Tile, forest = forestCoverForTile(tile), woodlandCards = false, leafyPilot: false | "leafy" | "mid" | "proxy" = false, baseGeometry?:VegetationGeometry, convert=true, preparedVegetation?:ReturnType<typeof vegetationForTile>,variedTrunks:boolean|((id:string)=>boolean)=false) {
   const vegetation=leafyPilot?(preparedVegetation??vegetationForTile(tile)):undefined;
   const trees=vegetation?[...forest.patches,...vegetation.features.flatMap(feature=>{
     const tree=fpsIsolatedLeafyTree(feature);return tree?[tree]:[];

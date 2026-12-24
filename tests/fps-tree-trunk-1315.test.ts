@@ -1,15 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {readFileSync} from "node:fs";
 import {forestCoverForTile} from "../src/forest-cover.ts";
 import {inspectionHalo,inspectionTile} from "../src/inspection-view.ts";
 import {buildFpsLeafyForestPilot,buildFpsForestGeometry,closeForestTreeProfile} from "../src/fps-forest-scene.ts";
-import {fpsTreeTrunkProfile,fpsLowTreeCanopy,captureFpsTrunkContact,fpsTrunkSolids} from "../src/fps-tree-trunk.ts";
+import {fpsTreeTrunkProfile,fpsLowTreeCanopy,captureFpsTrunkContact,fpsTrunkSolids,presentedFpsTrunkSolids,activeFpsTrunkPilot} from "../src/fps-tree-trunk.ts";
 import {convertTileGeometryToEnu,LocalRenderFrame} from "../src/render-frame.ts";
 import {sourceUnitsPerMetreAt} from "../src/physical-scale.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as S} from "../src/planet.ts";
 import {inspectionCollision} from "../src/inspection-contact.ts";
 import {INSPECTION_BODY} from "../src/inspection-locomotion.ts";
-import type {Geometry} from "../src/geometry-core.ts";
+import {buildTile,type Geometry} from "../src/geometry-core.ts";
+import {rebuildNaturalSurface} from "../src/natural-surface-mesh.ts";
+import {refineTileSurfacePresentation} from "../src/surface-refinement.ts";
+import {buildInspectionNativeIndex} from "../src/inspection-native-index.ts";
+import {captureInspectionTileSource} from "../src/inspection-detail-cache.ts";
+import {createInspectionNativeWorld} from "../src/inspection-native-world.ts";
+import {finalSurfaceAt,WORLD_SEED} from "../src/world.ts";
 const centre=inspectionTile(-81955,-26239)!,tiles=inspectionHalo(centre)!;
 const stock=tiles.flatMap(tile=>forestCoverForTile(tile).patches.map(tree=>({tile,tree})));
 const unique=new Set(stock.map(({tree})=>tree.code));assert.equal(stock.length,unique.size);
@@ -55,4 +62,78 @@ test("actual nine-tile close batch keeps index/contact ownership bounded",t=>{
  }
  assert(trees>20&&bytes<=trees*(32*9*4+32));assert(newTris<=oldTris+trees*16);
  t.diagnostic(JSON.stringify({trees,oldTris,newTris,contactBytes:bytes}));
+});
+
+test("actual native inspection world reads only the current displayed trunk serial and primitive",()=>{
+ const q=stock.find(q=>form(q).form==="L"&&!((q.tree.variant>>>19)&1))!,{tree,tile}=q;
+ const n=native(q),frame=new LocalRenderFrame(tree.x,tree.z),indices=new Map();
+ for(const t of inspectionHalo(tile)!){const natural=rebuildNaturalSurface(t,empty());let data=buildTile(t,{skipBaseTerrain:natural.replaced});if(natural.replaced)data.terrain=natural.geometry;
+  data=refineTileSurfacePresentation(t,data,natural.replaced,natural.waterBoundary4);convertTileGeometryToEnu(t,data);const receipt=captureInspectionTileSource(natural.replaced?natural.surfaceVertices:0,data)!;
+  const index=buildInspectionNativeIndex(...receipt.layerArgs);assert(index);indices.set(t.key,index);
+ }
+ const mesh={},authority={receipt:n.receipt,serial:9,currentSerial:9,mesh,currentMesh:mesh,enabled:true,primitiveBase:0,visibleIndices:n.geometry.indices.length,fullIndices:n.geometry.indices.length};
+ let queried=0;
+ const world=createInspectionNativeWorld({frame,index:t=>indices.get(t.key),tileAtSource:p=>inspectionTile(p.x,p.z),neighbourhood:inspectionHalo,isDryWalkable:p=>finalSurfaceAt(p.x,p.z).walkable,
+  presentedNatureSolids(t,transform,bounds){if(t.key!==tile.key)return [];queried++;return presentedFpsTrunkSolids(authority,transform,bounds);}});
+ const start={x:-.75,z:0,y:world.ground(-.75,0,.26)!.heightM},end={x:.75,z:0,y:world.ground(.75,0,.26)!.heightM};
+ assert.equal(world.clear(start,end,INSPECTION_BODY),false,"exact visible trunk blocks");assert(queried>0);
+ authority.enabled=false;assert.equal(world.clear(start,end,INSPECTION_BODY),true,"culled replacement releases contact");authority.enabled=true;
+ authority.currentSerial=10;assert.equal(world.clear(start,end,INSPECTION_BODY),true,"replaced owner releases stale contact");authority.currentSerial=9;
+ authority.currentMesh={};assert.equal(world.clear(start,end,INSPECTION_BODY),true,"unrelated mesh releases contact");authority.currentMesh=mesh;
+ authority.primitiveBase=3;assert.equal(world.clear(start,end,INSPECTION_BODY),true,"unknown draw base releases contact");authority.primitiveBase=0;
+ authority.visibleIndices=n.receipt.ranges[1]-3;assert.equal(world.clear(start,end,INSPECTION_BODY),true,"partially drawn trunk does not block");
+ authority.visibleIndices=n.geometry.indices.length;assert.equal(world.clear(start,end,INSPECTION_BODY),false);
+});
+
+test("ordinary FPS native upload pairs opt-in geometry with actual current contact and defers overlap",()=>{
+ const src=readFileSync(new URL("../src/main.ts",import.meta.url),"utf8"),start=src.indexOf("function updateFpsForest(material"),end=src.indexOf("function roomForResidencePrewarmProbe",start),part=src.slice(start,end);
+ assert.match(part,/buildFpsForestGeometry\(record\.tile,undefined,true,"leafy",undefined,true,undefined,pilot\?\?false\)/);
+ assert.match(part,/captureFpsTrunkContact\(close\.geometry\)/);
+ assert(part.indexOf("if(contact&&!fpsTrunkPlacementClear(record,contact,fullIndices))")<part.indexOf("uploadGeometry(close.geometry"));
+ assert.match(part,/record\.fpsForestDeferred=\{serial:record\.serial,trunks:contact,fullIndices\}/);
+ assert.match(part,/!fpsForestPromotions\.has\(tile\.key\)/);
+ assert.match(src,/presentedFpsTrunkSolids\(\{receipt:close\.contact,serial:close\.serial,currentSerial:record\.serial/);
+ assert(!part.includes("location.search")&&!part.includes("location.hostname"),"normal gameplay needs no debug or query gate");
+});
+
+
+test("two exact native pilot trees leave every other stock tree and fungal owner intact",t=>{
+ let changed=0,bytes=0,delta=0;
+ for(const tile of tiles){
+  const stock=buildFpsForestGeometry(tile,undefined,true,"leafy"),pilot=activeFpsTrunkPilot(WORLD_SEED,tile.key),next=buildFpsForestGeometry(tile,undefined,true,"leafy",undefined,true,undefined,pilot??false);
+  assert(stock&&next);
+  if(!pilot){assert.deepEqual(next,stock);continue;}
+  const removed=stock.geometry.leafyTrunks!.filter(r=>pilot(r.id));assert.equal(removed.length,1);
+  assert.deepEqual(next.geometry.leafyTrunks!.map(r=>r.id),stock.geometry.leafyTrunks!.filter(r=>!pilot(r.id)).map(r=>r.id));
+  const q=forestCoverForTile(tile).patches.find(r=>pilot(r.code))!;assert(q);assert.equal(q.family,"temperate-deciduous-mixed");
+  const r=captureFpsTrunkContact(next.geometry)!;assert(r);assert.equal(r.ranges.length/2,1);
+  assert.equal(next.treeCount,stock.treeCount);
+  changed++; bytes+=r.bytes; delta+=(next.geometry.indices.length-stock.geometry.indices.length)/3;
+  t.diagnostic(JSON.stringify({owner:tile.key,id:q.code,form:fpsTreeTrunkProfile(q,closeForestTreeProfile(q)).form,bytes:r.bytes,triangleDelta:(next.geometry.indices.length-stock.geometry.indices.length)/3}));
+ }
+ assert.equal(changed,2);assert(bytes<2500);assert(delta<=32);
+ assert(!activeFpsTrunkPilot("OTHER",tiles[0].key));
+});
+
+
+test("released low and high L use current real terrain: branch approach remains walkable and only low limb blocks",t=>{
+ for(const low of [true,false]){
+  const q=stock.find(q=>activeFpsTrunkPilot(WORLD_SEED,q.tile.key)?.(q.tree.code)&&Boolean(!((q.tree.variant>>>19)&1))===low)!;assert(q);
+  const {tree,tile}=q,frame=new LocalRenderFrame(tree.x,tree.z),indices=new Map();
+  const actual=buildFpsForestGeometry(tile,undefined,true,"leafy",undefined,true,undefined,activeFpsTrunkPilot(WORLD_SEED,tile.key))!;
+  const receipt=captureFpsTrunkContact(actual.geometry)!;
+  for(const t of inspectionHalo(tile)!){const natural=rebuildNaturalSurface(t,empty());let data=buildTile(t,{skipBaseTerrain:natural.replaced});if(natural.replaced)data.terrain=natural.geometry;
+   data=refineTileSurfacePresentation(t,data,natural.replaced,natural.waterBoundary4);convertTileGeometryToEnu(t,data);const packet=captureInspectionTileSource(natural.replaced?natural.surfaceVertices:0,data)!;
+   const index=buildInspectionNativeIndex(...packet.layerArgs);assert(index);indices.set(t.key,index);}
+  const mesh={},authority={receipt,serial:9,currentSerial:9,mesh,currentMesh:mesh,enabled:true,primitiveBase:0,visibleIndices:actual.geometry.indices.length,fullIndices:actual.geometry.indices.length};
+  const world=createInspectionNativeWorld({frame,index:t=>indices.get(t.key),tileAtSource:p=>inspectionTile(p.x,p.z),neighbourhood:inspectionHalo,isDryWalkable:p=>finalSurfaceAt(p.x,p.z).walkable,
+   presentedNatureSolids(t,transform,bounds){return t.key===tile.key?presentedFpsTrunkSolids(authority,transform,bounds):[];}});
+  const limb=form(q).segments[1],x=(limb.a[0]+limb.b[0])*.5,z=(limb.a[2]+limb.b[2])*.5,dx=limb.b[0]-limb.a[0],dz=limb.b[2]-limb.a[2],d=Math.hypot(dx,dz),m=sourceUnitsPerMetreAt(tree.z);
+  const place=(x:number,z:number)=>{const source={x:tree.x+x*m.x,z:tree.z+z*m.z};const native=finalSurfaceAt(source.x,source.z);assert(native.walkable&&native.water.kind==="none"&&native.reservedUse===null&&native.traversal==="open");const p=frame.sourceToRender(source.x,source.z);const X=p.x*S,Z=p.z*S,g=world.ground(X,Z,.26)!;assert(g?.walkable);return {x:X,z:Z,y:g.heightM};};
+  for(const seg of form(q).segments)for(const fraction of [0,.25,.5,.75,1]){const X=seg.a[0]+fraction*(seg.b[0]-seg.a[0]),Z=seg.a[2]+fraction*(seg.b[2]-seg.a[2]);for(const offset of [[0,0],[.35,0],[-.35,0],[0,.35],[0,-.35]]){const surface=finalSurfaceAt(tree.x+(X+offset[0])*m.x,tree.z+(Z+offset[1])*m.z);assert(surface.traversal==="open"&&surface.reservedUse===null&&surface.water.kind==="none","no branch footprint intersects native road or reserved route");}}
+  const a=place(x-dz/d*.95,z+dx/d*.95),b=place(x+dz/d*.95,z-dx/d*.95);
+  authority.enabled=false;assert(world.clear(a,b,INSPECTION_BODY),"stock native path is unobstructed");authority.enabled=true;
+  assert.equal(world.clear(a,b,INSPECTION_BODY),!low);
+  t.diagnostic(JSON.stringify({id:tree.code,low,a,b,actualTrunks:receipt.ranges.length/2}));
+ }
 });
