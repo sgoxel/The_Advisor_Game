@@ -30,6 +30,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  const buckets=new Map<number,Map<number,VisibleProp[]>>(),groups=new Map<string,Batch>();
  const stats=new Map<string,number|undefined>();
  const transform=new pc.Mat4(),position=new pc.Vec3(),rotation=new pc.Quat(),scale=new pc.Vec3();
+ let diagnosticSelected:string[]=[],diagnosticCandidates:string[]=[];
  let lastX=NaN,lastZ=NaN,lastQuality:ThemedPropQuality|undefined,lastRebase=-1,disposed=false,uploads=0,deferred=false;
  function index(){
   const ids=new Set<string>();buckets.clear();duplicates=0;
@@ -101,6 +102,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    }
   }
   const selected=selectThemedRenderProps(candidates,quality,active).selected;
+  diagnosticSelected=selected.filter(p=>p.group.includes("fish-drying-rack")).map(p=>p.id);diagnosticCandidates=candidates.filter(p=>p.group.includes("fish-drying-rack")).map(p=>p.id);
   const wanted=new Map<string,VisibleProp[]>();
   deferred=false;
   for(const p of selected){
@@ -152,6 +154,6 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    ids:[...active].sort(order),
    models:[...groups].filter(([,b])=>b.rows.length>0).map(([key,b])=>({key,count:b.rows.length,
     first:{x:b.rows[0].row.x,z:b.rows[0].row.z,y:b.rows[0].row.y}})).sort((a,b)=>order(a.key,b.key)),
-   ownedReceipts:nextOwned,duplicateReceipts:duplicates,atlasBaseBytes:surface?ATLAS_BASE_BYTES:0};
+   ownedReceipts:nextOwned,duplicateReceipts:duplicates,atlasBaseBytes:surface?ATLAS_BASE_BYTES:0,diagnosticSelected,diagnosticCandidates,deferred};
  }};
 }

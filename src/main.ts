@@ -5426,6 +5426,8 @@ async function start() {
   let exteriorThemedSources:readonly ThemedWorldSource[]=[];
   const allowMarketDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("market-dressing")!=="off";
   let themedScene:ReturnType<typeof createThemedWorldScene>|undefined,themedRequested=false;
+  // Evidence-only diagnostic (this branch is never merged).
+  const themedProbe={capDenied:0,memoryDenied:0,admitted:0,close:false,inside:false,sourceCount:0,marketRackRows:0,tileActive:false,tileDetail:false,packetRackRows:0,pending:0,uploads:0};
   let residenceSourceRoster:readonly ThemedWorldSource[]=[];
   let caveThemedSerial=0;
   let cachedCaveThemed:{draw:CaveDraw;section:CavePacket["first"];id:string;source:ThemedWorldSource|undefined}|undefined;
@@ -5548,14 +5550,19 @@ async function start() {
     const inside=Boolean(source)||underground;
     const close=ready&&projectionTransition<=.001&&!bridgeInspectionAngle&&tileLayerVisible("closeDetail")&&view.halfHeight*CANONICAL_METRES_PER_SOURCE_UNIT<=90;
     const sources=inside?residenceSourceRoster:updateThemedExterior(Boolean(close));
+    if(residenceLocalEvidence){
+      const tile=tileCache.get("ADVISOR-0126-ALDERWICK/PLANET/v5/F1/L21/1602316/610417/PATCH");
+      Object.assign(themedProbe,{close,inside,sourceCount:sources.length,marketRackRows:sources.reduce((n,s)=>n+s.props.filter(p=>p.art.family==="market"&&p.art.kind==="fish-drying-rack").length,0),
+        tileActive:Boolean(tile?.entity.enabled),tileDetail:tile?.kind==="detail",packetRackRows:tile?.marketDressing?.filter(p=>p.kind==="fish-drying-rack").length??0,pending:pending.size,uploads:uploadsThisFrame});
+    }
     if(sources.length&&!themedRequested){
       themedRequested=true;
       void import("./themed-world-scene.ts").then(({createThemedWorldScene})=>{
         themedScene=createThemedWorldScene(app,flatRoot,renderFrame,bytes=>{
-          if(uploadsThisFrame>=streamingBudget.maxUploadsPerFrame)return false;
+          if(uploadsThisFrame>=streamingBudget.maxUploadsPerFrame){themedProbe.capDenied++;return false;}
           const m=terrainAdmissionEstimate();
-          if(!streamingMemoryReservationFits(m.cpuBytes,m.gpuBytes,bytes,streamingBudget))return false;
-          uploadsThisFrame++;
+          if(!streamingMemoryReservationFits(m.cpuBytes,m.gpuBytes,bytes,streamingBudget)){themedProbe.memoryDenied++;return false;}
+          themedProbe.admitted++;uploadsThisFrame++;
           maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
           return true;
         });
@@ -6588,7 +6595,7 @@ async function start() {
   Object.defineProperty(window, "advisorWorld", {
     value: {
       seed: WORLD_SEED,
-      ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:exteriorThemedSources.length,graphics:themedScene?.evidence()}),themedDressingEvidence:()=>({owners:[...residenceSourceRoster,...exteriorThemedSources].map(t=>t.id),graphics:themedScene?.evidence()})}:{}),
+      ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:exteriorThemedSources.length,graphics:themedScene?.evidence(),probe:{...themedProbe}}),themedDressingEvidence:()=>({owners:[...residenceSourceRoster,...exteriorThemedSources].map(t=>t.id),graphics:themedScene?.evidence()})}:{}),
       ...(residenceLocalEvidence ? { residencePrewarmEvidence: () => ({
         completed: residencePrewarmCompleted, last: lastResidencePrewarm ?? null,
         intentPending:Boolean(pendingResidenceDoor), roadPrepared:residenceDraw?.road!==undefined,

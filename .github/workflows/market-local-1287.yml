@@ -1,0 +1,38 @@
+name: Corn Market local thematic admission diagnosis
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tests/fixtures/inspection/market-local-1287.mjs'
+      - '.github/workflows/market-local-1287.yml'
+permissions:
+  contents: read
+jobs:
+  local-route-diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: timeout 5m npm run build
+      - run: timeout 10m npx playwright install --with-deps chromium
+      - name: Actual local route and read-only themed admission counters
+        run: |
+          mkdir -p test-results/market-local
+          git rev-parse HEAD HEAD^{tree} > test-results/market-local/source.txt
+          npm run preview -- --port 4174 > test-results/market-local/preview.log 2>&1 &
+          PID=$!
+          trap 'kill $PID 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do if curl -fsS http://127.0.0.1:4174/ >/dev/null; then break; fi; sleep 1; done
+          curl -fsS http://127.0.0.1:4174/ >/dev/null
+          xvfb-run -a timeout --signal=TERM --kill-after=10s 900s node --experimental-strip-types tests/fixtures/inspection/market-local-1287.mjs "$(git rev-parse HEAD)" test-results/market-local
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: market-local-1287
+          path: test-results/market-local/
+          if-no-files-found: warn
