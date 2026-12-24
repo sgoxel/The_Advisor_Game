@@ -20,7 +20,7 @@ export function residenceDressingRooms(packet:Pick<Packet,"shell">,interiorId:st
  * or recreate a room because the camera turned or moved across its boundary. */
 export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,"shell">,interiorId:string,
  generate:(roomKeys?:ReadonlySet<string>)=>readonly T[],toProp:(row:T)=>ThemedWorldProp,roomFixture?:(room:ResidenceDressingStreamRoom)=>ThemedWorldProp|undefined){
- const rooms=residenceDressingRooms(packet,interiorId),independent=packet.shell.roomPlan?.layout==="circulation-rects";
+ const rooms=residenceDressingRooms(packet,interiorId),independent=packet.shell.roomPlan?.layout==="circulation-rects"||(!packet.shell.roomPlan&&packet.shell.storeys===2);
  const generated=new Set<string>(),ids=new Set<string>(),lightsOff=new Set<string>();let legacy:readonly T[]|undefined,props:readonly ThemedWorldProp[]=[],next=0;
  return {update(point:Point,now:number,admit:boolean){
   if(!admit||![point.acrossM,point.inwardM,point.aboveFloorM,now].every(Number.isFinite)||now<next||point.inwardM<=.12)return props;

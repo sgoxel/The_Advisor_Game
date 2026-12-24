@@ -55,6 +55,19 @@ if(!seed){
   assert.deepEqual(planGenericHomeDressing(input),rows);
   assert.deepEqual(rows.flatMap(r=>r.visual?[r.visual]:[]),k?["briar-round-stool"]:[]);
 
+  if(k){
+   const {residenceDressingRooms,createResidenceDressingStream}=await import("../src/residence-dressing-stream.ts");
+   const {residenceRoomPendant}=await import("../src/residence-room-light.ts");
+   const rooms=residenceDressingRooms(p,source.interiorId),calls:string[][]=[];
+   const generate=(keys?:ReadonlySet<string>)=>{assert(keys,"stock two floors must not request all fittings");calls.push([...keys]);return planGenericHomeDressing({...input,roomKeys:keys});};
+   for(const room of rooms)assert.deepEqual(planGenericHomeDressing({...input,roomKeys:new Set([room.key])}),rows.filter(r=>r.storey===room.storey));
+   const stream=createResidenceDressingStream(p,source.interiorId,generate,r=>({id:r.id,art:{family:"residence",kind:r.recipe.key,variant:0},x:r.worldCenter.x,y:r.worldCenter.y,z:r.worldCenter.z,yaw:r.yawRad}),r=>residenceRoomPendant(p,tile,r,source.interiorId));
+   stream.update({acrossM:0,inwardM:1,aboveFloorM:0},0,true);
+   assert.deepEqual(calls,[[rooms[0].key]]);assert.equal(stream.props.length,2);
+   stream.update({acrossM:0,inwardM:5,aboveFloorM:2.8},200,true);
+   assert.deepEqual(calls,[[rooms[0].key],[rooms[1].key]]);assert.equal(stream.props.length,5);
+   assert(stream.props.some(r=>r.id===rows[2].id),"Briar historical upper stool retained");
+  }
   const sameStamp={...stamp,serial:29};
   assert.deepEqual(planGenericHomeDressing({...input,installed:sameStamp,opened:sameStamp,
    inventory:{...input.inventory,stamp:sameStamp}}).map(r=>r.id),rows.map(r=>r.id));
