@@ -9,7 +9,7 @@ const {roadNormalSource,roadWidthM}=await import("../src/road-dimensions.ts");
 const {inspectionTile,inspectionHalo}=await import("../src/inspection-view.ts");
 const {buildTile}=await import("../src/geometry-core.ts");
 const {rebuildNaturalSurface}=await import("../src/natural-surface-mesh.ts");
-const {refineTileSurfacePresentation,BRIDGE_DECK_DEPTH_M,BRIDGE_RAIL_CAP_DEPTH_M,BRIDGE_END_RGB,BRIDGE_RAIL_RIM_RGB,REFINED_BRIDGE_RGB}=await import("../src/surface-refinement.ts");
+const {refineTileSurfacePresentation,BRIDGE_DECK_DEPTH_M,BRIDGE_PARAPET_WIDTH_M,BRIDGE_PARAPET_HEIGHT_M,BRIDGE_END_RGB,BRIDGE_RAIL_RIM_RGB,REFINED_BRIDGE_RGB}=await import("../src/surface-refinement.ts");
 const {captureInspectionTileSource}=await import("../src/inspection-detail-cache.ts");
 const {buildInspectionNativeIndex}=await import("../src/inspection-native-index.ts");
 const {createInspectionNativeWorld}=await import("../src/inspection-native-world.ts");
@@ -26,13 +26,13 @@ const station=(i:number)=>({x:wrapSourceX(a.x+dx*i/N),z:a.z+dz*i/N});
 const normal=roadNormalSource(dx,dz,(a.z+b.z)/2,roadWidthM(road)/2);
 const radius=.26;
 const empty=():Geometry=>({positions:new Float32Array(),normals:new Float32Array(),colors:new Uint8Array(),indices:new Uint32Array()});
-test("native exact bridge owner: two terminal caps, rail-rim depth, unchanged top and route parity",t=>{
+test("native exact bridge owner: two terminal caps, full-height solid parapets, unchanged top and route parity",t=>{
  const start=station(first-.5),finish=station(last+1.5),centre=station((first+last+1)/2);
  assert.equal(finalSurfaceAt(start.x,start.z).water.kind,"none");assert.equal(finalSurfaceAt(finish.x,finish.z).water.kind,"none");
  const frame=new LocalRenderFrame(centre.x,centre.z),routeTiles=new Map<string,NonNullable<ReturnType<typeof inspectionTile>>>();
  for(let i=first-1;i<=last+2;i+=.25){const p=station(i),tile=inspectionTile(p.x,p.z);assert(tile);const halo=inspectionHalo(tile);assert(halo);for(const q of halo)routeTiles.set(q.key,q);}
  const indices=new Map<string,NonNullable<ReturnType<typeof buildInspectionNativeIndex>>>(),seen=new Set<number>();
- const counts={deckCaps:0,railCaps:0,deckTriangles:0,extraTriangles:0,ownerStations:0};
+ const counts={deckCaps:0,parapetEnds:0,parapetOuterTriangles:0,deckTriangles:0,extraTriangles:0,ownerStations:0};
  for(const tile of routeTiles.values()){
   const n=rebuildNaturalSurface(tile,empty());let data=buildTile(tile,{skipBaseTerrain:n.replaced});if(n.replaced)data.terrain=n.geometry;
   data=refineTileSurfacePresentation(tile,data,n.replaced,n.waterBoundary4);
@@ -58,7 +58,7 @@ test("native exact bridge owner: two terminal caps, rail-rim depth, unchanged to
    assert.equal(to-from,terminal?24:18);assert.equal(rhi-rlo,terminal?36:24);
    if(terminal){
     for(let i=from+18;i<to;i+=3){assert.deepEqual(colour(i),[...BRIDGE_END_RGB,WORLD_SURFACE.wood]);counts.deckCaps++;}
-    counts.railCaps+=4;
+    counts.parapetEnds+=4;
     const v=g.indices[from+18]*3,nx=g.normals[v],nz=g.normals[v+2];
     assert((nx*dx+nz*dz)*(j===first?-1:1)>0,"terminal face points out toward its bank");
    }
@@ -66,16 +66,61 @@ test("native exact bridge owner: two terminal caps, rail-rim depth, unchanged to
     const p=pos(i),top=pts.find(q=>q[0]===p[0]&&q[2]===p[2]);assert(top);
     assert(Math.abs((top[1]-p[1])*SCALE)<.001||Math.abs((top[1]-p[1])*SCALE-BRIDGE_DECK_DEPTH_M)<.001);
    }
-   for(let i=rlo;i<rhi;i++){assert.deepEqual(colour(i),[...BRIDGE_RAIL_RIM_RGB,WORLD_SURFACE.wood]);const [,y]=pos(i);
-    // Rail metric normal is perpendicular in the physical metre plane; use exact y endpoint (both alternatives).
-    const delta=Math.min(...[h(A),h(B)].flatMap(H=>[Math.abs(y*SCALE-H-1.15),Math.abs(y*SCALE-H-1.15+BRIDGE_RAIL_CAP_DEPTH_M)]));
-    assert(delta<.001);}
+   const outward=roadNormalSource(dx,dz,(a.z+b.z)/2,BRIDGE_PARAPET_WIDTH_M);
+   const width=terminal?18:12;
+   for(const [side,off] of [[1,rlo],[-1,rlo+width]] as const){
+    const expectedOuter=[A,B].map(P=>[P.x+side*(normal.x+outward.x),P.z+side*(normal.z+outward.z)]);
+    const expectedInner=[A,B].map(P=>[P.x+side*normal.x,P.z+side*normal.z]);
+    const where=(p:number[],q:number[][])=>q.findIndex(([x,z])=>Math.abs(p[0]+ox-x)<.00001&&Math.abs(p[2]+oz-z)<.00001);
+    // All vertices of the outer body need an actual outward position,
+    // not the old coincident duplicate opposite-faced inner wall.
+    for(let i=off;i<off+6;i++){
+     const p=pos(i),j=where(p,expectedOuter);assert(j>=0);
+     assert(where(p,expectedInner)<0);
+     assert(Math.min(Math.abs(p[1]*SCALE-h([A,B][j])),Math.abs(p[1]*SCALE-h([A,B][j])-BRIDGE_PARAPET_HEIGHT_M))<.001);
+     assert.deepEqual(colour(i),[...BRIDGE_RAIL_RIM_RGB,WORLD_SURFACE.wood]);
+    }
+    counts.parapetOuterTriangles+=2;
+    const v=g.indices[off]*3;
+    assert((g.normals[v]*normal.x+g.normals[v+2]*normal.z)*side>0,"actual river-facing outer body");
+    // Underside connects both side planes exactly at deck elevation.
+    for(let i=off+6;i<off+12;i++){
+     const p=pos(i),j=Math.max(where(p,expectedOuter),where(p,expectedInner));assert(j>=0);
+     assert(Math.abs(p[1]*SCALE-h([A,B][j]))<.001);
+    }
+    if(terminal){
+     const endIndex=j===first?0:1;
+     const vertices=Array.from({length:6},(_,n)=>pos(off+12+n));
+     assert(vertices.some(p=>where(p,expectedOuter)===endIndex)&&vertices.some(p=>where(p,expectedInner)===endIndex));
+     assert(vertices.every(p=>Math.max(where(p,expectedOuter),where(p,expectedInner))===endIndex));
+     assert(Math.abs((Math.max(...vertices.map(p=>p[1]))-Math.min(...vertices.map(p=>p[1])))*SCALE-BRIDGE_PARAPET_HEIGHT_M)<.001);
+     const face=g.indices[off+12]*3;
+     assert((g.normals[face]*dx+g.normals[face+2]*dz)*(j===first?-1:1)>0,"full-height cross-face points at the true bank");
+    }
+   }
+   for(const [side,off] of [[1,rhi],[-1,rhi+6]] as const){
+    const planes=[A,B].flatMap(P=>[[P.x+side*normal.x,P.z+side*normal.z],[P.x+side*(normal.x+outward.x),P.z+side*(normal.z+outward.z)]]);
+    const indices=new Set<number>();
+    for(let i=off;i<off+6;i++){
+     const p=pos(i),q=planes.findIndex(([x,z])=>Math.abs(p[0]+ox-x)<.00001&&Math.abs(p[2]+oz-z)<.00001);assert(q>=0);indices.add(q);
+     assert(Math.abs(p[1]*SCALE-h([A,B][Math.floor(q/2)])-BRIDGE_PARAPET_HEIGHT_M)<.001);
+     assert(g.normals[g.indices[i]*3+1]>.9);
+    }
+    assert.equal(indices.size,4,"flush cap connects both body planes at both ends");
+   }
+   // Only the original inner face per side remains after the two top quads.
+   // Its exact vertices still define collision; no second coincident face.
+   for(const [side,off] of [[1,rhi+12],[-1,rhi+18]] as const){
+    const inner=[A,B].map(P=>[P.x+side*normal.x,P.z+side*normal.z]);
+    for(let i=off;i<off+6;i++){const p=pos(i),j=inner.findIndex(([x,z])=>Math.abs(p[0]+ox-x)<.00001&&Math.abs(p[2]+oz-z)<.00001);assert(j>=0);assert(Math.min(Math.abs(p[1]*SCALE-h([A,B][j])),Math.abs(p[1]*SCALE-h([A,B][j])-BRIDGE_PARAPET_HEIGHT_M))<.001);}
+   }
+   assert.deepEqual(colour(rhi+24),[147,106,61,WORLD_SURFACE.wood],"next geometry is original post, not duplicate wall");
    counts.extraTriangles+=(to-from+rhi-rlo)/3-6;
   }
   convertTileGeometryToEnu(tile,data);const stored=captureInspectionTileSource(n.replaced?n.surfaceVertices:0,data);assert(stored,tile.key);
   const ix=buildInspectionNativeIndex(...stored.layerArgs);assert(ix,tile.key);indices.set(tile.key,ix);
  }
- assert.equal(seen.size,last-first+1);assert.equal(counts.deckCaps,4);assert.equal(counts.railCaps,8);
+ assert.equal(seen.size,last-first+1);assert.equal(counts.deckCaps,4);assert.equal(counts.parapetEnds,8);
  const world=createInspectionNativeWorld({frame,tileAtSource:p=>inspectionTile(p.x,p.z),neighbourhood:inspectionHalo,index:q=>indices.get(q.key),classifySupport:p=>{
   const s=finalSurfaceAt(p.x,p.z);
   if(!s.walkable){const heightM=inspectionDryBridgeLandingHeightAt(p.x,p.z);if(heightM!==undefined)return {kind:"dryBridgeLanding",heightM};return;}

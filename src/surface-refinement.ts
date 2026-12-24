@@ -23,7 +23,8 @@ export const BRIDGE_FASCIA_RGB = [102, 74, 43] as const;
 export const BRIDGE_UNDERSIDE_RGB = [88, 62, 35] as const;
 export const BRIDGE_END_RGB = [127, 89, 50] as const;
 export const BRIDGE_DECK_DEPTH_M = .80;
-export const BRIDGE_RAIL_CAP_DEPTH_M=.12;
+export const BRIDGE_PARAPET_WIDTH_M=.32;
+export const BRIDGE_PARAPET_HEIGHT_M=1.15;
 export const BRIDGE_RAIL_RIM_RGB=[153,112,65] as const;
 export const REFINED_ROAD_RGB = [143, 122, 84] as const;
 export const REFINED_BRIDGE_HALF_WIDTH_SOURCE = 7 / CANONICAL_METRES_PER_SOURCE_UNIT;
@@ -530,31 +531,33 @@ function addRoadAndBridgeRibbons(
         // Contrasting timber rail surfaces stay legible against the deck in 3D.
         // Narrow edge strips make the crossing read as a bridge without adding
         // collision-only geometry or broadening its authoritative deck support.
-        // Rail caps project away from the deck using the same metric normal.
-        // Mirroring an uncorrected source-space tangent pointed inward and
-        // put a waist-high solid across the narrow part of the FPS passage.
-        const rail = roadNormalSource(vx, vz, (road.fromZ + road.toZ) / 2, .7),
-          railHeightM = 1.15,
+        // The owner's annotated 4e05b2c screenshot identifies the vertical
+        // parapet, not its cap: opposite-facing wall faces occupied the same
+        // coordinates. The exact existing inner wall retains its authority;
+        // an actual 32 cm outward timber body with full-height bank ends
+        // replaces the duplicate face and floating 70 cm projecting cap.
+        const rail = roadNormalSource(vx, vz, (road.fromZ + road.toZ) / 2, BRIDGE_PARAPET_WIDTH_M),
+          railHeightM = BRIDGE_PARAPET_HEIGHT_M,
           edgeTint: RGB = [181, 143, 92];
-        // The existing rail-cap top was itself a zero-thickness strip. Close
-        // the projecting outer edge and underside without touching the top,
-        // inner rail collision or passage width. Exact same cap footprint.
         const rimFirst=prepared.indices.length;
         for(const side of [1,-1]){
           const innerA:Point=[x0+side*bridgeNx,y0+railHeightM,z0+side*bridgeNz],
             innerB:Point=[x1+side*bridgeNx,y1+railHeightM,z1+side*bridgeNz],
             outerA:Point=[innerA[0]+side*rail.x,innerA[1],innerA[2]+side*rail.z],
             outerB:Point=[innerB[0]+side*rail.x,innerB[1],innerB[2]+side*rail.z],
-            low=(p:Point):Point=>[p[0],p[1]-BRIDGE_RAIL_CAP_DEPTH_M,p[2]],
+            low=(p:Point):Point=>[p[0],p[1]-railHeightM,p[2]],
             iA=low(innerA),iB=low(innerB),oA=low(outerA),oB=low(outerB);
           const rim=(a:Point,b:Point,c:Point,d:Point)=>side===1?
             pushQuad(prepared,tile,a,b,c,d,BRIDGE_RAIL_RIM_RGB):
             pushQuad(prepared,tile,d,c,b,a,BRIDGE_RAIL_RIM_RGB);
+          // Entire outward vertical face, joined bottom, and both exposed
+          // dry terminal cross-sections. No end faces at owned internal seams.
           rim(outerA,oA,oB,outerB);
           rim(iA,iB,oB,oA);
           if(bankStart)rim(outerA,innerA,iA,oA);
           if(bankEnd)rim(outerB,oB,iB,innerB);
         }
+        // All new outward, end and underside faces are presentation-only.
         if(tile.size===2)bridgeShell.push([rimFirst,prepared.indices.length]);
         pushQuad(
           prepared,
@@ -589,24 +592,6 @@ function addRoadAndBridgeRibbons(
           [x1 - bridgeNx, y1, z1 - bridgeNz],
           [x0 - bridgeNx, y0, z0 - bridgeNz],
           edgeTint,
-        );
-        // The original faces point inward toward the road. Also draw the
-        // outward-facing sides so a river-side inspection never sees a
-        // back-face-culled rail. No new deck/collision/walkability authority.
-        const outerTint: RGB = [153, 112, 65];
-        pushQuad(prepared, tile,
-          [x0 + bridgeNx, y0 + railHeightM, z0 + bridgeNz],
-          [x1 + bridgeNx, y1 + railHeightM, z1 + bridgeNz],
-          [x1 + bridgeNx, y1, z1 + bridgeNz],
-          [x0 + bridgeNx, y0, z0 + bridgeNz],
-          outerTint,
-        );
-        pushQuad(prepared, tile,
-          [x0 - bridgeNx, y0, z0 - bridgeNz],
-          [x1 - bridgeNx, y1, z1 - bridgeNz],
-          [x1 - bridgeNx, y1 + railHeightM, z1 - bridgeNz],
-          [x0 - bridgeNx, y0 + railHeightM, z0 - bridgeNz],
-          outerTint,
         );
         // Two bounded timber uprights per already-owned deck segment make
         // the 1.15m rails readable from the real 3D inspection camera.
