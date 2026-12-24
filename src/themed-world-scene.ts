@@ -79,7 +79,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   batch.entity.destroy();batch.buffer.destroy();batch.mesh.destroy();groups.delete(group);
  }
  const dimensions=new Map<string,readonly [number,number,number]>();
- function update(roster:readonly ThemedWorldSource[],focus:Location,quality:ThemedPropQuality){
+ function update(roster:readonly ThemedWorldSource[],focus:Location,quality:ThemedPropQuality,uploadAvailable=true){
   if(disposed)return;
   const changed=roster.length!==sources.size||roster.some(s=>{
    const p=sources.get(s.id);return !p||p.serial!==s.serial||p.props!==s.props;
@@ -87,7 +87,10 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   if(changed)sources=new Map(roster.map(s=>[s.id,s]));
   const moved=lastRebase!==frame.stats.rebases;
   if(changed||moved){index();lastRebase=frame.stats.rebases;}
-  if(!deferred&&!changed&&!moved&&lastX===focus.x&&lastZ===focus.z&&lastQuality===quality)return;
+  // Same roster/position with no available shared slot cannot change the
+  // live batches. Avoid repeating a full candidate pass solely to reject
+  // the same uploads; still reconcile moved or withdrawn sources immediately.
+  if((!deferred||!uploadAvailable)&&!changed&&!moved&&lastX===focus.x&&lastZ===focus.z&&lastQuality===quality)return;
   lastX=focus.x;lastZ=focus.z;lastQuality=quality;
   const at=frame.sourceToRender(focus.x,focus.z),max=THEMED_PROP_BUDGETS[quality].radiusM*UNIT;
   const candidates:(VisibleProp&{id:string;distanceM:number})[]=[];
@@ -143,7 +146,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   dimensions.clear();sources.clear();active.clear();stats.clear();buckets.clear();nextOwned=0;
  }
  app.once("destroy",dispose);
- return {update,dispose,evidence(){
+ return {update,dispose,hasDeferredUploads:()=>deferred,evidence(){
   let triangles=0,instanceBytes=0;
   for(const b of groups.values()){
    triangles+=b.rows.length*(b.rows[0]?.triangles??0);instanceBytes+=b.data.byteLength;

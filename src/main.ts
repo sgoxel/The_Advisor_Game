@@ -250,6 +250,7 @@ import {
   UPLOAD_FRAME_BUDGET_MS,
   offerReadyResidenceDrawFirst,
   offerPendingResidenceDoorFirst,
+  offerDeferredThemedUploadFirst,
   type StreamingBudget,
 } from "./streaming.ts";
 import { nextPixelRatio, RESOLUTION_DECISION_SECONDS } from "./render-resolution.ts";
@@ -5426,6 +5427,7 @@ async function start() {
   let exteriorThemedSources:readonly ThemedWorldSource[]=[];
   const allowMarketDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("market-dressing")!=="off";
   let themedScene:ReturnType<typeof createThemedWorldScene>|undefined,themedRequested=false;
+  let themedPriorityFrame=0;
   let residenceSourceRoster:readonly ThemedWorldSource[]=[];
   let caveThemedSerial=0;
   let cachedCaveThemed:{draw:CaveDraw;section:CavePacket["first"];id:string;source:ThemedWorldSource|undefined}|undefined;
@@ -5561,7 +5563,8 @@ async function start() {
         });
       }).catch(error=>{console.warn("Themed objects unavailable",error);});
     }
-    themedScene?.update(sources,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,graphicsPreferences.quality);
+    themedScene?.update(sources,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,graphicsPreferences.quality,
+      uploadsThisFrame<streamingBudget.maxUploadsPerFrame);
   }
 
   let billboardSelectionKey="", billboardTiles:readonly BillboardInput[]=[];
@@ -6468,6 +6471,19 @@ async function start() {
       // Road clipping and leaf activation each use their own later frame,
       // still inside the same one-upload cap and the normal reach checks.
       if(earlyDoor)syncResidenceDoorAction();
+      // The native terrain and local contact ring must already be present.
+      // When nearby dressing was deferred, give it an occasional *existing*
+      // slot before background uploads, never before structural/cave work.
+      const themedFrame=++themedPriorityFrame,groundedThemed=Boolean(inspection?.pose.grounded),
+        deferredThemed=Boolean(themedScene?.hasDeferredUploads()),themedStructuralPriority=cavePriority||earlyResidence||earlyDoor||Boolean(pendingResidenceDoor),
+        themedSlotAvailable=uploadsThisFrame<streamingBudget.maxUploadsPerFrame;
+      const themedCoherent=themedFrame%3===0&&groundedThemed&&deferredThemed&&!themedStructuralPriority&&themedSlotAvailable&&
+        coverageComplete&&!lodTransition&&inspectionFocusKeys.length>0&&inspectionFocusKeys.every(k=>{
+          const t=tileCache.get(k);return t?.entity.enabled&&inspectionDetail?.get(k,t.serial);
+        });
+      const themedFirst=offerDeferredThemedUploadFirst(themedFrame,groundedThemed,themedCoherent,deferredThemed,
+        themedStructuralPriority,themedSlotAvailable);
+      if(themedFirst)updateThemedWorld();
       processStreaming(material,uploadStarted);updateFpsForest(material);
       if(!deepSurfacePaused)updateFpsForestPromotions(performance.now());
       for (const key of new Set([...activeKeys,...(lodTransition?.oldKeys??[])])){

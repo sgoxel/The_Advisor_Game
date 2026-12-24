@@ -97,6 +97,15 @@ export function offerPendingResidenceDoorFirst(
   return groundedInspection&&hasExistingDraw&&hasMatchingPendingIntent&&!cavePriority;
 }
 
+/** Reserve one of every three grounded/coherent frames for already queued
+ * local dressing when no structural/door/cave action has priority. The
+ * caller still uses the same physical upload and memory admission gates. */
+export function offerDeferredThemedUploadFirst(
+  frame:number,grounded:boolean,coherent:boolean,deferred:boolean,structuralPriority:boolean,slotAvailable:boolean,
+):boolean{
+  return Number.isSafeInteger(frame)&&frame>=0&&frame%3===0&&grounded&&coherent&&deferred&&!structuralPriority&&slotAvailable;
+}
+
 export type GeometryBufferSet = Record<
   string,
   {
