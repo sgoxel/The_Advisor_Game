@@ -901,7 +901,9 @@ test("S009 resident-only worker stays free of eager geometry/asset imports", asy
   assert.ok(bootstrap.indexOf('self.postMessage({ready:true})') >
     bootstrap.indexOf("self.onmessage ="),
     "workers must register their handler before advertising readiness");
-  const naturalStart = renderer.indexOf("rebuildNaturalSurface(tile, emptyTerrain)");
+  // The optional swamp pigment receipt changes only terrain appearance, not
+  // the required natural-before-models-before-detail build order.
+  const naturalStart = renderer.search(/rebuildNaturalSurface\(tile,\s*emptyTerrain(?:,\s*swamp)?\)/);
   const assetsReady = renderer.indexOf("await meshAssetsReady");
   // Additional renderer-only options do not change the ordering contract.
   const detailBuild = renderer.search(/base\s*=\s*buildTile\(tile,\s*\{\s*skipBaseTerrain\s*:\s*proposed\.replaced\b/);
