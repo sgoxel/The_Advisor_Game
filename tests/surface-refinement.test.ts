@@ -8,6 +8,7 @@ import { roads, roadDistanceAt } from "../src/geography.ts";
 import { siteAccessRoads } from "../src/sites.ts";
 import {
   BRIDGE_FASCIA_RGB,
+  BRIDGE_END_RGB,BRIDGE_DECK_DEPTH_M,BRIDGE_RAIL_RIM_RGB,
   BRIDGE_UNDERSIDE_RGB,
   REFINED_BRIDGE_HALF_WIDTH_SOURCE,
   REFINED_BRIDGE_RGB,
@@ -355,7 +356,7 @@ test("refined bridge shell joins the owned top without adding a second floor", (
   const mesh = data.structures;
   const {inspectionBridgeTops: tops, inspectionBridgeShell: shells} = data;
   assert.ok(tops?.length);
-  assert.equal(shells?.length, tops.length);
+  assert.equal(shells?.length, tops.length*2);
   const inspection = captureInspectionTileSource(data.terrain.positions.length / 3, data);
   assert.ok(inspection);
   const layer = inspection.layerArgs[2][0];
@@ -366,18 +367,21 @@ test("refined bridge shell joins the owned top without adding a second floor", (
   const normal = (i: number) => [...mesh.normals.subarray(mesh.indices[i] * 3, mesh.indices[i] * 3 + 3)];
   const rgb = (i: number) => [...mesh.colors.subarray(mesh.indices[i] * 4, mesh.indices[i] * 4 + 3)];
   for (const [i, [topFrom, topTo]] of tops.entries()) {
-    const [from, to] = shells![i];
+    const [from, to] = shells![i*2];
+    const [rimFrom,rimTo]=shells![i*2+1];
+    assert.equal(rimFrom,to);assert([24,36,48].includes(rimTo-rimFrom));
+    for(let k=rimFrom;k<rimTo;k++)assert.deepEqual(rgb(k),[...BRIDGE_RAIL_RIM_RGB]);
     assert.equal(topTo - topFrom, 6);
     assert.equal(from, topTo);
-    assert.equal(to - from, 18);
+    assert([18,24,30].includes(to-from));
     for (let k = from; k < to; k++) {
       const [x, y, z] = position(k);
       const top = Array.from({length:6}, (_, j) => position(topFrom+j)).find(p => p[0] === x && p[2] === z);
       assert.ok(top, "the shell stays within the exact deck footprint");
       const below = (top[1] - y) * CANONICAL_METRES_PER_SOURCE_UNIT;
-      const underside = k >= from + 12;
-      assert.deepEqual(rgb(k), underside ? [...BRIDGE_UNDERSIDE_RGB] : [...BRIDGE_FASCIA_RGB]);
-      assert.ok(Math.abs(below - .48) < 1e-3 || (!underside && below === 0), "no added upper face");
+      const cap=k>=from+18,underside=k>=from+12&&!cap;
+      assert.deepEqual(rgb(k), cap?[...BRIDGE_END_RGB]:underside ? [...BRIDGE_UNDERSIDE_RGB] : [...BRIDGE_FASCIA_RGB]);
+      assert.ok(Math.abs(below - BRIDGE_DECK_DEPTH_M) < 1e-3 || (!underside && below === 0), "no added upper face");
       assert.ok(underside ? normal(k)[1] < -.9 : Math.abs(normal(k)[1]) < 1e-6);
     }
     const [leftX, , leftZ] = normal(from), [rightX, , rightZ] = normal(from+6);
