@@ -1,0 +1,88 @@
+import test from "node:test";
+import {captureInspectionTileSource} from "../src/inspection-detail-cache.ts";
+import {buildInspectionNativeIndex} from "../src/inspection-native-index.ts";
+import {inspectionCollision} from "../src/inspection-contact.ts";
+import {INSPECTION_BODY,beginInspection,stepInspection} from "../src/inspection-locomotion.ts";
+import {cavePhysicalMovement} from "../src/cave-physical-movement.ts";
+import assert from "node:assert/strict";
+import type {Geometry} from "../src/geometry-core.ts";
+import {buildTile} from "../src/geometry-core.ts";
+import {rebuildNaturalSurface} from "../src/natural-surface-mesh.ts";
+import {refineTileSurfacePresentation} from "../src/surface-refinement.ts";
+import {appendWildernessGeometry} from "../src/wilderness-geometry.ts";
+import {wildernessCell} from "../src/wilderness.ts";
+import {inspectionTile} from "../src/inspection-view.ts";
+import {convertTileGeometryToEnu,LocalRenderFrame} from "../src/render-frame.ts";
+import {caveMouthFootprint,prepareCaveMouthPacket} from "../src/cave-runtime-packet.ts";
+import {withoutCaveLeaf} from "../src/cave-open-packet.ts";
+import {isSunkenStair,isBuriedGate,sunkenStairApproach} from "../src/sunken-stair-approach.ts";
+import {buildSunkenStairShell,planSunkenStairInterior} from "../src/sunken-stair-plan.ts";
+
+const makeEmpty=():Geometry=>({positions:new Float32Array(),normals:new Float32Array(),colors:new Uint8Array(),indices:new Uint32Array()});
+const seed="ADVISOR-0126-ALDERWICK";
+test("actual Buried Gate closed leaf blocks and its certified aperture permits a normal native walk down and back",t=>{
+ for(const [gx,gz,id] of [[833,30,2]]){
+   const site=wildernessCell(gx,gz).find(s=>s.code.endsWith("/"+id))!;
+   assert.equal(site.name,"Elder Buried Gate");
+   assert.equal(isBuriedGate(site),true);
+   assert.equal(isSunkenStair(site),false);
+   assert.equal(isBuriedGate({...site,kind:"ruin"}),false);
+   assert.equal(sunkenStairApproach({...site,x:NaN}),undefined);
+   const approach=sunkenStairApproach(site)!;
+   const tile=inspectionTile(approach.anchor.x,approach.anchor.z)!;
+   const frame=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2);
+   const natural=rebuildNaturalSurface(tile,makeEmpty());
+   let data=buildTile(tile,{skipBaseTerrain:natural.replaced});
+   if(natural.replaced)data.terrain=natural.geometry;
+   data=refineTileSurfacePresentation(tile,data,natural.replaced,natural.waterBoundary4);
+   appendWildernessGeometry(tile,data);
+   convertTileGeometryToEnu(tile,data);
+   const leaf=data.sunkenStairMouthReceipts?.find(r=>r.interiorId===site.code);
+   assert(leaf,"use the actual fine worker leaf receipt");
+   assert.equal(leaf.sourceX,approach.anchor.x);
+   assert.equal(leaf.sourceZ,approach.anchor.z);
+   assert.equal(withoutCaveLeaf(data,leaf,tile.key,"mine"),undefined);
+   assert.equal(withoutCaveLeaf(data,{...leaf},tile.key,"sunken-stair"),undefined);
+   const raw=data.structures.indices.slice();
+   const plan=planSunkenStairInterior(seed,approach)!;
+   assert.deepEqual(plan,planSunkenStairInterior(seed,approach));
+   const packet=prepareCaveMouthPacket(tile,data,natural.replaced?natural.surfaceVertices:0,leaf,plan,frame,"sunken-stair",buildSunkenStairShell);
+   assert(packet,"require both clipped terrain and built contact");
+   assert.equal(packet.structures.indices.length,data.structures.indices.length-30);
+   assert.deepEqual(data.structures.indices,raw);
+   const [first,last]=leaf.closedStructureRange;
+   assert.deepEqual(packet.structures.indices.subarray(0,first),raw.subarray(0,first));
+   assert.deepEqual(packet.structures.indices.subarray(first),raw.subarray(last));
+   assert.equal(packet.structures.positions,data.structures.positions);
+   assert.equal(packet.structures.colors,data.structures.colors);
+   assert.equal(packet.structures.normals,data.structures.normals);
+   assert.ok(data.inspectionStairTreads?.length);
+   assert.equal(packet.initial.length,2);
+   const below=(a:number,b:number)=>{const q=packet.movement.project(a,b,0);return packet.first.contact.ground(q.x,q.z,caveMouthFootprint(leaf).interiorId,q.y+.3);};
+   const lip=below(0,.22),landing=below(0,7.22);
+   assert(lip&&landing);
+   assert.ok(Math.abs(lip.heightM-landing.heightM-2.6)<1e-7);
+   assert.equal(below(0,29),undefined);
+   const closedSource=captureInspectionTileSource(natural.replaced?natural.surfaceVertices:0,data)!;
+   const closed=buildInspectionNativeIndex(...closedSource.layerArgs)!;
+   const outside=(index:typeof closed)=>inspectionCollision({supports:(x,z)=>index.support(x,z),
+     tread:(x,z,r)=>index.tread({minX:x-r,maxX:x+r,minZ:z-r,maxZ:z+r}),solids:q=>index.obstacles(q)});
+   const before=packet.movement.project(0,-.55,0),after=packet.movement.project(0,.45,0);
+   assert.equal(outside(closed).clear(before,after,INSPECTION_BODY),false,"closed native leaf blocks standing sweep");
+   assert.equal(outside(packet.collision).clear(before,after,INSPECTION_BODY),true,"opened native leaf grants passage");
+   const foot=caveMouthFootprint(leaf), readiness={leafOpen:true,readyEntryAndExit:true,interiorId:leaf.interiorId,
+     outsideSupportKey:tile.key,ownerSerial:1,collisionSerial:1,displaySerial:1};
+   const motion=cavePhysicalMovement(outside(packet.collision),{mouth:foot,local:packet.local,
+     readiness:()=>readiness,contact:()=>packet.first.contact,nativeSurfacePoint:(x,z)=>packet.collision.support(x,z)});
+   const yaw=Math.atan2(after.x-before.x,-(after.z-before.z));
+   let pose=beginInspection(before.x,before.z,yaw,motion.world)!;
+   assert(pose,"certified outside start");
+   const forward={forward:true,back:false,left:false,right:false},backward={...forward,forward:false,back:true};
+   for(let i=0;i<600&&packet.local(pose.feet).inwardM<7.22;i++)pose=stepInspection(pose,forward,1/60,motion.world);
+   assert.ok(packet.local(pose.feet).inwardM>=7.22&&motion.currentSide()==="underground",JSON.stringify(packet.local(pose.feet)));
+   const descended=packet.local(pose.feet);
+   for(let i=0;i<600&&packet.local(pose.feet).inwardM>-.5;i++)pose=stepInspection(pose,backward,1/60,motion.world);
+   assert.ok(packet.local(pose.feet).inwardM<=-.5&&motion.currentSide()==="surface",JSON.stringify(packet.local(pose.feet)));
+   t.diagnostic(JSON.stringify({site:site.code,owner:tile.key,anchor:approach.anchor,approach:approach.point(0,-2),yaw,descended,returned:packet.local(pose.feet)}));
+ }
+});

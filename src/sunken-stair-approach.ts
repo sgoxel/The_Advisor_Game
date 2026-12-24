@@ -25,10 +25,15 @@ export function isForgottenVault(site:Pick<Site,"kind"|"variant">){
   return site.kind==="dungeon"&&Number.isInteger(site.variant)&&site.variant>=0&&((site.variant>>>4)%3)===1;
 }
 
+/** Buried Gate uses the same authored stair, aperture and closed leaf as Sunken Stair. */
+export function isBuriedGate(site:Pick<Site,"kind"|"variant">){
+  return site.kind==="dungeon"&&Number.isInteger(site.variant)&&site.variant>=0&&((site.variant>>>4)%3)===2;
+}
+
 /** Keep the source gate and exterior approach. Candidate geometry remains fail-closed
  * until this full stair footprint can be clipped and installed by one live owner. */
 export function sunkenStairApproach(site:Site){
-  if(!(isSunkenStair(site)||isForgottenVault(site))||!site.code||![site.x,site.z,site.yaw,site.canonicalPosition.elevation].every(Number.isFinite))return;
+  if(!(isSunkenStair(site)||isForgottenVault(site)||isBuriedGate(site))||!site.code||![site.x,site.z,site.yaw,site.canonicalPosition.elevation].every(Number.isFinite))return;
   const metric=sourceUnitsPerMetreAt(site.z),c=Math.cos(site.yaw),s=Math.sin(site.yaw);
   const point=(acrossM:number,inwardM:number)=>{
     const z=inwardM+SUNKEN_STAIR_LEAF_OFFSET_M;
