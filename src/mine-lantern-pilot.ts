@@ -11,7 +11,7 @@ const stations=[{section:"TIMBER-A",z:6.95},{section:"TIMBER-B",z:11.65},{sectio
 const near=(a:number,b:number,eps=1e-4)=>Math.abs(a-b)<=eps;
 type P=readonly [number,number,number];
 type Ground=(x:number,z:number)=>{owner:string;heightM:number;slope:number}|undefined;
-export type MineLantern=Readonly<{id:string;owner:string;frameId:string;center:P;head:P;stationM:number;mount:MineTimberBox;keepout:UndergroundDressingKeepout}>;
+export type MineLantern=Readonly<{id:string;owner:string;frameId:string;center:P;head:P;stationM:number;facingX:1|-1;mount?:MineTimberBox;wallCell?:readonly [number,number,number,number];keepout:UndergroundDressingKeepout}>;
 export const shallowMineLanternRoute=(p:CaveInteriorPlan)=>{
  if(p.interiorId!==SHALLOW_MINE_LANTERN_ID||p.recipeVersion!==MINE_ENTRY_VERSION||p.shape!=="s-corridor"||p.topology!=="tree"||p.rooms.length!==6||p.links.length!==5)return;
  const prefix=p.interiorId+"/MINE/",rooms=names.map((name,i)=>p.rooms.find(r=>r.id===prefix+name&&near(r.point[0],0)&&near(r.point[1],depths[i])&&near(r.point[2],caveFloorAtDepth(depths[i]))));
@@ -22,7 +22,7 @@ export const shallowMineLanternRoute=(p:CaveInteriorPlan)=>{
 };
 const intersects=(a:UndergroundDressingKeepout,b:UndergroundDressingKeepout)=>a.x0<b.x1&&a.x1>b.x0&&a.z0<b.z1&&a.z1>b.z0;
 /** Actual emitted stock post receipt, not synthetic walls or uninstalled section plans. */
-export function planShallowMineLanterns(plan:CaveInteriorPlan,ids:readonly string[],timber:readonly MineTimberBox[],ground:Ground,reserved:readonly UndergroundDressingKeepout[]):readonly MineLantern[]|undefined{
+export function planShallowMineLanterns(plan:CaveInteriorPlan,ids:readonly string[],timber:readonly MineTimberBox[],ground:Ground,reserved:readonly UndergroundDressingKeepout[],wallOwner:(i:number,j:number,di:number,dj:number)=>string|undefined):readonly MineLantern[]|undefined{
  if(!shallowMineLanternRoute(plan)||new Set(ids).size!==ids.length||!ids.every(i=>plan.rooms.some(r=>r.id===i)))return;
  const result:MineLantern[]=[];
  for(const st of stations){
@@ -34,7 +34,18 @@ export function planShallowMineLanterns(plan:CaveInteriorPlan,ids:readonly strin
   if(!near(mount.x1,-1.24)||x-.063<mount.x0||x+.063> -1.11||y-.11<mount.y0||y+.11>mount.y1||z-.06<mount.z0||z+.06>mount.z1)return;
   const k:UndergroundDressingKeepout={kind:"light",x0:x-.063,x1:x+.063,z0:z-.06,z1:z+.06};
   if(reserved.some(r=>intersects(k,r))||result.some(r=>intersects(k,r.keepout)))return;
-  result.push({id:owner+"/lantern-v1/"+st.z,owner,frameId:mount.frameId,center:[x,y,z],head:[x+.052,y,z],stationM:Math.hypot(st.z,caveFloorAtDepth(st.z)),mount,keepout:k});
+  result.push({id:owner+"/lantern-v1/"+st.z,owner,frameId:mount.frameId,center:[x,y,z],head:[x+.052,y,z],stationM:Math.hypot(st.z,caveFloorAtDepth(st.z)),facingX:1,mount,keepout:k});
+ }
+ // One extra work-face lamp: native visible grid wall at x=2.5,z=23.75,
+ // inward from the right wall, not an invented timber or a fixture on the pail.
+ const work=plan.interiorId+"/MINE/WORK";
+ if(ids.includes(work)){
+  const cell=[4,47,1,0] as const,x=2.5+.006-.063,z=23.75;
+  if(wallOwner(...cell)!==work)return;
+  const support=ground(x-.04,z);if(!support||support.owner!==work||!near(support.slope,.18)||!near(support.heightM,caveFloorAtDepth(z)))return;
+  const y=support.heightM+1.65,k:UndergroundDressingKeepout={kind:"light",x0:x-.063,x1:x+.063,z0:z-.06,z1:z+.06};
+  if(reserved.some(r=>intersects(k,r))||result.some(r=>intersects(k,r.keepout)))return;
+  result.push({id:work+"/lantern-v1/work-wall",owner:work,frameId:work+"/wall/4/47/1/0",center:[x,y,z],head:[x-.052,y,z],stationM:Math.hypot(22.6,caveFloorAtDepth(22.6)),facingX:-1,wallCell:cell,keepout:k});
  }
  return result;
 }
@@ -49,10 +60,10 @@ export function mineLanternGlow(point:P,normal:P,lamp:MineLantern,allowed:(x:num
  * Baked into the existing shell's vertex-colored material, not contact data. */
 export function bakeShallowMineLanterns(base:Geometry,lamps:readonly MineLantern[],allowed:(x:number,z:number)=>boolean,beams:readonly MineTimberBox[]):Geometry{
  const positions:number[]=[],normals:number[]=[],colors:number[]=[],indices:number[]=[],stone=new Uint8Array(base.colors);
- for(let i=0,k=0;i<base.positions.length;i+=3,k+=4){const point=[base.positions[i],base.positions[i+1],base.positions[i+2]] as const,normal=[base.normals[i],base.normals[i+1],base.normals[i+2]] as const;let f=0;for(const l of lamps)f=Math.max(f,mineLanternGlow(point,normal,l,allowed,beams));stone[k+3]=Math.round(195*f);}
+ for(let i=0,k=0;i<base.positions.length;i+=3,k+=4){const point=[base.positions[i],base.positions[i+1],base.positions[i+2]] as const,normal=[base.normals[i],base.normals[i+1],base.normals[i+2]] as const;let f=0;for(const l of lamps)f=Math.max(f,mineLanternGlow(point,normal,l,allowed,beams));stone[k+3]=Math.round(165*f);}
  const iron=[76,81,77] as const,dark=[64,69,67] as const,amber=[205,156,89] as const;
  for(const l of lamps){
-  const tr=([x,y,z]:P):P=>[l.center[0]+z,l.center[1]+y,l.center[2]-x];
+  const tr=([x,y,z]:P):P=>[l.center[0]+l.facingX*z,l.center[1]+y,l.center[2]-l.facingX*x];
   function face(A:P,B:P,C:P,tint:P,emission:number){const a=tr(A),b=tr(B),c=tr(C),u=b.map((v,i)=>v-a[i]),v=c.map((q,i)=>q-a[i]),n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],len=Math.hypot(...n);if(len<1e-12)return;const start=(base.positions.length+positions.length)/3;for(const p of [a,b,c]){positions.push(...p);normals.push(...n.map(x=>x/len));colors.push(...tint,emission);}indices.push(start,start+1,start+2);}
   function box(cx:number,cy:number,cz:number,w:number,h:number,d:number,tint:P,emission=0){const x=cx-w/2,X=cx+w/2,y=cy-h/2,Y=cy+h/2,z=cz-d/2,Z=cz+d/2;const q=(a:P,b:P,c:P,d:P)=>{face(a,b,c,tint,emission);face(a,c,d,tint,emission);};q([x,y,Z],[X,y,Z],[X,Y,Z],[x,Y,Z]);q([X,y,z],[x,y,z],[x,Y,z],[X,Y,z]);q([X,y,Z],[X,y,z],[X,Y,z],[X,Y,Z]);q([x,y,z],[x,y,Z],[x,Y,Z],[x,Y,z]);q([x,Y,Z],[X,Y,Z],[X,Y,z],[x,Y,z]);q([x,y,z],[X,y,z],[X,y,Z],[x,y,Z]);}
   box(0,0,-.059,.104,.2,.008,dark);box(0,.065,-.0065,.100,.010,.099,iron);box(0,-.085,-.0065,.100,.010,.099,iron);box(-.045,-.010,.035,.010,.154,.010,dark);box(.045,-.010,.035,.010,.154,.010,dark);box(0,-.009,.035,.086,.146,.006,amber,210);
