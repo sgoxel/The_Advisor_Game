@@ -54,7 +54,7 @@ export function residenceRoomPendant(packet:Packet,tile:Pick<Tile,"key"|"minX"|"
   if(rangeM<=0||clear<=0)return;
   const outerConeDeg=Math.min(55,Math.atan2(clear,rangeM)*180/Math.PI);
   return {id:room.key+"/ceiling-lantern-v1",art:{family:"residence-light",kind:"suspended-candle-lantern",variant:maintained?0:1},...world,yaw:0,
-   residenceLight:{roomKey:room.key,rangeM,outerConeDeg,intensity:maintained?.78:.58,color:[1,.72,.36]}};
+   residenceLight:{roomKey:room.key,rangeM,outerConeDeg,intensity:maintained?2.6:1.9,color:[1,.72,.36]}};
  }
 }
 export function selectResidenceLight(props:readonly ThemedWorldProp[],room:string|undefined,active:ReadonlySet<string>){
