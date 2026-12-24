@@ -49,6 +49,12 @@ export function towerFloorSlice(p:FortificationTowerProfile,level:number):TowerF
  for(const r of floorPanels)box(r[0],y-SLAB,r[1],r[2],y,r[3],"floor",true);
  if(next)for(const step of next.steps){const r=step.rect;box(r[0],step.yM-next.riseM-.012,r[1],r[2],step.yM,r[3],"stair",true);}
  const entrance=level===0?{xM:-1.45,widthM:1.35,heightM:2.25}:undefined;
+ if(entrance){
+  // Real sill slab spans the full 35 cm wall thickness. Without this top,
+  // a normal foot crossing the doorway sees an unsupported false seam.
+  const a=entrance.xM-entrance.widthM/2,c=entrance.xM+entrance.widthM/2;
+  box(a,y-SLAB,-d-WALL,c,y,-d,"floor",true);
+ }
  // Top observation chamber has real four-sided openings, split wall volumes
  // (not transparent textures or fake glass). Lower upper levels have narrow
  // lookouts. Sills remain physical 1.1m walls, with no walkable exterior edge.

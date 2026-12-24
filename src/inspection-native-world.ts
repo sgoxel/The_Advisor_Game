@@ -22,6 +22,9 @@ type Input=Readonly<{
   openResidenceLeaf?(tile:Tile,interiorId:string):boolean;
   activeResidenceLeaf?(bounds:InspectionBounds):readonly InspectionSolid[];
   activeResidence?():ReturnType<typeof buildResidenceWalkContact>;
+  /** Exact current visible structure owner, with a ground-floor datum for
+   * ordinary initial footing. No permission for unloaded/stale geometry. */
+  stackedStructure?(p:SourcePoint):{owner:string;tileKey:string;foundationYM:number;inside?:boolean}|undefined;
   isDryWalkable?(p:SourcePoint):boolean;
   classifySupport?(p:SourcePoint): {kind:"dry"} | {kind:"dryBridgeLanding";heightM:number} | {
     kind:"bridge";heightM:number;owners:readonly string[];dryLanding:boolean;
@@ -151,10 +154,35 @@ export function createInspectionNativeWorld(input:Input):InspectionCollision & {
     portalSurfacePoint:nativeSupport,
     ground(x,z,radius,reachYM){
       const room=input.activeResidence?.()?.ground(x,z,radius,reachYM);
-      if(!room)return collision.ground(x,z,radius);
+      if(room){
+        const ring=ringAt(x,z);
+        if(!ring||ring.some(tile=>!input.index(tile)))return;
+        return room.hit;
+      }
+      const tower=input.stackedStructure?.(source(x,z));
+      if(!tower)return collision.ground(x,z,radius);
       const ring=ringAt(x,z);
       if(!ring||ring.some(tile=>!input.index(tile)))return;
-      return room.hit;
+      if(![x,z,radius,tower.foundationYM].every(Number.isFinite)||radius<=0)return;
+      const reach=reachYM===undefined?tower.foundationYM+.02:reachYM;
+      if(!Number.isFinite(reach))return;
+      let best=-Infinity,slope=0;
+      for(const dx of [-radius-.012,0,radius+.012])for(const dz of [-radius-.012,0,radius+.012]){
+        const X=x+dx,Z=z+dz,p=source(X,Z),v=input.stackedStructure?.(p),t=input.tileAtSource(p);
+        let hit:InspectionGround|undefined;
+        if(v&&v.inside!==false){
+          if(v.owner!==tower.owner||v.tileKey!==tower.tileKey||t?.key!==v.tileKey)return;
+          const index=input.index(t),q=local(at(t),X,Z);
+          hit=index?.stackedSupport(q.x,q.z,v.owner,reach);
+        }else{
+          // Ordinary dry native doorstep support only outside the exact
+          // authored footprint; never borrow terrain through an inner shaft.
+          hit=nativeSupport(X,Z);
+        }
+        if(!hit?.walkable||hit.heightM>reach+.0001)return;
+        if(hit.heightM>best){best=hit.heightM;slope=hit.slope;}
+      }
+      if(Number.isFinite(best))return {heightM:best,slope,walkable:true};
     }
   };
 }

@@ -70,6 +70,7 @@ import {visibleForestVerge} from "./forest-verge-presentation.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {MEDIEVAL_WORLD_PROP_RECIPES} from "./medieval-world-prop-recipes.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
+import {borderTowerOwnsPoint,borderTowerDoorApproach} from "./border-watchtower-runtime.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
 import {beginDoorInspection,inspectionEntryPlanAt,type InspectionDoorCandidateReceipt} from "./inspection-entry-target.ts";
 import {INSPECTION_BODY,inspectionWheelAction,lookInspection,lookTouchInspection,stepInspection,inspectionStepDuration,type InspectionCollision,type InspectionPose,type InspectionKeys} from "./inspection-locomotion.ts";
@@ -461,6 +462,7 @@ type CachedTile = {
   fpsForest?: {treeCount:number; replacement:pc.Entity; replacementBytes:number;trunks?:readonly FpsTrunkReceipt[]};
   noFpsForest?:boolean;
   inspectionSource?:InspectionTileSource;
+  inspectionBorderTower?:TileGeometry["inspectionBorderTower"];
   caveSource?:{data:TileGeometry;topVertices:number;bytes:number};
   kind: TileJobKind;
   tile: Tile;
@@ -932,6 +934,7 @@ function offerInspection(touch=false, startup=false){
     frame, tileAtSource:p=>inspectionTile(p.x,p.z), neighbourhood:inspectionHalo,
     index(tile){
       const r=tileCache.get(tile.key);
+      if(r?.inspectionBorderTower&&!r.entity.findByName("structures")?.enabled)return;
       if(caveDraw?.open&&caveDraw.target.key===tile.key&&currentCaveDraw(frame)===caveDraw)
         return caveDraw.packet.collision;
       return r?.entity.enabled&&r.kind==="detail"&&r.tile.size===2&&r.workerSeed===WORLD_SEED
@@ -953,6 +956,13 @@ function offerInspection(touch=false, startup=false){
       if(owner?.serial!==open.serial||!owner.entity.enabled||owner.workerSeed!==WORLD_SEED||
         !owner.entity.findByName("detail")?.enabled||!inspectionDetail?.get(open.key,open.serial))return;
       return open.walk;
+    },
+    stackedStructure(p){
+      const tile=inspectionTile(p.x,p.z),row=tile&&tileCache.get(tile.key),r=row?.inspectionBorderTower;
+      if(!tile||!r||r.nativeOwner!==tile.key||!row?.entity.enabled||row.kind!=="detail"||row.tile.size!==2||
+        row.workerSeed!==WORLD_SEED||!row.entity.findByName("structures")?.enabled||!inspectionDetail.get(tile.key,row.serial)||
+        !borderTowerOwnsPoint(r,p.x,p.z)&&!borderTowerDoorApproach(r,p.x,p.z))return;
+      return {owner:r.id,tileKey:r.nativeOwner,foundationYM:r.foundationYM,inside:borderTowerOwnsPoint(r,p.x,p.z)};
     },
     classifySupport(p){
       const s=finalSurfaceAt(p.x,p.z);
@@ -3286,6 +3296,7 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
       bytes,
       serial: uploadSerial,
       billboardInput,inspectionSource,caveSource,
+      inspectionBorderTower:inspectionSource?next.data.inspectionBorderTower:undefined,
       chimneyMouths: next.data.chimneyMouths,streetlampPools,
       fieldCropFields: next.data.fieldCropFields,
       marketDressing: next.data.marketDressing,poiDressing:next.data.poiDressing,streetDressing:next.data.streetDressing,civicDressing:next.data.civicDressing,cafeDressing:next.data.cafeDressing,frontageDressing,

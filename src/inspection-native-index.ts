@@ -3,7 +3,7 @@ import type {OwnedBridgeTopRange,StructureSurfaceRange} from "./geometry-core.ts
 import type {InspectionGround} from "./inspection-locomotion.ts";
 
 type TaggedLeafRange=readonly [start:number,end:number,interiorId:string];
-type Layer = Readonly<{positions:Float32Array; indices:Uint32Array; groundOverlays?:readonly StructureSurfaceRange[]; stairTreads?:readonly StructureSurfaceRange[]; surfaceRanges?:readonly StructureSurfaceRange[]; bridgeTops?:readonly OwnedBridgeTopRange[];residenceLeaves?:readonly TaggedLeafRange[]}>;
+type Layer = Readonly<{positions:Float32Array; indices:Uint32Array; groundOverlays?:readonly StructureSurfaceRange[]; stairTreads?:readonly StructureSurfaceRange[]; surfaceRanges?:readonly StructureSurfaceRange[]; bridgeTops?:readonly OwnedBridgeTopRange[];stackedTops?:readonly OwnedBridgeTopRange[];residenceLeaves?:readonly TaggedLeafRange[]}>;
 type Face = InspectionBounds & {
   x:number; y:number; z:number; ux:number; uz:number; vx:number; vz:number;
   det:number; gx:number; gz:number; slope:number;
@@ -51,7 +51,7 @@ export function buildInspectionNativeIndex(
   if(!Number.isFinite(metresPerUnit)||metresPerUnit<=0||
     !Number.isInteger(topVertexCount)||topVertexCount<0||(!topVertexCount&&!terrain.surfaceRanges?.length)||
     topVertexCount*3>terrain.positions.length) return;
-  const decks=new Map<string,(Face & {owner:string})[]>();
+  const decks=new Map<string,(Face & {owner:string})[]>(),stacked=new Map<string,(Face & {owner:string})[]>();
   const floors=new Map<string,Face[]>(), treads=new Map<string,Face[]>(), obstacles=new Map<string,InspectionSolid[]>();
   let faces=0, solidFaces=0, refs=0;
   function append<T extends InspectionBounds>(grid:Map<string,T[]>,f:T) {
@@ -66,12 +66,13 @@ export function buildInspectionNativeIndex(
     return true;
   }
   function ingest(layer:Layer,top:boolean) {
-    const {positions:p,indices,groundOverlays:overlay=[],stairTreads:stairs=[],surfaceRanges:tops=[],bridgeTops:spans=[],residenceLeaves:leaves=[]}=layer;
+    const {positions:p,indices,groundOverlays:overlay=[],stairTreads:stairs=[],surfaceRanges:tops=[],bridgeTops:spans=[],stackedTops:stackedSpans=[],residenceLeaves:leaves=[]}=layer;
     if(p.length%3||indices.length%3||(faces+=indices.length/3)>MAX_FACES||
        !validRanges(overlay,indices.length)||!validRanges(stairs,indices.length)||!validRanges(tops,indices.length)||
        !validRanges(spans,indices.length)||spans.some(([, ,owner])=>!owner)||
+       !validRanges(stackedSpans,indices.length)||stackedSpans.some(([, ,owner])=>!owner)||(top&&stackedSpans.length)||
        !validRanges(leaves,indices.length)||leaves.some(([, ,id])=>!id)||(top&&leaves.length))return false;
-    let range=0,step=0,currentTop=0,span=0,leaf=0;
+    let range=0,step=0,currentTop=0,span=0,stack=0,leaf=0;
     const v=(i:number)=>p[i]*metresPerUnit;
     for(let i=0;i<indices.length;i+=3){
       const a=indices[i]*3,b=indices[i+1]*3,c=indices[i+2]*3;
@@ -81,11 +82,13 @@ export function buildInspectionNativeIndex(
       const tagged=!top&&step<stairs.length&&i>=stairs[step][0];
       while(span<spans.length&&i>=spans[span][1])span++;
       const bridge=!top&&span<spans.length&&i>=spans[span][0]?spans[span][2]:undefined;
+      while(stack<stackedSpans.length&&i>=stackedSpans[stack][1])stack++;
+      const stackOwner=!top&&stack<stackedSpans.length&&i>=stackedSpans[stack][0]?stackedSpans[stack][2]:undefined;
       while(leaf<leaves.length&&i>=leaves[leaf][1])leaf++;
       const residenceLeafId=leaf<leaves.length&&i>=leaves[leaf][0]?leaves[leaf][2]:undefined;
-      if((bridge&&tagged)||(residenceLeafId&&(bridge||tagged)))return false;
+      if((bridge&&tagged)||(residenceLeafId&&(bridge||tagged||stackOwner))||(stackOwner&&(bridge||tagged)))return false;
       if(!top&&range<overlay.length&&i>=overlay[range][0]){
-        if(tagged||bridge||residenceLeafId)return false;
+        if(tagged||bridge||stackOwner||residenceLeafId)return false;
         continue;
       }
       if(top){
@@ -103,22 +106,22 @@ export function buildInspectionNativeIndex(
         if(!append(obstacles,{...box,triangle,...(residenceLeafId?{residenceLeafId}:{})}))return false;
         solidFaces++;
       }
-      if(!top&&!tagged&&!bridge)continue;
+      if(!top&&!tagged&&!bridge&&!stackOwner)continue;
       const ux=bx-x,uz=bz-z,vx=cx-x,vz=cz-z,det=ux*vz-uz*vx;
-      if(Math.abs(det)<1e-10){if(tagged||bridge)return false;continue;}
+      if(Math.abs(det)<1e-10){if(tagged||bridge||stackOwner)return false;continue;}
       // Only top-facing authored stair triangles may provide extra footing.
-      if(tagged&&det>=0)return false;
+      if((tagged||stackOwner)&&det>=0)return false;
       const uy=by-y,vy=cy-y,gx=(uy*vz-uz*vy)/det,gz=(ux*vy-uy*vx)/det;
       const face={...box,x,y,z,ux,uz,vx,vz,det,gx,gz,slope:Math.hypot(gx,gz)};
       // The tagged surface is a floor, not a low ceiling or side wall.
-      if(bridge ? !append(decks,{...face,owner:bridge}) : !append(tagged?treads:floors,face))return false;
+      if(stackOwner ? !append(stacked,{...face,owner:stackOwner}) : bridge ? !append(decks,{...face,owner:bridge}) : !append(tagged?treads:floors,face))return false;
     }
     return true;
   }
   if(!ingest(terrain,true)||!floors.size||!solids.every(layer=>ingest(layer,false)))return;
   return {
     // Conservative planning estimate for JS cells, facets and their references.
-    estimatedBytes:faces*320+solidFaces*144+refs*12+(floors.size+treads.size+obstacles.size+decks.size)*192,
+    estimatedBytes:faces*320+solidFaces*144+refs*12+(floors.size+treads.size+obstacles.size+decks.size+stacked.size)*192,
     hasDecks:decks.size>0,
     deck(x:number,z:number,owners:readonly string[]):InspectionGround|undefined {
       let height:number|undefined,slope=0;
@@ -131,6 +134,19 @@ export function buildInspectionNativeIndex(
         height=y;slope=Math.max(slope,f.slope);
       }
       if(height!==undefined)return {heightM:height,slope,walkable:true};
+    },
+    /** Height-limited exact structure tops; never use current tower roof as
+     * a ground substitute. Old road/house/terrain support is unchanged. */
+    stackedSupport(x:number,z:number,owner:string,reachYM:number):InspectionGround|undefined{
+      if(![x,z,reachYM].every(Number.isFinite)||!owner)return;
+      let best=-Infinity,slope=0;
+      for(const f of stacked.get(key(cell(x),cell(z)))??[]){
+        if(f.owner!==owner)continue;
+        const dx=x-f.x,dz=z-f.z,u=(dx*f.vz-dz*f.vx)/f.det,v=(f.ux*dz-f.uz*dx)/f.det;
+        if(u< -1e-8||v< -1e-8||u+v>1+1e-8)continue;
+        const y=f.y+f.gx*dx+f.gz*dz;if(y<=reachYM+1e-6&&y>best){best=y;slope=f.slope;}
+      }
+      if(Number.isFinite(best))return {heightM:best,slope,walkable:true};
     },
     hasTreads:treads.size>0,
     tread(q:Footprint):InspectionGround|null|undefined {
