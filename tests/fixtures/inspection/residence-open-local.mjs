@@ -5,6 +5,7 @@ import {createCampaign} from "../../../src/campaign.ts";
 import {sourceToLonLat} from "../../../src/planet.ts";
 import {sourceUnitsPerMetreAt} from "../../../src/physical-scale.ts";
 const [base,out,mode]=process.argv.slice(2);
+const crate=mode==="millwell-crate";
 const debug=mode==="briar-debug",early=mode==="briar-early",touch=mode==="briar-touch"||debug,deny=mode==="briar-denied",briar=mode==="briar"||early||touch||deny;
 const actor="ADVISOR-0126-KERRAN/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/0/VILLAGE/0/RESIDENT/"+(deny||debug?52:briar?27:1);
 assert(base&&out);
@@ -15,7 +16,7 @@ const seed="ADVISOR-0126-KERRAN",campaign=createCampaign(1791362909000,seed);
 const focus=briar?sourceToLonLat(-30830.681277710733,14955.112046167415):sourceToLonLat(-30818.430299504722,14953.6824095376);
 const briarYaw=1.1927970789189137;
 const briarMetric=sourceUnitsPerMetreAt(14955.112046167415);
-const browser=await chromium.launch({executablePath:process.env.ADVISOR_CHROMIUM_PATH,args:["--enable-webgl","--ignore-gpu-blocklist"]});
+const browser=await chromium.launch({executablePath:process.env.ADVISOR_CHROMIUM_PATH,args:["--enable-webgl","--ignore-gpu-blocklist",...(crate?["--use-angle=swiftshader","--enable-unsafe-swiftshader"]:[])]});
 const report={stage:"boot",seed,errors:[],console:[]};
 const context=await browser.newContext(touch?{...devices["Pixel 7"],viewport:{width:412,height:839}}:
   {viewport:{width:1200,height:800},deviceScaleFactor:1});
@@ -35,6 +36,7 @@ try{
     throw new Error("Touch must not need pointer lock");
   }});
  },{c:campaign,touch,actor});
+ if(crate)await page.addInitScript(()=>Object.defineProperty(navigator,'gpu',{value:undefined,configurable:true}));
  const until=(fn,arg=null,timeout=90000)=>page.waitForFunction(fn,arg,{timeout,polling:250});
  await page.goto(u.href,{waitUntil:"domcontentloaded",timeout:50000});
  await until(()=>window.advisorWorld?.state.ready&&document.getElementById("loading")?.classList.contains("done"),null,210000);
@@ -55,13 +57,13 @@ try{
  await page.mouse.move(m.x,m.y);await page.mouse.wheel(0,-94);
  await until(()=>{const s=advisorWorld.inspectionEvidence(); return s.projection==="perspective"||s.armed;},null,20000);
  if(await page.evaluate(()=>advisorWorld.inspectionEvidence().projection!=="perspective")){
-   if(briar){
+   if(briar||crate){
      report.entryAfterZoom=await page.evaluate(()=>advisorWorld.inspectionEvidence().entryCheck);
      await until(()=>{const c=advisorWorld.inspectionEvidence().entryCheck;
        return c?.kind==="unavailable"||(c?.kind==="door"&&c.total>0&&c.missing===0);
-     },null,35000);
+     },null,crate?120000:35000);
      report.entryBeforeClick=await page.evaluate(()=>advisorWorld.inspectionEvidence().entryCheck);
-     assert.equal(report.entryBeforeClick.kind,"door","a two-storey house must provide its actual door");
+     assert.equal(report.entryBeforeClick.kind,"door","the target house must provide its actual door");
    }
    await page.mouse.click(m.x,m.y);
    report.entryAfterClick=await page.evaluate(()=>advisorWorld.inspectionEvidence().entryCheck);
@@ -240,6 +242,15 @@ try{
  assert.equal(report.walk.projection,"perspective");
  assert(Math.abs(report.walk.pose.feet.y-report.native.pose.feet.y)<.1);
  assert.equal((await page.evaluate(()=>advisorWorld.residencePrewarmEvidence().opened))?.serial,report.opened.serial);
+ if(crate){
+   report.stage="millwell-crate-mounted";
+   assert.equal(report.backend,"webgl2");
+   assert.equal(report.opened.id,"ADVISOR-0126-KERRAN/v5/F/0/0/0/0/ADVISOR-0126-KERRAN/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/0/VILLAGE/0/RESIDENCE/1");
+   await until(()=>advisorWorld.residencePrewarmEvidence()?.physicsPilot?.props?.length===4,null,15000);
+   report.crate=await page.evaluate(()=>advisorWorld.residencePrewarmEvidence().physicsPilot.props.find(p=>p.slot==="light-crate"));
+   assert(report.crate&&report.crate.damage==="intact");
+   assert(Number.isFinite(report.crate.centreM[1]));
+ }
  await page.screenshot({path:out+"/walk-inside.png",timeout:35000});
  report.stage="walk-inside-diagnostic";
  assert.deepEqual(report.errors,[]);
