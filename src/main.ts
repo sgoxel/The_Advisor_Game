@@ -1,3 +1,4 @@
+import {FOREST_BIOME_RELEASE_SEED,marshReleaseOwner,fungalForestReleaseOwner} from "./forest-biome-release.ts";
 import {seededResidenceLayoutPilot,eligibleSeededResidenceLayout} from "./residence-seeded-layout.ts";
 import {roomDoorCoordinates,roomDoorPoint,roomDoorPlayer,selectReachableRoomDoor} from "./residence-door-frame.ts";
 import type {RoomPartition} from "./residence-room-plan.ts";
@@ -5789,14 +5790,14 @@ async function start() {
   }
   // Worker candidate is canonical-only. Certify the exact owner index on
   // receipt/serial change, not during normal per-frame geometry updates.
-  const marshNativeActivation=location.hostname==="localhost"||location.hostname==="127.0.0.1";
+  const marshNativeActivation=WORLD_SEED===FOREST_BIOME_RELEASE_SEED;
   const marshProofs=new WeakMap<MarshDriftwoodCandidate,{index:object;receipt?:MarshDriftwoodReceipt}>();
   const marshCurrentSerial=(tile:Tile)=>{
     const owner=tileCache.get(tile.key);
     return owner?.kind==="detail"&&owner.workerSeed===WORLD_SEED&&owner.billboardInput&&owner.tile.size===2?owner.serial:undefined;
   };
   function marshFor(t:CachedTile,row:ForestDressingReceipt){
-    const c=row.marsh;if(!marshNativeActivation||!c||!inspection||!t.entity.enabled||!t.entity.findByName("terrain")?.enabled)return;
+    const c=row.marsh;if(!marshReleaseOwner(WORLD_SEED,t.tile)||!c||!inspection||!t.entity.enabled||!t.entity.findByName("terrain")?.enabled)return;
     const index=inspectionDetail?.get(t.tile.key,t.serial);if(!index||c.owners.some(o=>{const t=tileCache.get(o.key);return !t||marshCurrentSerial(t.tile)!==o.serial;}))return;
     let proof=marshProofs.get(c);
     if(!proof||proof.index!==index){
@@ -5809,11 +5810,11 @@ async function start() {
     }
     return proof.receipt&&marshDriftwoodCurrent(proof.receipt,{currentSerial:marshCurrentSerial},t.tile)?proof.receipt:undefined;
   }
-  const forestFungalActivation=location.hostname==="localhost"||location.hostname==="127.0.0.1";
+  const forestFungalActivation=WORLD_SEED===FOREST_BIOME_RELEASE_SEED;
   const fungalWorldKeys=new WeakMap<ForestFungalWorld,number>();let fungalWorldRevision=0;
   const fungalProofs=new WeakMap<ForestFungalCandidate,{index:object;mesh?:pc.Mesh;cutoff:number;world:ForestFungalWorld}>();
   function forestFungalFor(t:CachedTile){
-    const c=forestFungalActivation&&allowForestDressing&&layers.nature&&inspection&&t.entity.enabled&&t.entity.findByName("terrain")?.enabled?
+    const c=fungalForestReleaseOwner(WORLD_SEED,t.tile)&&allowForestDressing&&layers.nature&&inspection&&t.entity.enabled&&t.entity.findByName("terrain")?.enabled?
       groundBillboards?.fungalReceipts(t.tile.key,t.serial):undefined;
     if(!c)return;
     const index=inspectionDetail?.get(t.tile.key,t.serial);

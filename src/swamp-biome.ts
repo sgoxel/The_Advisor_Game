@@ -1,3 +1,4 @@
+import {swampReleaseTile,swampReleaseWeight} from "./forest-biome-release.ts";
 import {climateSampleAt,type ClimateSample,type RGB} from "./climate.ts";
 import type {FinalSurface} from "./final-surface.ts";
 import {forestCoverForTile} from "./forest-cover.ts";
@@ -116,6 +117,16 @@ export function prepareNativeSwampPigment(tile:Tile):NativeSwampPigmentTile|unde
   if(!drainageSegmentsInBounds(t.minX-r,t.minZ-r,t.size+2*r).length)return;
   const plan=planNativeSwampPigmentTile(t);
   return plan&&plan.samples.some(s=>s.wetness>0)?plan:undefined;
+}
+/** Normal-game release pilot. Outside the narrow continuous region there is
+ * no drainage or native sampling work. Common edges share the same weight. */
+export function prepareReleasedNativeSwampPigment(tile:Tile):NativeSwampPigmentTile|undefined {
+  if(!swampReleaseTile(WORLD_SEED,tile))return;
+  const plan=prepareNativeSwampPigment(tile);if(!plan)return;
+  const samples=plan.samples.map(p=>({...p,wetness:p.wetness*swampReleaseWeight(WORLD_SEED,p.x,p.z)}));
+  if(!samples.some(s=>s.wetness>0))return;
+  return {...plan,samples,wetProbeCount:samples.filter(s=>s.wetness>=.25).length,
+    meanWetness:samples.reduce((a,b)=>a+b.wetness,0)/SWAMP_TILE_PROBE_LIMIT};
 }
 export type NativeSwampTile=NativeSwampPigmentTile&Readonly<{
   theme:"wet-woodland"|"forest"|"other";nativeTreeCount:number;

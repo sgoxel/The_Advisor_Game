@@ -1,3 +1,4 @@
+import {marshReleaseOwner,fungalForestReleaseOwner} from "../src/forest-biome-release.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {prepareForestFungal,certifyForestFungal,activeForestFungalLights,matchesForestFungal,matchesFungalFootprint} from "../src/forest-fungal-runtime.ts";
@@ -20,6 +21,9 @@ const map=new Map<string,{serial:number;shrubs:NonNullable<ReturnType<typeof cap
 for(const tile of tiles)for(const q of nativeForestDressingHalo(tile)!.tiles)if(!map.has(q.key)){const serial=map.size+1;map.set(q.key,{serial,shrubs:captureNativeForestShrubs(q,serial)!});}
 const source={currentSerial:(t:Tile)=>map.get(t.key)?.serial,billboards:(t:Tile,serial:number)=>{const row=map.get(t.key);return row?.serial===serial?row.shrubs:undefined;}};
 test("native forest worker candidates and real refined ground, visible true trunk prefix and shared light cap",t=>{
+ assert.deepEqual(tiles.map(t=>marshReleaseOwner(WORLD_SEED,t)),[false,false,true,true]);
+ assert.deepEqual(tiles.map(t=>fungalForestReleaseOwner(WORLD_SEED,t)),[true,true,true,false]);
+ assert(tiles.every(t=>!marshReleaseOwner("OTHER",t)&&!fungalForestReleaseOwner("OTHER",t)));
  let dark=0,wet=0,vines=0;const lights=[],ids=new Set<string>();const diagnostics=[];
  for(const [i,tile] of tiles.entries()){
   const stock=planNativeForestThemedDressing(tile,source,"native-stand",true),c=prepareForestFungal(tile,source,stock);if(!c){diagnostics.push({tile:tile.key,candidate:0});continue;}

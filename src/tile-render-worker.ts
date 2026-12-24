@@ -1,4 +1,4 @@
-import {prepareNativeSwampPigment} from "./swamp-biome.ts";
+import {prepareReleasedNativeSwampPigment} from "./swamp-biome.ts";
 import { vegetationForTile } from "./vegetation.ts";
 import { forestCoverForTile,fpsForestCoverForTile } from "./forest-cover.ts";
 import { buildFpsForestGeometry, buildFpsLeafyForestPilot } from "./fps-forest-scene.ts";
@@ -36,7 +36,7 @@ export async function renderTileJob(job: TileJob, started: number) {
       // for nine GLBs before starting the first ground tile.
       registerContinuityPatch(tile.minX+tile.size/2,tile.minZ+tile.size/2);
       const naturalStarted = performance.now();
-      const swamp=prepareNativeSwampPigment(tile); // one bounded canonical fine receipt for both possible ground paths
+      const swamp=prepareReleasedNativeSwampPigment(tile); // one bounded canonical fine receipt for both possible ground paths
       const proposed = rebuildNaturalSurface(tile, emptyTerrain,swamp);
       naturalMs = performance.now() - naturalStarted;
       natural = proposed;

@@ -1,15 +1,16 @@
+import {swampReleaseTile,swampReleaseWeight,FOREST_BIOME_RELEASE_SEED} from "../src/forest-biome-release.ts";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {buildTile,type Geometry} from "../src/geometry.ts";
 import {rebuildNaturalSurface} from "../src/natural-surface-mesh.ts";
 import {refineTileSurfacePresentation} from "../src/surface-refinement.ts";
-import {prepareNativeSwampPigment,swampTerrainTint} from "../src/swamp-biome.ts";
+import {prepareNativeSwampPigment,prepareReleasedNativeSwampPigment,swampTerrainTint} from "../src/swamp-biome.ts";
 import {terrainSurfaceKind,SURFACE_KIND} from "../src/surface-detail.ts";
 import {tileForPosition,finalSurfaceAt,finalSurfaceEvidenceAnchors,type Tile} from "../src/world.ts";
 import {forestCoverForTile} from "../src/forest-cover.ts";
 const empty:Geometry={positions:new Float32Array(),normals:new Float32Array(),colors:new Uint8Array(),indices:new Uint32Array()};
 function renderNative(t:Tile,paint:boolean){
-  const swamp=paint?prepareNativeSwampPigment(t):undefined;
+  const swamp=paint?prepareReleasedNativeSwampPigment(t):undefined;
   const n=rebuildNaturalSurface(t,empty,swamp);
   const base=buildTile(t,{skipBaseTerrain:n.replaced,fpsFoliage:true,swamp});
   if(n.replaced)base.terrain=n.geometry;
@@ -38,6 +39,16 @@ function compare(a:Geometry,b:Geometry){
 }
 test("native detail worker's real two swamp surfaces preserve the meshes but carry shader-classified mud",()=>{
   const native=[aTile,bTile].map(t=>renderNative(t,true));
+  const seed=FOREST_BIOME_RELEASE_SEED;
+  assert.equal(swampReleaseWeight(seed,-22025,30043),1);
+  assert.equal(swampReleaseWeight(seed,-22025,30047),.5);
+  assert.equal(swampReleaseWeight(seed,-22025,30048),0);
+  assert.equal(swampReleaseWeight("OTHER",-22025,30043),0);
+  for(const t of [aTile,bTile])assert.deepEqual(prepareReleasedNativeSwampPigment(t),prepareNativeSwampPigment(t));
+  const fringe=tileForPosition(-22025,30047),next=tileForPosition(-22025,30049);
+  assert(swampReleaseTile(seed,fringe));assert(!swampReleaseTile(seed,next));
+  const edge=prepareReleasedNativeSwampPigment(fringe);if(edge)assert(edge.samples.filter(p=>p.z===30048).every(p=>p.wetness===0));
+  assert.equal(prepareReleasedNativeSwampPigment(next),undefined);
   for(const [i,t] of [aTile,bTile].entries()){
     const before=renderNative(t,false),after=native[i];
     assert.ok(after.swamp&&after.swamp.samples.length===9);

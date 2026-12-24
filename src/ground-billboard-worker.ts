@@ -1,3 +1,4 @@
+import {marshReleaseOwner,fungalForestReleaseOwner} from "./forest-biome-release.ts";
 /** Decorative billboard placements and biome tint. No tile, fauna or resident
  * simulation writes. Never use these sprites as solid features. */
 import {WORLD_SEED} from "./config.ts";
@@ -45,9 +46,9 @@ let forestSources:Promise<Parameters<typeof forestCache.run>[1]>|undefined;
 function nativeForestSources(){
  return forestSources??=Promise.all([import("./forest-dressing-native.ts"),import("./forest-cover.ts"),import("./marsh-driftwood-placement.ts"),import("./forest-fungal-runtime.ts")])
   .then(([native,{forestCoverForTile},marsh,fungal])=>({capture:native.captureNativeForestShrubs,plan:(tile,source)=>{
-    const rows=native.planNativeForestThemedDressing(tile,source,"native-stand",true),candidate=marsh.prepareMarshDriftwoodCandidate(tile,source,rows);
+    const rows=native.planNativeForestThemedDressing(tile,source,"native-stand",true),candidate=marshReleaseOwner(WORLD_SEED,tile)?marsh.prepareMarshDriftwoodCandidate(tile,source,rows):undefined;
     return candidate?rows.map(r=>r.id===candidate.id?{...r,marsh:candidate}:r):rows;},
-    fungal:fungal.prepareForestFungal,targetHasTree:tile=>forestCoverForTile(tile).patches.length>0}));
+    fungal:(tile,source,rows)=>fungalForestReleaseOwner(WORLD_SEED,tile)?fungal.prepareForestFungal(tile,source,rows):undefined,targetHasTree:tile=>forestCoverForTile(tile).patches.length>0}));
 }
 self.onmessage=async(event:MessageEvent<GroundBillboardRequest|ForestBillboardWork>)=>{
  const q=event.data;
