@@ -127,6 +127,7 @@ export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,fram
    },
    /** Exact current owner receipts; undefined while pending/withdrawn/not admitted. */
    forestReceipts(tileKey:string,serial:number){return forestQueue.rows(tileKey,serial);},
+   fungalReceipts(tileKey:string,serial:number){return forestQueue.fungal(tileKey,serial);},
    evidence(){
      const scene=(usesCameraGrass?cameraGrass:mapGrass)?.evidence();
      return {...scene,mode:usesCameraGrass?"fixed-grass":"map-grass",

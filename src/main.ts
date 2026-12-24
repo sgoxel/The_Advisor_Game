@@ -43,7 +43,8 @@ import { createFoliageCardMaterial } from "./foliage-card-material.ts";
 import { buildNearWoodlandMapGeometry } from "./woodland-map-presentation.ts";
 import { localLampCandidates, unownedPoolIndices, type StreetlampPoolAnchor } from "./streetlamp-local.ts";
 import { createStreetlampLocalScene } from "./streetlamp-local-scene.ts";
-import {buildFpsForestGeometry} from "./fps-forest-scene.ts";
+import {certifyForestFungal,type ForestFungalCandidate,type ForestFungalWorld} from "./forest-fungal-runtime.ts";
+import {buildFpsForestGeometry,type FpsTrunkReceipt} from "./fps-forest-scene.ts";
 import {createTouchInspectionInput,mountTouchInspection,touchInspectionPhone} from "./inspection-touch.ts";
 import { movementReleaseSettings } from "./movement-release-settings.ts";
 import { applyEvidencePin, evidenceAllowsPin, evidenceAllowsSave, runEvidenceSafeSave, type EvidenceClockState } from "./evidence-clock.ts";
@@ -454,7 +455,7 @@ let surfaceDetail = 1;
 let lodTransition: { oldKeys: string[]; newKeys: string[]; started: number } | undefined;
 type CachedTile = {
   billboardInput?: BillboardInput;
-  fpsForest?: {treeCount:number; replacement:pc.Entity; replacementBytes:number};
+  fpsForest?: {treeCount:number; replacement:pc.Entity; replacementBytes:number;trunks?:readonly FpsTrunkReceipt[]};
   noFpsForest?:boolean;
   inspectionSource?:InspectionTileSource;
   caveSource?:{data:TileGeometry;topVertices:number;bytes:number};
@@ -2130,8 +2131,8 @@ function updateFpsForest(material:pc.StandardMaterial) {
       uploadGeometry(close.geometry,record.entity,"fpsNature",close.geometry.uvs ? foliageCardMaterial! : material);
       const replacement=record.entity.findByName("fpsNature") as pc.Entity|null;
       if (replacement) {
-        const replacementBytes=estimateGeometryBytes({mesh:close.geometry});
-        record.fpsForest={treeCount:close.treeCount,replacement,replacementBytes};
+        const replacementBytes=estimateGeometryBytes({mesh:close.geometry})+(close.geometry.leafyTrunks?.length??0)*192;
+        record.fpsForest={treeCount:close.treeCount,replacement,replacementBytes,trunks:close.geometry.leafyTrunks};
         cachedGeometryBytes+=replacementBytes;record.bytes+=replacementBytes;
         uploadsThisFrame++;
         maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
@@ -5808,6 +5809,26 @@ async function start() {
     }
     return proof.receipt&&marshDriftwoodCurrent(proof.receipt,{currentSerial:marshCurrentSerial},t.tile)?proof.receipt:undefined;
   }
+  const forestFungalActivation=location.hostname==="localhost"||location.hostname==="127.0.0.1";
+  const fungalWorldKeys=new WeakMap<ForestFungalWorld,number>();let fungalWorldRevision=0;
+  const fungalProofs=new WeakMap<ForestFungalCandidate,{index:object;mesh?:pc.Mesh;cutoff:number;world:ForestFungalWorld}>();
+  function forestFungalFor(t:CachedTile){
+    const c=forestFungalActivation&&allowForestDressing&&layers.nature&&inspection&&t.entity.enabled&&t.entity.findByName("terrain")?.enabled?
+      groundBillboards?.fungalReceipts(t.tile.key,t.serial):undefined;
+    if(!c)return;
+    const index=inspectionDetail?.get(t.tile.key,t.serial);
+    const owners=c.owners.map(o=>{const row=tileCache.get(o.key);return {key:o.key,serial:row?marshCurrentSerial(row.tile)??0:0};});
+    if(!index||owners.some((o,i)=>o.serial!==c.owners[i].serial))return;
+    const close=t.fpsForest?.replacement,mesh=close?.enabled?(close.render?.meshInstances[0]?.mesh??undefined):undefined,cutoff=mesh?.primitive[0]?.count??0;
+    let checked=fungalProofs.get(c);
+    if(!checked||checked.index!==index||checked.mesh!==mesh||checked.cutoff!==cutoff){
+      const frame=new LocalRenderFrame(t.tile.minX+t.tile.size/2,t.tile.minZ+t.tile.size/2);
+      const world=certifyForestFungal(c,t.tile,owners,(x,z)=>{const p=frame.sourceToRender(x,z);return index.support(p.x*CANONICAL_METRES_PER_SOURCE_UNIT,p.z*CANONICAL_METRES_PER_SOURCE_UNIT);},
+       id=>mesh?t.fpsForest?.trunks?.find(r=>r.id===id&&r.endIndex<=cutoff):undefined);
+      checked={index,mesh,cutoff,world};fungalProofs.set(c,checked);fungalWorldKeys.set(world,++fungalWorldRevision);
+    }
+    return checked.world;
+  }
   function updateThemedExterior(enabled:boolean){
     const cafeFor=(t:CachedTile)=>allowCityDressing&&t.kind==="detail"&&t.cafeDressing?.length===2&&
       t.entity.findByName("closeDetail")?.enabled?t.cafeDressing:undefined;
@@ -5826,6 +5847,7 @@ async function start() {
       if(!t?.entity.enabled||t.workerSeed!==WORLD_SEED)return "";
       const forest=forestFor(t),forestCount=forest?.length??0;
       let variants="";
+      const fungal=forestFungalFor(t);if(fungal?.props.length)variants+="fungal:"+fungalWorldKeys.get(fungal)+":";
       if(forest)for(const [i,row] of forest.entries())if(marshFor(t,row))variants+="marsh:"+i+"|";
       if(groundRoads&&forest?.some(row=>row.verge)&&currentRoadSerial(t.tile.key)===t.serial)for(const [i,row] of forest.entries()){
         if(!row.verge)continue;
@@ -5835,14 +5857,16 @@ async function start() {
       const mask=allowCityDressing?t.frontageDressing?.reduce((n,row,i)=>frontageReady(t,row)?n|(1<<i):n,0)??0:0;
       const cafe=Boolean(cafeFor(t));
       return (allowMarketDressing&&t.marketDressing?.length)||t.poiDressing?.length||t.streetDressing?.length||
-        forestCount||mask||cafe||(allowCityDressing&&t.civicDressing?.length)?t.serial+":"+forestCount+":"+mask+":"+variants+":"+Number(cafe):"";
+        forestCount||fungal?.props.length||mask||cafe||(allowCityDressing&&t.civicDressing?.length)?t.serial+":"+forestCount+":"+mask+":"+variants+":"+Number(cafe):"";
     }).filter(Boolean).join(","):"";
     if(themedExteriorKey===key)return exteriorThemedSources;
     themedExteriorKey=key;
     exteriorThemedSources=key?activeKeys.flatMap(k=>{
       const t=tileCache.get(k);
       if(!t?.entity.enabled||t.workerSeed!==WORLD_SEED)return [];
+      const fungal=forestFungalFor(t);
       const props:ThemedWorldSource["props"]=[
+        ...(fungal?.props??[]),
         ...(allowMarketDressing?t.marketDressing??[]:[]).map(row=>({
           id:row.id,art:{family:"market" as const,kind:row.kind,variant:row.variant},
           x:row.x,z:row.z,y:row.y+marketPropRecipe(row.kind,row.variant).sizeM[1]*.5,yaw:row.yaw,
@@ -5868,7 +5892,7 @@ async function start() {
           x:row.x,z:row.z,y:row.y,yaw:row.yaw,
         })),
       ];
-      return props.length?[{id:"exterior/"+k,serial:t.serial,props}]:[];
+      return props.length?[{id:"exterior/"+k,serial:t.serial,props,fungalLights:fungal?.lights}]:[];
     }):[];
     return exteriorThemedSources;
   }
@@ -6957,6 +6981,7 @@ async function start() {
   Object.defineProperty(window, "advisorWorld", {
     value: {
       seed: WORLD_SEED,
+      ...(residenceLocalEvidence ? {forestFungalEvidence:()=>({activation:forestFungalActivation,presented:themedScene?.fungalPresented()??[],sources:exteriorThemedSources.flatMap(s=>s.props.filter(p=>p.art.family==="fungal")),lights:themedScene?.evidence().fungalLightIds??[]})}:{}),
       ...(residenceLocalEvidence ? {marshDriftwoodEvidence:()=>({activation:marshNativeActivation,presented:themedScene?.marshPresented()??[],sources:exteriorThemedSources.flatMap(s=>s.props.filter(p=>p.marshReplacement).map(p=>({id:p.id,x:p.x,z:p.z,receipt:p.marshReplacement,stock:p.art})))})}:{}),
       ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:exteriorThemedSources.length,graphics:themedScene?.evidence()}),themedDressingEvidence:()=>({owners:[...residenceSourceRoster,...exteriorThemedSources].map(t=>t.id),graphics:themedScene?.evidence(),residenceBounce:bounceReceipt})}:{}),
       ...(residenceLocalEvidence ? { residencePrewarmEvidence: () => ({

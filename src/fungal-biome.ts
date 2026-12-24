@@ -78,7 +78,9 @@ export function selectFungalLights(candidates:readonly FungalLight[],domain:Site
     });
 }
 
-export type ForestFungalInput=Omit<ForestDressingInput,"crowns">&Readonly<{
+export type ForestFungalInput=Omit<ForestDressingInput,"crowns"|"readSurface">&Readonly<{
+  wetWoodland?:boolean;
+  readSurface(x:number,z:number):ReturnType<ForestDressingInput["readSurface"]>&({swampWetness?:number}|undefined);
   crowns:readonly ForestCover[];
   /** Existing native dressing and other independently placed props, with
    * complete circumscribed footprints; native tree/shrub data is in input. */
@@ -86,10 +88,10 @@ export type ForestFungalInput=Omit<ForestDressingInput,"crowns">&Readonly<{
 }>;
 type Sample=NonNullable<ReturnType<ForestFungalInput["readSurface"]>>;
 const rejected=new Set(["Road","Bridge","Settlement","Ocean","Lake","River","Riverbank","Sandy beach"]);
-function darkDry(s:Sample|undefined):s is Sample{
+function darkDry(s:Sample|undefined,wetWoodland=false):s is Sample{
   return !!s&&s.walkable&&s.traversal==="open"&&s.reservedUse===null&&s.water.kind==="none"&&
     !rejected.has(s.material)&&!rejected.has(s.groundMaterial)&&s.vegetationDensityScale>=.65&&
-    Number.isFinite(s.standDensity)&&s.standDensity>=.68&&s.standDensity<=1&&
+    Number.isFinite(s.standDensity)&&(s.standDensity>=.68||wetWoodland&&s.standDensity>=.55&&(s.swampWetness??0)>=.25)&&s.standDensity<=1&&
     Number.isFinite(s.slope)&&s.slope>=0&&s.slope<=.30&&Number.isFinite(s.groundHeight);
 }
 /** Native tree centres own a bounded dark-stand group. Halo crowns/shrubs are
@@ -118,7 +120,7 @@ export function planForestFungalBiome(input:ForestFungalInput):FungalPlan{
   function floor(x:number,z:number){
     if(++checks>FUNGAL_BUDGET.forestSurfaceProbes)return;
     const p=canonical(x,z),s=input.readSurface(p.x,p.z),edge=input.trailEdgeDistanceM?.(p.x,p.z);
-    if(!darkDry(s)||(edge!==undefined&&(!Number.isFinite(edge)||edge<R+.65)))return;
+    if(!darkDry(s,input.wetWoodland)||(edge!==undefined&&(!Number.isFinite(edge)||edge<R+.65)))return;
     return s;
   }
   if([.25,.75].flatMap(a=>[.25,.75].map(b=>floor(a*wx,b*wz))).filter(Boolean).length<3)return EMPTY;
