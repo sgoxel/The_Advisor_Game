@@ -2744,6 +2744,9 @@ function clearCaveDraw(){
     stairApertureDraw=undefined;stairApertureRebase=-1;
     coarseTerrainMaterial?.setParameter("stairApertureOrigin",inactiveStairSkirt);
   }
+  // This draw's dedicated coarse backdrop returns immediately to its stock
+  // map/FPS two-sided state on owner retirement, even before the next frame.
+  if(d.mineLookout&&coarseTerrainMaterial)coarseTerrainMaterial.cull=pc.CULLFACE_NONE;
   const owner=tileCache.get(d.target.key),current=owner?.serial===d.target.serial;
   if(d.open&&current){
     if(d.terrain.mesh===d.terrainCut)d.terrain.mesh=d.original;
@@ -2804,6 +2807,13 @@ function syncSunkenSkirtPresentation(){
   // Mine visibility is admitted only with the current local native fine ring;
   // withdrawal of that proof clears the mask even without a camera rebase.
   const mineCut=currentMineLookoutUniforms();
+  // The exact committed shallow mine can sit below a coarse interpolated
+  // hillside. It is two-sided elsewhere because map coverage must remain
+  // complete, but a back-facing terrain triangle is never an exterior sky.
+  // Keep all true front-facing landscape and all depth-tested fine/medium
+  // terrain, shells and contacts. The same pinned native proof and hall
+  // admission that authorizes the signed cut also authorize this cull.
+  if(coarseTerrainMaterial)coarseTerrainMaterial.cull=mineCut?pc.CULLFACE_BACK:pc.CULLFACE_NONE;
   const aperture=mineCut?current:stairAperture;
   if(coarseTerrainMaterial&&(aperture!==stairApertureDraw||(aperture&&revision!==stairApertureRebase))){
     stairApertureDraw=aperture;stairApertureRebase=revision;
@@ -6790,6 +6800,8 @@ async function start() {
           mouth:d?.target.receipt.interiorId??pendingCaveDoor?.receipt.interiorId??null,
           geometryPrepared:Boolean(d?.terrainCut&&d?.shell),serial:d?.target.serial??null,surfacePaused:deepSurfacePaused,sunShadows:sun.light!.castShadows,
           pending:Boolean(pendingCaveDoor),failure:caveFailure?.receipt.interiorId??null,
+          lookout:currentMineLookout()?.mouth.interiorId??null,lookoutCoverageReady:Boolean(currentMineLookoutUniforms()),
+          lookoutCoarseBackfaceCull:coarseTerrainMaterial?.cull===pc.CULLFACE_BACK,
           candidates:inspection?caveApproaches(inspection).map(x=>({id:x.target.receipt.interiorId,d:x.candidate.distanceSquaredM})):[]};
       }} : {}),
       globeStarEvidence:()=>globe?.starEvidence(),

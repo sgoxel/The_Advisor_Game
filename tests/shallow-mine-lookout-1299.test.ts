@@ -5,7 +5,8 @@ import {rebuildNaturalSurface} from "../src/natural-surface-mesh.ts";
 import {refineTileSurfacePresentation} from "../src/surface-refinement.ts";
 import {appendWildernessGeometry} from "../src/wilderness-geometry.ts";
 import {convertTileGeometryToEnu,LocalRenderFrame} from "../src/render-frame.ts";
-import {inspectionTile} from "../src/inspection-view.ts";
+import {inspectionTile,inspectionHalo} from "../src/inspection-view.ts";
+import {inspectionSceneryFringe} from "../src/inspection-terrain-streaming.ts";
 import {caveMouthFootprint,prepareCaveMouthPacket,cavePortalFrame} from "../src/cave-runtime-packet.ts";
 import {planMineInterior} from "../src/mine-route-plan.ts";
 import {buildMineShell} from "../src/mine-shell-geometry.ts";
@@ -29,7 +30,7 @@ function ray(from:P,to:P,g:Geometry,name:string){
   if(Math.abs(det)<1e-12)continue;
   const q=sub(from,tri[0]),u=dot(q,h)/det;if(u<0||u>1)continue;
   const r=cross(q,e1),v=dot(d,r)/det;if(v<0||u+v>1)continue;
-  const t=dot(e2,r)/det;if(t>0&&t<1)hits.push({name,t,i,at:from.map((x,j)=>x+d[j]*t),tri});
+  const t=dot(e2,r)/det;if(t>0&&t<1)hits.push({name,t,i,det,at:from.map((x,j)=>x+d[j]*t),tri});
  }
  return hits;
 }
@@ -112,4 +113,58 @@ test("only the committed exact mine entrance restores outward native sources; de
  const rows=[{id:"outside",...tf.toSource(0,-5)},{id:"deep overhead",...tf.toSource(0,8)}];
  const outward=mineLookoutExterior(scope,[{id:"native owner",serial:1,props:rows}]);
  assert.deepEqual(outward,[{id:"native owner",serial:1,props:[rows[0]]}]);
+});
+
+// Measured 16860bb2 EVPC camera poses from outward-085.png and outward-420.png.
+// Screen rays in the upper viewport (1200x800; default vertical FOV).
+test("actual near and hall sky rays hit only coarse backfaces; front-facing outdoor terrain stays",()=>{
+ const u=mineLookoutUniforms(scope,frame,()=>true);assert(u);
+ const near=inspectionHalo(tile)!;
+ // Conservative fringe beyond actual active budget; the cut never touches
+ // its depth-tested mesh. Include every near/fringe owner along sampled rays.
+ const fringe=inspectionSceneryFringe(cover,near,80,tileAt,{x,z});
+ const cameras=[[-.00523094948734,.7465686551,43.2924252524-mouth!.thresholdHeightM,.00322695236],[.00362724501796,4.14111723579,42.6814065283-mouth!.thresholdHeightM,.02742695236]];
+ const rays=cameras.flatMap(([a,b,y,pitch])=>[-.7,0,.7].flatMap(nx=>[.1,.3,.6,.85].map(ny=>{
+  const from=[a,y,b] as P,d=[nx*.5625*1.5,Math.sin(pitch)+ny*.5625*Math.cos(pitch),-Math.cos(pitch)+ny*.5625*Math.sin(pitch)] as P,
+  to=from.map((v,i)=>v+d[i]*1000) as unknown as P;
+  return {from,to,nx,ny}
+ })));
+ const hits=rays.map(r=>({...r,tests:[] as {name:string;t:number;i:number;det:number;at:number[];kind:string;masked:boolean}[]}));
+ const possible=(t:typeof tile)=>rays.some(({from,to})=>[...Array(201).keys()].some(i=>{
+  const a=from[0]+(to[0]-from[0])*i/200,b=from[2]+(to[2]-from[2])*i/200,p=tf.toSource(a,b);
+  return p.x>=t.minX-1&&p.x<=t.minX+t.size+1&&p.z>=t.minZ-1&&p.z<=t.minZ+t.size+1
+ }));
+ const tested={coverage:0,fine:0,medium:0};let sideOutside=0;
+ for(const [kind,tiles] of [["coverage",cover],["fine",near],["medium",fringe]] as const)for(const t of tiles){
+  if(!possible(t))continue;
+  let geom:Geometry;
+  if(kind==="fine"&&t.key===tile.key)geom=packet.terrain;
+  else if(kind==="coverage"){
+   const d=buildTile(t,{terrainOnly:true});convertTileGeometryToEnu(t,d);geom=intoOwnerFrame(t,d.terrain);
+  }else{
+   const n=rebuildNaturalSurface(t,empty);let d=buildTile(t,{skipBaseTerrain:n.replaced});if(n.replaced)d.terrain=n.geometry;
+   d=refineTileSurfacePresentation(t,d,n.replaced,n.waterBoundary4);appendWildernessGeometry(t,d);convertTileGeometryToEnu(t,d);geom=intoOwnerFrame(t,d.terrain);
+  }
+  tested[kind]++;
+  for(const r of hits)for(const h of ray(r.from,r.to,geom,kind+"/"+t.key))
+   r.tests.push({...h,kind,masked:kind==="coverage"&&mineLookoutMasksCoarse(u,tf.project(h.at[0],h.at[2],h.at[1]))});
+ }
+ for(const r of hits){
+  assert.equal(r.tests.length,1,JSON.stringify(r));
+  const h=r.tests[0];assert.equal(h.kind,"coverage");assert.equal(h.name,"coverage/"+coarseOwner.key);
+  assert([19281,19296,19299].includes(h.i));assert(h.det<0,"underside is back-facing");
+  if(!h.masked)sideOutside++;
+ }
+ assert.equal(sideOutside,5,"earlier rectangle could not reject all off-axis screen rays");
+ assert(tested.coverage>1&&tested.fine>=5&&tested.medium>=5);
+ // A camera above actual outward ground looks at visible front-facing
+ // coverage. Its triangles must remain under back-face culling.
+ let frontFaces=0;
+ for(const a of [-10,0,10])for(const b of [-8,-15,-20]){
+  const h=ray([a,100,b],[a,-20,b],coarseLocal,"outward ground").sort((a,b)=>a.t-b.t)[0];
+  if(!h)continue;
+  assert(h.det>0);assert(!mineLookoutMasksCoarse(u,tf.project(h.at[0],h.at[2],h.at[1])));frontFaces++;
+ }
+ assert(frontFaces>=6);
+ console.log(JSON.stringify({upperScreenRays:hits.length,coarseBackfaces:hits.length,oldMaskMisses:sideOutside,tested,retainedFrontFaces:frontFaces}));
 });
