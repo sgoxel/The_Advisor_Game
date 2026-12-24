@@ -335,6 +335,22 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-038 - Restore readable seeded mine wall, floor and timber surface detail](https://github.com/sgoxel/The_Advisor_Game/issues/1293)
 
+#### [WP-S010-005-039 - Correct chair and market awning material classification](https://github.com/sgoxel/The_Advisor_Game/issues/1294)
+
+#### [WP-S010-005-040 - Animate the residence exterior entrance door like interior hinged doors](https://github.com/sgoxel/The_Advisor_Game/issues/1295)
+
+#### [WP-S010-005-041 - Make the underground stair descent aperture visible through the surface](https://github.com/sgoxel/The_Advisor_Game/issues/1296)
+
+#### [WP-S010-005-042 - Stream underground connector sections before passage](https://github.com/sgoxel/The_Advisor_Game/issues/1298)
+
+#### [WP-S010-005-043 - Keep exterior scenery visible from actual underground entrance](https://github.com/sgoxel/The_Advisor_Game/issues/1299)
+
+#### [WP-S010-005-045 - Make Forgotten Vault a real enterable underground point of interest](https://github.com/sgoxel/The_Advisor_Game/issues/1301)
+
+#### [WP-S010-005-046 - Make Buried Gate a real enterable underground point of interest](https://github.com/sgoxel/The_Advisor_Game/issues/1302)
+
+#### [WP-S010-005-047 - Ensure generated Sunken Stair sites have real accessible entrances](https://github.com/sgoxel/The_Advisor_Game/issues/1303)
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior

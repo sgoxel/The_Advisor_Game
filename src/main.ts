@@ -1,5 +1,6 @@
 import {ASH_DUNGEON_ID,ASH_DUNGEON_SECTION} from "./ash-dungeon-dressing.ts";
 import {undergroundEntranceEnd,pauseSurfacePresentation} from "./underground-surface-presentation.ts";
+import {prepareMineLookoutScope,mineLookoutNearHall,mineLookoutExterior,mineLookoutUniforms,type MineLookoutScope} from "./mine-portal-lookout.ts";
 import {installMossCaveMaterial} from "./moss-cave-material.ts";
 import {installMineSurfaceMaterial} from "./mine-surface-material.ts";
 import {isMossVisualPilot} from "./moss-cave-visual.ts";
@@ -10,15 +11,16 @@ import { FPS_FOREST_PROMOTION_MS,forestPromotionIndexCount } from "./fps-forest-
 import { INTERIOR_PREWARM_RADIUS_M, InteriorPrewarmResidency } from "./interior-prewarm.ts";
 import { caveSurfaceApproach,type CaveMouthReceipt } from "./cave-mouth-approach.ts";
 import { planCaveInterior,nearbyCaveSections,type CaveInteriorPlan } from "./cave-room-plan.ts";
-import { MINE_ENTRY_VERSION,planMineInterior,type MinePlan } from "./mine-route-plan.ts";
+import { MINE_ENTRY_VERSION,planMineInterior,streamedMineSections,mineStreamFootprintReady,type MinePlan } from "./mine-route-plan.ts";
 import { buildMineShell } from "./mine-shell-geometry.ts";
 import { SUNKEN_STAIR_VERSION } from "./sunken-stair-approach.ts";
 import { sunkenSkirtUniforms } from "./sunken-stair-skirts.ts";
+import {sunkenApertureUniforms} from "./sunken-stair-aperture.ts";
 import { buildSunkenStairShell,planSunkenStairInterior } from "./sunken-stair-plan.ts";
 import type { UndergroundMouthKind } from "./cave-open-packet.ts";
 import { caveMouthFootprint,cavePortalFrame,prepareCaveMouthPacket } from "./cave-runtime-packet.ts";
 import { cavePhysicalMovement } from "./cave-physical-movement.ts";
-import { splitResidenceDetailLeaf } from './residence-detail-leaf.ts';
+import { splitResidenceDetailLeaf,retainResidenceLeaf,prepareExteriorLeaf } from './residence-detail-leaf.ts';
 import { residenceDoorReach, residencePrewarmCandidate, type ResidenceInteriorSource } from "./residence-interior-source.ts";
 import { buildResidenceEntryPlan, type ResidenceEntryPlan } from "./residence-entry-plan.ts";
 import { planResidenceShell } from "./residence-shell.ts";
@@ -460,6 +462,7 @@ type CachedTile = {
   marketDressing?:TileGeometry["marketDressing"]; poiDressing?:TileGeometry["poiDressing"];streetDressing?:TileGeometry["streetDressing"];civicDressing?:TileGeometry["civicDressing"];cafeDressing?:TileGeometry["cafeDressing"];frontageDressing?:readonly ResidenceFrontageReceipt[];
   residenceInteriorSources?: readonly ResidenceInteriorSource[];
   residenceDoorDetail?: Uint32Array;
+  residenceDoorLeaves?:ReadonlyMap<string,Geometry>;
   residenceRoadSource?: {geometry:Geometry;ranges:readonly StructureSurfaceRange[]};
 };
 const tileCache = new Map<string, CachedTile>();
@@ -483,11 +486,12 @@ type CaveDraw={
   target:CaveTarget;plan:CaveInteriorPlan;packet:CavePacket; bytes:number;open:boolean;
   terrain:pc.MeshInstance;original:pc.Mesh;structure:pc.Mesh;
   terrainCut?:pc.Mesh;shell?:pc.Entity;mesh?:pc.Mesh;contact:CavePacket["first"]["contact"];themedSection:CavePacket["first"];
-  motion?:ReturnType<typeof cavePhysicalMovement>;currentSection:string;sectionSignature:string;sectionBytes:number;surfaceEntranceEndM?:number;
+  motion?:ReturnType<typeof cavePhysicalMovement>;currentSection:string;sectionSignature:string;sectionBytes:number;surfaceEntranceEndM?:number;mineLookout?:MineLookoutScope;
 };
 let pendingCaveDoor:CaveTarget|undefined, caveDraw:CaveDraw|undefined, caveFailure:CaveTarget|undefined;
 let nextCaveSectionCheck=0,nextCavePacketAttempt=0,deepSurfacePaused=false;
 let stairSkirtDraw:CaveDraw|undefined, stairSkirtRebase=-1;
+let stairApertureDraw:CaveDraw|undefined,stairApertureRebase=-1;
 const inactiveStairSkirt=new Float32Array(4);
 let nextResidencePrewarmProbe = 0, residencePrewarmCompleted = 0;
 let lastResidencePrewarm: { id: string; distanceSquaredM: number; storeys:number; stairs:number } | undefined;
@@ -498,6 +502,7 @@ type ResidencePacket = NonNullable<ReturnType<typeof buildResidenceTileShell>>;
 let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:number;
   mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];geometry:Geometry;openedRooms:Set<string>;
   hinges:Map<string,{entity:pc.Entity;state:RoomHinge;left:number;depth:number;width:number}>;
+  exteriorHinge?:{entity:pc.Entity;state:RoomHinge;left:number;depth:number;width:number;contact:ReturnType<typeof prepareExteriorLeaf>;frame:LocalRenderFrame};
   placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;themedPacket?:ResidencePacket}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
@@ -898,6 +903,16 @@ function offerInspection(touch=false, startup=false){
   }
   const frame=new LocalRenderFrame(view.x,view.z);
   let entered = false;
+  // Stock leaf exclusion and rotated replacement share one proof. If the
+  // rendered owner/frame/revision goes stale, the original native leaf wins.
+  const activeEntrance=()=>{
+    const open=residenceOpenDraw,draw=residenceDraw,owner=open&&tileCache.get(open.key),hinge=draw?.exteriorHinge;
+    if(!open||!draw||!hinge?.entity.enabled||hinge.frame!==frame||open.frame!==frame||open.id!==draw.id||
+       open.key!==draw.key||open.serial!==draw.serial||owner?.serial!==open.serial||!draw.entity.enabled||
+       !owner.entity.enabled||owner.workerSeed!==WORLD_SEED||!owner.entity.findByName("detail")?.enabled||
+       !inspectionDetail?.get(open.key,open.serial))return;
+    return {open,hinge};
+  };
   const native=createInspectionNativeWorld({
     frame, tileAtSource:p=>inspectionTile(p.x,p.z), neighbourhood:inspectionHalo,
     index(tile){
@@ -908,10 +923,12 @@ function offerInspection(touch=false, startup=false){
         ? inspectionDetail.get(tile.key,r.serial):undefined;
     },
     openResidenceLeaf(tile,id){
-      const open=residenceOpenDraw,owner=tileCache.get(tile.key);
-      return Boolean(open&&open.key===tile.key&&open.id===id&&owner?.serial===open.serial&&
-        residenceDraw?.serial===open.serial&&residenceDraw.entity.enabled&&
-        owner.entity.findByName('detail')?.enabled);
+      const active=activeEntrance();
+      return Boolean(active&&active.open.key===tile.key&&active.open.id===id);
+    },
+    activeResidenceLeaf(bounds){
+      const active=activeEntrance();
+      return active?active.hinge.contact.solidsAt(active.hinge.state.angle,bounds):[];
     },
     activeResidence(){
       const open=residenceOpenDraw,draw=residenceDraw;
@@ -2126,6 +2143,12 @@ function closeResidenceDoor(){
   const open=residenceOpenDraw;
   if(!open)return;
   residenceOpenDraw=undefined;
+  const h=residenceDraw?.exteriorHinge;
+  if(h&&residenceDraw?.serial===open.serial&&residenceDraw.id===open.id){
+    h.entity.enabled=false;
+    h.entity.setLocalEulerAngles(0,0,0);
+    h.state=startRoomHinge(0,h.depth);
+  }
   activePropsPilot?.pilot.dispose();activePropsPilot=undefined;touchInspectionHud?.syncContext();
   const owner=tileCache.get(open.key);
   if(owner?.serial!==open.serial){
@@ -2239,13 +2262,21 @@ function reachableInteriorDoor(view:InspectionSession,aimed=false){
 
 function updateResidenceRoomHinges(view:InspectionSession,dt:number,keys?:InspectionKeys){
   const draw=residenceDraw,open=residenceOpenDraw;
-  if(!draw?.hinges.size||open?.frame!==view.frame||open.id!==draw.id||open.serial!==draw.serial)return;
+  if(!draw||(!draw.hinges.size&&!draw.exteriorHinge)||open?.frame!==view.frame||open.id!==draw.id||open.serial!==draw.serial)return;
   const local=(x:number,z:number)=>draw.placement.fromWorld({
     ...view.frame.renderToSource(x/CANONICAL_METRES_PER_SOURCE_UNIT,z/CANONICAL_METRES_PER_SOURCE_UNIT),y:view.pose.feet.y});
   const feet=view.pose.feet,p=local(feet.x,feet.z),yaw=view.pose.yaw,c=Math.cos(yaw),s=Math.sin(yaw);
   const f=keys?(keys.analog?.forward??Number(keys.forward)-Number(keys.back)):0;
   const t=keys?(keys.analog?.strafe??Number(keys.right)-Number(keys.left)):0;
   const probe=local(feet.x+(s*f+c*t)*.1,feet.z+(-c*f+s*t)*.1);
+  const exterior=draw.exteriorHinge;
+  if(exterior?.entity.enabled){
+    const next=advanceRoomHinge(exterior.state,dt,{across:Math.abs(p.aboveFloorM)<=2.5?p.acrossM-exterior.left:1000,depth:p.inwardM-exterior.depth,
+      dx:(probe.acrossM-p.acrossM)*10,dz:(probe.inwardM-p.inwardM)*10,
+      radius:INSPECTION_BODY.radiusM*Math.SQRT2},exterior.width);
+    if(next.angle!==exterior.state.angle)exterior.entity.setLocalEulerAngles(0,next.angle,0);
+    exterior.state=next;
+  }
   for(const [key,h] of draw.hinges){
     if(!draw.openedRooms.has(key)){
       if(uploadsThisFrame>=streamingBudget.maxUploadsPerFrame)continue;
@@ -2389,6 +2420,41 @@ function tryResidenceOpen(){
   if(!split?.leaf.length||!split.remainder.length)return false;
   const road=shell.road??undefined;
   if(road&&road.instance.mesh!==road.original)return false;
+  if(!shell.exteriorHinge){
+    const leaf=owner.residenceDoorLeaves?.get(source.interiorId), material=detail?.render?.meshInstances[0]?.material;
+    if(!leaf||!(material instanceof pc.StandardMaterial))return false;
+    const frame=new LocalRenderFrame(owner.tile.minX+owner.tile.size/2,owner.tile.minZ+owner.tile.size/2);
+    // The facade emits the recessed leaf at depth .34; its real width includes
+    // the .04 reveal overlap. Match the authored bottom-left edge as pivot.
+    const depth=.34,width=shell.placement.closedLeaf.widthM,left=-width*.5;
+    const at=shell.placement.toWorld(left,depth,0),pivot=frame.sourceToRender(at.x,at.z,at.y);
+    const contact=prepareExteriorLeaf(leaf,pivot,view.frame.patchTransform(owner.tile));
+    const bytes=estimateGeometryBytes({mesh:contact.geometry}),memory=terrainAdmissionEstimate();
+    if(!streamingMemoryReservationFits(memory.cpuBytes,memory.gpuBytes,bytes,streamingBudget))return false;
+    const name="entranceHinge",created=uploadGeometry(contact.geometry,shell.entity,name,material);
+    const entity=shell.entity.findByName(name) as pc.Entity|null;
+    if(!created||!entity?.render){entity?.destroy();return false;}
+    entity.enabled=false;
+    entity.render.castShadows=detail?.render?.castShadows===true;
+    entity.setLocalPosition(pivot.x,pivot.y,pivot.z);
+    shell.exteriorHinge={entity,state:startRoomHinge(0,depth),left,depth,width,contact,frame:view.frame};
+    owner.bytes+=bytes;shell.bytes+=bytes;cachedGeometryBytes+=bytes;
+    caveDidUpload();
+    // Keep the original closed visual and contact until the next admitted
+    // index upload can atomically activate this prepared hinge.
+    return false;
+  }
+  const hinge=shell.exteriorHinge,point=shell.placement.fromWorld({...p,y:view.pose.feet.y});
+  if(hinge.frame!==view.frame){
+    const leaf=owner.residenceDoorLeaves?.get(source.interiorId);
+    if(!leaf)return false;
+    const tileFrame=new LocalRenderFrame(owner.tile.minX+owner.tile.size/2,owner.tile.minZ+owner.tile.size/2);
+    const at=shell.placement.toWorld(hinge.left,hinge.depth,0),pivot=tileFrame.sourceToRender(at.x,at.z,at.y);
+    hinge.contact=prepareExteriorLeaf(leaf,pivot,view.frame.patchTransform(owner.tile));
+    hinge.frame=view.frame;
+  }
+  hinge.state=startRoomHinge(point.inwardM,hinge.depth);
+  hinge.entity.setLocalEulerAngles(0,0,0);
   mesh.setIndices(split.remainder);
   mesh.update(pc.PRIMITIVE_TRIANGLES,false);
   uploadsThisFrame++;
@@ -2396,6 +2462,7 @@ function tryResidenceOpen(){
   if(road)road.instance.mesh=road.replacement;
   shell.road=undefined; // transferred, not another retained copy
   residenceOpenDraw={key:shell.key,serial:shell.serial,id:shell.id,mesh,original,road,walk,frame:view.frame,debugOnly:residenceDoorMode(source)==="debug"};
+  hinge.entity.enabled=true;
   if(shell.themedPacket&&owner.workerSeed===WORLD_SEED){
     const packet=shell.themedPacket;
     shell.themedPacket=undefined;
@@ -2592,6 +2659,23 @@ function currentCaveDraw(frame:LocalRenderFrame|undefined) {
   if(d.open&&(!d.shell?.enabled||!d.terrainCut||d.terrain.mesh!==d.terrainCut))return;
   return d;
 }
+/** Current frame's actual owner is checked by currentCaveDraw; only the
+ * witnessed mine's entrance hall retains its outward surface roster. */
+function currentMineLookout(){
+  const view=inspection,draw=view&&currentCaveDraw(view.frame);
+  if(!view||!draw?.mineLookout||deepSurfacePaused||
+     !mineLookoutNearHall(draw.mineLookout,draw.open,draw.motion?.currentSide(),draw.packet.local(view.pose.feet)))return;
+  return draw.mineLookout;
+}
+function currentMineLookoutUniforms(){
+  const scope=currentMineLookout();
+  if(!scope)return;
+  return mineLookoutUniforms(scope,renderFrame,k=>{
+    const tile=tileCache.get(k);
+    return Boolean(tile?.tile.size===2&&tile.kind==="detail"&&tile.workerSeed===WORLD_SEED&&tile.entity.enabled&&
+      tile.entity.findByName("terrain")?.enabled&&inspectionDetail?.get(k,tile.serial));
+  });
+}
 function caveApproaches(session:InspectionSession) {
   const result:Array<{target:CaveTarget;candidate:NonNullable<ReturnType<typeof caveSurfaceApproach>>}>=[];
   if(!session.pose.grounded||!inspectionDetail)return result;
@@ -2656,6 +2740,13 @@ function clearCaveDraw(){
   caveDraw=undefined;
   pendingCaveDoor=undefined;
   if(!d)return;
+  if(stairApertureDraw===d){
+    stairApertureDraw=undefined;stairApertureRebase=-1;
+    coarseTerrainMaterial?.setParameter("stairApertureOrigin",inactiveStairSkirt);
+  }
+  // This draw's dedicated coarse backdrop returns immediately to its stock
+  // map/FPS two-sided state on owner retirement, even before the next frame.
+  if(d.mineLookout&&coarseTerrainMaterial)coarseTerrainMaterial.cull=pc.CULLFACE_NONE;
   const owner=tileCache.get(d.target.key),current=owner?.serial===d.target.serial;
   if(d.open&&current){
     if(d.terrain.mesh===d.terrainCut)d.terrain.mesh=d.original;
@@ -2707,6 +2798,29 @@ function syncSunkenSkirtPresentation(){
   const active=current?.target.kind==="sunken-stair"&&current.open&&
     (current.motion?.currentSide()==="underground"||atOpenedThreshold)?current:undefined;
   const revision=renderFrame.stats.rebases;
+  // The fine mesh and contact were replaced atomically by currentCaveDraw.
+  // Background tiles do not own contact but are retained in desktop FPS and
+  // can paint over that actual hole. Clip them only while the exact stair
+  // owner is open, including its valid exterior approach.
+  const stairAperture=current?.target.kind==="sunken-stair"&&current.open?current:undefined;
+  // The two certified openings share the background-only signed rect writer.
+  // Mine visibility is admitted only with the current local native fine ring;
+  // withdrawal of that proof clears the mask even without a camera rebase.
+  const mineCut=currentMineLookoutUniforms();
+  // The exact committed shallow mine can sit below a coarse interpolated
+  // hillside. It is two-sided elsewhere because map coverage must remain
+  // complete, but a back-facing terrain triangle is never an exterior sky.
+  // Keep all true front-facing landscape and all depth-tested fine/medium
+  // terrain, shells and contacts. The same pinned native proof and hall
+  // admission that authorizes the signed cut also authorize this cull.
+  if(coarseTerrainMaterial)coarseTerrainMaterial.cull=mineCut?pc.CULLFACE_BACK:pc.CULLFACE_NONE;
+  const aperture=mineCut?current:stairAperture;
+  if(coarseTerrainMaterial&&(aperture!==stairApertureDraw||(aperture&&revision!==stairApertureRebase))){
+    stairApertureDraw=aperture;stairApertureRebase=revision;
+    const cut=mineCut??(stairAperture&&sunkenApertureUniforms(stairAperture.target.receipt,stairAperture.plan,renderFrame,stairAperture.packet.opening));
+    coarseTerrainMaterial.setParameter("stairApertureOrigin",cut?.origin??inactiveStairSkirt);
+    if(cut){coarseTerrainMaterial.setParameter("stairApertureInverse",cut.inverse);coarseTerrainMaterial.setParameter("stairApertureBounds",cut.bounds);}
+  }
   if(active===stairSkirtDraw&&(!active||revision===stairSkirtRebase))return;
   stairSkirtDraw=active;stairSkirtRebase=revision;
   const u=active&&sunkenSkirtUniforms(active.target.receipt,active.plan,renderFrame);
@@ -2732,15 +2846,37 @@ function syncCaveDoor(){
     }
     if(performance.now()<nextCaveSectionCheck)return;
     nextCaveSectionCheck=performance.now()+180;
-    const neighbours=new Set(nearbyCaveSections(d.plan,d.currentSection));
-    const order=d.plan.rooms.filter(r=>neighbours.has(r.id)).map(r=>({id:r.id,dist:Math.hypot(p.acrossM-r.point[0],p.inwardM-r.point[1])}))
-      .sort((a,b)=>a.dist-b.dist||compareText(a.id,b.id));
-    const nearest=order[0],current=order.find(x=>x.id===d.currentSection);
-    if(!nearest||!current||nearest.id===d.currentSection||nearest.dist+.60>=current.dist)return;
-    const selected=nearbyCaveSections(d.plan,nearest.id),signature=[...selected].sort().join("|");
-    if(signature===d.sectionSignature){d.currentSection=nearest.id;return;}
+    let sectionId:string,selected:readonly string[];
+    if(d.target.kind==="mine"){
+      // The installed grid (not Euclidean room proximity) identifies which
+      // section actually owns this floor. The three-link lookahead was
+      // committed before the entry opened; moving one room preloads the
+      // next window while both contact and visible geometry remain intact.
+      const native=d.themedSection.localGround(p.acrossM,p.inwardM,d.target.receipt.interiorId);
+      if(!native||native.owner===d.currentSection||!d.themedSection.loadedSectionIds.includes(native.owner))return;
+      sectionId=native.owner;
+      selected=streamedMineSections(d.plan,sectionId);
+    }else{
+      const neighbours=new Set(nearbyCaveSections(d.plan,d.currentSection));
+      const order=d.plan.rooms.filter(r=>neighbours.has(r.id)).map(r=>({id:r.id,dist:Math.hypot(p.acrossM-r.point[0],p.inwardM-r.point[1])}))
+        .sort((a,b)=>a.dist-b.dist||compareText(a.id,b.id));
+      const nearest=order[0],current=order.find(x=>x.id===d.currentSection);
+      if(!nearest||!current||nearest.id===d.currentSection||nearest.dist+.60>=current.dist)return;
+      sectionId=nearest.id;
+      selected=nearbyCaveSections(d.plan,sectionId);
+    }
+    if(!selected.includes(sectionId))return;
+    const signature=[...selected].sort().join("|");
+    if(signature===d.sectionSignature){d.currentSection=sectionId;return;}
+    // Don't rebuild a packet when even a free upload cannot be admitted.
+    // The old frontier remains a real physical blocker if the budget stalls.
+    if(!caveUploadBudget(0))return;
     const next=d.packet.section(selected);
-    if(!next?.contact.ground(view.pose.feet.x,view.pose.feet.z,d.target.receipt.interiorId,view.pose.feet.y+.03))return;
+    if(!next||next.loadedSectionKey!==signature||
+       !next.contact.ground(view.pose.feet.x,view.pose.feet.z,d.target.receipt.interiorId,view.pose.feet.y+.03))return;
+    if(d.target.kind==="mine"&&(next.localGround(p.acrossM,p.inwardM,d.target.receipt.interiorId)?.owner!==sectionId||
+       !mineStreamFootprintReady(view.pose.feet,INSPECTION_BODY.radiusM,
+         (x,z,reach)=>next.contact.ground(x,z,d.target.receipt.interiorId,reach))))return;
     const instance=d.shell?.render?.meshInstances[0],owner=tileCache.get(d.target.key),old=d.mesh;
     if(!instance||!owner||!old)return;
     const bytes=estimateGeometryBytes({mesh:next.geometry});
@@ -2748,10 +2884,12 @@ function syncCaveDoor(){
     const replacement=makeGeometryMesh(next.geometry);
     if(!replacement)return;
     const delta=bytes-d.sectionBytes;
+    // All preconditions are checked above. The single instance mesh and the
+    // matching physical/owner roster become current in the same JS turn.
+    instance.mesh=replacement;
     d.bytes+=delta;owner.bytes+=delta;cachedGeometryBytes+=delta;
     d.sectionBytes=bytes;d.mesh=replacement;d.contact=next.contact;d.themedSection=next;
-    d.currentSection=nearest.id;d.sectionSignature=signature;
-    instance.mesh=replacement;
+    d.currentSection=sectionId;d.sectionSignature=signature;
     if(old.refCount===0)old.destroy();
     caveDidUpload();
     return;
@@ -2789,9 +2927,10 @@ function syncCaveDoor(){
       structure=(owner.entity.findByName("structures") as pc.Entity|null)?.render?.meshInstances[0]?.mesh;
     if(!packet||!terrain?.mesh||!structure){fail();return;}
     if(!caveUploadBudget(packet.indexBytes))return;
+    const lookout=pending.kind==="mine"?prepareMineLookoutScope(pending.receipt,plan,owner.tile):undefined;
     d=caveDraw={target:pending,plan,packet,terrain,original:terrain.mesh,structure,open:false,
       bytes:packet.indexBytes,contact:packet.first.contact,themedSection:packet.first,sectionBytes:0,currentSection:plan.entranceId,
-      sectionSignature:[...packet.initial].sort().join("|"),surfaceEntranceEndM:undergroundEntranceEnd(plan)};
+      sectionSignature:[...packet.initial].sort().join("|"),surfaceEntranceEndM:undergroundEntranceEnd(plan),mineLookout:lookout};
     owner.bytes+=d.bytes;cachedGeometryBytes+=d.bytes;
   }
   if(!d.terrainCut){
@@ -2943,7 +3082,13 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
       ?{geometry:renderData.structures,ranges:next.data.inspectionGroundOverlays}:undefined;
     const roadCharge=candidateRoad?estimateGeometryBytes({mesh:candidateRoad.geometry}):0;
     const roadSource=roadCharge<=2*1024*1024?candidateRoad:undefined;
-    const bytes = estimateGeometryBytes(renderData)+(roadSource?roadCharge:0);
+    const residenceDoorLeaves=next.kind==="detail"&&next.tile.size===2&&next.workerSeed===WORLD_SEED&&inspectionDetail
+      ?new Map((next.data.residenceInteriorSources??[]).flatMap(source=>{
+        const leaf=source.closedLeafDetailRange&&retainResidenceLeaf(renderData.detail,source.closedLeafDetailRange);
+        return leaf?[[source.interiorId,leaf] as const]:[];
+      })):undefined;
+    const leafCharge=[...residenceDoorLeaves?.values()??[]].reduce((n,g)=>n+estimateGeometryBytes({mesh:g}),0);
+    const bytes = estimateGeometryBytes(renderData)+(roadSource?roadCharge:0)+leafCharge;
     const entity = new pc.Entity(next.tile.key),
       meshes: pc.Mesh[] = [];
     let streetlampPools:CachedTile["streetlampPools"];
@@ -3011,7 +3156,7 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
       marketDressing: next.data.marketDressing,poiDressing:next.data.poiDressing,streetDressing:next.data.streetDressing,civicDressing:next.data.civicDressing,cafeDressing:next.data.cafeDressing,frontageDressing,
       ...(next.workerSeed === WORLD_SEED && next.kind === "detail" && next.tile.size === 2
         && next.data.residenceInteriorSources?.length ? { residenceInteriorSources: next.data.residenceInteriorSources } : {}),
-      ...(next.data.residenceInteriorSources?.length ? {residenceDoorDetail:next.data.detail.indices} : {}),
+      ...(next.data.residenceInteriorSources?.length ? {residenceDoorDetail:next.data.detail.indices} : {}),residenceDoorLeaves,
       residenceRoadSource:roadSource,workerSeed:next.workerSeed,
       nativeAdaptive:next.natural?.replaced===true,
     });
@@ -4544,7 +4689,7 @@ async function start() {
   terrainMaterial = createTerrainMaterial(globe.surface);
   forestTerrainMaterial = createTerrainMaterial(globe.surface, true);
   midForestTerrainMaterial = createTerrainMaterial(globe.surface, true);
-  coarseTerrainMaterial = createTerrainMaterial(globe.surface);
+  coarseTerrainMaterial = createTerrainMaterial(globe.surface,false,true);
   // The world-wide emergency mesh is coverage behind detailed patches. Its
   // interpolated height must never occlude prepared ground while jobs run.
   coarseTerrainMaterial.depthWrite = false;
@@ -5406,7 +5551,7 @@ async function start() {
   const allowForestDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("forest-dressing")!=="off";
   function updateForestDemand(){
     const view=inspection;
-    if(!allowForestDressing||!view||!layers.nature||deepSurfacePaused||residenceOpenDraw||caveDraw?.motion?.currentSide()==="underground"){
+    if(!allowForestDressing||!view||!layers.nature||deepSurfacePaused||residenceOpenDraw||(caveDraw?.motion?.currentSide()==="underground"&&!currentMineLookout())){
       forestDemand=undefined;nextForestSurvey=0;return;
     }
     const now=performance.now();
@@ -5561,6 +5706,7 @@ async function start() {
     }):[];
     return exteriorThemedSources;
   }
+  let outwardMineCache:{scope:MineLookoutScope;exterior:readonly ThemedWorldSource[];outward:readonly ThemedWorldSource[]}|undefined;
   function updateThemedWorld(){
     const draw=currentCaveDraw(inspection?.frame);
     const underground=Boolean(draw?.open&&draw.motion?.currentSide()==="underground");
@@ -5569,7 +5715,17 @@ async function start() {
     if(source!==residenceSourceRoster[0])residenceSourceRoster=source?[source]:[];
     const inside=Boolean(source)||underground;
     const close=ready&&projectionTransition<=.001&&!bridgeInspectionAngle&&tileLayerVisible("closeDetail")&&view.halfHeight*CANONICAL_METRES_PER_SOURCE_UNIT<=90;
-    const sources=inside?residenceSourceRoster:updateThemedExterior(Boolean(close));
+    const lookout=underground&&currentMineLookout();
+    let sources:readonly ThemedWorldSource[];
+    if(lookout){
+      const exterior=updateThemedExterior(Boolean(close));
+      if(!outwardMineCache||outwardMineCache.scope!==lookout||outwardMineCache.exterior!==exterior)
+        outwardMineCache={scope:lookout,exterior,outward:mineLookoutExterior(lookout,exterior)};
+      sources=[...residenceSourceRoster,...outwardMineCache.outward];
+    }else{
+      outwardMineCache=undefined;
+      sources=inside?residenceSourceRoster:updateThemedExterior(Boolean(close));
+    }
     if(sources.length&&!themedRequested){
       themedRequested=true;
       void import("./themed-world-scene.ts").then(({createThemedWorldScene})=>{
@@ -6632,6 +6788,7 @@ async function start() {
         currentFrameUploads:uploadsThisFrame,
         physicsPilot:activePropsPilot?.pilot.report(),
         physicsReach:lastPilotPushProbe,
+        entranceHinge:residenceDraw?.exteriorHinge?{angle:residenceDraw.exteriorHinge.state.angle,visible:residenceDraw.exteriorHinge.entity.enabled&&residenceDraw.entity.enabled}:null,
         roomHinges:residenceDraw?[...residenceDraw.hinges].map(([key,h])=>({key,angle:h.state.angle,target:h.state.target,visible:h.entity.enabled&&residenceDraw!.entity.enabled})):[],
         opened:residenceOpenDraw?{id:residenceOpenDraw.id,key:residenceOpenDraw.key,serial:residenceOpenDraw.serial,clippedRoadTriangles:residenceOpenDraw.road?.triCount??0}:null,
         draw:residenceDraw?{id:residenceDraw.id,key:residenceDraw.key,
@@ -6643,6 +6800,8 @@ async function start() {
           mouth:d?.target.receipt.interiorId??pendingCaveDoor?.receipt.interiorId??null,
           geometryPrepared:Boolean(d?.terrainCut&&d?.shell),serial:d?.target.serial??null,surfacePaused:deepSurfacePaused,sunShadows:sun.light!.castShadows,
           pending:Boolean(pendingCaveDoor),failure:caveFailure?.receipt.interiorId??null,
+          lookout:currentMineLookout()?.mouth.interiorId??null,lookoutCoverageReady:Boolean(currentMineLookoutUniforms()),
+          lookoutCoarseBackfaceCull:coarseTerrainMaterial?.cull===pc.CULLFACE_BACK,
           candidates:inspection?caveApproaches(inspection).map(x=>({id:x.target.receipt.interiorId,d:x.candidate.distanceSquaredM})):[]};
       }} : {}),
       globeStarEvidence:()=>globe?.starEvidence(),

@@ -19,22 +19,33 @@ export function isSunkenStair(site:Pick<Site,"kind"|"variant">){
   return site.kind==="dungeon"&&Number.isInteger(site.variant)&&site.variant>=0&&((site.variant>>>4)%3)===0;
 }
 
+/** Forgotten Vaults use the same authored exterior gate and certified stepped shaft.
+ * Preserve their immutable archetype identity; only the existing geometry recipe is shared. */
+export function isForgottenVault(site:Pick<Site,"kind"|"variant">){
+  return site.kind==="dungeon"&&Number.isInteger(site.variant)&&site.variant>=0&&((site.variant>>>4)%3)===1;
+}
+
+/** Buried Gate uses the same authored stair, aperture and closed leaf as Sunken Stair. */
+export function isBuriedGate(site:Pick<Site,"kind"|"variant">){
+  return site.kind==="dungeon"&&Number.isInteger(site.variant)&&site.variant>=0&&((site.variant>>>4)%3)===2;
+}
+
 /** Keep the source gate and exterior approach. Candidate geometry remains fail-closed
  * until this full stair footprint can be clipped and installed by one live owner. */
 export function sunkenStairApproach(site:Site){
-  if(!isSunkenStair(site)||!site.code||![site.x,site.z,site.yaw,site.canonicalPosition.elevation].every(Number.isFinite))return;
+  if(!(isSunkenStair(site)||isForgottenVault(site)||isBuriedGate(site))||!site.code||![site.x,site.z,site.yaw,site.canonicalPosition.elevation].every(Number.isFinite))return;
   const metric=sourceUnitsPerMetreAt(site.z),c=Math.cos(site.yaw),s=Math.sin(site.yaw);
   const point=(acrossM:number,inwardM:number)=>{
     const z=inwardM+SUNKEN_STAIR_LEAF_OFFSET_M;
     return {x:wrapSourceX(site.x+(acrossM*c-z*s)*metric.x),z:site.z+(acrossM*s+z*c)*metric.z};
   };
   const anchor=point(0,0),owner=inspectionTile(anchor.x,anchor.z);
-  if(!owner)return;
+  if(!owner||inspectionTile(site.x,site.z)?.key!==owner.key)return;
   // Exactly the authored exterior approach and the full terrain cut. The
   // far end of the landing is already under an intact exterior roof.
   // All corners must share the same projected ground owner; the geometry
   // installation must separately prove clipped triangles and dry step support.
-  for(const a of [-WIDTH_M/2,WIDTH_M/2])for(const b of [-4,SUNKEN_STAIR_APERTURE_DEPTH_M]){
+  for(const a of [-WIDTH_M/2,0,WIDTH_M/2])for(const b of [-4,0,3.5,SUNKEN_STAIR_APERTURE_DEPTH_M]){
     const p=point(a,b);
     if(inspectionTile(p.x,p.z)?.key!==owner.key)return;
   }

@@ -3,6 +3,7 @@ import { CANONICAL_METRES_PER_SOURCE_UNIT, PLANET_RADIUS } from "./planet.ts";
 import { LON_SEGMENTS, LAT_SEGMENTS } from "./globe-view.ts";
 import { LIT_DIFFUSE_GLSL, LIT_DIFFUSE_WGSL, LIT_NORMAL_GLSL, LIT_NORMAL_WGSL, LIT_SPECULAR_GLSL, LIT_SPECULAR_WGSL, TERRAIN_APPLY_SHADOW_GLSL, TERRAIN_APPLY_SHADOW_WGSL, TERRAIN_SAVE_COLOR_GLSL, TERRAIN_SAVE_COLOR_WGSL, surfaceDetailChunks, type SurfaceDetailMode } from "./surface-detail.ts";
 
+import {SUNKEN_APERTURE_GLSL,SUNKEN_APERTURE_GLSL_DECL,SUNKEN_APERTURE_WGSL,SUNKEN_APERTURE_WGSL_DECL} from "./sunken-stair-aperture-shader.ts";
 import { WORLD_METAL_GLSL, WORLD_METAL_WGSL, WORLD_METAL_MODULATE_GLSL, WORLD_METAL_MODULATE_WGSL, WORLD_METAL_GLOSS_GLSL, WORLD_METAL_GLOSS_WGSL } from "./world-metal.ts";
 
 /** Lit world material (buildings, props): detail tints the albedo and bends the normal. */
@@ -89,7 +90,7 @@ export function localDetailWeight(halfHeight: number): number {
  * Complementary pixel coverage avoids translucent overlapping skirts/duplicate props.
  * With `detail`, the procedural surface detail (surface-detail.ts) is evaluated first in the same hook.
  */
-export function installLodCoverage(material: pc.StandardMaterial, detail?: SurfaceDetailMode) {
+export function installLodCoverage(material: pc.StandardMaterial, detail?: SurfaceDetailMode, coarseAperture=false) {
   const sd = detail ? surfaceDetailChunks(detail) : undefined;
   material.setParameter("lodCoverage", 1);
   material.setParameter("flatCoverage", 1);
@@ -98,15 +99,20 @@ export function installLodCoverage(material: pc.StandardMaterial, detail?: Surfa
     material.setParameter("sdSunDaylight", 1);
     material.setParameter("sdStrength", 1);
   }
-  material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("litUserDeclarationPS", "uniform float lodCoverage; uniform float flatCoverage;" + (sd?.glslDeclaration ?? "") + (detail==="lit" ? "float sdMetalFootprint = 1.0;" : ""));
-  material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("litUserMainStartPS", (sd?.glslMainStart ?? "") + `
+  if(coarseAperture){
+    material.setParameter("stairApertureOrigin",[0,0,0,0]);
+    material.setParameter("stairApertureInverse",[1,0,0,1]);
+    material.setParameter("stairApertureBounds",[0,0,0,0]);
+  }
+  material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("litUserDeclarationPS", "uniform float lodCoverage; uniform float flatCoverage;" + (sd?.glslDeclaration ?? "") + (detail==="lit" ? "float sdMetalFootprint = 1.0;" : "")+(coarseAperture?SUNKEN_APERTURE_GLSL_DECL:""));
+  material.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set("litUserMainStartPS", (sd?.glslMainStart ?? "") + (coarseAperture?SUNKEN_APERTURE_GLSL:"") + `
     float pixelNoise = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
     if (pixelNoise >= flatCoverage) discard;
     if ((lodCoverage >= 0.0 && pixelNoise >= lodCoverage) ||
         (lodCoverage < 0.0 && pixelNoise < -lodCoverage)) discard;
   `);
-  material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("litUserDeclarationPS", "uniform lodCoverage: f32; uniform flatCoverage: f32;" + (sd?.wgslDeclaration ?? "") + (detail==="lit" ? "var<private> sdMetalFootprint: f32 = 1.0;" : ""));
-  material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("litUserMainStartPS", (sd?.wgslMainStart ?? "") + `
+  material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("litUserDeclarationPS", "uniform lodCoverage: f32; uniform flatCoverage: f32;" + (sd?.wgslDeclaration ?? "") + (detail==="lit" ? "var<private> sdMetalFootprint: f32 = 1.0;" : "")+(coarseAperture?SUNKEN_APERTURE_WGSL_DECL:""));
+  material.getShaderChunks(pc.SHADERLANGUAGE_WGSL).set("litUserMainStartPS", (sd?.wgslMainStart ?? "") + (coarseAperture?SUNKEN_APERTURE_WGSL:"") + `
     let pixelNoise = fract(52.9829189 * fract(dot(floor(input.position.xy), vec2f(0.06711056, 0.00583715))));
     if (pixelNoise >= uniform.flatCoverage) { discard; }
     if ((uniform.lodCoverage >= 0.0 && pixelNoise >= uniform.lodCoverage) ||
@@ -115,7 +121,7 @@ export function installLodCoverage(material: pc.StandardMaterial, detail?: Surfa
 }
 
 /** Both sources are decoded display RGB. Detail is interpolated in linear light. */
-export function createTerrainMaterial(surface: pc.Texture, forestBlend = false): pc.StandardMaterial {
+export function createTerrainMaterial(surface: pc.Texture, forestBlend = false, coarseAperture=false): pc.StandardMaterial {
   const material = new pc.StandardMaterial();
   material.name = "Canonical surface";
   material.diffuse.set(0, 0, 0);
@@ -274,7 +280,7 @@ export function createTerrainMaterial(surface: pc.Texture, forestBlend = false):
   material.setParameter("stairSkirtOrigin",[0,0,0,0]);
   material.setParameter("stairSkirtInverse",[1,0,0,1]);
   material.setParameter("stairSkirtBounds",[0,0,0,0]);
-  installLodCoverage(material, "terrain");
+  installLodCoverage(material, "terrain",coarseAperture);
   material.update();
   return material;
 }

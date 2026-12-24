@@ -13,6 +13,7 @@ import {withoutCaveLeaf,type UndergroundMouthKind} from "./cave-open-packet.ts";
 import {buildCaveShell,CAVE_CELL_M} from "./cave-shell-mesh.ts";
 import {KERRAN_CAVE_TORCH_ID,bakeKerranCaveTorches,kerranTorchKeepout,planKerranCaveTorches} from "./kerran-cave-torch-pilot.ts";
 import {readStockMineTimber} from "./mine-shell-geometry.ts";
+import {streamedMineSections} from "./mine-route-plan.ts";
 import {shallowMineLanternRoute,planShallowMineLanterns,bakeShallowMineLanterns,mineWorkPropLightTier} from "./mine-lantern-pilot.ts";
 import {isMossVisualPilot,MOSS_TORCH,mossTorchDecoration} from "./moss-cave-visual.ts";
 import {buildCaveContact} from "./cave-shell-contact.ts";
@@ -59,6 +60,7 @@ export function prepareCaveMouthPacket(
   // load-bearing tunnel ceiling is below the outside ground.
   const opening={halfWidth:Math.min(mouth.widthM*.5-.10,1.55),depth:kind==="sunken-stair"?SUNKEN_STAIR_APERTURE_DEPTH_M:3.6,
     clearance:Math.min(mouth.heightM-.35,2.45),...(kind==="sunken-stair"?{profile:"sunken-stair" as const}:{})};
+  if(kind==="sunken-stair"&&opening.halfWidth!==1.55)return;
   // This first installation is atomic for one source owner. Refuse a
   // partial aperture spanning a different patch or a steep/invalid seam.
   for(const x of [-opening.halfWidth,0,opening.halfWidth])
@@ -77,7 +79,8 @@ export function prepareCaveMouthPacket(
   const collisionSource=captureInspectionTileSource(terrain.topVertexCount,opened);
   const collision=collisionSource&&buildInspectionNativeIndex(...collisionSource.layerArgs);
   if(!collision)return;
-  const initial=nearbyCaveSections(plan,plan.entranceId);
+  const initial=kind==="mine"?streamedMineSections(plan,plan.entranceId):nearbyCaveSections(plan,plan.entranceId);
+  if(!initial.length)return;
   const nativeKeepouts=caveNativeDressingKeepouts(kind,opened,tileFrame.local,opening);
   const authoredSections=new WeakMap<object,CaveDressingNativeFixtures>();
   const stockAshSections=new WeakSet<object>();
@@ -176,6 +179,6 @@ export function prepareCaveMouthPacket(
       localGround:installed.localGround,activeSolids:installed.contact.solids},commit,portalMovement);
   }
 
-  return {collision,terrain:opened.terrain,structures:opened.structures,first,section,local,movement,initial,dressing,ashDressing,
+  return {collision,terrain:opened.terrain,structures:opened.structures,opening:Object.freeze(opening),first,section,local,movement,initial,dressing,ashDressing,
     indexBytes:collision.estimatedBytes};
 }
