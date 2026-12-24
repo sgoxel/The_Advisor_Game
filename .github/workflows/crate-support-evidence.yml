@@ -1,8 +1,9 @@
-name: Millwell crate support evidence
+name: Millwell room readiness gate diagnostic
 on:
   pull_request:
     branches: [main]
     paths:
+      - 'src/main.ts'
       - 'src/medieval-prop-wood-variants.ts'
       - 'tests/medieval-prop-art.test.ts'
       - 'tests/fixtures/inspection/residence-open-local.mjs'
