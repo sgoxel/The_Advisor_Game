@@ -325,6 +325,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-034 — Diagnose missing nearby thematic props during ordinary FPS streaming](https://github.com/sgoxel/The_Advisor_Game/issues/1287)
 
+#### [WP-S010-005-035 - Add bread and cheese to Sleepy Cat tables](https://github.com/sgoxel/The_Advisor_Game/pull/1263)
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior
