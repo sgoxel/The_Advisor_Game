@@ -70,6 +70,8 @@ import {visibleForestVerge} from "./forest-verge-presentation.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {MEDIEVAL_WORLD_PROP_RECIPES} from "./medieval-world-prop-recipes.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
+import {borderTowerDressing,borderTowerDressingFloor} from "./border-watchtower-dressing.ts";
+import {borderTowerOwnsPoint,borderTowerDoorApproach} from "./border-watchtower-runtime.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
 import {beginDoorInspection,inspectionEntryPlanAt,type InspectionDoorCandidateReceipt} from "./inspection-entry-target.ts";
 import {INSPECTION_BODY,inspectionWheelAction,lookInspection,lookTouchInspection,stepInspection,inspectionStepDuration,type InspectionCollision,type InspectionPose,type InspectionKeys} from "./inspection-locomotion.ts";
@@ -461,6 +463,8 @@ type CachedTile = {
   fpsForest?: {treeCount:number; replacement:pc.Entity; replacementBytes:number;trunks?:readonly FpsTrunkReceipt[]};
   noFpsForest?:boolean;
   inspectionSource?:InspectionTileSource;
+  inspectionBorderTower?:TileGeometry["inspectionBorderTower"];
+  inspectionBorderGate?:TileGeometry["inspectionBorderGate"];
   caveSource?:{data:TileGeometry;topVertices:number;bytes:number};
   kind: TileJobKind;
   tile: Tile;
@@ -932,6 +936,7 @@ function offerInspection(touch=false, startup=false){
     frame, tileAtSource:p=>inspectionTile(p.x,p.z), neighbourhood:inspectionHalo,
     index(tile){
       const r=tileCache.get(tile.key);
+      if((r?.inspectionBorderTower||r?.inspectionBorderGate)&&!r.entity.findByName("structures")?.enabled)return;
       if(caveDraw?.open&&caveDraw.target.key===tile.key&&currentCaveDraw(frame)===caveDraw)
         return caveDraw.packet.collision;
       return r?.entity.enabled&&r.kind==="detail"&&r.tile.size===2&&r.workerSeed===WORLD_SEED
@@ -953,6 +958,13 @@ function offerInspection(touch=false, startup=false){
       if(owner?.serial!==open.serial||!owner.entity.enabled||owner.workerSeed!==WORLD_SEED||
         !owner.entity.findByName("detail")?.enabled||!inspectionDetail?.get(open.key,open.serial))return;
       return open.walk;
+    },
+    stackedStructure(p){
+      const tile=inspectionTile(p.x,p.z),row=tile&&tileCache.get(tile.key),r=row?.inspectionBorderTower;
+      if(!tile||!r||r.nativeOwner!==tile.key||!row?.entity.enabled||row.kind!=="detail"||row.tile.size!==2||
+        row.workerSeed!==WORLD_SEED||!row.entity.findByName("structures")?.enabled||!inspectionDetail.get(tile.key,row.serial)||
+        !borderTowerOwnsPoint(r,p.x,p.z)&&!borderTowerDoorApproach(r,p.x,p.z))return;
+      return {owner:r.id,tileKey:r.nativeOwner,foundationYM:r.foundationYM,inside:borderTowerOwnsPoint(r,p.x,p.z)};
     },
     classifySupport(p){
       const s=finalSurfaceAt(p.x,p.z);
@@ -3286,6 +3298,8 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
       bytes,
       serial: uploadSerial,
       billboardInput,inspectionSource,caveSource,
+      inspectionBorderTower:inspectionSource?next.data.inspectionBorderTower:undefined,
+      inspectionBorderGate:inspectionSource?next.data.inspectionBorderGate:undefined,
       chimneyMouths: next.data.chimneyMouths,streetlampPools,
       fieldCropFields: next.data.fieldCropFields,
       marketDressing: next.data.marketDressing,poiDressing:next.data.poiDressing,streetDressing:next.data.streetDressing,civicDressing:next.data.civicDressing,cafeDressing:next.data.cafeDressing,frontageDressing,
@@ -5802,6 +5816,24 @@ async function start() {
     if(props.length&&(draw.themed?.props!==props||draw.themed.residenceLightRoom!==room))draw.themed={id:"residence/"+draw.id,serial:draw.serial,props,residenceLightRoom:room};
     return draw.themed;
   }
+  let towerDressingCache:{key:string;index:object;source:ThemedWorldSource|undefined}|undefined;
+  function verifiedBorderTowerSource(){
+    const v=inspection;
+    if(!v?.pose.grounded){return towerDressingCache=undefined;}
+    const q=inspectionViewPoint(v.frame,v.pose),tile=inspectionTile(q.x,q.z),row=tile&&tileCache.get(tile.key),r=row?.inspectionBorderTower;
+    const index=row&&inspectionDetail?.get(row.tile.key,row.serial);
+    if(!r||!row||!index||!row.entity.enabled||!row.entity.findByName("structures")?.enabled||row.workerSeed!==WORLD_SEED){return towerDressingCache=undefined;}
+    const floor=borderTowerDressingFloor(r,{...q,y:v.pose.feet.y});
+    if(floor===undefined){return towerDressingCache=undefined;}
+    const key=row.serial+":"+r.id+":"+floor;
+    if(towerDressingCache?.key===key&&towerDressingCache.index===index)return towerDressingCache.source;
+    const frame=new LocalRenderFrame(row.tile.minX+row.tile.size/2,row.tile.minZ+row.tile.size/2);
+    const source=borderTowerDressing(r,row.serial,floor,(x,z,owner,reach)=>{
+      const at=frame.sourceToRender(x,z);
+      return index.stackedSupport(at.x*CANONICAL_METRES_PER_SOURCE_UNIT,at.z*CANONICAL_METRES_PER_SOURCE_UNIT,owner,reach);
+    });
+    towerDressingCache={key,index,source};return source;
+  }
   const allowCityDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("city-dressing")!=="off";
   function frontageReady(t:CachedTile,row:ResidenceFrontageReceipt){
     const ready=(k:string)=>{
@@ -5923,7 +5955,8 @@ async function start() {
   function updateThemedWorld(){
     const draw=currentCaveDraw(inspection?.frame);
     const underground=Boolean(draw?.open&&draw.motion?.currentSide()==="underground");
-    const source=underground?verifiedOpenUndergroundSource(draw):verifiedOpenResidenceSource();
+    const tower=!underground?verifiedBorderTowerSource():undefined;
+    const source=underground?verifiedOpenUndergroundSource(draw):verifiedOpenResidenceSource()??tower;
     if(!underground)cachedCaveThemed=undefined;
     if(source!==residenceSourceRoster[0])residenceSourceRoster=source?[source]:[];
     const inside=Boolean(source)||underground;
@@ -5937,7 +5970,7 @@ async function start() {
       sources=[...residenceSourceRoster,...outwardMineCache.outward];
     }else{
       outwardMineCache=undefined;
-      sources=inside?residenceSourceRoster:updateThemedExterior(Boolean(close));
+      sources=tower&&source===tower?[...residenceSourceRoster,...updateThemedExterior(Boolean(close))]:inside?residenceSourceRoster:updateThemedExterior(Boolean(close));
     }
     if(sources.length&&!themedRequested){
       themedRequested=true;

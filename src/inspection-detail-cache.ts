@@ -21,7 +21,7 @@ export function captureInspectionTileSource(topVertices:number,data:TileGeometry
   const residenceLeaves=data.residenceInteriorSources?.flatMap(s=>s.closedLeafDetailRange ?
     [[...s.closedLeafDetailRange,s.interiorId] as const] : []).sort((a,b)=>a[0]-b[0]);
   const solid:Layers[2][number][]=[{...data.structures,groundOverlays:renderOnly,
-    stairTreads:data.inspectionStairTreads,bridgeTops:data.inspectionBridgeTops},{...data.detail,stairTreads:data.inspectionRailTreads,residenceLeaves}];
+    stairTreads:data.inspectionStairTreads,bridgeTops:data.inspectionBridgeTops,stackedTops:data.inspectionTowerTops},{...data.detail,stairTreads:data.inspectionRailTreads,residenceLeaves}];
   if(data.residenceGlass)solid.push(data.residenceGlass);
   const close=data.closeDetail,drawOnly=data.inspectionRing14Contact,overlays=data.inspectionCloseGroundOverlays;
   const cornCrates=data.inspectionCornGroundCrateContact;
@@ -32,10 +32,10 @@ export function captureInspectionTileSource(topVertices:number,data:TileGeometry
     solid.push(retained);
   }else if(close)solid.push({...close,groundOverlays:overlays});
   // Keep only position/index buffers and provenance, not normals, UVs or entity instances.
-  const select=({positions,indices,groundOverlays,stairTreads,bridgeTops,residenceLeaves}:Layers[2][number])=>({positions,indices,groundOverlays,stairTreads,bridgeTops,residenceLeaves});
+  const select=({positions,indices,groundOverlays,stairTreads,bridgeTops,stackedTops,residenceLeaves}:Layers[2][number])=>({positions,indices,groundOverlays,stairTreads,bridgeTops,stackedTops,residenceLeaves});
   const ground={...select(data.terrain),surfaceRanges:data.inspectionTerrainTops},shapes=solid.map(select);
   const charge=[ground,...shapes].reduce((n,m)=>n+m.positions.byteLength+m.indices.byteLength+
-    ((m.groundOverlays?.length??0)+(m.stairTreads?.length??0)+(m.bridgeTops?.length??0)+(m.residenceLeaves?.length??0))*48,256)+(ground.surfaceRanges?.length??0)*48;
+    ((m.groundOverlays?.length??0)+(m.stairTreads?.length??0)+(m.bridgeTops?.length??0)+(m.stackedTops?.length??0)+(m.residenceLeaves?.length??0))*48,256)+(ground.surfaceRanges?.length??0)*48;
   return {layerArgs:[ground,topVertices,shapes,SCALE],charge};
 }
 

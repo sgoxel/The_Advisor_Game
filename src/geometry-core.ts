@@ -47,6 +47,10 @@ export type Geometry = {
 export type StructureSurfaceRange = readonly [start:number,end:number];
 export type OwnedBridgeTopRange = readonly [start:number,end:number,roadCode:string];
 export type TileGeometry = {
+  /** Exact upward tower triangles from the same native structure packet. */
+  inspectionTowerTops?: readonly OwnedBridgeTopRange[];
+  inspectionBorderTower?: import("./border-watchtower-runtime.ts").BorderTowerPacketReceipt;
+  inspectionBorderGate?: import("./border-gate-frame-runtime.ts").BorderGatePacketReceipt;
   /** Exact refined structure triangles, never rails or terrain. */
   inspectionBridgeTops?: readonly OwnedBridgeTopRange[];
   /** Visible bridge fascia and underside, not additional inspection solids. */
