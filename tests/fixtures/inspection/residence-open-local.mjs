@@ -126,7 +126,7 @@ try{
  report.native=await page.evaluate(()=>advisorWorld.inspectionEvidence());
  assert.equal(report.proof.draw.id,report.proof.last.id);
  assert(Number.isInteger(report.proof.draw.serial)&&report.proof.draw.bytes>0);
- if(!briar)await page.screenshot({path:out+"/door-exterior.png",timeout:35000});
+ if(!briar&&!crate)await page.screenshot({path:out+"/door-exterior.png",timeout:35000});
  report.stage="door-action";
  if(!early){
    assert.equal(report.proof.opened,null);
@@ -147,7 +147,7 @@ try{
  report.access=access;
  assert.equal(report.opened.serial,report.proof.draw.serial);
  assert(report.opened.clippedRoadTriangles>0,"real active structure mesh must contain the clipped overlay");
- if(!briar)await page.screenshot({path:out+"/door-open.png",timeout:35000});
+ if(!briar&&!crate)await page.screenshot({path:out+"/door-open.png",timeout:35000});
  if(briar){
    assert.equal(report.proof.last.storeys,2);
    assert.equal(report.proof.last.stairs,1);
@@ -231,13 +231,24 @@ try{
  assert(door&&start);
  const dx=start.x-door.x,dz=start.z-door.z,n=dx*dx+dz*dz;
  assert(n>0);
+ // Software renderer can advance far less than one simulation second in
+ // several wall seconds. Bound the actual movement time as well as the wall
+ // watchdog, and retain the identical grounded threshold predicate.
+ const motionStart=await page.evaluate(()=>advisorWorld.inspectionEvidence().movementSeconds);
  await page.keyboard.down("KeyW");
  try{
-   await until(({door,dx,dz,n})=>{
+   await until(({door,dx,dz,n,crate,motionStart})=>{
      const s=advisorWorld.inspectionEvidence(),p=s.source;
-     return p&&s.pose?.grounded&&((p.x-door.x)*dx+(p.z-door.z)*dz)/n<-.32;
-   },{door,dx,dz,n},9500);
+     return p&&s.pose?.grounded&&(((p.x-door.x)*dx+(p.z-door.z)*dz)/n<-.32||
+       (crate&&s.movementSeconds-motionStart>=3));
+   },{door,dx,dz,n,crate,motionStart},crate?90000:9500);
  }finally{await page.keyboard.up("KeyW");}
+ if(crate){
+   const last=await page.evaluate(()=>advisorWorld.inspectionEvidence());
+   const p=last.source;
+   assert(p&&last.pose?.grounded&&((p.x-door.x)*dx+(p.z-door.z)*dz)/n<-.32,
+     "ordinary threshold must be crossed while grounded within 3 seconds of actual movement");
+ }
  report.walk=await page.evaluate(()=>advisorWorld.inspectionEvidence());
  assert.equal(report.walk.projection,"perspective");
  assert(Math.abs(report.walk.pose.feet.y-report.native.pose.feet.y)<.1);
@@ -251,7 +262,14 @@ try{
    assert(report.crate&&report.crate.damage==="intact");
    assert(Number.isFinite(report.crate.centreM[1]));
  }
- await page.screenshot({path:out+"/walk-inside.png",timeout:35000});
+ if(crate){
+   // Only capture the requested room/prop scene after the actual mount.
+   // Intermediate screenshots are not evidence of the crate or the room.
+   const cdp=await context.newCDPSession(page);
+   const capture=await cdp.send("Page.captureScreenshot",{format:"png",fromSurface:true,captureBeyondViewport:false});
+   await writeFile(out+"/walk-inside.png",Buffer.from(capture.data,"base64"));
+   await cdp.detach();
+ }else await page.screenshot({path:out+"/walk-inside.png",timeout:35000});
  report.stage="walk-inside-diagnostic";
  assert.deepEqual(report.errors,[]);
  }

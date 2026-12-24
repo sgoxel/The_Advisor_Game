@@ -5,6 +5,7 @@ on:
     paths:
       - 'src/medieval-prop-wood-variants.ts'
       - 'tests/medieval-prop-art.test.ts'
+      - 'tests/residence-upload-priority.test.ts'
       - 'tests/fixtures/inspection/residence-open-local.mjs'
       - '.github/workflows/crate-support-evidence.yml'
 permissions:

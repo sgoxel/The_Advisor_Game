@@ -79,6 +79,24 @@ export function streamingBudgetForViewport(
   return STREAMING_BUDGETS[streamingDeviceClassForViewport(width, height)];
 }
 
+/** A ready local residence has one early chance at the same shared upload
+ * slot; the actual draw still decides owner, plan, ground, memory and budget.
+ * Existing/open interiors and cave priority retain normal scheduling. */
+export function offerReadyResidenceDrawFirst(
+  groundedInspection:boolean,hasExistingDraw:boolean,hasPrewarmWitness:boolean,cavePriority:boolean,
+):boolean{
+  return groundedInspection&&!hasExistingDraw&&hasPrewarmWitness&&!cavePriority;
+}
+
+/** A player's already-pending exterior door gets the same early offer
+ * once its shell exists. The real door function revalidates reach, owner,
+ * frame, road preparation and collision before any bounded upload. */
+export function offerPendingResidenceDoorFirst(
+  groundedInspection:boolean,hasExistingDraw:boolean,hasMatchingPendingIntent:boolean,cavePriority:boolean,
+):boolean{
+  return groundedInspection&&hasExistingDraw&&hasMatchingPendingIntent&&!cavePriority;
+}
+
 export type GeometryBufferSet = Record<
   string,
   {
