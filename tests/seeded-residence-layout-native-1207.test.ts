@@ -1,3 +1,4 @@
+import {residenceFootSupport} from "../src/residence-foot-support.ts";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import test from "node:test";
@@ -128,7 +129,7 @@ for(const site of witnesses)test("actual seeded "+site.style+" layout "+site.nam
   assert.equal(oldRows.length,4);assert.deepEqual(props.slice(0,4).map(r=>[r.id,r.recipe]),oldRows.map(r=>[r.id,r.recipe]));
   for(let k=0;k<2;k++)assert(props[k].centerM.every((n,i)=>Math.abs(n-oldRows[k].centerM[i])<.00001),"retained exact floor prop position");
   assert(Math.abs(props[2].centerM[2]-7.42)<.00001,"hutch relocated 0.4524m beyond sweep, stable ID");
-  assert.equal(props.length,5);assert.equal(props[4].roomKey,rp.rooms[2].id);assert.equal(props[4].recipe.key,"travel-trunk");
+  assert(props.length>=5);assert.equal(props[4].roomKey,rp.rooms[2].id);assert.equal(props[4].recipe.key,"travel-trunk");
   assert.equal(props[3].supportKey,"native-work-front-wall/rear-face");
   assert.deepEqual(planGenericHomeDressing({tile,source:home,packet:p,installed:stamp,opened:stamp,access,inventory:{stamp,complete:true,fixtures:[props[3].bounds]}}),[],"occupied mount cannot silently drop an object while granting migrated roster");
   const g=p.mesh.geometry,idx=g.indices.slice();
@@ -138,6 +139,33 @@ for(const site of witnesses)test("actual seeded "+site.style+" layout "+site.nam
   assert(Math.abs(props[3].bounds.z0-3.105)<.00001);
   assert.deepEqual(props.map(r=>r.id),planGenericHomeDressing({tile,source:home,packet:other,installed:stamp,opened:stamp,access,inventory:{stamp,complete:true,fixtures:[]}}).map(r=>r.id));
   assert.deepEqual(chooseSeededResidenceLayout(seed,home,w,d,h,layoutFacts),chooseSeededResidenceLayout(seed,home,w,d,h,{identity:{...identity},zone:layoutFacts.zone}));
+ }
+ // Exact source-side original primary IDs and room set quotas. Existing
+ // receipts must remain first and unchanged; scoped room generation must not
+ // reroll them or synthesize a neighboring room's furniture.
+ const expectedProps={"Hearthbrook House":9,"Moss House":6,"Mossford House":7,"Crowwright House":7}[site.name];
+ assert.equal(props.length,expectedProps);
+ const baseSlots=site.name==="Moss House"?["rect-wall/-1/2","rect-wall/-1/0","rect-wall/-1/0"]:
+   site.name==="Mossford House"?["rect-wall/-1/0","rect-wall/-1/0","rect-wall/1/0"]:
+   ["rect-wall/1/0","rect-wall/1/0","rect-wall/1/2"];
+ if(site.name!=="Hearthbrook House")assert.deepEqual(props.slice(0,3).map(r=>r.id),
+   baseSlots.map((slot,i)=>JSON.stringify(["home-dressing-v1",seed,home.interiorId,rp.rooms[i].id,0,slot])));
+ for(const type of ["trestle-table","carved-chair","sleeping-pallet"] as const)assert(props.some(r=>r.recipe.key===type),site.name+" "+type);
+ const supplements=props.filter(r=>r.slotKey.startsWith("room-set/"));
+ assert(supplements.length===props.length-(site.name==="Hearthbrook House"?5:3));
+ for(const extra of supplements){
+   assert(extra.storey===0&&extra.bounds.y0===0);
+   assert.equal(residenceFootSupport(p.shell,extra.centerM[0],extra.centerM[2],{minYM:-.001,maxYM:.001}),0);
+   const geometry=themedArtGeometry({family:"residence",kind:extra.recipe.key,variant:extra.recipe.condition==="maintained"?0:1});
+   assert(geometry&&geometry.triangles<=extra.recipe.maxTriangles);
+   assert.deepEqual(geometry.sizeM,extra.recipe.sizeM);
+   const room=rp.rooms.find(r=>r.id===extra.roomKey)!;
+   assert(extra.bounds.x0>room.lateral![0]&&extra.bounds.x1<room.lateral![1]&&extra.bounds.z0>room.near&&extra.bounds.z1<room.far);
+   for(const other of props.filter(r=>r.id!==extra.id))assert(extra.bounds.x1<=other.bounds.x0||extra.bounds.x0>=other.bounds.x1||extra.bounds.z1<=other.bounds.z0||extra.bounds.z0>=other.bounds.z1||extra.bounds.y1<=other.bounds.y0||extra.bounds.y0>=other.bounds.y1,"no intersecting fixture");
+ }
+ for(const room of rp.rooms){
+   assert.deepEqual(planGenericHomeDressing({tile,source:home,packet:other,installed:stamp,opened:stamp,access,roomKeys:new Set([room.id]),inventory:{stamp,complete:true,fixtures:[]}}),
+    props.filter(r=>r.roomKey===room.id),"same room receipts after reload, never regenerate neighboring rooms");
  }
  const calls:string[][]=[];
  const streamed=createResidenceDressingStream(p,home.interiorId,roomKeys=>{

@@ -1,3 +1,5 @@
+import {buildWindowWallFaces,residenceWindowPlan} from "./residence-window-plan.ts";
+import {roomDoorPoint} from "./residence-door-frame.ts";
 import {HEARTHBROOK_FURNISHED_HOME,HEARTHBROOK_FURNISHED_TILE} from "./residence-seeded-layout.ts";
 import {rectangularCirculationBounds} from "./residence-circulation-bounds.ts";
 import {IRONLEY_COMPACT_ACTOR,IRONLEY_COMPACT_HOME,IRONLEY_COMPACT_SEED,IRONLEY_COMPACT_TILE} from "./residence-room-plan.ts";
@@ -5,7 +7,7 @@ import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE,wrapSourceX} from "./planet.ts
 import {LocalRenderFrame} from "./render-frame.ts";
 import {residenceCondition,MILLWELL_PILOT_ID} from "./residence-lived-in-plan.ts";
 import {BRIAR_ROUND_STOOL_VISUAL} from "./briar-round-stool-art.ts";
-import {residenceDressingRecipe} from "./residence-dressing-art.ts";
+import {residenceDressingRecipe,type ResidenceDressingKind} from "./residence-dressing-art.ts";
 import type {ResidenceEntryWorldPoint} from "./residence-entry-placement.ts";
 import type {ResidenceInteriorSource} from "./residence-interior-source.ts";
 import type {buildResidenceTileShell} from "./residence-tile-shell.ts";
@@ -456,6 +458,86 @@ function rectangularDressing(input:GenericHomeDressingInput,owner:GenericHomeSta
     if([worldCenter,worldFront].every(v=>finite(v.x,v.y,v.z)))out.push({...row,owner,sceneCenterM,worldCenter,worldFront});
   }
  }
+ return enrichRectangularDressing(input,owner,panels,program,base,out);
+}
+
+type SupplementalSlot=Readonly<{kind:ResidenceDressingKind;zone:DressingSlot["zone"]}>;
+/** Append at most two purpose-specific objects to independently streamed
+ * rooms, never reroll an existing placement. Use measured floor panels and
+ * conservatively reserve the entire door sweep AND an actual walking target
+ * beyond its opening; no speculative wall shelves or decorative obstacles. */
+function enrichRectangularDressing(input:GenericHomeDressingInput,owner:GenericHomeStamp,
+ panels:readonly {rect:Rect;key:string;lift:number}[],program:NonNullable<ReturnType<typeof rectangularCirculationBounds>>,
+ base:readonly DressingExclusion[],original:readonly GenericHomeDressingReceipt[]):readonly GenericHomeDressingReceipt[]{
+ const {packet:p,source,inventory}=input,plan=p.shell.roomPlan,roof=p.shell.clearHeightM;
+ if(!plan||!inventory)return original;
+ const out=[...original];
+ // The original generic planner preserves an entire .68m window-perimeter
+ // zone. New low furniture may approach it only when this same native source
+ // owns the actual authored thick window band and its measured sill is high
+ // enough. Keep conservative full-height exclusions otherwise.
+ const windows=source.hasWindowOpenings&&source.authoredWallHeightM?
+   residenceWindowPlan(2*source.halfWidthM,2*source.halfDepthM,source.authoredWallHeightM,1,source.openingWidthM,source.openingHeightM):undefined;
+ const sill=windows&&buildWindowWallFaces(windows,source.openingWidthM,source.openingHeightM)?
+   Math.min(...windows.windows.map(w=>w.bottom))-.10:0;
+ const protectedBase=sill>0?base.map(e=>e.kind==="window"?{...e,bounds:{...e.bounds,y0:sill}}:e):base;
+ for(const part of program.rooms){
+  if(input.roomKeys&&!input.roomKeys.has(part.id))continue;
+  const purpose=plan.rooms.find(r=>r.id===part.id)?.purpose,rect=part.rect;
+  const existing=out.filter(r=>r.roomKey===part.id);
+  if(!existing.length||existing.length>=4)continue;
+  const recipes:readonly SupplementalSlot[]=purpose==="shared-living"?[{kind:"trestle-table",zone:"living"},{kind:"carved-chair",zone:"living"}]:
+    purpose==="sleeping"?[{kind:"sleeping-pallet",zone:"sleeping"}]:
+    purpose==="trade-storage"?[{kind:"food-hutch",zone:"larder"},{kind:"travel-trunk",zone:"living"}]:
+    purpose==="storage"?[{kind:"travel-trunk",zone:"living"}]:
+    purpose==="tool-storage"?[{kind:"hearth-tool-basket",zone:"hearth-side"}]:[];
+  const own={roomKey:part.id,storey:0},proof=panels.map(s=>({...s,rect:clip(s.rect,rect)})).filter(s=>goodRect(s.rect));
+  const supports:DressingSupport[]=proof.map(s=>({...own,key:s.key,kind:"floor",y:0,contact:physicalVolume(s.rect,0,roof)}));
+  const route: DressingExclusion[]=[];
+  const portal=plan.partitions.find(d=>d.rooms[1]===part.id);
+  if(portal){
+   const mid=(portal.opening.left+portal.opening.right)*.5,first=roomDoorPoint(portal,mid,1.35),inside=contains(rect,[first.x,first.z,first.x,first.z])?first:roomDoorPoint(portal,mid,-1.35);
+   const start=roomDoorPoint(portal,mid,0);
+   route.push({kind:"passage",bounds:physicalVolume([Math.min(start.x,inside.x)-.39,Math.min(start.z,inside.z)-.39,Math.max(start.x,inside.x)+.39,Math.max(start.z,inside.z)+.39],0,roof)});
+  }
+  for(const recipe of recipes){
+   if(out.filter(r=>r.roomKey===part.id).length>=4||existing.some(r=>r.recipe.key===recipe.kind))continue;
+   const room:DressingRoom={key:part.id,storey:0,bounds:physicalVolume(rect,0,roof),zones:[recipe.zone],condition:residenceCondition(source.interiorId)};
+   const anchors:DressingSlot[]=[];
+   // Deterministic small candidate set ranked by room edges, not random
+   // frame-dependent placement. Larger pallets try longitudinal axes first.
+   const fractions=[.15,.85,.32,.68,.50];
+   for(const [a,fx] of fractions.entries())for(const [b,fz] of fractions.entries()){
+    const x=rect[0]+fx*(rect[2]-rect[0]),z=rect[1]+fz*(rect[3]-rect[1]),panel=proof.find(s=>contains(s.rect,[x,z,x,z]));
+    if(!panel)continue;
+    for(const direction of [0,1] as const)anchors.push({...own,key:"room-set/"+recipe.kind+"/"+a+"/"+b+"/"+direction,supportKey:panel.key,x,y:0,z,direction,priority:100-a*10-b*2-direction,zone:recipe.zone,allowed:[recipe.kind]});
+   }
+   if(recipe.kind==="carved-chair"){
+    const table=out.find(r=>r.roomKey===part.id&&r.recipe.key==="trestle-table");
+    if(table){
+     const [x,,z]=table.centerM,b=table.bounds,gap=.43;
+     const seats=[[x,b.z0-gap,0],[b.x0-gap,z,1],[x,b.z1+gap,2],[b.x1+gap,z,3]] as const;
+     for(const [i,[sx,sz,direction]] of seats.entries()){
+      const panel=proof.find(s=>contains(s.rect,[sx,sz,sx,sz]));if(!panel)continue;
+      anchors.push({...own,key:"room-set/table-seat/"+i,supportKey:panel.key,x:sx,y:0,z:sz,direction,priority:200-i,zone:recipe.zone,allowed:[recipe.kind]});
+     }
+    }
+   }
+   // Opposite-wall lengthwise pallet alternatives for short, wide side
+   // rooms. Still within the 64-slot planner cap and all real sweep guards.
+   if(recipe.kind==="sleeping-pallet")for(const [i,fx] of [.23,.77].entries())for(const [j,fz] of [.17,.83,.27,.73].entries()){
+    const x=rect[0]+fx*(rect[2]-rect[0]),z=rect[1]+fz*(rect[3]-rect[1]),panel=proof.find(s=>contains(s.rect,[x,z,x,z]));
+    if(panel)anchors.push({...own,key:"room-set/pallet-edge/"+i+"/"+j,supportKey:panel.key,x,y:0,z,direction:1,priority:40-i*4-j,zone:recipe.zone,allowed:[recipe.kind]});
+   }
+   const fixtures:DressingExclusion[]=[...inventory.fixtures,...out.map(r=>r.bounds)].map(bounds=>({kind:"fixture",bounds}));
+   const [row]=planResidenceThemedDressing({seed:owner.seed,interiorId:owner.interiorId,room,supports,anchors,limit:1,exclusions:[...protectedBase,...route,...fixtures]});
+   if(!row)continue;
+   const lift=proof.find(s=>s.key===row.supportKey)?.lift;if(lift===undefined)continue;
+   const [x,y,z]=row.centerM,sceneCenterM=[x,y+lift,z] as const,worldCenter=p.placement.toWorld(x,z,y+lift);
+   const worldFront=p.placement.toWorld(x+Math.sin(row.yawRad),z+Math.cos(row.yawRad),y+lift);
+   if([worldCenter,worldFront].every(v=>finite(v.x,v.y,v.z)))out.push({...row,owner,sceneCenterM,worldCenter,worldFront});
+  }
+ }
  return out;
 }
 
@@ -506,5 +588,6 @@ function hearthbrookFurnishedDressing(input:GenericHomeDressingInput,owner:Gener
  }
  // This named migration is an atomic five-item proof. Validate every native
  // support and historical receipt before exposing only the requested room.
- return input.roomKeys?out.filter(r=>input.roomKeys!.has(r.roomKey)):out;
+ const enriched=enrichRectangularDressing(input,owner,[measured],program,base,out);
+ return input.roomKeys?enriched.filter(r=>input.roomKeys!.has(r.roomKey)):enriched;
 }
