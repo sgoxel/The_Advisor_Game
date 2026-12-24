@@ -1,5 +1,5 @@
 import {seededResidenceLayoutPilot} from "./residence-seeded-layout.ts";
-import {roomDoorCoordinates,roomDoorPoint,roomDoorPlayer,roomDoorApproach} from "./residence-door-frame.ts";
+import {roomDoorCoordinates,roomDoorPoint,roomDoorPlayer,selectReachableRoomDoor} from "./residence-door-frame.ts";
 import type {RoomPartition} from "./residence-room-plan.ts";
 import {ASH_DUNGEON_ID,ASH_DUNGEON_SECTION} from "./ash-dungeon-dressing.ts";
 import {undergroundEntranceEnd,pauseSurfacePresentation} from "./underground-surface-presentation.ts";
@@ -2248,18 +2248,16 @@ function reachableInteriorDoor(view:InspectionSession,aimed=false){
   const [left,near,right,far]=draw.room;
   if(Math.abs(p.aboveFloorM)>.10||p.acrossM<=left||p.acrossM>=right||
      p.inwardM<=near||p.inwardM>=far)return;
-  const ahead=aimed?draw.placement.fromWorld({...inspectionViewPoint(view.frame,view.pose,1),y:view.pose.feet.y}):undefined;
-  let result:{doorKey:string;distance:number}|undefined;
-  for(const portal of draw.plan.roomPlan.partitions){
-    if(draw.openedRooms.has(portal.doorKey))continue;
-    const approach=roomDoorApproach(portal,p,ahead,view.pose.pitch);
-    if(!approach||(result&&approach.distance>=result.distance))continue;
-    const distance=approach.distance,target=draw.placement.toWorld(approach.target.x,approach.target.z,p.aboveFloorM);
+  // The shared mobile action has no clicked world-space target. Match its
+  // displayed offer and its tap to the visible camera ray, not the nearest
+  // leaf behind the player in a symmetric I corridor. Exterior reach remains
+  // unchanged and desktop E retains its existing nearest-door behavior.
+  const ahead=(aimed||view.touch)?draw.placement.fromWorld({...inspectionViewPoint(view.frame,view.pose,1),y:view.pose.feet.y}):undefined;
+  return selectReachableRoomDoor(draw.plan.roomPlan.partitions,p,ahead,view.pose.pitch,key=>draw.openedRooms.has(key),point=>{
+    const target=draw.placement.toWorld(point.x,point.z,p.aboveFloorM);
     const local=view.frame.sourceToRender(target.x,target.z,target.y),m=CANONICAL_METRES_PER_SOURCE_UNIT;
-    if(view.world.clear(view.pose.feet,{x:local.x*m,z:local.z*m,y:target.y},INSPECTION_BODY)!==true)continue;
-    result={doorKey:portal.doorKey,distance};
-  }
-  return result;
+    return view.world.clear(view.pose.feet,{x:local.x*m,z:local.z*m,y:target.y},INSPECTION_BODY)===true;
+  });
 }
 
 function updateResidenceRoomHinges(view:InspectionSession,dt:number,keys?:InspectionKeys){
@@ -2302,8 +2300,9 @@ function updateResidenceRoomHinges(view:InspectionSession,dt:number,keys?:Inspec
   }
 }
 
-function offerResidenceDoor(aimedInteriorOnly=false){
+function offerResidenceDoor(aimedInteriorOnly=false,expectedRoomDoorKey?:string){
   const view=inspection,roomTarget=view&&reachableInteriorDoor(view,aimedInteriorOnly),draw=residenceDraw;
+  if(expectedRoomDoorKey!==undefined&&roomTarget?.doorKey!==expectedRoomDoorKey)return false;
   if(roomTarget&&draw&&view){
     if(draw.hinges.has(roomTarget.doorKey))return true;
     const owner=tileCache.get(draw.key),material=homeInteriorSurfaceMaterial,range=draw.roomLeaves.find(r=>r.doorKey===roomTarget.doorKey);
@@ -2391,18 +2390,52 @@ function syncResidenceLightControls(){
     b.addEventListener("click",()=>switchResidenceRoom(i));return b;});
   residenceLightMenu!.replaceChildren(...buttons);
 }
+type MobileInteriorOffer={doorKey:string;id:string;serial:number;frame:InspectionSession["frame"]};
+let visibleMobileInteriorOffer:MobileInteriorOffer|undefined,pendingMobileInteriorOffer:MobileInteriorOffer|undefined;
+let pendingMobileInteriorUntil=0,failedMobileInteriorOffer:MobileInteriorOffer|undefined;
+const sameMobileInteriorOffer=(a:MobileInteriorOffer|undefined,b:MobileInteriorOffer|undefined)=>
+ !!a&&!!b&&a.doorKey===b.doorKey&&a.id===b.id&&a.serial===b.serial&&a.frame===b.frame;
+function currentMobileInteriorOffer(view:InspectionSession,doorKey:string):MobileInteriorOffer|undefined {
+ const draw=residenceDraw;
+ return view.touch&&draw?{doorKey,id:draw.id,serial:draw.serial,frame:view.frame}:undefined;
+}
+function offerVisibleResidenceDoor(){
+ const view=inspection;
+ if(!view?.touch||!residenceOpenDraw)return offerResidenceDoor();
+ const target=reachableInteriorDoor(view),offer=target&&currentMobileInteriorOffer(view,target.doorKey);
+ // Do not tap a different door while the prior prompt is still displayed.
+ if(!offer||!sameMobileInteriorOffer(offer,visibleMobileInteriorOffer))return false;
+ if(offerResidenceDoor(false,offer.doorKey))return true;
+ // Upload pressure is transient. Reattempt the same still-visible owner and
+ // aimed door for a bounded period; never silently pick a different sibling.
+ if(uploadsThisFrame>=streamingBudget.maxUploadsPerFrame){
+   pendingMobileInteriorOffer=offer;pendingMobileInteriorUntil=performance.now()+3000;
+ }else failedMobileInteriorOffer=offer;
+ return false;
+}
 let nextResidenceDoorActionCheck=0;
 function syncResidenceDoorAction(){
   const button=residenceDoorAction,view=inspection,now=performance.now();
   if(!button)return;
-  if(!view){syncResidenceLightControls();pendingResidenceDoor=undefined;button.hidden=true;return;}
+  if(!view){syncResidenceLightControls();pendingResidenceDoor=undefined;visibleMobileInteriorOffer=pendingMobileInteriorOffer=failedMobileInteriorOffer=undefined;button.hidden=true;return;}
   if(now<nextResidenceDoorActionCheck)return;
   nextResidenceDoorActionCheck=now+120;syncResidenceLightControls();
   const inside=reachableInteriorDoor(view);
+  const offer=inside&&currentMobileInteriorOffer(view,inside.doorKey);
+  visibleMobileInteriorOffer=offer;
+  if(!sameMobileInteriorOffer(offer,pendingMobileInteriorOffer))pendingMobileInteriorOffer=undefined;
+  if(!sameMobileInteriorOffer(offer,failedMobileInteriorOffer))failedMobileInteriorOffer=undefined;
+  if(offer&&pendingMobileInteriorOffer){
+    if(now>=pendingMobileInteriorUntil){failedMobileInteriorOffer=offer;pendingMobileInteriorOffer=undefined;}
+    else if(uploadsThisFrame<streamingBudget.maxUploadsPerFrame){
+      if(!offerResidenceDoor(false,offer.doorKey))failedMobileInteriorOffer=offer;
+      pendingMobileInteriorOffer=undefined;
+    }
+  }
   if(inside){
     button.hidden=false;
-    button.disabled=false;
-    const label=view.touch?"Open door":"Open door (E)";
+    button.disabled=Boolean(pendingMobileInteriorOffer);
+    const label=pendingMobileInteriorOffer?"Preparing door…":failedMobileInteriorOffer?"Open door (retry)":view.touch?"Open door":"Open door (E)";
     if(button.textContent!==label)button.textContent=label;
     return;
   }
@@ -3992,7 +4025,7 @@ function setupControls() {
       transform:"translateX(-50%)",zIndex:"31",minHeight:"44px"});
     action.addEventListener("click",event=>{
       event.stopPropagation();
-      if(offerResidenceDoor()&&!inspection?.touch)canvas.focus({preventScroll:true});
+      if(offerVisibleResidenceDoor()&&!inspection?.touch)canvas.focus({preventScroll:true});
     });
     document.body.append(action);residenceDoorAction=action;
   }

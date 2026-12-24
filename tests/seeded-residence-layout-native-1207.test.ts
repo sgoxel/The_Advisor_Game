@@ -8,7 +8,7 @@ import {buildResidenceEntryPlan} from "../src/residence-entry-plan.ts";
 import {buildResidenceTileShell} from "../src/residence-tile-shell.ts";
 import {planResidenceShell} from "../src/residence-shell.ts";
 import {startRoomHinge} from "../src/residence-door-hinge.ts";
-import {roomDoorCoordinates,roomDoorPoint,roomDoorApproach} from "../src/residence-door-frame.ts";
+import {roomDoorCoordinates,roomDoorPoint,roomDoorApproach,selectReachableRoomDoor} from "../src/residence-door-frame.ts";
 import {buildResidenceWalkContact} from "../src/residence-walk-contact.ts";
 import {LazySimulation} from "../src/simulation.ts";
 import {buildInspectionNativeIndex} from "../src/inspection-native-index.ts";
@@ -194,7 +194,22 @@ for(const site of witnesses)test("actual seeded "+site.style+" layout "+site.nam
  const at=(pose:InspectionPose,x:number,z:number)=>{const r=walk(pose,point(x,z));assert(r.gap<.09,JSON.stringify({style:rp.style,x,z,gap:r.gap,actual:p.placement.fromWorld({...frame.renderToSource(r.pose.feet.x/M,r.pose.feet.z/M),y:r.pose.feet.y}),angles:[...angles]}));return r.pose;};
  assert(walk(start,point(0,1.2)).gap>.7,"closed native exterior");
  opened=true;active=buildResidenceWalkContact(p.shell,p.floor.floorY,{project:point,local:(x,z)=>p.placement.fromWorld({...frame.renderToSource(x/M,z/M),y:p.floor.floorY})},key=>angles.get(key)??0,true,()=>solid);assert(active);
- let lobby=at(start,0,1.2);const hall=rp.style==="L"?rp.circulation!.at(-1)!:null,centre=hall?(hall[0]+hall[2])/2:0,lobbyEnd=rp.rooms[0].far;
+ let lobby=at(start,0,1.2);
+ if(site.name==="Mossford House"){
+  // Reproduce the ordinary mobile witness stance. Both native closed leaves
+  // are in reach, but facing left must not activate the physically nearer
+  // right leaf behind the camera. No test collision stub or fake doorway.
+  const centre={acrossM:.075,inwardM:5.346},aheadLeft={acrossM:centre.acrossM-1,inwardM:centre.inwardM},
+    aheadRight={acrossM:centre.acrossM+1,inwardM:centre.inwardM};
+  const actual=point(centre.acrossM,centre.inwardM);
+  const reach=(q:{x:number;z:number})=>world.clear(actual,point(q.x,q.z),INSPECTION_BODY)===true;
+  const doors=rp.partitions,none=()=>false,left=doors.find(d=>d.z<0)!,right=doors.find(d=>d.z>0)!;
+  assert.equal(selectReachableRoomDoor(doors,centre,undefined,0,none,reach)?.doorKey,right.doorKey,"old nearest chooses the opposite sibling");
+  assert.equal(selectReachableRoomDoor(doors,centre,aheadLeft,0,none,reach)?.doorKey,left.doorKey,"mobile camera aims toward left");
+  assert.equal(selectReachableRoomDoor(doors,centre,aheadRight,0,none,reach)?.doorKey,right.doorKey,"same stance, camera aims toward right");
+  assert.equal(selectReachableRoomDoor(doors,centre,aheadLeft,0,k=>k===left.doorKey,reach),undefined,"already open aimed leaf never opens sibling behind camera");
+  assert.equal(selectReachableRoomDoor(doors,centre,aheadLeft,0,none,()=>false),undefined,"contact gate remains authoritative");
+ }const hall=rp.style==="L"?rp.circulation!.at(-1)!:null,centre=hall?(hall[0]+hall[2])/2:0,lobbyEnd=rp.rooms[0].far;
  for(const door of rp.partitions){
   const mid=(door.opening.left+door.opening.right)/2;
   const privateRoom=rp.rooms.find(r=>r.id===door.rooms[1])!,inside=(q:{x:number;z:number})=>q.x>=privateRoom.lateral![0]&&q.x<=privateRoom.lateral![1]&&q.z>=privateRoom.near&&q.z<=privateRoom.far;

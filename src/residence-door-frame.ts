@@ -32,3 +32,18 @@ export function roomDoorApproach(portal:RoomPartition,p:Position,ahead?:Position
  }
  return {distance,target:roomDoorPoint(portal,centre,side*.52)};
 }
+
+/** One authoritative interior offer for either display or action. When a
+ * camera ray is present, never fall back to the nearer door behind the player.
+ * The caller still owns the exact active room/native swept contact. */
+export function selectReachableRoomDoor(partitions:readonly RoomPartition[],player:Position,
+ ahead:Position|undefined,pitch:number,opened:(key:string)=>boolean,clear:(point:{x:number;z:number})=>boolean){
+ let result:{doorKey:string;distance:number}|undefined;
+ for(const portal of partitions){
+   if(opened(portal.doorKey))continue;
+   const approach=roomDoorApproach(portal,player,ahead,pitch);
+   if(!approach||(result&&approach.distance>=result.distance)||!clear(approach.target))continue;
+   result={doorKey:portal.doorKey,distance:approach.distance};
+ }
+ return result;
+}
