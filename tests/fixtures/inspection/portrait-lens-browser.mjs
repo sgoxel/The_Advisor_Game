@@ -25,6 +25,18 @@ try{
  const until=(fn,arg=null,timeout=180000)=>page.waitForFunction(fn,arg,{polling:200,timeout});
  await page.goto(url,{waitUntil:'domcontentloaded',timeout:80000});
  if(landscape90)assert.equal(page.url(),new URL(url).href);
+ if(process.env.ADVISOR_EXPECTED_PUBLIC_SHA){
+   const wanted=process.env.ADVISOR_EXPECTED_PUBLIC_SHA;
+   assert.equal(page.url(),'https://sgoxel.github.io/The_Advisor_Game/');
+   await until(sha=>document.getElementById('build-badge')?.getAttribute('href')?.endsWith('/commit/'+sha),wanted,60000);
+   interaction.publicRelease=await page.evaluate(()=>({
+     url:location.href,
+     href:document.getElementById('build-badge').getAttribute('href'),
+     label:document.getElementById('build-badge').textContent
+   }));
+   assert.equal(interaction.publicRelease.href,'https://github.com/sgoxel/The_Advisor_Game/commit/'+wanted);
+ }
+
  try {
    await until(()=>document.querySelector('#loading')?.classList.contains('done')&&window.advisorWorld?.state.ready,null,300000);
  } catch (error) {
