@@ -2,7 +2,7 @@ import type {CaveMouthFootprint} from "./cave-mouth-approach.ts";
 import {planCaveInterior, type CaveInteriorPlan} from "./cave-room-plan.ts";
 import {planMineInterior} from "./mine-route-plan.ts";
 import {MEDIEVAL_WORLD_PROP_RECIPES,medievalWorldPropVariant,type MedievalWorldPropKind} from "./medieval-world-prop-recipes.ts";
-import {fitMineGradePlane,MOSS_GRADE_RACK,SHALLOW_ORE_TUB} from "./mine-grade-rack.ts";
+import {fitMineGradePlane,MOSS_GRADE_RACK,SHALLOW_ORE_TUB,SHALLOW_WATER_PAIL} from "./mine-grade-rack.ts";
 import {fitMossChockedCart,MOSS_CHOCKED_CART} from "./mine-chocked-handcart.ts";
 import {planWorldPropOwner, type WorldPropAnchor, type WorldPropKind, type WorldPropRecipe} from "./world-prop-placement.ts";
 
@@ -37,7 +37,7 @@ const MODELS={
   "wood-support-offcut":"mine-workbench", "debris-pile":"mine-tailings",
 } as const satisfies Partial<Record<WorldPropKind,MedievalWorldPropKind>>;
 type Kind=keyof typeof MODELS;
-type Model=typeof MODELS[Kind]|typeof MOSS_GRADE_RACK.model|typeof SHALLOW_ORE_TUB.model|typeof MOSS_CHOCKED_CART.model;
+type Model=typeof MODELS[Kind]|typeof MOSS_GRADE_RACK.model|typeof SHALLOW_ORE_TUB.model|typeof SHALLOW_WATER_PAIL.model|typeof MOSS_CHOCKED_CART.model;
 export type UndergroundDressingReceipt=Readonly<{
   id:string;anchorKey:string;interiorId:string;sectionId:string;theme:"cave-natural"|"mine-worked";
   model:Model;variant:number;x:number;z:number;floorYM:number;yaw:number;
@@ -176,6 +176,21 @@ export function planUndergroundThemedDressing(input:UndergroundDressingInput):re
   rows.push({id:JSON.stringify([seed,owner,"theme-prop-v1",key]),anchorKey:key,interiorId:mouth.interiorId,
     sectionId:room.id,theme:"mine-worked",model,variant:medievalWorldPropVariant(seed,owner,key,model),
     x,z,floorYM:support.floorYM,yaw:0});
+  // Only the surveyed shallow work chamber gains this small new companion.
+  // Existing grade-matched ore tub and generic objects remain unchanged.
+  if(!moss){
+    const pail=SHALLOW_WATER_PAIL,pr=Math.hypot(pail.widthM/2+.08,pail.depthM/2+.08);
+    if(rows.length>=UNDERGROUND_DRESSING_ZONE_LIMIT||seed!==pail.seed||mouth.interiorId!==pail.interiorId||
+      pail.heightM+.26>=room.clearanceM||!clearance(pail.x,pail.z,pr,MEDIEVAL_WORLD_PROP_RECIPES[pail.model].minPathBufferM)||
+      placed.some(p=>hitsRect(pail.x,pail.z,pr,p.bounds))||Math.hypot(pail.x-x,pail.z-z)<pr+radius)return rows;
+    const fitPail=fitMineGradePlane(pail,room.id,floorAt);
+    if(!fitPail)return rows;
+    const pk=room.id+"/surveyed-water-pail-grade18-v1";
+    rows.push({id:JSON.stringify([seed,owner,"theme-prop-v1",pk]),anchorKey:pk,interiorId:mouth.interiorId,
+      sectionId:room.id,theme:"mine-worked",model:pail.model,variant:medievalWorldPropVariant(seed,owner,pk,pail.model),
+      x:pail.x,z:pail.z,floorYM:fitPail.floorYM,yaw:0});
+    return rows;
+  }
   // Preserve the real rack and /1 pile. This deep-braced WORK socket is
   // relative to the native chamber, opposite the installed Moss rack, not
   // a raw world point or an allowance for generic steep-floor carts.

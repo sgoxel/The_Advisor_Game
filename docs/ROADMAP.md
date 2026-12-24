@@ -321,6 +321,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-032 — Add seeded smoked-fish drying racks to market back rows](https://github.com/sgoxel/The_Advisor_Game/issues/1282)
 
+#### [WP-S010-005-033 — Add an incline-supported water pail to the shallow mine work chamber](https://github.com/sgoxel/The_Advisor_Game/issues/1284)
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior

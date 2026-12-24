@@ -10,11 +10,11 @@ import {caveMouthFootprint,prepareCaveMouthPacket} from "../src/cave-runtime-pac
 import {nearbyCaveSections} from "../src/cave-room-plan.ts";
 import {planMineInterior} from "../src/mine-route-plan.ts";
 import {buildMineShell} from "../src/mine-shell-geometry.ts";
-import {fitMineGradePlane,mineGradeBottom,SHALLOW_ORE_TUB as r} from "../src/mine-grade-rack.ts";
+import {fitMineGradePlane,mineGradeBottom,SHALLOW_ORE_TUB as r,SHALLOW_WATER_PAIL as pail} from "../src/mine-grade-rack.ts";
 import {themedArtGeometry} from "../src/themed-art-geometry.ts";
 import {planUndergroundThemedDressing} from "../src/underground-themed-dressing.ts";
 
-test("shallow native WORK seats one compact ore sample tub, without touching rails, supports or haul path",()=>{
+test("shallow native WORK seats the existing ore tub and separate water pail without touching rails, supports or haul path",()=>{
   const x=-49486.180145587496,z=7858.221464643144,t=inspectionTile(x,z);assert.ok(t);
   const empty:Geometry={positions:new Float32Array(),normals:new Float32Array(),colors:new Uint8Array(),indices:new Uint32Array()};
   const nat=rebuildNaturalSurface(t,empty);
@@ -32,7 +32,7 @@ test("shallow native WORK seats one compact ore sample tub, without touching rai
   const stamp={interiorId:r.interiorId,outsideSurfaceKey:t.key,ownerSerial:1,displaySerial:1,collisionSerial:1,
     nativeSerial:5,sectionId:mine.workChamber,loadedSectionKey:section.loadedSectionKey,open:true,side:"underground" as const,
     fixtures:{complete:true,nativeSerial:5,rects:[]}};
-  const [row,...other]=packet.dressing(r.seed,section,stamp);assert.ok(row);assert.equal(other.length,0);
+  const [row,bucket,...other]=packet.dressing(r.seed,section,stamp);assert.ok(row&&bucket);assert.equal(other.length,0);
   const radius=Math.hypot(r.widthM/2+.08,r.depthM/2+.08),room=mine.shell.rooms.find(q=>q.id===mine.workChamber)!;
   const radial=Math.hypot(r.x,r.z-room.point[1]);
   assert.ok(radial-radius-2.85/2>.34);
@@ -50,8 +50,29 @@ test("shallow native WORK seats one compact ore sample tub, without touching rai
   assert.deepEqual(section.contact.solids({minX:Math.min(...corners.map(p=>p.x)),maxX:Math.max(...corners.map(p=>p.x)),
     minZ:Math.min(...corners.map(p=>p.z)),maxZ:Math.max(...corners.map(p=>p.z)),
     minY:row.y,maxY:row.y+r.heightM+.08},r.interiorId),[]);
+  // Separate, surveyed shallow work slot: exactly the same authoritative
+  // 25-point grade test; no overlap with the existing tub or haul route.
+  const pR=Math.hypot(pail.widthM/2+.08,pail.depthM/2+.08),pRadial=Math.hypot(pail.x,pail.z-room.point[1]);
+  assert(pRadial-pR-2.85/2>.34&&room.radiusM-.12-pRadial-pR>.1);
+  assert(Math.hypot(pail.x-r.x,pail.z-r.z)>pR+radius);
+  assert(rects.every(q=>pail.x+pR<=q.x0-.65||pail.x-pR>=q.x1+.65||pail.z+pR<=q.z0-.65||pail.z-pR>=q.z1+.65));
+  let pCalls=0;const pFit=fitMineGradePlane(pail,mine.workChamber,(x,z)=>{pCalls++;return section.localGround(x,z,r.interiorId);});
+  assert(pFit);assert.equal(pCalls,25);assert(Math.abs(pFit.floorYM+4.4784)<1e-8);
+  assert.equal(bucket.model,pail.model);assert.equal(bucket.yaw,-mouth.yawRad);assert.equal(bucket.y,mouth.thresholdHeightM+pFit.floorYM);
+  assert.deepEqual({x:bucket.x,z:bucket.z},packet.movement.toSource(pail.x,pail.z));
+  const pCorners=[-1,1].flatMap(a=>[-1,1].map(b=>packet.movement.project(pail.x+a*(pail.widthM/2+.08),pail.z+b*(pail.depthM/2+.08),pFit.floorYM)));
+  assert.deepEqual(section.contact.solids({minX:Math.min(...pCorners.map(p=>p.x)),maxX:Math.max(...pCorners.map(p=>p.x)),minZ:Math.min(...pCorners.map(p=>p.z)),maxZ:Math.max(...pCorners.map(p=>p.z)),minY:bucket.y,maxY:bucket.y+pail.heightM+.08},r.interiorId),[]);
+  for(const variant of [0,1]){const art=themedArtGeometry({family:"natural",kind:pail.model,variant})!;assert.equal(art.triangles,180);let sole=0;
+    for(let i=0;i<art.positions.length;i+=3){const [x,y,z]=art.positions.slice(i,i+3),contact=section.localGround(pail.x+x*pail.widthM,pail.z+z*pail.depthM,r.interiorId);assert(contact?.owner===mine.workChamber);
+      const depth=pFit.floorYM+(y+.5)*pail.heightM-contact.heightM;assert(depth>=-1e-8);if(Math.abs(y-mineGradeBottom(pail,z))<1e-8){assert(Math.abs(depth)<1e-8);sole++;}}
+    assert(sole>=24);
+  }
+  // A light at the pail socket must keep the ore tub, but refuse the pail.
+  assert.deepEqual(packet.dressing(r.seed,section,{...stamp,fixtures:{...stamp.fixtures,rects:[{kind:"light",x0:pail.x-.01,x1:pail.x+.01,z0:pail.z-.01,z1:pail.z+.01}]}}),[row]);
+  const pInput={seed:r.seed,kind:"mine" as const,mouth:foot,native:{kind:"installed-underground-section" as const,interiorId:r.interiorId,sectionId:mine.workChamber,outsideSurfaceKey:t.key,serial:5,ground:(x:number,z:number,id:string)=>Math.hypot(x-pail.x,z-pail.z)<.001?undefined:section.localGround(x,z,id)},keepouts:{interiorId:r.interiorId,sectionId:mine.workChamber,serial:5,complete:true,rects}};
+  assert(!planUndergroundThemedDressing(pInput).some(p=>p.model===pail.model));
   const rebuilt=packet.section([...ids].reverse());assert.ok(rebuilt);
-  assert.deepEqual(packet.dressing(r.seed,rebuilt,stamp),[row]);
+  assert.deepEqual(packet.dressing(r.seed,rebuilt,stamp),[row,bucket]);
   for(const bad of [{...stamp,side:"surface" as const},{...stamp,collisionSerial:2},{...stamp,sectionId:mine.entryChamber},
     {...stamp,fixtures:{...stamp.fixtures,nativeSerial:4}},{...stamp,fixtures:{...stamp.fixtures,rects:[
       {kind:"rail" as const,x0:r.x-.02,x1:r.x+.02,z0:r.z-.02,z1:r.z+.02}]}}]){

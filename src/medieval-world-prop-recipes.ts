@@ -1,7 +1,8 @@
 // World dressing recipes: deterministic geometry and placement metadata only.
 // Sizes are full dimensions. Mesh origin is at half height above the floor.
 // UV slots use the common wood / metal / matte-grain albedo and normal atlas.
-import {MOSS_GRADE_RACK,mossGradeRackBottom,mineGradeBottom,SHALLOW_ORE_TUB} from "./mine-grade-rack.ts";
+import {MOSS_GRADE_RACK,mossGradeRackBottom,mineGradeBottom,SHALLOW_ORE_TUB,SHALLOW_WATER_PAIL} from "./mine-grade-rack.ts";
+import {buildMineGradePail} from "./mine-grade-pail-art.ts";
 import {CART_WHEEL,compactMineCartVertex,compactMineCartMetreVertex,compactMineCartChocks,MOSS_CHOCKED_CART} from "./mine-chocked-handcart.ts";
 type Vec=readonly [number,number,number];
 type Colour=readonly [number,number,number];
@@ -38,6 +39,8 @@ export const MEDIEVAL_WORLD_PROP_RECIPES={
     heightM:MOSS_GRADE_RACK.heightM,minPathBufferM:.55,maxSlopeDeg:5,weight:1,variants:2},
   "mine-sample-tub-grade18": {theme:"mine-worked",anchor:"work-face-side",footprintM:[SHALLOW_ORE_TUB.widthM,SHALLOW_ORE_TUB.depthM],
     heightM:SHALLOW_ORE_TUB.heightM,minPathBufferM:.34,maxSlopeDeg:5,weight:1,variants:2},
+  "mine-water-pail-grade18": {theme:"mine-worked",anchor:"work-face-side",footprintM:[SHALLOW_WATER_PAIL.widthM,SHALLOW_WATER_PAIL.depthM],
+    heightM:SHALLOW_WATER_PAIL.heightM,minPathBufferM:.34,maxSlopeDeg:5,weight:1,variants:2},
   "mine-ore-crate":  {theme:"mine-worked",anchor:"work-face-side",footprintM:[.69,.53],heightM:.41,minPathBufferM:.4,maxSlopeDeg:6,weight:4,variants:2},
   "mine-workbench":  {theme:"mine-worked",anchor:"work-face-side",footprintM:[1.02,.55],heightM:.79,minPathBufferM:.57,maxSlopeDeg:5,weight:1,variants:2},
   "mine-tailings":   {theme:"mine-worked",anchor:"work-face-side",footprintM:[.84,.63],heightM:.25,minPathBufferM:.34,maxSlopeDeg:12,weight:4,variants:3},
@@ -303,6 +306,7 @@ function mine(b:MedievalWorldPropBuilder,kind:MedievalWorldPropKind,v:number){
   const plank=v===0?OAK:DARKWOOD;
   switch(kind){
     case "mine-sample-tub-grade18":oreSampleTub(b,v);break;
+    case "mine-water-pail-grade18":buildMineGradePail(b,v);break;
     case "mine-handcart":oreHandcart(b,v,plank,6);break;
     case "mine-handcart-grade18":chockedOreHandcart(b,v,plank);break;
     case "mine-tool-rack":
