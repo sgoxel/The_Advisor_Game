@@ -1,5 +1,6 @@
 import {ASH_DUNGEON_ID,planAshDungeonDressing} from "./ash-dungeon-dressing.ts";
 import {planDungeonLighting,installedDungeonLamp,bakeDungeonLighting} from "./dungeon-lighting.ts";
+import {makeSunkenShaftCoping,appendSunkenShaftCoping} from "./sunken-shaft-coping.ts";
 import {buildSunkenStairShell} from "./sunken-stair-plan.ts";
 import type {TileGeometry} from "./geometry-core.ts";
 import type {Tile} from "./world.ts";
@@ -92,8 +93,20 @@ export function prepareCaveMouthPacket(
   let torchPlan:ReturnType<typeof planKerranCaveTorches>|null=null;
   let dungeonLighting:ReturnType<typeof planDungeonLighting>|null=null;
   const canMineLantern=kind==="mine"&&Boolean(shallowMineLanternRoute(plan));
+  const rim:{geometry:ReturnType<typeof makeSunkenShaftCoping>|null;contact?:ReturnType<typeof buildCaveContact>}={geometry:null};
   const section=(ids:readonly string[])=>{
-    const shell=createSection(plan,ids);
+    const rawShell=createSection(plan,ids);
+    const stairShell=rawShell&&kind==="sunken-stair"&&createSection===buildSunkenStairShell&&!isMossVisualPilot(plan.interiorId,true)?
+      rawShell as NonNullable<ReturnType<typeof buildSunkenStairShell>>:undefined;
+    if(stairShell&&rim.geometry===null){
+      const coat=makeSunkenShaftCoping(stairShell,(a,b)=>{
+        const p=tileFrame.project(a,b,0),hit=collision.support(p.x,p.z);
+        return hit&&hit.heightM-mouth.thresholdHeightM;
+      });
+      rim.contact=coat&&buildCaveContact({...stairShell,geometry:coat,supports:[],stepRisers:[]},tileFrame);
+      rim.geometry=rim.contact?coat:undefined;
+    }
+    const shell=stairShell&&rim.geometry?appendSunkenShaftCoping(stairShell,rim.geometry):rawShell;
     const contact=shell&&buildCaveContact(shell,movement);
     if(!shell||!contact)return;
     const loadedSectionIds=Object.freeze([...new Set(ids)].sort());
@@ -195,6 +208,14 @@ export function prepareCaveMouthPacket(
       localGround:installed.localGround,activeSolids:installed.contact.solids},commit,portalMovement);
   }
 
-  return {collision,terrain:opened.terrain,structures:opened.structures,opening:Object.freeze(opening),first,section,local,movement,initial,dressing,ashDressing,
-    indexBytes:collision.estimatedBytes};
+  // Exterior motion uses the same visible rim triangles (tile metric frame),
+  // not a second approximating box. The ordinary native support is unchanged.
+  const pairedCollision=rim.contact&&rim.geometry?{...collision,
+    estimatedBytes:collision.estimatedBytes+rim.geometry.indices.length/3*320,
+    obstacles(bounds:Parameters<typeof collision.obstacles>[0]){
+      const stock=collision.obstacles(bounds),shoulder=rim.contact?.solids(bounds,mouth.interiorId);
+      return stock&&shoulder?[...stock,...shoulder]:undefined;
+    }}:collision;
+  return {collision:pairedCollision,terrain:opened.terrain,structures:opened.structures,opening:Object.freeze(opening),first,section,local,movement,initial,dressing,ashDressing,
+    indexBytes:pairedCollision.estimatedBytes};
 }
