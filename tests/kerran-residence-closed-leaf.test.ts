@@ -105,6 +105,46 @@ test("Millwell's emitted recessed leaf is a real stock FPS obstacle, not the str
   assert.equal(native("wrong-owner").clear(atHeight(a),atHeight(b),INSPECTION_BODY),false);
   assert.equal(native(src.interiorId).clear(atHeight(a),atHeight(b),INSPECTION_BODY),true);
   assert.equal(native(src.interiorId).clear(atHeight(at(1.1,-.85)),atHeight(at(1.1,.85)),INSPECTION_BODY),false);
+  // WP-S010-005-040: exercise the actual emitted leaf, its rigid pose and
+  // the live native-world collision replacement together. No synthetic door.
+  const {retainResidenceLeaf,prepareExteriorLeaf}=await import("../src/residence-detail-leaf.ts");
+  const {startRoomHinge,advanceRoomHinge}=await import("../src/residence-door-hinge.ts");
+  const retained=retainResidenceLeaf(data.detail,range);
+  assert.ok(retained);
+  assert.equal(retained.indices.length,leaf.length);
+  for(let i=0;i<leaf.length;i++){
+    const vi=retained.indices[i],original=leaf[i];
+    assert.deepEqual(retained.positions.slice(vi*3,vi*3+3),data.detail.positions.slice(original*3,original*3+3));
+    assert.deepEqual(retained.colors.slice(vi*4,vi*4+4),data.detail.colors.slice(original*4,original*4+4));
+  }
+  assert.equal(retainResidenceLeaf(data.detail,[start+1,end]),undefined);
+  const pivotWorld=placement.toWorld(-placement.closedLeaf.widthM/2,.34,0);
+  const pivot=frame.sourceToRender(pivotWorld.x,pivotWorld.z,pivotWorld.y);
+  const pose=prepareExteriorLeaf(retained,pivot,frame.patchTransform(tile));
+  let hinge=startRoomHinge(-.85,.34),ownerCurrent=true;
+  const installed=createInspectionNativeWorld({
+    frame,index:t=>t.key===tile.key?marked:empty,tileAtSource:()=>tile,neighbourhood:()=>ring,
+    isDryWalkable:()=>true,
+    openResidenceLeaf:(t,id)=>ownerCurrent&&t.key===tile.key&&id===src.interiorId,
+    activeResidenceLeaf:bounds=>ownerCurrent?pose.solidsAt(hinge.angle,bounds):[],
+  });
+  const near=atHeight(at(0,-.85)),inside=atHeight(at(0,1.5));
+  assert.equal(installed.clear(near,inside,INSPECTION_BODY),false,"angle 0 is still the real closed leaf");
+  const player={across:placement.closedLeaf.widthM*.5,depth:-1.19,dx:0,dz:0,radius:INSPECTION_BODY.radiusM*Math.SQRT2};
+  for(let i=0;i<9;i++)hinge=advanceRoomHinge(hinge,1/60,player,placement.closedLeaf.widthM);
+  assert.ok(Math.abs(hinge.angle-43)<1e-8);
+  assert.equal(installed.clear(near,inside,INSPECTION_BODY),false,"mid-swing still blocks centered sweep");
+  for(let i=0;i<9;i++)hinge=advanceRoomHinge(hinge,1/60,player,placement.closedLeaf.widthM);
+  assert.ok(Math.abs(hinge.angle-86)<1e-8);
+  assert.equal(installed.clear(near,inside,INSPECTION_BODY),true,"86 degrees permits ordinary inbound crossing");
+  assert.equal(installed.clear(inside,near,INSPECTION_BODY),true,"86 degrees permits return");
+  // The rotated panel occupies the hinge-side lane beyond the jamb (not just
+  // the doorway); a thin body cannot ghost through the visible open door.
+  assert.equal(installed.clear(atHeight(at(-1,.95)),atHeight(at(-.30,.95)),{...INSPECTION_BODY,radiusM:.035}),false);
+  assert.equal(installed.clear(atHeight(at(1.1,-.85)),atHeight(at(1.1,.85)),INSPECTION_BODY),false,"adjoining wall remains solid");
+  ownerCurrent=false;
+  assert.equal(installed.clear(near,inside,INSPECTION_BODY),false,"withdrawn owner restores original native leaf");
+
   const filtering=(owner:string)=>inspectionCollision({supports:marked.support,solids:q=>
     marked.obstacles(q)?.filter(s=>s.residenceLeafId!==owner)});
   assert.equal(filtering("other-residence").clear(atHeight(a),atHeight(b),INSPECTION_BODY),false);

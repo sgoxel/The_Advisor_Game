@@ -337,6 +337,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-039 - Correct chair and market awning material classification](https://github.com/sgoxel/The_Advisor_Game/issues/1294)
 
+#### [WP-S010-005-040 - Animate the residence exterior entrance door like interior hinged doors](https://github.com/sgoxel/The_Advisor_Game/issues/1295)
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior

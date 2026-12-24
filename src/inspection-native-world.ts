@@ -20,6 +20,7 @@ type Input=Readonly<{
   neighbourhood(tile:Tile):readonly Tile[]|undefined;
   // Authority must prove the same live rendered tile/upload and exact visible leaf.
   openResidenceLeaf?(tile:Tile,interiorId:string):boolean;
+  activeResidenceLeaf?(bounds:InspectionBounds):readonly InspectionSolid[];
   activeResidence?():ReturnType<typeof buildResidenceWalkContact>;
   isDryWalkable?(p:SourcePoint):boolean;
   classifySupport?(p:SourcePoint): {kind:"dry"} | {kind:"dryBridgeLanding";heightM:number} | {
@@ -137,6 +138,7 @@ export function createInspectionNativeWorld(input:Input):InspectionCollision & {
           }else solid.push(b);
         }
       }
+      solid.push(...(input.activeResidenceLeaf?.(a)??[]));
       const room=input.activeResidence?.();
       if(room)solid.push(...room.solids(a));
       return solid;

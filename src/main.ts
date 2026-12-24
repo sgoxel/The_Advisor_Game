@@ -18,7 +18,7 @@ import { buildSunkenStairShell,planSunkenStairInterior } from "./sunken-stair-pl
 import type { UndergroundMouthKind } from "./cave-open-packet.ts";
 import { caveMouthFootprint,cavePortalFrame,prepareCaveMouthPacket } from "./cave-runtime-packet.ts";
 import { cavePhysicalMovement } from "./cave-physical-movement.ts";
-import { splitResidenceDetailLeaf } from './residence-detail-leaf.ts';
+import { splitResidenceDetailLeaf,retainResidenceLeaf,prepareExteriorLeaf } from './residence-detail-leaf.ts';
 import { residenceDoorReach, residencePrewarmCandidate, type ResidenceInteriorSource } from "./residence-interior-source.ts";
 import { buildResidenceEntryPlan, type ResidenceEntryPlan } from "./residence-entry-plan.ts";
 import { planResidenceShell } from "./residence-shell.ts";
@@ -460,6 +460,7 @@ type CachedTile = {
   marketDressing?:TileGeometry["marketDressing"]; poiDressing?:TileGeometry["poiDressing"];streetDressing?:TileGeometry["streetDressing"];civicDressing?:TileGeometry["civicDressing"];cafeDressing?:TileGeometry["cafeDressing"];frontageDressing?:readonly ResidenceFrontageReceipt[];
   residenceInteriorSources?: readonly ResidenceInteriorSource[];
   residenceDoorDetail?: Uint32Array;
+  residenceDoorLeaves?:ReadonlyMap<string,Geometry>;
   residenceRoadSource?: {geometry:Geometry;ranges:readonly StructureSurfaceRange[]};
 };
 const tileCache = new Map<string, CachedTile>();
@@ -498,6 +499,7 @@ type ResidencePacket = NonNullable<ReturnType<typeof buildResidenceTileShell>>;
 let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:number;
   mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];geometry:Geometry;openedRooms:Set<string>;
   hinges:Map<string,{entity:pc.Entity;state:RoomHinge;left:number;depth:number;width:number}>;
+  exteriorHinge?:{entity:pc.Entity;state:RoomHinge;left:number;depth:number;width:number;contact:ReturnType<typeof prepareExteriorLeaf>;frame:LocalRenderFrame};
   placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;themedPacket?:ResidencePacket}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
@@ -898,6 +900,16 @@ function offerInspection(touch=false, startup=false){
   }
   const frame=new LocalRenderFrame(view.x,view.z);
   let entered = false;
+  // Stock leaf exclusion and rotated replacement share one proof. If the
+  // rendered owner/frame/revision goes stale, the original native leaf wins.
+  const activeEntrance=()=>{
+    const open=residenceOpenDraw,draw=residenceDraw,owner=open&&tileCache.get(open.key),hinge=draw?.exteriorHinge;
+    if(!open||!draw||!hinge?.entity.enabled||hinge.frame!==frame||open.frame!==frame||open.id!==draw.id||
+       open.key!==draw.key||open.serial!==draw.serial||owner?.serial!==open.serial||!draw.entity.enabled||
+       !owner.entity.enabled||owner.workerSeed!==WORLD_SEED||!owner.entity.findByName("detail")?.enabled||
+       !inspectionDetail?.get(open.key,open.serial))return;
+    return {open,hinge};
+  };
   const native=createInspectionNativeWorld({
     frame, tileAtSource:p=>inspectionTile(p.x,p.z), neighbourhood:inspectionHalo,
     index(tile){
@@ -908,10 +920,12 @@ function offerInspection(touch=false, startup=false){
         ? inspectionDetail.get(tile.key,r.serial):undefined;
     },
     openResidenceLeaf(tile,id){
-      const open=residenceOpenDraw,owner=tileCache.get(tile.key);
-      return Boolean(open&&open.key===tile.key&&open.id===id&&owner?.serial===open.serial&&
-        residenceDraw?.serial===open.serial&&residenceDraw.entity.enabled&&
-        owner.entity.findByName('detail')?.enabled);
+      const active=activeEntrance();
+      return Boolean(active&&active.open.key===tile.key&&active.open.id===id);
+    },
+    activeResidenceLeaf(bounds){
+      const active=activeEntrance();
+      return active?active.hinge.contact.solidsAt(active.hinge.state.angle,bounds):[];
     },
     activeResidence(){
       const open=residenceOpenDraw,draw=residenceDraw;
@@ -2126,6 +2140,12 @@ function closeResidenceDoor(){
   const open=residenceOpenDraw;
   if(!open)return;
   residenceOpenDraw=undefined;
+  const h=residenceDraw?.exteriorHinge;
+  if(h&&residenceDraw?.serial===open.serial&&residenceDraw.id===open.id){
+    h.entity.enabled=false;
+    h.entity.setLocalEulerAngles(0,0,0);
+    h.state=startRoomHinge(0,h.depth);
+  }
   activePropsPilot?.pilot.dispose();activePropsPilot=undefined;touchInspectionHud?.syncContext();
   const owner=tileCache.get(open.key);
   if(owner?.serial!==open.serial){
@@ -2239,13 +2259,21 @@ function reachableInteriorDoor(view:InspectionSession,aimed=false){
 
 function updateResidenceRoomHinges(view:InspectionSession,dt:number,keys?:InspectionKeys){
   const draw=residenceDraw,open=residenceOpenDraw;
-  if(!draw?.hinges.size||open?.frame!==view.frame||open.id!==draw.id||open.serial!==draw.serial)return;
+  if(!draw||(!draw.hinges.size&&!draw.exteriorHinge)||open?.frame!==view.frame||open.id!==draw.id||open.serial!==draw.serial)return;
   const local=(x:number,z:number)=>draw.placement.fromWorld({
     ...view.frame.renderToSource(x/CANONICAL_METRES_PER_SOURCE_UNIT,z/CANONICAL_METRES_PER_SOURCE_UNIT),y:view.pose.feet.y});
   const feet=view.pose.feet,p=local(feet.x,feet.z),yaw=view.pose.yaw,c=Math.cos(yaw),s=Math.sin(yaw);
   const f=keys?(keys.analog?.forward??Number(keys.forward)-Number(keys.back)):0;
   const t=keys?(keys.analog?.strafe??Number(keys.right)-Number(keys.left)):0;
   const probe=local(feet.x+(s*f+c*t)*.1,feet.z+(-c*f+s*t)*.1);
+  const exterior=draw.exteriorHinge;
+  if(exterior?.entity.enabled){
+    const next=advanceRoomHinge(exterior.state,dt,{across:Math.abs(p.aboveFloorM)<=2.5?p.acrossM-exterior.left:1000,depth:p.inwardM-exterior.depth,
+      dx:(probe.acrossM-p.acrossM)*10,dz:(probe.inwardM-p.inwardM)*10,
+      radius:INSPECTION_BODY.radiusM*Math.SQRT2},exterior.width);
+    if(next.angle!==exterior.state.angle)exterior.entity.setLocalEulerAngles(0,next.angle,0);
+    exterior.state=next;
+  }
   for(const [key,h] of draw.hinges){
     if(!draw.openedRooms.has(key)){
       if(uploadsThisFrame>=streamingBudget.maxUploadsPerFrame)continue;
@@ -2389,6 +2417,41 @@ function tryResidenceOpen(){
   if(!split?.leaf.length||!split.remainder.length)return false;
   const road=shell.road??undefined;
   if(road&&road.instance.mesh!==road.original)return false;
+  if(!shell.exteriorHinge){
+    const leaf=owner.residenceDoorLeaves?.get(source.interiorId), material=detail?.render?.meshInstances[0]?.material;
+    if(!leaf||!(material instanceof pc.StandardMaterial))return false;
+    const frame=new LocalRenderFrame(owner.tile.minX+owner.tile.size/2,owner.tile.minZ+owner.tile.size/2);
+    // The facade emits the recessed leaf at depth .34; its real width includes
+    // the .04 reveal overlap. Match the authored bottom-left edge as pivot.
+    const depth=.34,width=shell.placement.closedLeaf.widthM,left=-width*.5;
+    const at=shell.placement.toWorld(left,depth,0),pivot=frame.sourceToRender(at.x,at.z,at.y);
+    const contact=prepareExteriorLeaf(leaf,pivot,view.frame.patchTransform(owner.tile));
+    const bytes=estimateGeometryBytes({mesh:contact.geometry}),memory=terrainAdmissionEstimate();
+    if(!streamingMemoryReservationFits(memory.cpuBytes,memory.gpuBytes,bytes,streamingBudget))return false;
+    const name="entranceHinge",created=uploadGeometry(contact.geometry,shell.entity,name,material);
+    const entity=shell.entity.findByName(name) as pc.Entity|null;
+    if(!created||!entity?.render){entity?.destroy();return false;}
+    entity.enabled=false;
+    entity.render.castShadows=detail?.render?.castShadows===true;
+    entity.setLocalPosition(pivot.x,pivot.y,pivot.z);
+    shell.exteriorHinge={entity,state:startRoomHinge(0,depth),left,depth,width,contact,frame:view.frame};
+    owner.bytes+=bytes;shell.bytes+=bytes;cachedGeometryBytes+=bytes;
+    caveDidUpload();
+    // Keep the original closed visual and contact until the next admitted
+    // index upload can atomically activate this prepared hinge.
+    return false;
+  }
+  const hinge=shell.exteriorHinge,point=shell.placement.fromWorld({...p,y:view.pose.feet.y});
+  if(hinge.frame!==view.frame){
+    const leaf=owner.residenceDoorLeaves?.get(source.interiorId);
+    if(!leaf)return false;
+    const tileFrame=new LocalRenderFrame(owner.tile.minX+owner.tile.size/2,owner.tile.minZ+owner.tile.size/2);
+    const at=shell.placement.toWorld(hinge.left,hinge.depth,0),pivot=tileFrame.sourceToRender(at.x,at.z,at.y);
+    hinge.contact=prepareExteriorLeaf(leaf,pivot,view.frame.patchTransform(owner.tile));
+    hinge.frame=view.frame;
+  }
+  hinge.state=startRoomHinge(point.inwardM,hinge.depth);
+  hinge.entity.setLocalEulerAngles(0,0,0);
   mesh.setIndices(split.remainder);
   mesh.update(pc.PRIMITIVE_TRIANGLES,false);
   uploadsThisFrame++;
@@ -2396,6 +2459,7 @@ function tryResidenceOpen(){
   if(road)road.instance.mesh=road.replacement;
   shell.road=undefined; // transferred, not another retained copy
   residenceOpenDraw={key:shell.key,serial:shell.serial,id:shell.id,mesh,original,road,walk,frame:view.frame,debugOnly:residenceDoorMode(source)==="debug"};
+  hinge.entity.enabled=true;
   if(shell.themedPacket&&owner.workerSeed===WORLD_SEED){
     const packet=shell.themedPacket;
     shell.themedPacket=undefined;
@@ -2943,7 +3007,13 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
       ?{geometry:renderData.structures,ranges:next.data.inspectionGroundOverlays}:undefined;
     const roadCharge=candidateRoad?estimateGeometryBytes({mesh:candidateRoad.geometry}):0;
     const roadSource=roadCharge<=2*1024*1024?candidateRoad:undefined;
-    const bytes = estimateGeometryBytes(renderData)+(roadSource?roadCharge:0);
+    const residenceDoorLeaves=next.kind==="detail"&&next.tile.size===2&&next.workerSeed===WORLD_SEED&&inspectionDetail
+      ?new Map((next.data.residenceInteriorSources??[]).flatMap(source=>{
+        const leaf=source.closedLeafDetailRange&&retainResidenceLeaf(renderData.detail,source.closedLeafDetailRange);
+        return leaf?[[source.interiorId,leaf] as const]:[];
+      })):undefined;
+    const leafCharge=[...residenceDoorLeaves?.values()??[]].reduce((n,g)=>n+estimateGeometryBytes({mesh:g}),0);
+    const bytes = estimateGeometryBytes(renderData)+(roadSource?roadCharge:0)+leafCharge;
     const entity = new pc.Entity(next.tile.key),
       meshes: pc.Mesh[] = [];
     let streetlampPools:CachedTile["streetlampPools"];
@@ -3011,7 +3081,7 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
       marketDressing: next.data.marketDressing,poiDressing:next.data.poiDressing,streetDressing:next.data.streetDressing,civicDressing:next.data.civicDressing,cafeDressing:next.data.cafeDressing,frontageDressing,
       ...(next.workerSeed === WORLD_SEED && next.kind === "detail" && next.tile.size === 2
         && next.data.residenceInteriorSources?.length ? { residenceInteriorSources: next.data.residenceInteriorSources } : {}),
-      ...(next.data.residenceInteriorSources?.length ? {residenceDoorDetail:next.data.detail.indices} : {}),
+      ...(next.data.residenceInteriorSources?.length ? {residenceDoorDetail:next.data.detail.indices} : {}),residenceDoorLeaves,
       residenceRoadSource:roadSource,workerSeed:next.workerSeed,
       nativeAdaptive:next.natural?.replaced===true,
     });
@@ -6632,6 +6702,7 @@ async function start() {
         currentFrameUploads:uploadsThisFrame,
         physicsPilot:activePropsPilot?.pilot.report(),
         physicsReach:lastPilotPushProbe,
+        entranceHinge:residenceDraw?.exteriorHinge?{angle:residenceDraw.exteriorHinge.state.angle,visible:residenceDraw.exteriorHinge.entity.enabled&&residenceDraw.entity.enabled}:null,
         roomHinges:residenceDraw?[...residenceDraw.hinges].map(([key,h])=>({key,angle:h.state.angle,target:h.state.target,visible:h.entity.enabled&&residenceDraw!.entity.enabled})):[],
         opened:residenceOpenDraw?{id:residenceOpenDraw.id,key:residenceOpenDraw.key,serial:residenceOpenDraw.serial,clippedRoadTriangles:residenceOpenDraw.road?.triCount??0}:null,
         draw:residenceDraw?{id:residenceDraw.id,key:residenceDraw.key,
