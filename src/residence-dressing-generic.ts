@@ -31,7 +31,7 @@ export type GenericHomeDressingInput=Readonly<{
  tile:NativeTile; packet:Packet; source:ResidenceInteriorSource;
  installed?:GenericHomeStamp; opened?:GenericHomeStamp;
  access?:GenericHomeAccess; inventory?:GenericHomeInventory;
- /** Optional measured rectangular room only. Other historical layouts retain
+ /** Optional measured rectangular room or stock two-storey open hall. Other historical layouts retain
   * their existing plan dependencies and are admitted by the stream adapter. */
  roomKeys?:ReadonlySet<string>;
 }>;
@@ -205,7 +205,16 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
  // The back-room hutch is only eligible in a proven authored three-room ground shell.
  const rearLarder=programme?.rooms.length===3, cap=rearLarder?3:STANDARD_CAP;
  const out:GenericHomeDressingReceipt[]=[];
+ // The two stock halls have independent slots: a ground trunk and an upper
+ // washstand. Briar's historical upper seat also requires its exact ground
+ // trunk receipt; re-certify that prerequisite only when the upper hall is
+ // requested, never plan upper props at ground-level entry.
+ const scopedTwoFloors=!programme&&shell.storeys===2&&input.roomKeys;
+ const wantsUpper=scopedTwoFloors&&input.roomKeys!.has(source.interiorId+"/FLOOR/1/OPEN-HALL");
+ const needsBriarGround=wantsUpper&&owner.interiorId===BRIAR_HOME;
  for(const floor of shell.floors){
+  if(scopedTwoFloors&&!input.roomKeys!.has(source.interiorId+"/FLOOR/"+floor.level+"/OPEN-HALL")&&
+    !(needsBriarGround&&floor.level===0))continue;
   const y=floor.yM,level=floor.level;
   const rooms=programme?.rooms??[{id:source.interiorId+"/FLOOR/"+level+"/OPEN-HALL",near:n,far:f}];
   const base=exclusionsAroundCuts(source,shell,outer,level,y,y+shell.clearHeightM);
@@ -245,7 +254,7 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
  // original two placements unchanged for all other installed rooms.
  const stool=briarUpperStool(input,owner,out,outer,stage[1]);
  if(stool)out.push(stool);
- return out;
+ return scopedTwoFloors?out.filter(row=>input.roomKeys!.has(row.roomKey)):out;
 }
 
 /** Geometry, roster and occupied bounds come from the same installed shell.
