@@ -1,0 +1,31 @@
+name: Millwell public route evidence
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tests/fixtures/inspection/millwell-public-1276.mjs'
+      - '.github/workflows/millwell-public-1276.yml'
+permissions:
+  contents: read
+jobs:
+  public-normal-entry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: timeout 5m npx playwright install --with-deps chromium
+      - name: Ordinary public Millwell entry
+        run: |
+          mkdir -p test-results/millwell-public
+          xvfb-run -a timeout --signal=TERM --kill-after=10s 900s node --experimental-strip-types tests/fixtures/inspection/millwell-public-1276.mjs c9a15be1c01deee490759aa776f386a6701b7a62 test-results/millwell-public
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: millwell-public-1276
+          path: test-results/millwell-public/
+          if-no-files-found: warn
