@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {createTouchInspectionInput,createTouchObjectGesture,touchInspectionPhone} from "../src/inspection-touch.ts";
-import {stepInspection} from "../src/inspection-locomotion.ts";
+import {stepInspection,lookInspection,lookTouchInspection} from "../src/inspection-locomotion.ts";
 
 test("touch-primary phones only, independent of rotation and pointer lock",()=>{
   for(const [w,h] of [[412,915],[915,412],[390,844],[844,390]])assert(touchInspectionPhone(true,5,w,h));
@@ -52,4 +52,43 @@ test("context object input commits on its own release and never on cancel or a s
  assert.equal(gestures.release(6,next,true),undefined);
  assert(gestures.start(7,next,"push"));
  assert.equal(gestures.release(7,next,false),undefined);
+});
+
+const cameraOrigin={feet:{x:4,z:6,y:2},yaw:0,pitch:0,verticalMps:0,grounded:true};
+const near=(actual:number,expected:number)=>assert.ok(Math.abs(actual-expected)<1e-10,actual+" != "+expected);
+test("phone look doubles all four directions without altering desktop mouse or feet",()=>{
+ for(const [dx,dy] of [[80,0],[-80,0],[0,80],[0,-80],[60,-50]]){
+  const phone=lookTouchInspection(cameraOrigin,dx,dy),desktop=lookInspection(cameraOrigin,dx,dy);
+  near(desktop.yaw,dx*.0022);near(desktop.pitch,-dy*.0022);
+  near(phone.yaw,desktop.yaw*2);near(phone.pitch,desktop.pitch*2);
+  assert.equal(phone.feet,cameraOrigin.feet);assert.equal(phone.grounded,cameraOrigin.grounded);
+  assert.equal(phone.verticalMps,cameraOrigin.verticalMps);
+ }
+ near(lookInspection(cameraOrigin,500,0).yaw,96*.0022);
+ near(lookInspection(cameraOrigin,0,-500).pitch,96*.0022);
+});
+test("touch swipe travelled distance is preserved with both coalesced and split pointer events",()=>{
+ // 160 CSS px fits within either phone orientation, including one coalesced
+ // event that used to be truncated by the desktop 96px spike clamp.
+ for(const [dx,dy] of [[160,0],[-160,0],[0,160],[0,-160],[160,-160]]){
+  const one=lookTouchInspection(cameraOrigin,dx,dy);
+  let many=cameraOrigin;
+  for(let i=0;i<8;i++)many=lookTouchInspection(many,dx/8,dy/8);
+  near(one.yaw,many.yaw);near(one.pitch,many.pitch);
+  near(one.yaw,dx*.0044);near(one.pitch,-dy*.0044);
+ }
+});
+test("phone pitch clamps at +/-85 degrees, yaw wraps, and non-finite input is ignored",()=>{
+ const max=85*Math.PI/180;
+ near(lookTouchInspection(cameraOrigin,0,-1000).pitch,max);
+ near(lookTouchInspection(cameraOrigin,0,1000).pitch,-max);
+ const right=lookTouchInspection({...cameraOrigin,yaw:Math.PI-.1},100,0);
+ near(right.yaw,-Math.PI+.34);
+ const left=lookTouchInspection({...cameraOrigin,yaw:-Math.PI+.1},-100,0);
+ near(left.yaw,Math.PI-.34);
+ assert.equal(lookTouchInspection(cameraOrigin,Infinity,0),cameraOrigin);
+ assert.equal(lookTouchInspection(cameraOrigin,0,NaN),cameraOrigin);
+ const input=createTouchInspectionInput();input.stick(.3,-.57);
+ const movement=input.sample();lookTouchInspection(cameraOrigin,160,-60);
+ assert.deepEqual(input.sample(),movement);
 });
