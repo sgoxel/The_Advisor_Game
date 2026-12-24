@@ -64,7 +64,7 @@ export function buildMarketProp(draw:MarketPropDraw,recipe:MarketPropRecipe):voi
     b(x,(top-.50)/2,z,.062,top+.50,.064,edge,0);
    }
    for(let i=0;i<5;i++)b(-.368+i*.184,-.021,.12,.181,.053,.45,i%2?wood:ash,0);
-   for(const z of [-.083,.318])b(0,-.116,z,.90,.122,.057,wood,0);
+   for(const z of [-.083,.318])b(0,-.10975,z,.90,.1345,.057,wood,0);
    b(0,-.346,-.365,.87,.104,.065,edge,0);
    b(0,.449,-.391,.966,.058,.071,edge,0);b(0,.353,.391,.966,.05,.045,edge,0);
    canopy(.371,.496,6);

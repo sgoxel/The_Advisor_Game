@@ -251,7 +251,7 @@ function shrine(g:MedievalWorldPropBuilder,kind:MedievalPoiDressingKind,v:number
         [-.22,.32],[.047,.422],[.315,.465-v*.022],[.485,.45],
         [.498,.379],[.379,.346],[.156,.276],[-.038,.164],[-.04,.002]],10,v*.20,
         (_i,j)=>[j===6||j===7?brass:j>=9?cinder:glaze,j===6||j===7?METAL:CERAMIC]);
-      for(const x of [-.095,.02,.093])g.box(x,.217,.008,.023,.338,.028,cinder,STONE);
+      for(const x of [-.095,.02,.093])g.box(x,.170,.008,.023,.432,.028,cinder,STONE);
       break;
   }
 }

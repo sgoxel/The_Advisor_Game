@@ -88,9 +88,9 @@ export function buildResidenceDressing(draw:ResidenceDressingDraw,recipe:Residen
     b(0,-.102,z,.935,.053,.077,rope,0);
    }
    for(const x of [-.424,.424])b(x,-.264,0,.085,.335,.803,willow,0);
-   b(-.146,.047,-.126,.032,.682,.048,iron,1);
+   b(-.146,-.015,-.126,.032,.806,.048,iron,1);
    b(-.146,.408,-.126,.058,.174,.067,oak,0);
-   b(.155,.022,-.185,.039,.667,.042,iron,1);
+   b(.155,-.03125,-.185,.039,.7735,.042,iron,1);
    b(.155,.376,-.185,.08,.145,.066,oak,0);
    b(.207,-.028,.218,.105,.38,.156,willow,0);
    break;
@@ -159,7 +159,19 @@ export function buildResidenceDressing(draw:ResidenceDressingDraw,recipe:Residen
    for(const x of [-.42,.42])for(const z of [-.394,.394])b(x,-.176,z,.142,.647,.162,end,0);
    for(const z of [-.447,.447])b(0,-.357,z,.93,.12,.09,end,0);
    for(let i=-2;i<=2;i++)b(0,.232+(2-Math.abs(i))*.064,i*.184,.947,.222,.184,oak,0);
-   for(const x of [-.305,.305])for(let i=-2;i<=2;i++)b(x,.35+(2-Math.abs(i))*.064,i*.184,.059,.023,.183,iron,1);
+   // The original metal strips follow the stepped lid. Connect each exposed
+   // vertical riser with one outward-facing strip, without adding closed boxes.
+   for(const x of [-.305,.305]){
+    const yc=(i:number)=>.35+(2-Math.abs(i))*.064;
+    for(let i=-2;i<=2;i++)b(x,yc(i),i*.184,.059,.023,.185,iron,1);
+    for(let i=-2;i<2;i++){
+     const rise=yc(i+1)>yc(i),z=(i+.5)*.184+(rise?-.00025:.00025),
+      y=Math.min(yc(i),yc(i+1))+.0115-.004,Y=Math.max(yc(i),yc(i+1))-.0115+.004,
+      X=x+.0295,L=x-.0295;
+     if(rise)q([L,y,z],[L,Y,z],[X,Y,z],[X,y,z],iron,1);
+     else q([X,y,z],[X,Y,z],[L,Y,z],[L,y,z],iron,1);
+    }
+   }
    b(0,.098,.469,.165,.207,.045,iron,1);
    b(0,.047,.489,.071,.089,.02,brass,1);
    break;
