@@ -57,13 +57,13 @@ try{
  await page.mouse.move(m.x,m.y);await page.mouse.wheel(0,-94);
  await until(()=>{const s=advisorWorld.inspectionEvidence(); return s.projection==="perspective"||s.armed;},null,20000);
  if(await page.evaluate(()=>advisorWorld.inspectionEvidence().projection!=="perspective")){
-   if(briar){
+   if(briar||crate){
      report.entryAfterZoom=await page.evaluate(()=>advisorWorld.inspectionEvidence().entryCheck);
      await until(()=>{const c=advisorWorld.inspectionEvidence().entryCheck;
        return c?.kind==="unavailable"||(c?.kind==="door"&&c.total>0&&c.missing===0);
-     },null,35000);
+     },null,crate?120000:35000);
      report.entryBeforeClick=await page.evaluate(()=>advisorWorld.inspectionEvidence().entryCheck);
-     assert.equal(report.entryBeforeClick.kind,"door","a two-storey house must provide its actual door");
+     assert.equal(report.entryBeforeClick.kind,"door","the target house must provide its actual door");
    }
    await page.mouse.click(m.x,m.y);
    report.entryAfterClick=await page.evaluate(()=>advisorWorld.inspectionEvidence().entryCheck);
