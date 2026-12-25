@@ -4,7 +4,7 @@ import type {LocalRenderFrame} from "./render-frame.ts";
 import type {buildResidenceTileShell} from "./residence-tile-shell.ts";
 import {KEEP_PILOT} from "./keep-native-plan.ts";
 import {certifiedChateauOwner} from "./chateau-native-plan.ts";
-import {residenceDressingRooms} from "./residence-dressing-stream.ts";
+import {residenceCirculationLightRooms,residenceDressingRooms} from "./residence-dressing-stream.ts";
 import type {ThemedWorldProp} from "./themed-world-scene.ts";
 type Packet=NonNullable<ReturnType<typeof buildResidenceTileShell>>;
 type V=readonly [number,number,number];
@@ -13,7 +13,8 @@ export type RoomBounce=Readonly<{origin:V;across:V;inward:V;half:V;gain:V}>;
  * extra light, texture, shadow pass or distant preview generation is added. */
 export function roomBounce(draw:Readonly<{plan:Packet["shell"];placement:Packet["placement"]}>,home:string,lamp:ThemedWorldProp|undefined,frame:LocalRenderFrame):RoomBounce|undefined{
  if(!lamp?.residenceLight||lamp.residenceLight.enabled===false)return;
- const room=residenceDressingRooms({shell:draw.plan},home).find(r=>r.key===lamp.residenceLight!.roomKey);
+ const key=lamp.residenceLight.roomKey,packet={shell:draw.plan};
+ const room=(key.includes("/CIRCULATION-LIGHT/")?residenceCirculationLightRooms(packet,home):residenceDressingRooms(packet,home)).find(r=>r.key===key);
  const keep=home===KEEP_PILOT.id&&draw.plan.storeys===3||certifiedChateauOwner(home)?.storeys===draw.plan.storeys&&draw.plan.storeys>=4&&draw.plan.storeys<=5&&draw.plan.fortificationRoomPlans?.length===draw.plan.storeys;
  if(!room||!(lamp.id===room.key+"/ceiling-lantern-v1"||keep&&lamp.id.startsWith(room.key+"/ceiling-lantern-v1/")&&/\/[0-3]$/.test(lamp.id)))return;
  const [l,n,r,f]=room.rect,upper=draw.plan.floors[room.storey+1],roof=upper?upper.yM-draw.plan.slabThicknessM:draw.plan.ceiling.yM;

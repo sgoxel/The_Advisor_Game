@@ -22,22 +22,64 @@ export function residenceDressingRooms(packet:Pick<Packet,"shell">,interiorId:st
  if(result.length>(shell.fortificationRoomPlans?15:HOME_DRESSING_STREAM.maxRooms)||new Set(result.map(r=>r.key)).size!==result.length||result.some(r=>!r.key||![...r.rect,r.floorYM].every(Number.isFinite)||r.rect[0]>=r.rect[2]||r.rect[1]>=r.rect[3]))return [];
  return result;
 }
+/** Split the authored circulation into uncovered rectangles. Room-owned
+ * space keeps its existing circuit; stairs and physically unsupported slabs
+ * still have to pass the exact native pendant proof. */
+export function residenceCirculationLightRooms(packet:Pick<Packet,"shell">,interiorId:string):readonly ResidenceDressingStreamRoom[]{
+ const {shell}=packet,rooms=residenceDressingRooms(packet,interiorId);
+ if(!rooms.length||shell.fortificationRoomPlans)return [];
+ type Rect=ResidenceDressingStreamRoom["rect"];
+ const valid=([l,n,r,f]:Rect)=>[l,n,r,f].every(Number.isFinite)&&r-l>.001&&f-n>.001;
+ const subtract=(a:Rect,b:Rect):Rect[]=>{
+  const [l,n,r,f]=a,L=Math.max(l,b[0]),N=Math.max(n,b[1]),R=Math.min(r,b[2]),F=Math.min(f,b[3]);
+  if(R<=L||F<=N)return [a];
+  return ([[l,n,L,f],[R,n,r,f],[L,n,R,N],[L,F,R,f]] as Rect[]).filter(valid);
+ };
+ const out:ResidenceDressingStreamRoom[]=[];
+ for(const [level,plan] of [shell.roomPlan,shell.upperRoomPlan].entries()){
+  const floor=shell.floors[level],outer=shell.floors[0]?.panels[0];
+  if(plan?.layout!=="circulation-rects"||!floor||!outer)continue;
+  const cuts=rooms.filter(r=>r.storey===level).map(r=>r.rect);
+  for(const area of (plan.circulation??[]).slice(0,6)){
+   if(!valid(area)||area[0]<outer[0]||area[1]<outer[1]||area[2]>outer[2]||area[3]>outer[3])continue;
+   let pieces=[area];
+   for(const cut of [...cuts,...out.filter(r=>r.storey===level).map(r=>r.rect)]){
+    pieces=pieces.flatMap(p=>subtract(p,cut));if(pieces.length>24)return [];
+   }
+   for(const rect of pieces){
+    if(Math.min(rect[2]-rect[0],rect[3]-rect[1])<1.2||Math.max(rect[2]-rect[0],rect[3]-rect[1])>10)continue;
+    if(rooms.length+out.length>=HOME_DRESSING_STREAM.maxRooms)return out;
+    out.push({key:interiorId+"/FLOOR/"+level+"/CIRCULATION-LIGHT/"+out.length,storey:level,rect,floorYM:floor.yM});
+   }
+  }
+ }
+ return out;
+}
+
 /** Stand on/within one actual room first, then bounded near-room lookahead.
  * Generated placements stay admitted for this exact open owner; never delete
  * or recreate a room because the camera turned or moved across its boundary. */
 export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,"shell">,interiorId:string,
- generate:(roomKeys?:ReadonlySet<string>)=>readonly T[],toProp:(row:T)=>ThemedWorldProp,roomFixture?:(room:ResidenceDressingStreamRoom)=>ThemedWorldProp|readonly ThemedWorldProp[]|undefined,perRoom=false){
+ generate:(roomKeys?:ReadonlySet<string>)=>readonly T[],toProp:(row:T)=>ThemedWorldProp,roomFixture?:(room:ResidenceDressingStreamRoom)=>ThemedWorldProp|readonly ThemedWorldProp[]|undefined,perRoom=false,lightCirculation=false){
  const rooms=residenceDressingRooms(packet,interiorId),independent=perRoom||packet.shell.roomPlan?.layout==="circulation-rects"||(!packet.shell.roomPlan&&packet.shell.storeys===2);
+ const halls=lightCirculation&&roomFixture?residenceCirculationLightRooms(packet,interiorId):[],
+  circuits=[...rooms,...halls],hallKeys=new Set(halls.map(r=>r.key));
  const generated=new Set<string>(),ids=new Set<string>(),lightsOff=new Set<string>();let legacy:readonly T[]|undefined,props:readonly ThemedWorldProp[]=[],next=0;
- return {update(point:Point,now:number,admit:boolean){
-  if(!admit||![point.acrossM,point.inwardM,point.aboveFloorM,now].every(Number.isFinite)||now<next||point.inwardM<=.12)return props;
+ let daylightSource:readonly ThemedWorldProp[]|undefined,daylight:readonly ThemedWorldProp[]=[];
+ const shown=(night:boolean)=>{
+  if(night||!halls.length)return props;
+  if(daylightSource!==props){daylightSource=props;daylight=props.filter(p=>!p.residenceLight||!hallKeys.has(p.residenceLight.roomKey));}
+  return daylight;
+ };
+ return {update(point:Point,now:number,admit:boolean,night=false){
+  if(!admit||![point.acrossM,point.inwardM,point.aboveFloorM,now].every(Number.isFinite)||now<next||point.inwardM<=.12)return shown(night);
   const dist=(r:ResidenceDressingStreamRoom)=>{const [l,n,R,f]=r.rect,dx=Math.max(l-point.acrossM,0,point.acrossM-R),dz=Math.max(n-point.inwardM,0,point.inwardM-f),dy=Math.abs(point.aboveFloorM-r.floorYM);return {r,h:Math.hypot(dx,dz),v:dy};};
-  const candidate=rooms.map(dist).filter(q=>!generated.has(q.r.key)&&q.h<=HOME_DRESSING_STREAM.lookaheadM&&q.v<=HOME_DRESSING_STREAM.verticalLookaheadM)
+  const candidate=(night?circuits:rooms).map(dist).filter(q=>!generated.has(q.r.key)&&q.h<=HOME_DRESSING_STREAM.lookaheadM&&q.v<=HOME_DRESSING_STREAM.verticalLookaheadM)
     .sort((a,b)=>(a.h*a.h+4*a.v*a.v)-(b.h*b.h+4*b.v*b.v)||(a.r.key<b.r.key?-1:1))[0];
-  if(!candidate)return props;
+  if(!candidate)return shown(night);
   next=now+HOME_DRESSING_STREAM.intervalMs;
   const r=candidate.r,key=r.key;
-  const rows=independent?generate(new Set([key])):(legacy??=generate());
+  const rows=hallKeys.has(key)?[]:independent?generate(new Set([key])):(legacy??=generate());
   // Legacy Millwell's bespoke receipt ID is not the open hall key. It is a
   // certified one-room stock fixture; accept only its single actual floor.
   const own=rows.filter(q=>q.storey===r.storey&&(q.roomKey===key||(!independent&&rooms.length===1)));
@@ -45,19 +87,20 @@ export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,
   for(const row of own){if(ids.has(row.id))continue;const prop=toProp(row);if(prop.id!==row.id)continue;ids.add(prop.id);add.push(prop);}
   const fixture=roomFixture?.(r),fixtures=fixture?("id" in fixture?[fixture]:fixture):[];for(const f of fixtures)if(!ids.has(f.id)){ids.add(f.id);add.push(f.residenceLight?{...f,residenceLight:{...f.residenceLight,enabled:!lightsOff.has(key)}}:f);}
   generated.add(key);if(add.length)props=[...props,...add];
-  return props;
- },activeRoom(point:Point){
+  return shown(night);
+ },activeRoom(point:Point,night=false){
   if(![point.acrossM,point.inwardM,point.aboveFloorM].every(Number.isFinite))return;
-  const inside=rooms.filter(r=>Math.abs(point.aboveFloorM-r.floorYM)<=1.2&&
+  const inside=(night?circuits:rooms).filter(r=>Math.abs(point.aboveFloorM-r.floorYM)<=1.2&&
     point.acrossM>=r.rect[0]&&point.acrossM<=r.rect[2]&&point.inwardM>=r.rect[1]&&point.inwardM<=r.rect[3]);
   if(inside.length)return inside[0].key;
   if(Math.abs(point.aboveFloorM)<=1.2&&packet.shell.roomPlan?.circulation?.some(([l,n,r,f])=>point.acrossM>=l&&point.acrossM<=r&&point.inwardM>=n&&point.inwardM<=f))return rooms[0]?.key;
- },lightSwitches(){return rooms.map((r,i)=>{
+ },hasEnabledLight(){return props.some(p=>p.residenceLight&&p.residenceLight.enabled!==false);},
+ lightSwitches(){return circuits.map((r,i)=>{
    const purpose=(r.storey===1?packet.shell.upperRoomPlan:packet.shell.roomPlan)?.rooms.find(q=>q.id===r.key)?.purpose;
-   const label=purpose?purpose.replaceAll("-"," "):`Floor ${r.storey+1} room ${i+1}`;
+   const label=hallKeys.has(r.key)?`Floor ${r.storey+1} hall ${i-rooms.length+1}`:purpose?purpose.replaceAll("-"," "):`Floor ${r.storey+1} room ${i+1}`;
    return {roomKey:r.key,label,enabled:!lightsOff.has(r.key)};
   });},setRoomLight(key:string,enabled:boolean){
-  if(!rooms.some(r=>r.key===key))return false;
+  if(!circuits.some(r=>r.key===key))return false;
   if(enabled)lightsOff.delete(key);else lightsOff.add(key);
   if(props.some(p=>p.residenceLight?.roomKey===key&&p.residenceLight.enabled!==enabled))
     props=props.map(p=>p.residenceLight?.roomKey===key?{...p,residenceLight:{...p.residenceLight,enabled}}:p);

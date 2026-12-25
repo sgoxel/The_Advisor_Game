@@ -104,7 +104,7 @@ import { debugLog } from "./debug-log.ts";
 import { debugMode, inspectDoorMode, holdTemporaryDoor } from "./debug-mode.ts";
 import { emptyInventory, itemsHeldBy, parseInventory, seededItems, serializeInventory, type InventoryState } from "./inventory.ts";
 import { performItemTransfer } from "./item-transfer.ts";
-import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, occupiedWindowGeometry, occupiedWindowTileKey } from "./night-lighting.ts";
+import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, occupiedWindowGeometry, occupiedWindowCircuitGate, occupiedWindowTileKey } from "./night-lighting.ts";
 import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentMayTakeIdleWorker, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentStationaryPartialCarryover, selectedResidentVisibleInView, selectedResidentCurrentCarryover, inspectedResidentSource, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentGateWatchFocus, residentSnapshotDisplayTick, RESIDENT_SNAPSHOT_MAX_LAG_TICKS, RESIDENT_ACTOR_SCAN_BUDGET, RESIDENT_ACTOR_FIRST_LOOK_BUDGET, activeResidentWorkers, type ResidentQuery, type ResidentQueryJob, type ResidentQueryResult } from "./resident-query.ts";
 import { TIME_SCALE } from "./clock.ts";
 import { createWildernessOverlay } from "./wilderness-overlay.ts";
@@ -534,7 +534,7 @@ let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:nu
   mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];geometry:Geometry;openedRooms:Set<string>;
   hinges:Map<string,{entity:pc.Entity;state:RoomHinge;portal:RoomPartition;width:number}>;
   exteriorHinge?:{entity:pc.Entity;state:RoomHinge;left:number;depth:number;width:number;contact:ReturnType<typeof prepareExteriorLeaf>;frame:LocalRenderFrame};
-  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;dressingStream?:{update:(point:{acrossM:number;inwardM:number;aboveFloorM:number},now:number,admit:boolean)=>readonly ThemedWorldSource["props"][number][];activeRoom:(point:{acrossM:number;inwardM:number;aboveFloorM:number})=>string|undefined;lightSwitches:()=>readonly {roomKey:string;label:string;enabled:boolean}[];setRoomLight:(key:string,enabled:boolean)=>boolean;evidence:()=>unknown};roomLightAccess?:boolean;themedPacket?:ResidencePacket}|undefined;
+  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;dressingStream?:{update:(point:{acrossM:number;inwardM:number;aboveFloorM:number},now:number,admit:boolean,night?:boolean)=>readonly ThemedWorldSource["props"][number][];activeRoom:(point:{acrossM:number;inwardM:number;aboveFloorM:number},night?:boolean)=>string|undefined;lightSwitches:()=>readonly {roomKey:string;label:string;enabled:boolean}[];setRoomLight:(key:string,enabled:boolean)=>boolean;hasEnabledLight:()=>boolean;evidence:()=>unknown};roomLightAccess?:boolean;themedPacket?:ResidencePacket}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
 let residenceOpenDraw:{key:string;serial:number;id:string;mesh:pc.Mesh;original:Uint32Array;road?:ResidenceRoadDraw;
@@ -604,7 +604,10 @@ function refreshBuildingGlow(tick: number, uploadStarted: number) {
   const draw = residenceDraw, owner = draw && tileCache.get(draw.key);
   const activeInterior = draw?.entity.enabled && owner?.entity.enabled &&
     owner.serial === draw.serial && owner.workerSeed === WORLD_SEED ? draw.id : undefined;
-  const lit = litBuildingCodes(residents, all, visible, code => simulation.projectedResidentByCode(code, tick)),
+  const opened=residenceOpenDraw,stream=opened&&opened.frame===inspection?.frame&&opened.id===activeInterior
+    &&opened.serial===draw?.serial&&opened.key===draw?.key&&draw?.roomLightAccess?draw.dressingStream:undefined;
+  const lit=occupiedWindowCircuitGate(litBuildingCodes(residents,all,visible,code=>simulation.projectedResidentByCode(code,tick)),
+    activeInterior,stream?.hasEnabledLight()??null,night),
     key = `${night ? "n" : "d"}/${visible ? "v" : "h"}/${buildingGlowTiles.size}/${visibleTileKeys.join(",")}/${litSetKey(lit)}/${activeInterior ?? ""}`;
   if (key === buildingGlowKey) return;
   let rendered = 0, pendingUpload = false;
@@ -2678,7 +2681,8 @@ function tryResidenceOpen(){
         ? {family:"residence",kind:"low-stool",variant,visual:d.visual} as const
         : {family:"residence" as const,kind:d.recipe.key,variant};
       return {id:d.id,art,x:c.x,z:c.z,y:c.y,yaw:Math.atan2(wrapX(q.x-c.x)/u.x,(q.z-c.z)/u.z)};
-    },room=>shell.roomLightAccess?residenceRoomPendant(packet,owner.tile,room,shell.id):undefined);
+    },room=>shell.roomLightAccess?residenceRoomPendant(packet,owner.tile,room,shell.id):undefined,false,
+      !source.keepInteriorPilot&&!source.watchhouseInteriorPilot&&!source.forgeInteriorPilot&&!source.chateauInteriorPilot);
     // The player just opened the near native leaf; prewarm only the entrance
     // room while outside, not every rear room. The actual source still obeys
     // the existing inside-only camera/owner admission and draw budget.
@@ -5958,9 +5962,12 @@ async function start() {
     if(!owner?.entity.enabled||owner.serial!==draw.serial||owner.workerSeed!==WORLD_SEED)return;
     const feet=inspectionViewPoint(view.frame,view.pose),local=draw.placement.fromWorld({...feet,y:view.pose.feet.y});
     if(local.inwardM<=.12||local.inwardM>=draw.room[3]||local.acrossM<draw.room[0]||local.acrossM>draw.room[2])return;
-    const props=draw.dressingStream.update(local,performance.now(),uploadsThisFrame<streamingBudget.maxUploadsPerFrame);
-    const room=draw.dressingStream.activeRoom(local);
-    if(props.length&&(draw.themed?.props!==props||draw.themed.residenceLightRoom!==room))draw.themed={id:"residence/"+draw.id,serial:draw.serial,props,residenceLightRoom:room};
+    const night=isNightSecond(localSecondOfDay(simulation.tick,flatToLonLat(feet.x,feet.z).lon));
+    const props=draw.dressingStream.update(local,performance.now(),uploadsThisFrame<streamingBudget.maxUploadsPerFrame,night);
+    const room=draw.dressingStream.activeRoom(local,night);
+    if(!props.length)draw.themed=undefined;
+    else if(draw.themed?.props!==props||draw.themed.residenceLightRoom!==room)
+      draw.themed={id:"residence/"+draw.id,serial:draw.serial,props,residenceLightRoom:room};
     return draw.themed;
   }
   let towerDressingCache:{key:string;index:object;source:ThemedWorldSource|undefined}|undefined;
