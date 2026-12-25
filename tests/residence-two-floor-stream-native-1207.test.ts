@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import test from "node:test";
 import type {TileGeometry,Geometry} from "../src/geometry-core.ts";
-Object.assign(globalThis,{__ADVISOR_SEED__:"ADVISOR-0126-ALDERWICK"});
+(globalThis as {__ADVISOR_SEED__?:string}).__ADVISOR_SEED__??="ADVISOR-0126-ALDERWICK";
 const {LocalRenderFrame}=await import("../src/render-frame.ts");
 const {CANONICAL_METRES_PER_SOURCE_UNIT:M}=await import("../src/planet.ts");
 const {captureInspectionTileSource}=await import("../src/inspection-detail-cache.ts");
@@ -11,7 +11,7 @@ const {stockUpperLeftResidenceWindowPlan}=await import("../src/residence-window-
 const {residenceFacadeWallOwnership,residenceInteriorSource}=await import("../src/residence-interior-source.ts");
 const {featuresFor,WORLD_SEED,finalSurfaceAt}=await import("../src/world.ts");
 const {inspectionTile}=await import("../src/inspection-view.ts");
-const {buildResidenceTileShell}=await import("../src/residence-tile-shell.ts");
+const {buildResidenceTileShell,stockUpperPrivatePilot}=await import("../src/residence-tile-shell.ts");
 const {LazySimulation}=await import("../src/simulation.ts");
 const {planGenericHomeDressing}=await import("../src/residence-dressing-generic.ts");
 const {residenceDressingRooms,createResidenceDressingStream}=await import("../src/residence-dressing-stream.ts");
@@ -24,7 +24,10 @@ const {residenceFootSupport}=await import("../src/residence-foot-support.ts");
 const {buildResidenceWalkContact}=await import("../src/residence-walk-contact.ts");
 const {inspectionCollision}=await import("../src/inspection-contact.ts");
 const {beginInspection,stepInspection}=await import("../src/inspection-locomotion.ts");
-const sites=[
+const sites=WORLD_SEED==="ADVISOR-0126-KERRAN"?[
+ {name:"Oakworth House",x:-33354.78143133692,z:23479.955607010514,role:"farmer"},
+ {name:"Wheatworth House",x:-34003.43780418274,z:23544.338232400194,role:"artisan"},
+]:[
  {name:"Wheatfield House",x:-48958.65432995122,z:11609.167869826972,role:"noble"},
  {name:"Fordhand House",x:-44894.77740784842,z:15107.964483363063,role:"artisan"},
  {name:"Valefield House",x:-49790.248946045234,z:11607.61735312365,role:"innkeeper"},
@@ -106,7 +109,7 @@ for(const site of sites)test("stock two-floor independent native furnishings "+s
  assert(rows.some(r=>r.storey===0&&r.recipe.key==="carved-chair"));
  assert(rows.some(r=>r.storey===1&&r.recipe.key==="sleeping-pallet"));
  if(site.role==="artisan")assert(rows.some(r=>r.recipe.key==="hearth-tool-basket"));
- if(site.role==="innkeeper")assert(rows.some(r=>r.recipe.key==="food-hutch"));
+ if(site.role==="innkeeper"||site.role==="farmer")assert(rows.some(r=>r.recipe.key==="food-hutch"));
  if(site.role==="noble")assert(!rows.some(r=>["hearth-tool-basket","food-hutch"].includes(r.recipe.key)));
  for(const r of rows){
    assert.equal(residenceFootSupport(p.shell,r.centerM[0],r.centerM[2],{minYM:p.shell.floors[r.storey].yM-.001,maxYM:p.shell.floors[r.storey].yM+.001}),p.shell.floors[r.storey].yM);
@@ -142,10 +145,14 @@ for(const site of sites)test("stock two-floor independent native furnishings "+s
  travel("back",q=>q.feet.z<.55&&q.feet.y<.03&&q.grounded);
  travel("right",q=>q.feet.x<=.02);travel("back",q=>q.feet.z<-.7&&q.grounded);
  assert.equal(stream.evidence().generated.length,2);
- // The two bounded admitted owners get one actual upstairs private sleeping
+ // The bounded admitted owners get one actual upstairs private sleeping
  // room, not an invented six-room house. All other stock owners remain stock.
  const candidate=buildResidenceTileShell(tile,WORLD_SEED,source,{outsideY:sample(-.2),insideY:sample(.2)},{groundFloorRenderLiftM:.035,layoutFacts:{identity}})!;
  if(site.role==="noble"){assert.equal(candidate.shell.upperRoomPlan,undefined);return;}
+ assert(stockUpperPrivatePilot(WORLD_SEED,source,tile));
+ assert(!stockUpperPrivatePilot("foreign-seed",source,tile));
+ assert(!stockUpperPrivatePilot(WORLD_SEED,{...source,interiorId:"foreign"},tile));
+ assert(!stockUpperPrivatePilot(WORLD_SEED,source,{...tile,key:"foreign"}));
  const rp=candidate.shell.upperRoomPlan;assert(rp&&rp.rooms.length===2&&rp.partitions.length===1);
  const privateRoom=rp.rooms.find(r=>r.purpose==="sleeping")!,door=rp.partitions[0];assert(privateRoom&&door.floor===1&&door.axis==="x");
  assert.deepEqual(candidate.shell.floors,p.shell.floors);assert.deepEqual(candidate.shell.stairs,p.shell.stairs);

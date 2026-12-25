@@ -17,14 +17,19 @@ import {WORLD_SURFACE} from "./world-metal.ts";
 import {planNativeChateau,nativeChateauSource,chateauRuntimeShell} from "./chateau-native-plan.ts";
 
 const UPPER_PILOT_SEED="ADVISOR-0126-ALDERWICK";
+const KERRAN_UPPER_PILOT_SEED="ADVISOR-0126-KERRAN";
+// Exact actual owner/tile/seed admissions only. Both Kerran homes retain
+// all six existing fixtures, the original stair and native upper windows.
 const upperPilotCases=[
- {home:UPPER_PILOT_SEED+"/v5/F/0/0/1/0/"+UPPER_PILOT_SEED+"/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/1/VILLAGE/0/RESIDENCE/12",tile:UPPER_PILOT_SEED+"/PLANET/v5/F1/L21/1614264/597269/PATCH",role:"artisan"},
- {home:UPPER_PILOT_SEED+"/v5/F/0/0/0/"+UPPER_PILOT_SEED+"/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/0/RESIDENCE/0",tile:UPPER_PILOT_SEED+"/PLANET/v5/F1/L21/1464212/726424/PATCH",role:"innkeeper"},
+ {seed:UPPER_PILOT_SEED,home:UPPER_PILOT_SEED+"/v5/F/0/0/1/0/"+UPPER_PILOT_SEED+"/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/1/VILLAGE/0/RESIDENCE/12",tile:UPPER_PILOT_SEED+"/PLANET/v5/F1/L21/1614264/597269/PATCH",role:"artisan"},
+ {seed:UPPER_PILOT_SEED,home:UPPER_PILOT_SEED+"/v5/F/0/0/0/"+UPPER_PILOT_SEED+"/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/0/RESIDENCE/0",tile:UPPER_PILOT_SEED+"/PLANET/v5/F1/L21/1464212/726424/PATCH",role:"innkeeper"},
+ {seed:KERRAN_UPPER_PILOT_SEED,home:KERRAN_UPPER_PILOT_SEED+"/v5/F/0/0/1/0/"+KERRAN_UPPER_PILOT_SEED+"/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/1/VILLAGE/0/RESIDENCE/19",tile:KERRAN_UPPER_PILOT_SEED+"/PLANET/v5/F1/L21/2068053/126052/PATCH",role:"farmer"},
+ {seed:KERRAN_UPPER_PILOT_SEED,home:KERRAN_UPPER_PILOT_SEED+"/v5/F/0/0/1/"+KERRAN_UPPER_PILOT_SEED+"/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/1/RESIDENCE/19",tile:KERRAN_UPPER_PILOT_SEED+"/PLANET/v5/F1/L21/2036841/136477/PATCH",role:"artisan"},
 ] as const;
 export function stockUpperPrivatePilot(seed:string,source:ResidenceInteriorSource,tile:Pick<Tile,"key"|"size">){
- if(seed!==UPPER_PILOT_SEED||tile.size!==2||source.authoredStoreys!==2||source.authoredRoomCount!==6||
+ if(tile.size!==2||source.authoredStoreys!==2||source.authoredRoomCount!==6||
    !source.hasUpperLeftWindowOpenings||!source.closedLeafDetailRange||source.closedLeafDetailRange[1]-source.closedLeafDetailRange[0]!==30)return;
- return upperPilotCases.find(c=>c.home===source.interiorId&&c.tile===tile.key);
+ return upperPilotCases.find(c=>c.seed===seed&&c.home===source.interiorId&&c.tile===tile.key);
 }
 export type ResidenceTileShellPacket=Readonly<{
  portalKey:string;tileKey:string;
