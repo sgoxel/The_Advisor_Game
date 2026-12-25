@@ -1,3 +1,4 @@
+import type {WildlifeReactionResolver,WildlifeReactionState} from "./wildlife-player-proximity.ts";
 import * as pc from "playcanvas";
 import { parseGlb, type AssetMesh } from "./asset-meshes.ts";
 import { CANONICAL_METRES_PER_SOURCE_UNIT, greatCircleDistance, lonLatToSource, sourceToLonLat, wrapSourceX, type LonLat } from "./planet.ts";
@@ -104,6 +105,7 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
   const kFocus=animalFocusPreview&&hasKerranRabbitFocusRoute;
   let previousCamera:Observation|undefined,movementTick=0;
   const movement=new Map<string,Carry>();
+  const reactions=new Map<string,WildlifeReactionState>();let previousReactionVisual="";
   function advance(tick:number,observed?:Observation){
     movementTick=Math.max(movementTick,tick);
     for(const [code,carried] of movement){
@@ -125,7 +127,7 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
   return {
     clearFocus(tick:number){advance(tick);},
     update(enabled: boolean, sourceX: number, sourceZ: number, halfHeightM: number, fantasyTick: number,
-      supplemental:readonly Rabbit[]=[],observed?:Observation) {
+      supplemental:readonly Rabbit[]=[],observed?:Observation,react?:WildlifeReactionResolver) {
       if (disposed) return;
       const camera=kFocus?observed:undefined;
       advance(fantasyTick,camera);
@@ -151,25 +153,29 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
         const carried={origin,walk};
         if(areaFor(camera,carried))movement.set(member.code,carried);
       }
-      if(!enabled){visible=[];actions=[];root.enabled=false;tick=-1;return;}
-      if (!changed && fantasyTick === tick) return;
+      if (!changed && fantasyTick === tick && enabled) return;
       tick = fantasyTick;
-      const existing=query.visibleAt(point,tick,kFocus?member=>{
+      reactions.clear();const reactRabbit=(base:RabbitForageState)=>{
+        const r=react?.("rabbit",base.code,base.position);if(!r)return base;reactions.set(base.code,r);
+        return {...base,position:r.position,yaw:(180-r.bearing*180/Math.PI+360)%360,phase:"home" as const,action:"rest" as const};
+      };
+      const existing=query.visibleAt(point,tick,member=>{
         const actual=movement.get(member.code)?.walk.read();
-        if(actual)return actual;
-        const route=certifiedKerranRabbitFocusRoute(member);
-        return route?rabbitStateOnCertifiedRoute(member,tick,route):rabbitForageStateAt(member,tick);
-      }:undefined);
+        const route=kFocus?certifiedKerranRabbitFocusRoute(member):null;
+        return reactRabbit(actual??(route?rabbitStateOnCertifiedRoute(member,tick,route):rabbitForageStateAt(member,tick)));
+      });
       const current=supplemental.length===0?existing:
-        [...new Map([...existing,...supplemental.map(r=>rabbitForageStateAt(r,tick,null))].map(r=>[r.code,r])).values()]
+        [...new Map([...existing,...supplemental.map(r=>reactRabbit(rabbitForageStateAt(r,tick,null)))].map(r=>[r.code,r])).values()]
           .map(r=>({r,d:greatCircleDistance(r.position,point)})).filter(q=>q.d<=90)
           .sort((a,b)=>a.d-b.d||a.r.code.localeCompare(b.r.code)).slice(0,RABBIT_VISIBLE_LIMIT).map(q=>q.r);
+      if(!enabled){visible=[];actions=[];root.enabled=false;tick=-1;return;}
       const next = current.map(rabbit=>rabbit.phase==="outbound"||rabbit.phase==="inbound"?"rest" as const:rabbit.action);
-      const sameVisual=!changed&&current.length===visible.length&&current.every((r,i)=>{
+      const reactionVisual=current.map(r=>{const a=reactions.get(r.code);return a?`${r.code}/${a.reaction}/${a.moving}`:"";}).join("|");
+      const sameVisual=!changed&&reactionVisual===previousReactionVisual&&current.length===visible.length&&current.every((r,i)=>{
         const p=visible[i];return p.code===r.code&&p.yaw===r.yaw&&p.position.lon===r.position.lon&&
           p.position.lat===r.position.lat&&p.position.elevation===r.position.elevation&&actions[i]===next[i];
       });
-      visible=current;
+      previousReactionVisual=reactionVisual;visible=current;
       if(sameVisual)return;
       actions = next;
       tier = wanted;
@@ -179,7 +185,8 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
       for (const [i, rabbit] of visible.entries()) {
         const p = lonLatToSource(rabbit.position.lon, rabbit.position.lat),
           ground = frame.sourceToRender(p.x, p.z, rabbit.position.elevation);
-        position.set(ground.x, ground.y, ground.z);
+        const r=reactions.get(rabbit.code),hop=r?.moving?Math.abs(Math.sin(r.travelledM*Math.PI/.48))*.10:0;
+        position.set(ground.x, ground.y+elevationToRenderY(hop), ground.z);
         rotation.setFromEulerAngles(0,rabbit.yaw,0);
         const batch = poses[actions[i]];
         batch.matrices.set(matrix.setTRS(position, rotation, scale).data, batch.count++ * 16);
@@ -199,7 +206,7 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
         renderedPoses: { rest: root.enabled ? poses.rest.tiers[tier].instance.instancingCount : 0,
           forage: root.enabled ? poses.forage.tiers[tier].instance.instancingCount : 0 },
         layer: pc.LAYERID_WORLD,
-        forageCertified:query.routesCertified, kFocusCertified:kFocus, rabbits:visible };
+        forageCertified:query.routesCertified, kFocusCertified:kFocus, rabbits:visible.map(r=>({...r,...reactions.get(r.code)?{reaction:reactions.get(r.code)!.reaction}:{}})) };
     },
   };
 }

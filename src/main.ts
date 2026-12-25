@@ -1,3 +1,5 @@
+import {createWildlifePlayerProximity} from "./wildlife-player-proximity.ts";
+import {wildlifeNativeProximity} from "./wildlife-native-proximity.ts";
 import {fpsVillageWallPriority} from "./settlement-wall-fringe.ts";
 import {certifyOrchardWorkArea,ORCHARD_PILOT,type OrchardWorkArea} from "./orchard-work-dressing.ts";
 import {EMPTY_FUNGAL_GROUND,groundFungalForTile,applyFungalGround} from "./fungal-ground-light.ts";
@@ -4776,6 +4778,12 @@ async function start() {
     const hash=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
     return Array.from(hash,b=>b.toString(16).padStart(2,"0")).join("");
   }):null;
+  const wildlifeReaction=createWildlifePlayerProximity(()=>{
+    debugLog.record("wildlife-wolf-contact");
+    const text="A wild wolf lunges at you!",previous=inspectionHint?.textContent??"",session=inspection;
+    showInspectionHint(text);
+    setTimeout(()=>{if(inspection===session&&inspectionHint?.textContent===text)showInspectionHint(previous===text?"":previous);},1200);
+  });
   let rabbitScene: Awaited<ReturnType<typeof createRabbitScene>> | undefined;
   let rabbitSceneRequested = false;
   let duckScene: ReturnType<typeof createWildDuckScene> | undefined;
@@ -6323,8 +6331,11 @@ async function start() {
           const shift = shiftM / CANONICAL_METRES_PER_SOURCE_UNIT;
           return { x: view.x + Math.sin(view.yaw) * shift, z: view.z + Math.cos(view.yaw) * shift, shape };
         })() : undefined;
+    const proximity=inspection&&inspection.pose.grounded&&!deepSurfacePaused&&!document.hidden&&ready&&!residenceOpenDraw&&!currentCaveDraw(inspection.frame)?.open
+      ? wildlifeNativeProximity(inspection.frame,inspection.native,inspection.pose):undefined;
+    const react:import("./wildlife-player-proximity.ts").WildlifeReactionResolver=(species,code,base)=>wildlifeReaction.resolve(species,code,base,simulationTick,proximity);
     wolfGame?.paint(rabbitDetail,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,
-      tile=>tileCache.get(tile.key)?.entity.enabled===true,animalFocus);
+      tile=>tileCache.get(tile.key)?.entity.enabled===true,animalFocus,react);
     if(ready&&!eagleRequested&&eagleAtlasProof){
       eagleRequested=true;
       void import("./highland-eagle-scene.ts").then(({createHighlandEagleScene,resolveFixedNativeAtlasEagle})=>{
@@ -6370,8 +6381,8 @@ async function start() {
         gazelleScene = createGazelleScene(app,flatRoot,renderFrame);
       }).catch(error => console.warn("Wild gazelles could not be displayed",error));
     }
-    gazelleScene?.update(gazelleDetail,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,gazelleFocus);
-    rabbitScene?.update(rabbitDetail,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,gazelleScene?.supplementalRabbits(),animalFocus);
+    gazelleScene?.update(gazelleDetail,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,gazelleFocus,react);
+    rabbitScene?.update(rabbitDetail,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,gazelleScene?.supplementalRabbits(),animalFocus,react);
     // Feed may observe a close view while it is being prepared, but scene
     // publication waits for normal terrain readiness and its presentation gate.
     dogGameFeed?.focus(animalView.x,animalView.z,!deepSurfacePaused&&projectionTransition<=.001?rabbitHalfHeightM:Infinity,simulationTick);
@@ -7388,6 +7399,7 @@ async function start() {
       fieldCrops:()=>fieldCrops?.evidence()??null,
       workerSeeds: () => Object.fromEntries(workerSeeds),
       chimneySmoke:()=>({visible:!!smokeScene&&smokeMouths.length>0,mouths:smokeMouths,...smokeScene?.evidence()}),
+      wildlifeReaction:()=>wildlifeReaction.evidence(),
       wolfScene: () => wolfGame ? {...wolfGame.evidence(),foregroundReused:wolfForegroundReused,preparedBytes:wolfPreparedBytes}:null,
       crowScene: () => crowScene ? {...crowScene.evidence(),nativeReceipts:crowReceipts?.evidence()}:null,
       eagleScene: () => eagleScene ? {...eagleScene.evidence(),nativeSupportMatches:eagleNativeSupportMatch}:null,

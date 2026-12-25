@@ -1,3 +1,4 @@
+import type {WildlifeReactionResolver,WildlifeReactionState} from "./wildlife-player-proximity.ts";
 import * as pc from "playcanvas";
 import { WORLD_SEED, workerNameForSeed } from "./config.ts";
 import { createGazelleSceneQuery, gazelleCellAt, GAZELLE_VISIBLE_LIMIT } from "./gazelle-scene-query.ts";
@@ -7,6 +8,7 @@ import { CANONICAL_METRES_PER_SOURCE_UNIT, greatCircleDistance, lonLatToSource, 
 import { elevationToRenderY, type LocalRenderFrame } from "./render-frame.ts";
 import type { GazelleLookup, GazelleLookupResult } from "./gazelle-worker.ts";
 import { inFocusAdmissionArea, type FocusFootprint } from "./focus-locomotion.ts";
+import {gazelleStateAt} from "./gazelle-herd.ts";
 import { trackGazelleWalk } from "./gazelle-focus.ts";
 
 type Observation = Readonly<{x:number;z:number;shape:Omit<FocusFootprint,"origin">}>;
@@ -60,6 +62,7 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
     parts: ReturnType<typeof part>[] = [], animals: ReturnType<typeof selection.visible> = [];
   let previousCamera:Observation|undefined, movementTick=0;
   const movement=new Map<string,Carry>();
+  const reactions=new Map<string,WildlifeReactionState>();
   function advance(nextTick:number,focus?:Observation) {
     movementTick=Math.max(movementTick,nextTick);
     // Query eviction and draw culling do not own a walking position.
@@ -70,7 +73,8 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
     previousCamera=focus;
   }
   const poseFor=(animal:(typeof animals)[number]):GazellePose=>{
-    const travelled=animal.action==="walk"?movement.get(animal.code)?.walk.walkDistanceM():undefined;
+    const reaction=reactions.get(animal.code);
+    const travelled=reaction?.moving?reaction.travelledM:reaction?undefined:animal.action==="walk"?movement.get(animal.code)?.walk.walkDistanceM():undefined;
     return travelled!==undefined?gazelleWalkPose(travelled):animal.action==="graze"?"graze":"upright";
   };
   function stop() {
@@ -106,7 +110,7 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
   });
   return {
     clearFocus(fantasyTick:number) { advance(fantasyTick); },
-    update(enabled: boolean,x: number,z: number,halfHeightM: number,fantasyTick: number,focusArea?:Observation) {
+    update(enabled: boolean,x: number,z: number,halfHeightM: number,fantasyTick: number,focusArea?:Observation,react?:WildlifeReactionResolver) {
       advance(fantasyTick,focusArea);
       if((!enabled && !focusArea) || halfHeightM >= 70){
         if (desired!==null) selection.request(null);
@@ -133,10 +137,14 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
           if(walk&&areaFor(focusArea,{origin,walk})) movement.set(member.code,{origin,walk});
         }
       }
-      if(!enabled) {root.enabled=false;animals=[];focusBefore=null;return;}
       if(!dirty&&focusBefore&&greatCircleDistance(focusBefore,focus)<.5&&tick===fantasyTick&&revision===frame.stats.rebases&&tier===wanted)return;
       dirty=false; focusBefore=focus; tick=fantasyTick; tier=wanted; revision=frame.stats.rebases;
-      animals=selection.visible(focus,tick,member=>movement.get(member.code)?.walk.read());
+      reactions.clear();const nextAnimals=selection.visible(focus,tick,member=>{
+        const base=movement.get(member.code)?.walk.read()??gazelleStateAt(member,tick),r=react?.("gazelle",member.code,base.position);
+        if(!r)return base;reactions.set(member.code,r);
+        return {...base,position:r.position,yaw:(180-r.bearing*180/Math.PI+360)%360,action:r.moving?"walk":"rest"};
+      });
+      if(!enabled){root.enabled=false;animals=[];focusBefore=null;return;}animals=nextAnimals;
       if(animals.length&&!loaded){parts=modelKeys.map(k=>part(k.tier,k.pose));contact=createGazelleContact(device,root);loaded=true;}
       contact?.begin();
       for(const p of parts)p.count=0;
@@ -164,7 +172,8 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
     evidence:()=>({densityCells:selection.densityEvidence(),tier,fantasyTick:tick,territory:desired,seed:completedSeed,pending,
       registryKnown:desired!==null&&selection.known(desired),workerFailed,animals:animals.map(({contactAllowed,...animal})=>{
         const pose=poseFor({...animal,contactAllowed});
-        return pose.startsWith("walk-")?{...animal,walkPose:pose}:animal;
+        const reaction=reactions.get(animal.code)?.reaction;
+          return pose.startsWith("walk-")?{...animal,walkPose:pose,...reaction?{reaction}:{}}:{...animal,...reaction?{reaction}:{}};
       }),
       contactInstances:root.enabled?(contact?.count??0):0,batches:parts.filter(p=>p.tier===tier)
       .map(p=>({pose:p.pose,triangles:p.triangles,count:root.enabled?p.count:0}))}),

@@ -2,9 +2,9 @@
 import type { wildWolfPackAt } from "./wild-wolf-pack.ts";
 
 export type WolfTier = "hero" | "close";
-export type WolfPose = "stand" | "watch" | "walk-a" | "walk-b" | "run-a" | "run-b";
+export type WolfPose = "stand" | "watch" | "walk-a" | "walk-b" | "run-a" | "run-b" | "attack";
 type PatrolState = ReturnType<typeof wildWolfPackAt>[number];
-export type WolfVisualState = Omit<PatrolState,"action"> & Readonly<{action:PatrolState["action"]|"pursue"|"recover";walkDistanceM?:number}>;
+export type WolfVisualState = Omit<PatrolState,"action"> & Readonly<{action:PatrolState["action"]|"pursue"|"recover"|"attack";walkDistanceM?:number}>;
 type V = readonly [number, number, number];
 type RGB = readonly [number, number, number];
 type Ring = readonly [z: number, y: number, width: number, height: number];
@@ -13,6 +13,7 @@ const saddle: RGB = [82, 83, 82], gray: RGB = [140, 132, 119], silver: RGB = [16
   shadow: RGB = [102, 100, 94], iris: RGB = [190, 137, 61];
 
 export function wolfPoseForState(state: Pick<WolfVisualState, "action" | "code" | "walkDistanceM">, tick: number): WolfPose {
+  if (state.action === "attack") return "attack";
   if (state.action === "rest") return "stand";
   if (state.action === "watch") return "watch";
   const stridePhase=state.walkDistanceM===undefined?tick:Math.floor(state.walkDistanceM/.6);
@@ -22,8 +23,8 @@ export function wolfPoseForState(state: Pick<WolfVisualState, "action" | "code" 
 
 export function wildWolfModel(tier: WolfTier, pose: WolfPose) {
   const high = tier === "hero", sides = high ? 10 : 6;
-  const run = pose.startsWith("run"), move = run || pose.startsWith("walk"), watch = pose === "watch";
-  const middle = run ? -.027 : 0, hy = .651 + (watch ? .035 : run ? -.080 : 0), hz = .298 + (run ? .039 : 0);
+  const attack=pose==="attack", run = pose.startsWith("run")||attack, move = run || pose.startsWith("walk"), watch = pose === "watch";
+  const middle = run ? -.027 : 0, hy = .651 + (watch ? .035 : attack ? -.112 : run ? -.080 : 0), hz = .298 + (attack ? .055 : run ? .039 : 0);
   const positions: number[] = [], colors: number[] = [], paws: V[] = [];
   const tri = (a: V, b: V, c: V, color: RGB) => {
     for (const p of [a, b, c]) { positions.push(...p); colors.push(...color, 255); }
@@ -72,8 +73,8 @@ export function wildWolfModel(tier: WolfTier, pose: WolfPose) {
       [s * .090, hy + .030, hz + .036], iris);
     for (const fore of [false, true]) {
       const hipZ = fore ? .153 : -.249, hipX = s * (fore ? .081 : .077);
-      const lift = move && (pose.endsWith("-a") === (fore === (s > 0)));
-      const foot = hipZ + (move ? (lift ? 1 : -1) * (run ? .117 : .060) : fore ? .008 : -.018);
+      const lift = !attack&&move && (pose.endsWith("-a") === (fore === (s > 0)));
+      const foot = hipZ + (attack?(fore?.115:-.070):move ? (lift ? 1 : -1) * (run ? .117 : .060) : fore ? .008 : -.018);
       const floor = lift ? (run ? .089 : .046) : 0;
       paws.push([hipX, floor, foot]);
       function rect(y: number, z: number, w: number, d: number, x = hipX): V[] {
