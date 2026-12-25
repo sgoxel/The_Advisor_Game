@@ -16,8 +16,16 @@ type Shell=NonNullable<ReturnType<typeof planResidenceShell>>;
 export const CHATEAU_PILOT=Object.freeze({
  seed:"ADVISOR-0126-ALDERWICK",
  owner:"ADVISOR-0126-ALDERWICK/v5/F/0/0/1/1/ADVISOR-0126-ALDERWICK/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/1/VILLAGE/1/PLOT/KEEP",
- tile:"ADVISOR-0126-ALDERWICK/PLANET/v5/F1/L21/1552380/639018/PATCH",widthM:15,depthM:13,
+ tile:"ADVISOR-0126-ALDERWICK/PLANET/v5/F1/L21/1552380/639018/PATCH",widthM:15,depthM:13,storeys:5,
 });
+/** Existing Greyfield Tower, independently surveyed native front/owner. */
+export const GREYFIELD_FOUR_PILOT=Object.freeze({
+ seed:"ADVISOR-0126-ALDERWICK",
+ owner:"ADVISOR-0126-ALDERWICK/v5/F/0/0/2/0/ADVISOR-0126-ALDERWICK/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/2/VILLAGE/0/PLOT/KEEP",
+ tile:"ADVISOR-0126-ALDERWICK/PLANET/v5/F1/L21/1531263/763160/PATCH",widthM:15,depthM:13,storeys:4,
+});
+const certifiedChateauOwners=[CHATEAU_PILOT,GREYFIELD_FOUR_PILOT] as const;
+export const certifiedChateauOwner=(owner:string)=>certifiedChateauOwners.find(q=>q.owner===owner);
 const WIDTH=15,DEPTH=13,THICK=.42,HEIGHT_PER_LEVEL=3.1,SLAB=.20,
  HALF_LANE=.65,STAIR_START=2.8,TREAD=.26,ROOM_Z=8.85;
 export const chateauStoreys=(variant:number)=>Number.isSafeInteger(variant)&&variant>=0?4+((variant>>>2)&1):undefined;
@@ -25,13 +33,12 @@ function panels(w:number,d:number,hole?:Rect):readonly Rect[]{
  if(!hole)return [[-w,0,w,d]];
  const [a,b,c,e]=hole;return [[-w,0,w,b],[-w,e,w,d],[-w,b,a,e],[c,b,w,e]];
 }
-/** Real native existing Lakewell Hall owner; separate chateau recipe. The taller
- * envelope is a proposal replacing the stock 10 m solid at all LODs. No
- * second owner, extra footprint or native runtime activation is claimed. */
+/** Certified existing native fortification owners only. The same measured
+ * 15 x 13 m footprint carries the deterministic four/five-storey hall
+ * recipe at all LODs, never an extra owner or sixth roof storey. */
 export function chateauEnvelope(seed:string,feature:Feature,requestedStoreys?:number){
- const storeys=chateauStoreys(feature.variant);
- if(seed!==CHATEAU_PILOT.seed||
- feature.code!==CHATEAU_PILOT.owner||feature.kind!=="keep"||feature.fpsSupplement||feature.widthM!==WIDTH||feature.depthM!==DEPTH||
+ const storeys=chateauStoreys(feature.variant),profile=certifiedChateauOwner(feature.code);
+ if(!profile||seed!==profile.seed||storeys!==profile.storeys||feature.kind!=="keep"||feature.fpsSupplement||feature.widthM!==WIDTH||feature.depthM!==DEPTH||
  !storeys||storeys>5||requestedStoreys!==undefined&&requestedStoreys!==storeys||
  ![feature.x,feature.y,feature.z,feature.entranceX,feature.entranceZ,feature.yawRad].every(Number.isFinite))return;
  const metric=sourceUnitsPerMetreAt(feature.z),c=Math.cos(feature.yawRad!),s=Math.sin(feature.yawRad!);
@@ -85,7 +92,7 @@ export function chateauEnvelope(seed:string,feature:Feature,requestedStoreys?:nu
  }
  const doorLeaves=[{key:feature.code+"/EXTERIOR",box:[opening.left,0,.20,opening.right,opening.top,.28] as ChateauBox,pivot:[opening.left,.24] as const},
   ...roomPortals.map(r=>({key:r.key,box:[r.rect.left,r.rect.bottom,r.z-.04,r.rect.right,r.rect.top,r.z+.04] as ChateauBox,pivot:[r.rect.left,r.z] as const}))];
- const shell:Shell={portalKey:JSON.stringify([seed,feature.code,"chateau-five-v1"]),storeys,clearHeightM:h-SLAB,slabThicknessM:SLAB,
+ const shell:Shell={portalKey:JSON.stringify([seed,feature.code,storeys===5?"chateau-five-v1":"chateau-four-v1"]),storeys,clearHeightM:h-SLAB,slabThicknessM:SLAB,
   floors,stairs,ceiling:{yM:H-SLAB,panels:panels(w,d)},walls:[],opening:{widthM:opening.right-opening.left,heightM:opening.top},roomPlan:undefined,upperRoomPlan:undefined};
  // Distinct château profile: high symmetrical bays under a continuous
  // sloped slate hip roof; its ridge is decorative, not a sixth storey.
@@ -95,13 +102,13 @@ export function chateauEnvelope(seed:string,feature:Feature,requestedStoreys?:nu
  return {owner:feature.code,storeys,shell,roof,rooms,roomPortals,doorLeaves,walls,glass,windows,roomWalls,opening,doorX,doorZ,toWorld,wallThicknessM:THICK,heightM:H};
 }
 export function planNativeChateau(seed:string,tile:Pick<Tile,"key"|"size">,feature:Feature,requestedStoreys?:number){
- if(tile.key!==CHATEAU_PILOT.tile||tile.size!==2)return;
+ const profile=certifiedChateauOwner(feature.code);if(!profile||tile.key!==profile.tile||tile.size!==2)return;
  const plan=chateauEnvelope(seed,feature,requestedStoreys);return plan?{...plan,tile:tile.key}:undefined;
 }
 type Plan=NonNullable<ReturnType<typeof planNativeChateau>>;
 /** Same wall projection is shared by map focus and the actual closed leaf. */
 export function chateauDoorProjection(f:Pick<Feature,"code"|"x"|"z"|"yawRad"|"widthM"|"depthM"|"entranceX"|"entranceZ"> & {kind:string}){
- if(f.code!==CHATEAU_PILOT.owner||f.kind!=="keep"||f.widthM!==WIDTH||f.depthM!==DEPTH||![f.x,f.z,f.yawRad,f.entranceX,f.entranceZ].every(Number.isFinite))return;
+ if(!certifiedChateauOwner(f.code)||f.kind!=="keep"||f.widthM!==WIDTH||f.depthM!==DEPTH||![f.x,f.z,f.yawRad,f.entranceX,f.entranceZ].every(Number.isFinite))return;
  const u=sourceUnitsPerMetreAt(f.z),s=Math.sin(f.yawRad!),c=Math.cos(f.yawRad!),ex=wrapSourceX(f.entranceX!-f.x)/u.x,ez=(f.entranceZ!-f.z)/u.z;
  const across=ex*c-ez*s,inward=DEPTH/2-(ex*s+ez*c);
  if(Math.abs(across)>.35||inward<0||inward>THICK)return;

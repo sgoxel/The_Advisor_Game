@@ -5,7 +5,7 @@ import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE,wrapSourceX} from "./planet.ts
 import type {LocalRenderFrame} from "./render-frame.ts";
 import {featuresFor,tileAt,tileForPosition,type Tile} from "./world.ts";
 import {KEEP_PILOT} from "./keep-native-plan.ts";
-import {CHATEAU_PILOT,chateauDoorProjection} from "./chateau-native-plan.ts";
+import {certifiedChateauOwner,chateauDoorProjection} from "./chateau-native-plan.ts";
 
 type SourcePoint=Readonly<{x:number;z:number}>;
 type Shape={
@@ -49,14 +49,14 @@ export function planInspectionEntry(focus:SourcePoint, features:readonly Shape[]
   if(inside.length===0)return {kind:"open",outside};
   if(inside.length!==1)return {kind:"unavailable"};
   const site=inside[0], f=site.feature;
-  if((f.kind!=="residence"&&!(f.kind==="keep"&&(f.code===KEEP_PILOT.id||f.code===CHATEAU_PILOT.owner)))||f.entranceX===undefined||f.entranceZ===undefined||
+  if((f.kind!=="residence"&&!(f.kind==="keep"&&(f.code===KEEP_PILOT.id||certifiedChateauOwner(f.code)!==undefined)))||f.entranceX===undefined||f.entranceZ===undefined||
     !Number.isFinite(f.entranceX)||!Number.isFinite(f.entranceZ))return {kind:"unavailable"};
 
   // Only residence features currently own a canonical +Z front-wall door.
   // Service and guard-post targets can be vicinity markers, not doors. Even
   // for a residence, an off-facade coordinate must not produce a guess.
-  const projected=f.code===CHATEAU_PILOT.owner?chateauDoorProjection(f):undefined;
-  if(f.code===CHATEAU_PILOT.owner&&!projected)return {kind:"unavailable"};
+  const projected=certifiedChateauOwner(f.code)!==undefined?chateauDoorProjection(f):undefined;
+  if(certifiedChateauOwner(f.code)!==undefined&&!projected)return {kind:"unavailable"};
   const door=projected?{x:projected.x,z:projected.z}:{x:f.entranceX,z:f.entranceZ}, local=metricPoint(door,site);
   if(Math.abs(local.front-site.depthM*.5)>.025||
     Math.abs(local.across)>site.widthM*.5-outsideMarginM)return {kind:"unavailable"};
