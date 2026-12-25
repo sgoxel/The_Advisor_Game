@@ -18,7 +18,7 @@ test('desktop FPS still requests its terrain range after fine detail is fully wa
   cached.add(coverageKey(coarse[0]));
   assert.equal(nextForegroundTerrainJob(root,fine,coarse,cached,true),undefined);
 });
-test('desktop perspective never exposes the map emergency root while neighboring fine terrain loads',()=>{
+test('all FPS perspective modes never expose the map emergency root while neighboring fine terrain loads',()=>{
   assert.equal(emergencyTerrainRootVisible(false,true),false);
   assert.equal(emergencyTerrainRootVisible(true,true),false);
   assert.equal(emergencyTerrainRootVisible(false,false),true);

@@ -17,8 +17,8 @@ export function nextForegroundTerrainJob(root:Tile,wanted:Tile[],coverage:Tile[]
 /** The planet-scale root is an orthographic fallback drawn without depth
  * testing. The perspective entry gate already owns bounded local footing;
  * showing this approximation while adjacent detail warms can paint over sky. */
-export function emergencyTerrainRootVisible(fineComplete:boolean,desktopInspection:boolean):boolean {
-  return !fineComplete&&!desktopInspection;
+export function emergencyTerrainRootVisible(fineComplete:boolean,perspectiveInspection:boolean):boolean {
+  return !fineComplete&&!perspectiveInspection;
 }
 
 /** Reserve distinct native scenery tiles outside the close FPS ring. Use the

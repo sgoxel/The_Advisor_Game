@@ -1527,6 +1527,12 @@ function applyPresentation() {
     globe.setVisible(false);
     globe.setBlend(0);
     if(inspection){
+      // The orthographic planet approximation can be above an admitted FPS
+      // eye and has no depth test. Retire it before the perspective lens is
+      // enabled, even if an entry/resize occurs before the next streaming pass.
+      // Local terrain coverage and all fine/medium mesh owners are unchanged.
+      const emergencyRoot=tileCache.get(tileAt(0,0,0).key);
+      if(emergencyRoot)emergencyRoot.entity.enabled=false;
       const line=inspectionViewLine(inspection.frame,inspection.pose);
       const eye=renderFrame.sourceToRender(line.eye.x,line.eye.z,line.eyeM),
         look=renderFrame.sourceToRender(line.look.x,line.look.z,line.lookM);
@@ -3464,7 +3470,7 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
   const background = new Set(visibleCoverageKeys(coarseKeys,cachedKeys,enabledFine.size,streamingBudget.activePatches));
   for(const [key,record] of tileCache){
     if(record.kind==='coverage')record.entity.enabled=(retainCoverage || !complete || Boolean(lodTransition)) && background.has(key);
-    else if(key===root.key)record.entity.enabled=emergencyTerrainRootVisible(complete,retainCoverage);
+    else if(key===root.key)record.entity.enabled=emergencyTerrainRootVisible(complete,Boolean(inspection));
     else record.entity.enabled=enabledFine.has(key);
     if(record.entity.enabled) {
       record.used=revision;
