@@ -1,3 +1,4 @@
+import {farmsteadFixtures,type FarmsteadFixture} from "./farmstead-portal.ts";
 import {planIronleyCompact,planResidenceRooms,type ResidenceRoomPlan,type RoomPartition} from "./residence-room-plan.ts";
 import type {ResidenceEntryPlan} from "./residence-entry-plan.ts";
 type Box = readonly [left:number,near:number,right:number,far:number];
@@ -19,7 +20,9 @@ function panels(width:number,depth:number,hole?:Box):readonly Box[]{
  * the real facade; this shell never makes, unlocks or moves the exterior leaf. */
 export function planResidenceShell(base:ResidenceEntryPlan, storeys:number, wallHeightM:number,roomProgram?:Readonly<{homeId:string;roomCount?:number;ironleyCompact?:true}>){
  if(!Number.isInteger(storeys)||storeys<1||storeys>3||!Number.isFinite(wallHeightM))return;
- const height=wallHeightM/storeys, {halfWidthM:w,depthM:d}=base.floor;
+ const height=wallHeightM/storeys, {halfWidthM:w,depthM:d,lateral}=base.floor;
+ const roomPanels=lateral?[[lateral[0],0,lateral[1],d] as Box]:undefined;
+ if(lateral&&storeys!==1)return;
  if(height-SLAB<1.95||w<=0||d<=0)return;
  const floorSections:ResidenceFloorSection[]=[],stairs:ResidenceStairFlight[]=[];
  for(let level=0;level+1<storeys;level++){
@@ -39,14 +42,15 @@ export function planResidenceShell(base:ResidenceEntryPlan, storeys:number, wall
  }
  for(let level=0;level<storeys;level++){
    const hole=level===0?undefined:stairs[level-1].opening;
-   floorSections.push({level,yM:level*height,panels:panels(w,d,hole),...(hole?{stairOpening:hole}:{})});
+   floorSections.push({level,yM:level*height,panels:roomPanels??panels(w,d,hole),...(hole?{stairOpening:hole}:{})});
  }
  return {portalKey:base.portalKey,storeys,clearHeightM:height-SLAB,
-   slabThicknessM:SLAB,floors:floorSections,ceiling:{yM:wallHeightM-SLAB,panels:panels(w,d)},
+   slabThicknessM:SLAB,floors:floorSections,ceiling:{yM:wallHeightM-SLAB,panels:roomPanels??panels(w,d)},
    walls:base.wallRuns,opening:base.opening,stairs,
    upperRoomPlan:undefined as ResidenceRoomPlan|undefined,
    ...({} as {fortificationRoomPlans?:readonly ResidenceRoomPlan[]}),
-   roomPlan:roomProgram?
+   ...((lateral?{farmsteadFixtures:farmsteadFixtures(lateral[0],lateral[1],d,base.portalKey)}:{}) as {farmsteadFixtures?:readonly FarmsteadFixture[]}),
+   roomPlan:lateral&&roomProgram?{rooms:[{id:roomProgram.homeId+"/FLOOR/0/ROOM/0",near:0,far:d,lateral,purpose:"tool-storage" as const}],partitions:[]}:roomProgram?
     (roomProgram.ironleyCompact?planIronleyCompact(roomProgram.homeId,storeys,roomProgram.roomCount,w,d,height-SLAB):undefined)
     ??planResidenceRooms(roomProgram.homeId,storeys,roomProgram.roomCount,w,d,height-SLAB):undefined};
 }

@@ -56,6 +56,14 @@ export function verifyRetainedResidenceRoutes(packet:ResidenceTileShellPacket,fi
    angles.set(d.doorKey,startRoomHinge(c.normal,c.plane).target);
    if(world.clear(a,b,INSPECTION_BODY)!==true||world.clear(b,a,INSPECTION_BODY)!==true||!world.ground(b.x,b.z,INSPECTION_BODY.radiusM))return false;
  }
+ // H has a real rear crossbar, not just a decorative topology label. All
+ // leafs closed; body may reach both outer ends and return via common hall.
+ if(plan.style==="H"){
+   angles.clear();const rear=plan.circulation?.at(-1);if(!rear)return false;
+   const z=(rear[1]+rear[3])*.5,way=[start,{x:0,z},{x:rear[0]+.6,z},{x:rear[2]-.6,z},{x:0,z},start];
+   for(let i=1;i<way.length;i++){const a=point(way[i-1].x,way[i-1].z),b=point(way[i].x,way[i].z);
+     if(!world.clear(a,b,INSPECTION_BODY)||!world.clear(b,a,INSPECTION_BODY)||!world.ground(b.x,b.z,INSPECTION_BODY.radiusM))return false;}
+ }
  return true;
 }
 
@@ -122,4 +130,29 @@ export function verifyStockFloorRoutes(packet:ResidenceTileShellPacket,level:num
    return true;
  };
  return testRoute([point(0,near+.82),point(0,far-.82)])&&(level===0?[.62,.66,.70,.74,.78,.82].some(z=>testRoute([point(0,z),point(stairX,z)])):testRoute([point(0,z),point(stairX,z)]));
+}
+
+/** Exact two-floor common routes and independent room doors; stair ascent is
+ * separately exercised on the actual native support/tread sequence. Never
+ * approve a private partition at the original flight or transfer lane. */
+export function verifyTwoFloorIndependentRoutes(packet:ResidenceTileShellPacket,level:number,fixtures:readonly GenericHomeDressingReceipt[]){
+ const {shell,placement,floor}=packet,plan=level===0?shell.roomPlan:shell.upperRoomPlan,slab=shell.floors[level],flight=shell.stairs[0];
+ if(shell.storeys!==2||!slab||!flight||plan?.layout!=="circulation-rects"||plan.rooms.length!==3||plan.partitions.length!==2||fixtures.length>10||fixtures.some(r=>r.storey!==level))return false;
+ const origin=placement.toWorld(0,0,0),frame=new LocalRenderFrame(origin.x,origin.z),height=floor.floorY+slab.yM;
+ const point=(x:number,z:number,y=slab.yM)=>{const w=placement.toWorld(x,z,y),r=frame.sourceToRender(w.x,w.z,w.y);return {x:r.x*M,z:r.z*M,y:w.y};};
+ const boxes=fixtures.map(({bounds:b})=>{const q=[point(b.x0,b.z0,b.y0),point(b.x0,b.z1,b.y1),point(b.x1,b.z0,b.y0),point(b.x1,b.z1,b.y1)];return {minX:Math.min(...q.map(r=>r.x)),maxX:Math.max(...q.map(r=>r.x)),minY:q[0].y,maxY:q[1].y,minZ:Math.min(...q.map(r=>r.z)),maxZ:Math.max(...q.map(r=>r.z))};});
+ const angles=new Map<string,number>(),contact=buildResidenceWalkContact(shell,floor.floorY,{project:point,local:(x,z)=>placement.fromWorld({...frame.renderToSource(x/M,z/M),y:floor.floorY})},key=>angles.get(key)??0,"left",()=>boxes);if(!contact)return false;
+ const world=inspectionCollision({supports:(x,z)=>contact.ground(x,z,INSPECTION_BODY.radiusM,height+.06)?.hit,solids:b=>contact.solids(b)});
+ const route=(a:{x:number;z:number},b:{x:number;z:number})=>{const A=point(a.x,a.z),B=point(b.x,b.z);if(world.clear(A,B,INSPECTION_BODY)!==true||world.clear(B,A,INSPECTION_BODY)!==true)return false;
+   const steps=Math.max(1,Math.ceil(Math.hypot(A.x-B.x,A.z-B.z)/.20));for(let i=0;i<=steps;i++){const t=i/steps,g=world.ground(A.x+(B.x-A.x)*t,A.z+(B.z-A.z)*t,INSPECTION_BODY.radiusM);if(!g||Math.abs(g.heightM-height)>.06)return false;}return true;};
+ const landingZ=level===0?.70:flight.endZM+.55,entry={x:0,z:landingZ},sx=(flight.opening[0]+flight.opening[2])/2,far=shell.floors[0].panels[0][3];
+ if(!route({x:0,z:.85},{x:0,z:far-.82})||!route(entry,{x:sx,z:landingZ}))return false;
+ for(const door of plan.partitions){if(door.floor!==level||door.axis!=="x"||door.rooms[0]!==plan.rooms[0].id)return false;
+   angles.clear();const mid=(door.opening.left+door.opening.right)/2,common={x:door.z+.65,z:mid},target={x:door.z-1.35,z:mid},room=plan.rooms.find(r=>r.id===door.rooms[1]);
+   if(!room?.lateral||target.x<room.lateral[0]||target.x>room.lateral[1]||!route(entry,{x:0,z:mid})||!route({x:0,z:mid},common))return false;
+   if(world.clear(point(common.x,common.z),point(target.x,target.z),INSPECTION_BODY)!==false)return false;
+   const c=roomDoorCoordinates(door,{acrossM:common.x,inwardM:common.z});angles.set(door.doorKey,startRoomHinge(c.normal,c.plane).target);
+   if(!route(common,target))return false;
+ }
+ return true;
 }

@@ -27,3 +27,14 @@ test("unknown codes, raw payloads and unrecognised build strings never appear", 
   assert.doesNotMatch(result, /private|token|secret/);
 });
 
+
+test("residence entry diagnostics include only bounded native identity, entrance and allowlisted reason",()=>{
+ const log=createDebugLog(),id="ADVISOR-0126-ALDERWICK/v5/F/0/RESIDENCE/1643";
+ assert.equal(log.recordResidenceFailure(id,-49363.3899529,20831.4486909,"No compatible residence entry plan"),true);
+ assert.equal(log.recordResidenceFailure(id,0,0,"private token"),false);
+ assert.equal(log.recordResidenceFailure("bad\nsecret",0,0,"Interior plan rejected"),false);
+ assert.equal(log.recordResidenceFailure(id,Infinity,0,"Interior plan rejected"),false);
+ assert.equal(log.snapshot().length,1);
+ assert.match(formatDebugLog(log.snapshot()),/home=ADVISOR-0126-ALDERWICK.*entrance=-49363.389953,20831.448691/);
+ assert.doesNotMatch(formatDebugLog(log.snapshot()),/secret|token/);
+});

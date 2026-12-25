@@ -1,13 +1,15 @@
-import {verifyRetainedResidenceRoutes} from "./residence-layout-admission.ts";
-import {chooseSeededResidenceLayout,seededResidenceLayoutPilot,eligibleSeededResidenceLayout,seededResidenceMigrationCandidates,HEARTHBROOK_FURNISHED_HOME,type ResidenceLayoutFacts} from "./residence-seeded-layout.ts";
-import {planGenericHomeDressing,verifyIronleyCompactHost,type RetainedResidenceFixture} from "./residence-dressing-generic.ts";
+import {planTwoFloorResidenceRooms} from "./residence-two-floor-layout.ts";
+import {verifyRetainedResidenceRoutes,verifyTwoFloorIndependentRoutes} from "./residence-layout-admission.ts";
+import {chooseSeededResidenceLayout,seededResidenceLayoutPilot,eligibleSeededResidenceLayout,seededResidenceMigrationCandidates,eligibleResidenceLayoutRecovery,seededResidenceRecoveryCandidates,HEARTHBROOK_FURNISHED_HOME,type ResidenceLayoutFacts} from "./residence-seeded-layout.ts";
+import {planGenericHomeDressing,verifyIronleyCompactHost,type RetainedResidenceFixture,type GenericHomeDressingReceipt} from "./residence-dressing-generic.ts";
 import {IRONLEY_COMPACT_ACTOR,IRONLEY_COMPACT_HOME,IRONLEY_COMPACT_SEED,IRONLEY_COMPACT_TILE,planUpperPrivateRoom} from "./residence-room-plan.ts";
 import { LocalRenderFrame } from "./render-frame.ts";
 import { buildResidenceEntryFloor } from "./residence-entry-floor.ts";
 import { buildResidenceEntryPlan } from "./residence-entry-plan.ts";
 import { placeResidenceEntry } from "./residence-entry-placement.ts";
-import {residenceFacadeWallOwnership, type ResidenceInteriorSource } from "./residence-interior-source.ts";
+import {residenceFacadeWallOwnership,residenceInteriorSource, type ResidenceInteriorSource } from "./residence-interior-source.ts";
 import { planResidenceShell } from "./residence-shell.ts";
+import {residenceFrontFacadeCoverage} from "./residence-facade-skin.ts";
 import { buildResidenceShellMesh } from "./residence-shell-mesh.ts";
 import { planMillwellLivedIn } from "./residence-lived-in-plan.ts";
 import { planMillwellPhysicsProps } from "./prop-physics-pilot.ts";
@@ -31,6 +33,21 @@ export function stockUpperPrivatePilot(seed:string,source:ResidenceInteriorSourc
    !source.hasUpperLeftWindowOpenings||!source.closedLeafDetailRange||source.closedLeafDetailRange[1]-source.closedLeafDetailRange[0]!==30)return;
  return upperPilotCases.find(c=>c.seed===seed&&c.home===source.interiorId&&c.tile===tile.key);
 }
+/** Native source preflight only, not a promise that the room geometry fits.
+ * Shared by both the runtime identity request and the exact shell admission. */
+export function eligibleTwoFloorResidenceLayout(seed:string,source:ResidenceInteriorSource,tile:Pick<Tile,"key"|"size"|"minX"|"minZ">){
+ const r=source.closedLeafDetailRange;
+ return !!seed&&!!source.ownerId&&source.interiorId.startsWith(seed+"/")&&
+  source.interiorId.endsWith("/"+source.ownerId.replace("/RESIDENT/","/RESIDENCE/"))&&
+  tile.key.startsWith(seed+"/PLANET/")&&tile.size===2&&source.centreX>=tile.minX&&source.centreX<tile.minX+tile.size&&source.centreZ>=tile.minZ&&source.centreZ<tile.minZ+tile.size&&
+  source.authoredStoreys===2&&source.authoredRoomCount===6&&source.layoutHints?.houseType==="large-house"&&source.hasUpperLeftWindowOpenings===true&&
+  source.halfWidthM===4&&source.halfDepthM===5&&source.authoredWallHeightM===5.6&&
+  !!r&&r.every(Number.isSafeInteger)&&r[0]>=0&&[30,36].includes(r[1]-r[0]);
+}
+export function residenceRuntimeLayoutFactsNeeded(seed:string,source:ResidenceInteriorSource,tile:Pick<Tile,"key"|"size"|"minX"|"minZ">){
+ return Boolean(seededResidenceLayoutPilot(seed,source,tile.key)||eligibleSeededResidenceLayout(seed,source,tile)||
+  eligibleResidenceLayoutRecovery(seed,source,tile)||stockUpperPrivatePilot(seed,source,tile)||eligibleTwoFloorResidenceLayout(seed,source,tile));
+}
 export type ResidenceTileShellPacket=Readonly<{
  portalKey:string;tileKey:string;
  shell:NonNullable<ReturnType<typeof planResidenceShell>>;
@@ -40,6 +57,7 @@ export type ResidenceTileShellPacket=Readonly<{
  physicsProps:ReturnType<typeof planMillwellPhysicsProps>|undefined;
  livedIn:ReturnType<typeof planMillwellLivedIn>;
  retainedDressing?:readonly RetainedResidenceFixture[];
+ replannedDressing?:readonly GenericHomeDressingReceipt[];
 }>;
 
 /** Certify the native fortification once through the same owner/source
@@ -79,7 +97,7 @@ export function buildResidenceTileShell(
   const storeys=source.authoredStoreys??1, height=source.authoredWallHeightM??2.8,
     roomProgram={homeId:source.interiorId,roomCount:source.authoredRoomCount};
   const shellMesh=(shell:NonNullable<ReturnType<typeof planResidenceShell>>,livedIn?:ReturnType<typeof planMillwellLivedIn>)=>
-    buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,residenceFacadeWallOwnership(source),livedIn,{floor:plan.floor.material,wall:plan.wallFinish});
+    buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,residenceFacadeWallOwnership(source),livedIn,{floor:plan.floor.material,wall:plan.wallFinish},residenceFrontFacadeCoverage(source,floor.floorY));
   if(source.chateauInteriorPilot){
     const certified=certifiedChateauShell(tile,campaignSeed,source,plan.portalKey);
     if(!certified)return;
@@ -111,6 +129,15 @@ export function buildResidenceTileShell(
   }
   const stock=planResidenceShell(plan,storeys,height,roomProgram);
   if(!stock)return;
+  if(source.farmsteadInteriorPilot){
+    const f=featuresFor(tile).find(f=>f.code===source.interiorId),canonical=f&&residenceInteriorSource(f,tile.size);
+    if(!canonical?.farmsteadInteriorPilot||canonical.ownerId!==source.ownerId||canonical.entranceX!==source.entranceX||
+      canonical.entranceZ!==source.entranceZ||canonical.centreX!==source.centreX||canonical.centreZ!==source.centreZ||
+      canonical.entranceAcrossM!==source.entranceAcrossM||!source.closedLeafDetailRange||
+      source.closedLeafDetailRange[1]-source.closedLeafDetailRange[0]!==30)return;
+    const mesh=shellMesh(stock);if(!mesh||!stock.roomPlan||stock.roomPlan.rooms.length!==1||!stock.farmsteadFixtures?.length)return;
+    return {portalKey:plan.portalKey,tileKey:tile.key,shell:stock,mesh,placement,floor,physicsProps:undefined,livedIn:undefined};
+  }
   if(tile.size===2&&seededResidenceLayoutPilot(campaignSeed,source,tile.key)){
     const roomPlan=chooseSeededResidenceLayout(campaignSeed,source,plan.floor.halfWidthM,plan.floor.depthM,stock.clearHeightM,options.layoutFacts);
     if(roomPlan){
@@ -164,6 +191,43 @@ export function buildResidenceTileShell(
         const preserved=planGenericHomeDressing({...input,packet:candidate});
         if(originals.every(old=>preserved.some(r=>r.id===old.id&&r.recipe.variantId===old.recipe.variantId&&r.centerM.every((v,i)=>Math.abs(v-old.centerM[i])<.001)))&&
           roomPlan.rooms.every(room=>preserved.some(r=>r.roomKey===room.id))&&verifyRetainedResidenceRoutes(candidate,preserved))return candidate;
+      }
+    }
+  }
+  // General ordinary 1F recovery: existing successful pilots and exact-pose
+  // migrations above keep identity and layout. Here only noninteractive
+  // stock furniture can move; preserve each semantic receipt, incl. real rack.
+  if(!livedIn&&!physicsProps?.length&&!seededResidenceLayoutPilot(campaignSeed,source,tile.key)&&
+    eligibleResidenceLayoutRecovery(campaignSeed,source,tile)&&identity&&identity.code===source.ownerId&&identity.homeOwner===identity.code&&source.interiorId.endsWith("/"+identity.homeBuilding)){
+    const feature=featuresFor(tile).find(f=>f.code===source.interiorId&&f.kind==="residence");
+    if(feature&&!feature.fpsSupplement&&!feature.shop&&!feature.service){
+      const stamp={tileKey:tile.key,seed:campaignSeed,interiorId:source.interiorId,serial:1},access={ok:true as const,scope:"camera-only" as const,actor:identity.code,home:identity.homeBuilding,portal:identity.homeBuilding+"/ENTRANCE"};
+      const input={tile,source,installed:stamp,opened:stamp,access,inventory:{stamp,complete:true as const,fixtures:[]}};
+      const originals=planGenericHomeDressing({...input,packet:baseline}),storage=originals.some(r=>r.recipe.key==="food-hutch"||r.recipe.key==="kitchen-rack");
+      for(const roomPlan of seededResidenceRecoveryCandidates(campaignSeed,source,plan.floor.halfWidthM,plan.floor.depthM,stock.clearHeightM,options.layoutFacts,storage)){
+        const shell={...stock,roomPlan},mesh=shellMesh(shell);if(!mesh||mesh.roomLeaves.length!==roomPlan.partitions.length||!mesh.roomLeaves.every(r=>r.end-r.start===36))continue;
+        const candidate={...baseline,shell,mesh},fixtures=planGenericHomeDressing({...input,packet:candidate,relocation:originals});
+        if(new Set(fixtures.map(r=>r.id)).size===fixtures.length&&originals.every(old=>fixtures.some(q=>q.id===old.id&&q.recipe.variantId===old.recipe.variantId))&&roomPlan.rooms.every(r=>fixtures.some(q=>q.roomKey===r.id))&&verifyRetainedResidenceRoutes(candidate,fixtures))return {...candidate,replannedDressing:fixtures};
+      }
+    }
+  }
+  // General nonpilot stock two-storey residence only. The existing named
+  // upper-private pilots retain exact IDs and geometry pending their own audit.
+  if(!upperPilot&&!livedIn&&!physicsProps?.length&&eligibleTwoFloorResidenceLayout(campaignSeed,source,tile)&&identity&&options.layoutFacts){
+    const plans=planTwoFloorResidenceRooms(campaignSeed,source,stock,options.layoutFacts);
+    const feature=plans&&featuresFor(tile).find(f=>f.kind==="residence"&&f.code===source.interiorId&&!f.fpsSupplement&&!f.shop&&!f.service);
+    if(plans&&feature){
+      const stamp={tileKey:tile.key,seed:campaignSeed,interiorId:source.interiorId,serial:1},access={ok:true as const,scope:"camera-only" as const,actor:identity.code,home:identity.homeBuilding,portal:identity.homeBuilding+"/ENTRANCE"};
+      const input={tile,source,installed:stamp,opened:stamp,access,layoutFacts:options.layoutFacts,inventory:{stamp,complete:true as const,fixtures:[]}};
+      // Preflight only physical descriptors, not themed models. Stock roster
+      // is resolved per floor using the same existing seed/role and slab.
+      const old=[0,1].map(level=>planGenericHomeDressing({...input,packet:baseline,roomKeys:new Set([source.interiorId+"/FLOOR/"+level+"/OPEN-HALL"])}));
+      for(const programme of [plans,...[1,2,3].map(n=>planTwoFloorResidenceRooms(campaignSeed,source,stock,options.layoutFacts!,n))].filter((p):p is NonNullable<typeof plans>=>!!p)){
+        const shell={...stock,roomPlan:programme[0],upperRoomPlan:programme[1]},mesh=shellMesh(shell);if(!mesh||mesh.roomLeaves.length!==4||!mesh.roomLeaves.every(r=>r.end-r.start===36))continue;
+        const candidate={...baseline,shell,mesh},fixtures=[0,1].map(level=>planGenericHomeDressing({...input,packet:candidate,relocation:old[level],relocationFloor:level}));
+        if(fixtures.every((rows,level)=>new Set(rows.map(r=>r.id)).size===rows.length&&old[level].every(o=>rows.some(r=>r.id===o.id&&r.recipe.variantId===o.recipe.variantId))&&programme[level].rooms.every(r=>rows.some(q=>q.roomKey===r.id))&&verifyTwoFloorIndependentRoutes(candidate,level,rows))){
+          const all=fixtures.flat();if(new Set(all.map(r=>r.id)).size===all.length)return {...candidate,replannedDressing:all};
+        }
       }
     }
   }

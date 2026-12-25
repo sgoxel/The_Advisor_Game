@@ -76,10 +76,14 @@ test("version changes, evictions and failures cannot expose a plan under another
   assert.equal(before, "A:home:1");
   await pool.request("ground-fps", [cave], budget, () => { throw new Error("no source"); });
   assert.equal(pool.readyPlan("cave", "1"), undefined);
+  assert.equal(pool.failedReason("cave","1"),"no source");
+  assert.equal(pool.failedReason("cave","2"),undefined);
+  assert.equal(pool.failedReason("home","1"),undefined);
   assert.equal(pool.readyPlan("home", "1"), before);
   assert.equal(pool.request("ground-fps", [cave], budget, plan), undefined);
   await pool.request("ground-fps", [{ ...cave, recipeVersion: "2" }], budget, plan);
   assert.equal(pool.readyPlan("cave", "2"), "A:cave:2");
+  assert.equal(pool.failedReason("cave","1"),undefined);
   assert.equal(pool.readyPlan("home", "1"), undefined);
   await pool.request("ground-fps", [home], budget, plan);
   assert.equal(pool.readyPlan("home", "1"), before);

@@ -13,7 +13,7 @@ export interface RoomPartition {
 export interface ResidenceRoomPlan {
   readonly rooms: ReadonlyArray<Readonly<{ id: string; near: number; far: number; lateral?: readonly [number, number]; purpose?: "shared-living"|"sleeping"|"wash"|"storage"|"trade-storage"|"tool-storage" }>>;
   readonly layout?: "ironley-compact"|"circulation-rects"|"upper-private";
-  readonly style?: "compact"|"I"|"L";
+  readonly style?: "compact"|"I"|"L"|"H";
   /** Explicit common walk strips; no furniture can occupy these. */
   readonly circulation?: readonly (readonly [number,number,number,number])[];
   /** Additional continuous native partition rectangles. */

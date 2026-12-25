@@ -6,7 +6,7 @@ import {rectangularCirculationBounds} from "./residence-circulation-bounds.ts";
 type Rect=readonly [number,number,number,number];
 type Identity=Pick<ResidentFoundation,"code"|"homeBuilding"|"homeOwner"|"role">;
 export type ResidenceLayoutFacts=Readonly<{identity?:Identity;zone?:ClimateZone}>;
-type Style="compact"|"I"|"L";
+type Style="compact"|"I"|"L"|"H";
 const hash=(s:string)=>{let h=2166136261;for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);return h>>>0;};
 const HALF_HALL=.72;
 function ownerRole(source:ResidenceInteriorSource,facts?:ResidenceLayoutFacts){
@@ -21,7 +21,7 @@ export function seededResidenceLayoutCandidates(seed:string,source:ResidenceInte
     ![w,d,h].every(Number.isFinite)||w<2.50||d<7.0||h<2.23)return [];
  const role=ownerRole(source,facts),context=source.layoutHints;
  const bits=hash(JSON.stringify([seed,source.interiorId,source.ownerId??null,role??null,context?.houseType??null,context?.urban??null,context?.capacity??null,context?.residents??null,facts?.zone??null,"layout-v1"]));
- const weights:Record<Style,number>={compact:3,I:3,L:3};
+ const weights:Record<Style,number>={compact:3,I:3,L:3,H:0};
  if(context?.urban===true){weights.I+=2;weights.L+=1;}else if(context?.urban===false)weights.compact+=2;
  if(role==="farmer"||role==="butcher"){weights.L+=2;weights.compact++;}
  if(role==="merchant"||role==="trader"||role==="innkeeper"){weights.I+=2;weights.L++;}
@@ -67,6 +67,12 @@ function makeStyle(home:string,w:number,d:number,h:number,style:Style,bits:numbe
   add([-w,lobby,-HALF_HALL,d],"x",-HALF_HALL,[lobby,d],door);
   add([HALF_HALL,lobby,w,d],"x",HALF_HALL,[lobby,d],door);
   circulation.push([-HALF_HALL,0,HALF_HALL,d]);
+ }else if(style==="H"){
+  const rear=d-1.44,door=(lobby+rear)*.5;if(rear-lobby<2.4||w-HALF_HALL<1.9)return;
+  solidWalls.push([-w,lobby-.06,-HALF_HALL,lobby+.06],[HALF_HALL,lobby-.06,w,lobby+.06],[-w,rear-.06,-HALF_HALL,rear+.06],[HALF_HALL,rear-.06,w,rear+.06]);
+  add([-w,lobby,-HALF_HALL,rear],"x",-HALF_HALL,[lobby,rear],door);
+  add([HALF_HALL,lobby,w,rear],"x",HALF_HALL,[lobby,rear],door);
+  circulation.push([-HALF_HALL,0,HALF_HALL,d],[-w,rear+.06,w,d]);
  }else{
   const leftSide=(bits&128)!==0,edge=leftSide?-w+2*HALF_HALL:w-2*HALF_HALL;
   const a=leftSide?edge:-w,b=leftSide?w:edge,mid=(lobby+d)*.5;
@@ -144,4 +150,32 @@ export function seededResidenceMigrationCandidates(seed:string,source:ResidenceI
   add(makeStyle(source.interiorId,w,d,h,"L",bits^128,role));
  }
  return result;
+}
+
+/** Only fallback after the original exact-pose migration has declined. The
+ * canonical 8/9/10m cottage/townhouse dimensions retain their real existing
+ * wall/floor envelope; a 10m facade has the historical 9m capped shell. No
+ * window is invented, and stock one/two-room and stair profiles are separate. */
+export function eligibleResidenceLayoutRecovery(seed:string,source:ResidenceInteriorSource,tile:{key:string;size:number;minX:number;minZ:number}){
+ const r=source.closedLeafDetailRange,type=source.layoutHints?.houseType;
+ return !!seed&&source.interiorId.startsWith(seed+"/")&&!!source.ownerId&&source.interiorId.endsWith("/"+source.ownerId.replace("/RESIDENT/","/RESIDENCE/"))&&
+   tile.key.startsWith(seed+"/PLANET/")&&tile.size===2&&source.centreX>=tile.minX&&source.centreX<tile.minX+tile.size&&source.centreZ>=tile.minZ&&source.centreZ<tile.minZ+tile.size&&
+   source.authoredStoreys===1&&source.authoredRoomCount===3&&(type==="cottage"||type==="townhouse")&&
+   [3,3.5,4].includes(source.halfWidthM)&&[4,4.5,5].includes(source.halfDepthM)&&
+   (source.hasWindowOpenings===true||type==="townhouse"&&source.halfDepthM===5)&&!!r&&r.every(Number.isSafeInteger)&&r[0]>=0&&[30,36].includes(r[1]-r[0]);
+}
+export function seededResidenceRecoveryCandidates(seed:string,source:ResidenceInteriorSource,w:number,d:number,h:number,facts?:ResidenceLayoutFacts,hasStorage=false):readonly ResidenceRoomPlan[]{
+ if(![w,d,h].every(Number.isFinite)||w<2.7||d<7.6||h<2.23)return [];
+ const role=ownerRole(source,facts),bits=hash(JSON.stringify([seed,source.interiorId,source.ownerId,role,facts?.zone,source.layoutHints,"layout-recovery-v1"]));
+ const styles:Style[]=["compact","I","L"];if(w>=3.2&&d>=8.3)styles.push("H");
+ const selected=bits%styles.length,order=[styles[selected],...styles.filter((_,i)=>i!==selected)],out:ResidenceRoomPlan[]=[];
+ for(const style of order)for(const variant of [bits,bits^128^256]){
+   const plan=makeStyle(source.interiorId,w,d,h,style,variant,role);
+   if(!plan)continue;
+   // Preserve a real food/storage function when the old owner has a hutch or
+   // rack. This is semantic, not an invented wealth/class or fake owner.
+   const p=hasStorage&&!plan.rooms.some(r=>r.purpose==="storage"||r.purpose==="trade-storage"||r.purpose==="tool-storage")?{...plan,rooms:plan.rooms.map((r,i)=>i===2?{...r,purpose:"storage" as const}:r)}:plan;
+   if(rectangularCirculationBounds(p,[-w,0,w,d],h)&&!out.some(q=>JSON.stringify(q)===JSON.stringify(p)))out.push(p);
+ }
+ return out;
 }

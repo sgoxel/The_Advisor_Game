@@ -56,13 +56,14 @@ export class InteriorPrewarmResidency<Plan> {
   private pending = false;
   private ready: { readonly key: string; readonly plan: Plan } | undefined;
   private failedKey: string | undefined;
+  private failureReason: string | undefined;
 
   setCampaign(campaignSeed: string) {
     if (campaignSeed === this.campaignSeed) return;
     this.campaignSeed = campaignSeed;
     this.generation++;
     this.ready = undefined;
-    this.failedKey = undefined;
+    this.failedKey = undefined;this.failureReason=undefined;
     // A campaign switch invalidates the result, but not the global in-flight limit.
   }
 
@@ -71,6 +72,12 @@ export class InteriorPrewarmResidency<Plan> {
     if (ready && campaignSeed !== undefined && ready.key === interiorPlanKey({ campaignSeed, interiorId, recipeVersion })) {
       return ready.plan;
     }
+  }
+
+  /** A rejected deterministic plan must not remain visually "Preparing". */
+  failedReason(interiorId:string,recipeVersion:string):string|undefined{
+    const campaignSeed=this.campaignSeed;
+    return campaignSeed&&this.failedKey===interiorPlanKey({campaignSeed,interiorId,recipeVersion})?this.failureReason:undefined;
   }
 
   request(
@@ -99,10 +106,10 @@ export class InteriorPrewarmResidency<Plan> {
         const plan = await prepare(chosen.identity);
         if (generation === this.generation) {
           this.ready = { key: chosen.key, plan };
-          this.failedKey = undefined;
+          this.failedKey = undefined;this.failureReason=undefined;
         }
-      } catch {
-        if (generation === this.generation) this.failedKey = chosen.key;
+      } catch (error) {
+        if (generation === this.generation){this.failedKey=chosen.key;this.failureReason=error instanceof Error?error.message:"Interior plan rejected";}
       }
     }).finally(() => {
       this.pending = false;

@@ -4,7 +4,7 @@ import test from "node:test";
 import {featuresFor,WORLD_SEED,finalSurfaceAt,type Tile} from "../src/world.ts";
 import {inspectionTile,inspectionHalo} from "../src/inspection-view.ts";
 import {inspectionEntryPlanAt,beginDoorInspection} from "../src/inspection-entry-target.ts";
-import {buildResidenceTileShell} from "../src/residence-tile-shell.ts";
+import {buildResidenceTileShell,residenceRuntimeLayoutFactsNeeded} from "../src/residence-tile-shell.ts";
 import {roomDoorCoordinates,roomDoorPoint} from "../src/residence-door-frame.ts";
 import {startRoomHinge} from "../src/residence-door-hinge.ts";
 import {buildResidenceWalkContact} from "../src/residence-walk-contact.ts";
@@ -17,7 +17,7 @@ import {LocalRenderFrame} from "../src/render-frame.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M,sourceToLonLat} from "../src/planet.ts";
 import {climateSampleAt} from "../src/climate.ts";
 import {planGenericHomeDressing} from "../src/residence-dressing-generic.ts";
-import {eligibleSeededResidenceLayout,seededResidenceLayoutPilot} from "../src/residence-seeded-layout.ts";
+import {eligibleSeededResidenceLayout,eligibleResidenceLayoutRecovery,seededResidenceLayoutPilot} from "../src/residence-seeded-layout.ts";
 import {verifyRetainedResidenceRoutes,retainedFixtureClearOfDoorSweep} from "../src/residence-layout-admission.ts";
 import {createResidenceDressingStream} from "../src/residence-dressing-stream.ts";
 import type {TileGeometry} from "../src/geometry-core.ts";
@@ -25,13 +25,23 @@ const seed=process.env.AD_RESIDENCE_ROLLOUT_SEED??"ADVISOR-0126-ALDERWICK";
 const witnesses=seed==="ADVISOR-0126-KERRAN"?[
  {name:"Valebrook House",x:-33350.126167331844,z:23487.16161740301,style:"compact",role:"innkeeper",urban:false,width:6,depth:9},
  {name:"Greywright House",x:-32922.57825707561,z:9328.210338870394,style:"I",role:"innkeeper",urban:false,width:6,depth:8},
+ {name:"Hearthbrook House",x:-34005.5577726107,z:23545.95230006151,style:"recovery",role:"laborer",urban:true,width:8,depth:10},
+ {name:"Emberley House",x:-34004.59819751023,z:23544.392733343757,style:"recovery",role:"artisan",urban:true,width:6,depth:10},
 ] as const:[
  {name:"Oakfield House",x:-48958.6611101429,z:11606.306284732935,style:"I",role:"innkeeper",urban:false,width:6,depth:8},
  {name:"Oakbrook House",x:-48953.731254113474,z:11612.756341165346,style:"compact",role:"farmer",urban:false,width:6,depth:8},
  {name:"Ford House",x:-49783.90425578469,z:11605.587426904644,style:"L",role:"blacksmith",urban:true,width:6,depth:8},
  {name:"Crow House",x:-49733.87885707934,z:11624.773582072554,style:"L",role:"trader",urban:true,width:6,depth:9},
  {name:"Fordwell House",x:-48949.90761180876,z:11605.20775352747,style:"compact",role:"trader",urban:false,width:6,depth:9},
- {name:"Valefield House",x:-48955.439993962194,z:11609.413102320143,style:"stock",role:"guard",urban:false,width:7,depth:8},
+ {name:"Valefield House",x:-48955.439993962194,z:11609.413102320143,style:"recovery",role:"guard",urban:false,width:7,depth:8},
+ {name:"Grey House",x:-49784.312603325896,z:11604.919025890375,style:"recovery",role:"farmer",urban:true,width:7,depth:10},
+ {name:"Oakworth House",x:-49783.55540933565,z:11606.372607468795,style:"recovery",role:"trader",urban:true,width:6,depth:10},
+ {name:"Reed House",x:-49792.20259215208,z:11607.95296943061,style:"recovery",role:"laborer",urban:true,width:7,depth:10},
+ {name:"Valeworth House",x:-49785.02487046325,z:11607.386088119343,style:"recovery",role:"artisan",urban:true,width:7,depth:10},
+ {name:"Briar House",x:-49732.823543551815,z:11623.783986647855,style:"recovery",role:"artisan",urban:true,width:8,depth:10},
+ {name:"Pineley House",x:-49782.66950014865,z:11602.093740343644,style:"general",role:"elder",urban:true,width:8,depth:8},
+ {name:"Hearthworth House",x:-49783.55608482831,z:11603.061748242615,style:"general",role:"laborer",urban:true,width:8,depth:9},
+ {name:"Briarhand House",x:-49783.9087903246,z:11602.153982268674,style:"general",role:"laborer",urban:true,width:7,depth:9},
 ] as const;
 assert.equal(WORLD_SEED,seed);
 for(const site of witnesses)test("generic real native "+site.style+" "+site.name,async t=>{
@@ -62,11 +72,11 @@ for(const site of witnesses)test("generic real native "+site.style+" "+site.name
     for(const t of inspectionHalo(inspectionTile(x,z)!)!)await load(t.key,t);
   }
  }finally{globalThis.fetch=before;if(self)Object.defineProperty(globalThis,"self",self);else Reflect.deleteProperty(globalThis,"self");}
- assert(source?.ownerId&&eligibleSeededResidenceLayout(seed,source,tile)&&!seededResidenceLayoutPilot(seed,source,tile.key));
+ assert(source?.ownerId&&(eligibleSeededResidenceLayout(seed,source,tile)||eligibleResidenceLayoutRecovery(seed,source,tile))&&!seededResidenceLayoutPilot(seed,source,tile.key));
  const home=source,sim=new LazySimulation(),identity=sim.residentIdentityByCode(home.ownerId!)!,access=sim.residenceCameraAccess(home.ownerId,home);
  assert(access.ok&&identity.role===site.role);assert.equal(home.layoutHints?.urban,site.urban);
  assert.equal(home.halfWidthM*2,site.width);assert.equal(home.halfDepthM*2,site.depth);
- const layoutFacts={identity,zone:climateSampleAt(sourceToLonLat(home.centreX,home.centreZ),home.centreY).zone};
+ assert(residenceRuntimeLayoutFactsNeeded(seed,home,tile),"runtime requests facts for actual ordinary one-floor profile");const layoutFacts=residenceRuntimeLayoutFactsNeeded(seed,home,tile)?{identity:sim.residenceCameraAccess(home.ownerId,home).ok?identity:undefined,zone:climateSampleAt(sourceToLonLat(home.centreX,home.centreZ),home.centreY).zone}:undefined;assert(layoutFacts?.identity);
  if(site.name==="Valebrook House")assert.equal(layoutFacts.zone,"Temperate");
  const frame=new LocalRenderFrame(plan.door.x,plan.door.z);
  const project=(p:{x:number;z:number;y:number})=>{const q=frame.sourceToRender(p.x,p.z,p.y);return {x:q.x*M,y:p.y,z:q.z*M};};
@@ -82,20 +92,17 @@ for(const site of witnesses)test("generic real native "+site.style+" "+site.name
  const old=planGenericHomeDressing({...input,packet:stock}),props=planGenericHomeDressing({...input,packet:p});
  const foreign=buildResidenceTileShell(tile,seed,home,seam,{...options,layoutFacts:{...layoutFacts,identity:{...identity,code:"foreign"}}})!;
  assert(!foreign.retainedDressing);assert.deepEqual(foreign.shell,stock.shell,"foreign owner cannot activate migration");
- if(site.style==="stock"){
-   assert(!p.retainedDressing&&old.length===4&&old.some(r=>r.recipe.key==="kitchen-rack"));
-   assert.deepEqual(p.shell,stock.shell);assert.deepEqual(props,old);
-   t.diagnostic(JSON.stringify({site,owner:home.ownerId,fallback:"stock rack wall retained",props:old.map(r=>r.id)}));return;
- }
- const rp=p.shell.roomPlan;assert(rp&&rp.style===site.style&&p.retainedDressing?.length===3);
+ const rp=p.shell.roomPlan;assert(rp&&rp.layout==="circulation-rects");
  assert.deepEqual(buildResidenceTileShell(tile,seed,home,seam,options)!.shell,p.shell);
- assert.equal(old.length,3);
- for(const prior of old){
-   const next=props.find(r=>r.id===prior.id)!;assert(next);
-   assert.deepEqual(next.recipe,prior.recipe);assert.deepEqual(next.centerM,prior.centerM);
-   assert.deepEqual(next.bounds,prior.bounds);assert.deepEqual(next.worldCenter,prior.worldCenter);
-   assert.deepEqual(next.worldFront,prior.worldFront);assert.equal(next.yawRad,prior.yawRad);
-   assert(rp.partitions.every(d=>retainedFixtureClearOfDoorSweep(d,next.bounds)));
+ if(site.style==="recovery"||site.style==="general"){
+   assert(site.style==="recovery"?p.replannedDressing&&!p.retainedDressing:p.replannedDressing||p.retainedDressing,JSON.stringify({name:site.name,old:old.map(r=>r.recipe.key),style:rp.style}));
+   if(site.name==="Valefield House")assert(old.length===4&&old.some(r=>r.recipe.key==="kitchen-rack"));
+   assert(old.every(prior=>props.some(r=>r.id===prior.id&&r.recipe.variantId===prior.recipe.variantId)));
+   assert(rp.partitions.every(d=>d.rooms[0]===rp.rooms[0].id));if(site.name==="Reed House")assert.equal(rp.style,"H");
+   assert(p.shell.floors[0].panels[0][3]/(site.depth-.3)>=.90);
+ }else{
+   assert.equal(rp.style,site.style);assert.equal(p.retainedDressing?.length,3);assert.equal(old.length,3);
+   for(const prior of old){const next=props.find(r=>r.id===prior.id)!;assert(next);assert.deepEqual(next.recipe,prior.recipe);assert.deepEqual(next.centerM,prior.centerM);assert.deepEqual(next.bounds,prior.bounds);assert.deepEqual(next.worldCenter,prior.worldCenter);assert.deepEqual(next.worldFront,prior.worldFront);assert.equal(next.yawRad,prior.yawRad);assert(rp.partitions.every(d=>retainedFixtureClearOfDoorSweep(d,next.bounds)));}
  }
  assert(rp.rooms.every(r=>props.some(q=>q.roomKey===r.id)));assert(verifyRetainedResidenceRoutes(p,props));
  const portal=rp.partitions[0],doorPoint=roomDoorPoint(portal,(portal.opening.left+portal.opening.right)/2,0);
@@ -117,7 +124,8 @@ for(const site of witnesses)test("generic real native "+site.style+" "+site.name
  const at=(pose:InspectionPose,x:number,z:number)=>{const r=walk(pose,point(x,z));assert(r.gap<.09,JSON.stringify({site,x,z,gap:r.gap}));return r.pose;};
  assert(walk(start,point(0,1.2)).gap>.7,"closed native exterior");
  opened=true;active=buildResidenceWalkContact(p.shell,p.floor.floorY,{project:point,local:(x,z)=>p.placement.fromWorld({...frame.renderToSource(x/M,z/M),y:p.floor.floorY})},key=>angles.get(key)??0,true,()=>boxes);assert(active);
- let lobby=at(start,0,1.2);const hall=rp.style==="L"?rp.circulation!.at(-1)!:null,centre=hall?(hall[0]+hall[2])/2:0,lobbyEnd=rp.rooms[0].far;
+ let lobby=at(start,0,1.2);
+ if(rp.style==="H"){const rear=rp.circulation!.at(-1)!,z=(rear[1]+rear[3])/2;let pose=at(lobby,0,z);pose=at(pose,rear[0]+.65,z);pose=at(pose,rear[2]-.65,z);pose=at(pose,0,z);lobby=at(pose,0,1.2);}const hall=rp.style==="L"?rp.circulation!.at(-1)!:null,centre=hall?(hall[0]+hall[2])/2:0,lobbyEnd=rp.rooms[0].far;
  for(const door of rp.partitions){
   const mid=(door.opening.left+door.opening.right)/2;
   const privateRoom=rp.rooms.find(r=>r.id===door.rooms[1])!,inside=(q:{x:number;z:number})=>q.x>=privateRoom.lateral![0]&&q.x<=privateRoom.lateral![1]&&q.z>=privateRoom.near&&q.z<=privateRoom.far;
@@ -138,5 +146,5 @@ for(const site of witnesses)test("generic real native "+site.style+" "+site.name
   if(hall){retreat=at(retreat,centre,lobbyEnd-.65);retreat=at(retreat,0,lobbyEnd-.65);}
   retreat=at(retreat,0,1.2);assert(walk(retreat,start.feet).gap<.09);
  }
- t.diagnostic(JSON.stringify({site,zone:layoutFacts.zone,source:home.interiorId,owner:home.ownerId,tile:tile.key,door:plan.door,stance:plan.candidates[0],footY:insideY,rooms:rp.rooms,partitions:rp.partitions,retained:old.map(r=>({id:r.id,kind:r.recipe.key,center:r.centerM})),fixtures:props.map(r=>({room:r.roomKey,kind:r.recipe.key,center:r.centerM}))}));
+ t.diagnostic(JSON.stringify({site,zone:layoutFacts.zone,source:home.interiorId,owner:home.ownerId,tile:tile.key,door:plan.door,stance:plan.candidates[0],footY:insideY,actualStyle:rp.style,circulation:rp.circulation,rooms:rp.rooms,partitions:rp.partitions,retained:old.map(r=>({id:r.id,kind:r.recipe.key,center:r.centerM})),fixtures:props.map(r=>({room:r.roomKey,kind:r.recipe.key,center:r.centerM}))}));
 });

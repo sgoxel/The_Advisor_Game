@@ -13,7 +13,7 @@ import {nativeStreetDressingForTile} from "./street-dressing-native.ts";
 import {closeCivicScope,closedSquareVergeForTile,closedHomeFrontageForTile} from "./city-dressing-source.ts";
 import {nativeTownSquareDressing,type TownSquareProp} from "./town-square-dressing.ts";
 import {SQUARE_WEST_BAND,SQUARE_WEST_FINISH,SQUARE_WEST_TOE_Y,westSquareEntryPlan,westSquareOutside,type WestSquareEntry} from "./town-square-west-entry.ts";
-import {RESIDENCE_OUTER_THICKNESS_M} from "./residence-dimensions.ts";
+import {RESIDENCE_OUTER_THICKNESS_M,residenceEntranceWidthM} from "./residence-dimensions.ts";
 import { buildFpsLeafyRoadside, roadsideTreeDimensions } from "./fps-forest-scene.ts";
 import type { StreetlampPoolAnchor } from "./streetlamp-local.ts";
 import { attachedServiceShell } from "./settlement-service-entrance.ts";
@@ -244,7 +244,7 @@ function pyramidRoofYaw(builder: Builder, x: number, y: number, z: number, width
   }
 }
 
-function addServiceGeometry(structures: Builder, detail: Builder, service: string | undefined, x: number, y: number, z: number, width: number, depth: number, yaw: number, close = false, hasMarketPlatform = false) {
+function addServiceGeometry(structures: Builder, detail: Builder, service: string | undefined, x: number, y: number, z: number, width: number, depth: number, yaw: number, close = false, hasMarketPlatform = false, farmDoor?:Readonly<{across:number;width:number;height:number}>) {
   const timber = color(82, 60, 40), plaster = color(201, 183, 143), stone = color(154, 153, 136), roof = color(103, 67, 49), dark = color(75, 72, 64);
   if (service === "market" || service === "merchant") {
     if (!hasMarketPlatform) structures.boxYaw(x, y + .02, z, width, .16, depth, yaw, color(154, 132, 83));
@@ -268,10 +268,25 @@ function addServiceGeometry(structures: Builder, detail: Builder, service: strin
     return;
   }
   if (service === "farmstead") {
-    structures.boxYaw(x, y - .05, z, width, 4.8, depth, yaw, color(137, 105, 70));
+    if(farmDoor){
+      const t=RESIDENCE_OUTER_THICKNESS_M,H=4.8,g=farmDoor.width,a=farmDoor.across,doorH=farmDoor.height,front=depth*.5;
+      const shell=(lx:number,lz:number,w:number,h:number,d:number,bottom=y-.05)=>{
+        const p=offsetLocal(x,z,yaw,lx,lz);
+        structures.boxYaw(p.x,bottom,p.z,w,h,d,yaw,authoredSurface(color(137,105,70),"wood"));
+      };
+      shell(0,-front+t*.5,width,H,t);
+      for(const side of [-1,1])shell(side*(width*.5-t*.5),0,t,H,depth-2*t);
+      const left=a-g*.5,right=a+g*.5;
+      shell((-width*.5+left)*.5,front-t*.5,left+width*.5,H,t);
+      shell((width*.5+right)*.5,front-t*.5,width*.5-right,H,t);
+      shell(a,front-t*.5,g,H-doorH-.05,t,y+doorH);
+      const extension=.34-t;
+      for(const side of [-1,1])shell(a+side*(g*.5+.045),front-t-extension*.5,.09,doorH,extension);
+      shell(a,front-t-extension*.5,g,.10,extension,y+doorH);
+    }else structures.boxYaw(x, y - .05, z, width, 4.8, depth, yaw, color(137, 105, 70));
     structures.boxYaw(x, y + 4.55, z, width * 1.04, .72, depth * 1.04, yaw, roof);
     const loft = offsetLocal(x, z, yaw, 0, depth * .505);
-    detail.boxYaw(loft.x, y + 2.05, loft.z, width * .32, 2.5, .18, yaw, dark);
+    detail.boxYaw(loft.x, y + (farmDoor?farmDoor.height+.05:2.05), loft.z, width * .32, farmDoor?4.55-(farmDoor.height+.05):2.5, .18, yaw, dark);
     return;
   }
   if (service === "blacksmith") {
@@ -1573,7 +1588,7 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
     const storeys=feature.house?.storeys??(feature.kind==='keep'?3:feature.kind==='guard-post'?1:1),
       height=feature.house?.wallHeightM??(feature.kind==='keep'?10:feature.kind==='guard-post'?3.8:feature.kind==='residence'?2.8:4);
     const entrance = feature.serviceEntrance ?? (feature.kind === "residence"
-      ? { x: 0, z: depth / 2, wallYaw: 0, width: Math.min(1.35, width * .3), height: Math.min(2.2, height - .3) }
+      ? { x: 0, z: depth / 2, wallYaw: 0, width: residenceEntranceWidthM(width,depth,feature.house), height: Math.min(2.2, height - .3) }
       : undefined);
     for(const [index,window] of facadeWindows(width,depth,height,storeys).entries()){
       if (entrance && window.y < entrance.height + .14 &&
@@ -1638,7 +1653,7 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       // A solid facade with a dark decal hid the ORIGINAL resident at the
       // final door station. Cut a real, human-sized opening at close LOD;
       // preserve the wall/roof silhouette, owned position and Simulation.
-      const gap = Math.min(1.35, width * .3), height = Math.min(2.2, bodyHeight - .3),
+      const gap = residenceEntranceWidthM(width,depth,feature.house), height = Math.min(2.2, bodyHeight - .3),
         thickness = RESIDENCE_OUTER_THICKNESS_M, sideWidth = (width - gap) / 2;
       const shell = (lx: number, lz: number, w: number, h: number, d: number, bottom = y - .05) => {
         const p = offsetLocal(x, z, yaw, lx, lz);
@@ -1670,7 +1685,8 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       if(!windowWalls||partialUpperLeft){
         shell(0, -depth / 2 + thickness / 2, width, bodyHeight, thickness);
         for (const side of [-1, 1]) {
-          if(!windowWalls||side!==-1)shell(side * (width / 2 - thickness / 2), 0, thickness, bodyHeight, depth);
+          // Front/rear slabs own the 30cm corners; side slabs meet their inner edges.
+          if(!windowWalls||side!==-1)shell(side * (width / 2 - thickness / 2), 0, thickness, bodyHeight, depth-2*thickness);
           shell(side * (gap / 2 + sideWidth / 2), depth / 2 - thickness / 2,
             sideWidth, bodyHeight, thickness);
         }
@@ -1828,9 +1844,24 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
   } else if (feature.kind === "service") {
     const hasMarketPlatform=Boolean(close&&feature.service==="market"&&market&&
       addWalkableBazaarPlatform(frameOf(structures,yaw),feature,width,depth,market.tread,market.rearDeck));
-    addServiceGeometry(structures, detail, feature.service, x, y, z, width, depth, yaw, close, hasMarketPlatform);
+    const barn=residence?.farmsteadInteriorPilot?{across:residence.entranceAcrossM!,width:residence.openingWidthM,height:residence.openingHeightM}:undefined;
+    addServiceGeometry(structures, detail, feature.service, x, y, z, width, depth, yaw, close, hasMarketPlatform,barn);
     const entrance = feature.serviceEntrance;
-    if (entrance && tileSize <= 32) {
+    if(barn){
+      const front=depth*.5,back=front-.34,p=offsetLocal(x,z,yaw,barn.across,back),start=detail.i.length;
+      detail.boxYaw(p.x,y-.075,p.z,barn.width+.04,barn.height+.095,.07,yaw,authoredSurface(color(81,53,36),"doorWood"));
+      closedResidenceLeaf?.([start,detail.i.length]);
+      for(const side of [-1,1]){
+        const jamb=offsetLocal(x,z,yaw,barn.across+side*(barn.width*.5+.045),front+.015);
+        detail.boxYaw(jamb.x,y,jamb.z,.09,barn.height+.07,.085,yaw,authoredSurface(color(107,75,49),"wood"));
+      }
+      const sillStart=structures.i.length,metric=sourceUnitsPerMetreAt(feature.z);
+      const q=(lx:number,lz:number):Point=>{const p=offsetLocal(x,z,yaw,barn.across+lx,lz);
+        return [p.x,finalSurfaceAt(feature.x+p.x*metric.x,feature.z+p.z*metric.z).surfaceHeight-feature.y+.065,p.z];};
+      const l=-barn.width*.5-.008,r=barn.width*.5+.008,lip=front+.015;
+      structures.quad(q(l,back),q(l,lip),q(r,lip),q(r,back),authoredSurface(color(163,145,119),"stone"));
+      groundOverlay?.(sillStart,structures.i.length);
+    }else if (entrance && tileSize <= 32) {
       // Keep the existing solid shell and mark the canonical closed door on
       // it. Slight outward offsets avoid coplanar rendering; no portal or
       // enterable interior is introduced.
@@ -2064,7 +2095,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     const keep=feature.kind==="keep"?planNativeKeepInterior(WORLD_SEED,tile,feature):undefined;
     const chateau=feature.kind==="keep"?chateauEnvelope(WORLD_SEED,feature):undefined,
       exactChateau=chateau&&planNativeChateau(WORLD_SEED,tile,feature);
-    const source = feature.kind==="residence" ? residenceInteriorSource(feature, tile.size) : keep?nativeKeepInteriorSource(keep,feature):exactChateau?nativeChateauSource(exactChateau,feature):undefined;
+    const source = feature.kind==="residence"||feature.kind==="service" ? residenceInteriorSource(feature, tile.size) : keep?nativeKeepInteriorSource(keep,feature):exactChateau?nativeChateauSource(exactChateau,feature):undefined;
     let windowGlow: Builder | undefined, windowSpill: Builder | undefined;
     if (tile.size <= 8 && ["residence", "service", "keep", "guard-post"].includes(feature.kind) && feature.code) {
       windowGlow = new Builder();

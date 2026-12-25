@@ -10,7 +10,7 @@ const volume=([x0,z0,x1,z1]:ResidenceRect,y0:number,y1:number):DressingVolume=>(
 /** Explicit bounded rectangles only. No guessed full-width room or passage.
  * Each private door connects the shared circulation to just that room;
  * the exact current mesh/contact is still required by the caller. */
-export function rectangularCirculationBounds(plan:ResidenceRoomPlan,outer:ResidenceRect,height:number){
+export function rectangularCirculationBounds(plan:ResidenceRoomPlan,outer:ResidenceRect,height:number,level=0,entry={x:0,z:outer[1]+.1}){
  if(plan.layout!=="circulation-rects"||!valid(outer)||!Number.isFinite(height)||height<2.23||
     plan.rooms.length<2||plan.rooms.length>3||plan.partitions.length!==plan.rooms.length-1||
     !plan.circulation?.length||plan.circulation.length>6||!plan.solidWalls||plan.solidWalls.length>8||plan.divider)return;
@@ -26,12 +26,12 @@ export function rectangularCirculationBounds(plan:ResidenceRoomPlan,outer:Reside
  const touch=(a:ResidenceRect,b:ResidenceRect)=>a[0]<=b[2]+EPS&&a[2]>=b[0]-EPS&&a[1]<=b[3]+EPS&&a[3]>=b[1]-EPS&&
    Math.max(Math.min(a[2],b[2])-Math.max(a[0],b[0]),Math.min(a[3],b[3])-Math.max(a[1],b[1]))>=.85;
  for(let i=0;i<common.length;i++)for(let j=0;j<common.length;j++)if([...connected].some(k=>touch(common[k],common[j])))connected.add(j);
- if(connected.size!==common.length||!has({x:0,z:outer[1]+.1},common[0]))return;
+ if(connected.size!==common.length||!has(entry,common[0]))return;
  const exclusions:DressingExclusion[]=plan.circulation.map(r=>({kind:"passage",bounds:volume(r,0,height)}));
  for(const wall of plan.solidWalls)exclusions.push({kind:"fixture",bounds:volume(wall,0,height)});
  const ids=new Set<string>(),privateRooms=new Set<string>();
  for(const p of plan.partitions){
-  if(!p.doorKey||ids.has(p.doorKey)||p.floor!==0||p.rooms[0]!==measured[0].id||privateRooms.has(p.rooms[1])||
+  if(!p.doorKey||ids.has(p.doorKey)||p.floor!==level||p.rooms[0]!==measured[0].id||privateRooms.has(p.rooms[1])||
     !p.span||![p.span[0],p.span[1],p.z,p.opening.left,p.opening.right,p.opening.height].every(Number.isFinite)||
     p.span[0]>p.opening.left||p.span[1]<p.opening.right||p.opening.right-p.opening.left<.85||
     p.opening.height<1.9||p.opening.height>=height)return;
