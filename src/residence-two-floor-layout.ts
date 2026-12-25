@@ -27,3 +27,32 @@ export function planTwoFloorResidenceRooms(seed:string,source:ResidenceInteriorS
  });
  return [plans[0],plans[1]];
 }
+
+/** Exact previously admitted Fordhand upper-private pilot. Extend the stock
+ * common landing without changing the witnessed sleeping door identity, x
+ * plane, aperture or height. No other pilot enters this migration. */
+export function fordhandSixRoomPlans(seed:string,source:ResidenceInteriorSource,stock:ResidenceShell,prior:ResidenceRoomPlan|undefined,facts:ResidenceLayoutFacts,alternate:number):readonly [ResidenceRoomPlan,ResidenceRoomPlan]|undefined{
+ const actor="ADVISOR-0126-ALDERWICK/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/1/VILLAGE/0/RESIDENT/12";
+ const home=seed+"/v5/F/0/0/1/0/"+actor.replace("/RESIDENT/","/RESIDENCE/");
+ if(seed!=="ADVISOR-0126-ALDERWICK"||source.ownerId!==actor||source.interiorId!==home||facts.identity?.role!=="artisan"||
+   prior?.layout!=="upper-private"||prior.rooms.length!==2||prior.partitions.length!==1)return;
+ const [hall,oldSleep]=prior.rooms,[oldDoor]=prior.partitions;
+ if(oldSleep.purpose!=="sleeping"||oldDoor.floor!==1||oldDoor.axis!=="x"||oldDoor.z!==-.9||
+    oldDoor.opening.left!==6.15||oldDoor.opening.right!==7.15||oldDoor.opening.height!==2.1||
+    oldDoor.rooms[0]!==hall.id||oldDoor.rooms[1]!==oldSleep.id)return;
+ const plans=planTwoFloorResidenceRooms(seed,source,stock,facts,alternate);
+ if(!plans)return;const [ground,upper]=plans,[common,front,back]=upper.rooms,[frontDoor,backDoor]=upper.partitions;
+ // The exact split at five metres ends between existing left window panes.
+ // The original sleeping aperture stays in the rear, spanning its own wall.
+ if(front.far!==5||back.near!==5||common.id!==hall.id||!frontDoor||!backDoor)return;
+ const sleep={...back,id:oldSleep.id,purpose:"sleeping" as const};
+ const frontRoom={...front,purpose:"wash" as const};
+ const doors=[{...frontDoor,doorKey:backDoor.doorKey,rooms:[hall.id,frontRoom.id] as const},
+  {...oldDoor,span:[sleep.near,sleep.far] as const,rooms:[hall.id,sleep.id] as const}];
+ const transfer=ground.circulation?.[1];
+ if(!transfer||ground.circulation?.length!==2)return;
+ // This actual rotated Fordhand stair permits lateral ground transfer at
+ // .66m, not the generic .70m. Preserve the .50m half-width walk strip.
+ const fordGround={...ground,circulation:[ground.circulation[0],[transfer[0],.16,transfer[2],1.16] as const]};
+ return [fordGround,{...upper,rooms:[common,frontRoom,sleep],partitions:doors}];
+}

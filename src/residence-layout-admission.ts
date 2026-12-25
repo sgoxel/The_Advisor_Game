@@ -145,7 +145,11 @@ export function verifyTwoFloorIndependentRoutes(packet:ResidenceTileShellPacket,
  const world=inspectionCollision({supports:(x,z)=>contact.ground(x,z,INSPECTION_BODY.radiusM,height+.06)?.hit,solids:b=>contact.solids(b)});
  const route=(a:{x:number;z:number},b:{x:number;z:number})=>{const A=point(a.x,a.z),B=point(b.x,b.z);if(world.clear(A,B,INSPECTION_BODY)!==true||world.clear(B,A,INSPECTION_BODY)!==true)return false;
    const steps=Math.max(1,Math.ceil(Math.hypot(A.x-B.x,A.z-B.z)/.20));for(let i=0;i<=steps;i++){const t=i/steps,g=world.ground(A.x+(B.x-A.x)*t,A.z+(B.z-A.z)*t,INSPECTION_BODY.radiusM);if(!g||Math.abs(g.heightM-height)>.06)return false;}return true;};
- const landingZ=level===0?.70:flight.endZM+.55,entry={x:0,z:landingZ},sx=(flight.opening[0]+flight.opening[2])/2,far=shell.floors[0].panels[0][3];
+ const fordhand=packet.tileKey==="ADVISOR-0126-ALDERWICK/PLANET/v5/F1/L21/1614264/597269/PATCH"&&
+   shell.upperRoomPlan?.rooms.some(r=>r.id.endsWith("/RESIDENCE/12/FLOOR/1/PRIVATE-SLEEPING"));
+ const transfer=plan.circulation?.[1];
+ if(level===0&&fordhand&&(!transfer||Math.abs((transfer[1]+transfer[3])*.5-.66)>1e-8))return false;
+ const landingZ=level===0?(fordhand ? .66 : .70):flight.endZM+.55,entry={x:0,z:landingZ},sx=(flight.opening[0]+flight.opening[2])/2,far=shell.floors[0].panels[0][3];
  if(!route({x:0,z:.85},{x:0,z:far-.82})||!route(entry,{x:sx,z:landingZ}))return false;
  for(const door of plan.partitions){if(door.floor!==level||door.axis!=="x"||door.rooms[0]!==plan.rooms[0].id)return false;
    angles.clear();const mid=(door.opening.left+door.opening.right)/2,common={x:door.z+.65,z:mid},target={x:door.z-1.35,z:mid},room=plan.rooms.find(r=>r.id===door.rooms[1]);
