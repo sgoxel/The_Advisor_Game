@@ -1,4 +1,6 @@
 import {residenceEntranceWidthM} from "./residence-dimensions.ts";
+import {farmsteadPortalEligible} from "./farmstead-portal.ts";
+import type {ServiceEntrance} from "./settlement-service-entrance.ts";
 import {buildWindowWallFaces,residenceWindowPlan,stockUpperLeftResidenceWindowPlan} from "./residence-window-plan.ts";
 import { INTERIOR_PREWARM_RADIUS_M, rectangularInteriorDistanceSquaredM, type InteriorPrewarmSource } from "./interior-prewarm.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
@@ -22,6 +24,7 @@ type ResidenceFeature = Readonly<{
   residents?:number;
   fpsSupplement?: boolean;
   service?: string;
+  serviceEntrance?:ServiceEntrance;
   shop?: string;
 }>;
 
@@ -50,6 +53,8 @@ export interface ResidenceInteriorSource {
   /** Native facade owns only upper-left apertures and the continuous left wall. */
   readonly hasUpperLeftWindowOpenings?:true;
   readonly keepInteriorPilot?:true;
+  readonly farmsteadInteriorPilot?:true;
+  readonly entranceAcrossM?:number;
   readonly chateauInteriorPilot?:true;
   readonly openingWidthM: number;
   readonly openingHeightM: number;
@@ -65,9 +70,10 @@ const localOffset = (source: ResidenceInteriorSource, x: number, z: number) => {
 
 /** Use only canonical features emitted by the close detail tile, never a new world query. */
 export function residenceInteriorSource(feature: ResidenceFeature, tileSize: number): ResidenceInteriorSource | undefined {
-  if (!(tileSize > 0 && tileSize <= 8) || feature.kind !== "residence" || feature.fpsSupplement || !feature.code) return;
+  const farmstead=farmsteadPortalEligible(feature);
+  if (!(tileSize > 0 && tileSize <= 8) || (feature.kind !== "residence"&&!farmstead) || feature.fpsSupplement || !feature.code) return;
   const { x, y, z, widthM, depthM, yawRad, entranceX, entranceZ } = feature;
-  const wallHeightM = feature.house?.wallHeightM;
+  const wallHeightM = farmstead?4.8:feature.house?.wallHeightM;
   if (widthM === undefined || depthM === undefined || yawRad === undefined ||
       entranceX === undefined || entranceZ === undefined || wallHeightM === undefined ||
       ![x, y, z, widthM, depthM, yawRad, entranceX, entranceZ, wallHeightM].every(Number.isFinite) ||
@@ -87,10 +93,12 @@ export function residenceInteriorSource(feature: ResidenceFeature, tileSize: num
     entranceX, entranceZ, authoredStoreys:feature.house?.storeys??1, authoredWallHeightM:wallHeightM,
     ...(roomCount !== undefined && Number.isSafeInteger(roomCount) && roomCount > 0 ? {authoredRoomCount:roomCount} : {}),
     // Match geometry.ts' existing close facade. Do not widen an authored opening here.
-    openingWidthM: residenceEntranceWidthM(widthM,depthM,feature.house),
-    openingHeightM: Math.min(2.2, wallHeightM - .3),
+    openingWidthM: farmstead?feature.serviceEntrance!.width:residenceEntranceWidthM(widthM,depthM,feature.house),
+    openingHeightM: farmstead?feature.serviceEntrance!.height:Math.min(2.2, wallHeightM - .3),
   };
   const [lx, lz] = localOffset(source, entranceX, entranceZ);
+  if(farmstead)return Math.abs(lx-feature.serviceEntrance!.x)<1e-5&&Math.abs(lz-source.halfDepthM)<1e-5?
+    {...source,farmsteadInteriorPilot:true,entranceAcrossM:feature.serviceEntrance!.x,authoredStoreys:1,authoredRoomCount:1}:undefined;
   if (!(Math.abs(lx) <= .03 && Math.abs(lz - source.halfDepthM) <= .03)) return;
   // For the first supported shell, all four generated walls enclose exactly
   // the authored room. Deep rooms with a capped back wall and shops retain their old shell.
@@ -138,5 +146,5 @@ export function residenceDoorReach(source:ResidenceInteriorSource,x:number,z:num
 /** Shared render/contact authority. Do not erase the retained capped rear
  * shell simply because one facade side has real upper windows. */
 export function residenceFacadeWallOwnership(source:ResidenceInteriorSource):boolean|"left"{
- return source.hasWindowOpenings===true?true:source.hasUpperLeftWindowOpenings===true?"left":false;
+ return source.hasWindowOpenings===true||source.farmsteadInteriorPilot===true?true:source.hasUpperLeftWindowOpenings===true?"left":false;
 }

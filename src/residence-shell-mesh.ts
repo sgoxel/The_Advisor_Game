@@ -109,6 +109,29 @@ export function buildResidenceShellMesh(
      doorBox(left,right,.04,floorYM,floorYM+height,LEAF);
      roomLeaves.push({doorKey:partition.doorKey,start,end:indices.length});
    }
+   if(shell.farmsteadFixtures?.length){
+     for(const f of shell.farmsteadFixtures){
+       const [l,b,n,r,t,z]=f.box,wood=[129,91,56,WORLD_SURFACE.wood],hay=[183,148,72,WORLD_SURFACE.cloth];
+       if(f.kind==="trough"){box(l,b,n,r,b+.13,z,wood);for(const x of [l,r-.10])box(x,b+.13,n,x+.10,t,z,wood);for(const zz of [n,z-.10])box(l,b+.13,zz,r,t,zz+.10,wood);}
+       else if(f.kind==="hay"){
+         box(l,b,n,r,t-.015,z,hay);
+         const rope=[118,93,46,WORLD_SURFACE.cloth];
+         for(const x of [l+(r-l)*.25,l+(r-l)*.75]){
+           box(x-.025,t-.015,n,x+.025,t,z,rope);
+           box(x-.025,b,n-.015,x+.025,t-.015,n,rope);
+           box(x-.025,b,z,x+.025,t-.015,z+.015,rope);
+         }
+       }else{
+         box(l,b,n,r,t-.07,z,wood);
+         const trim=[153,110,69,WORLD_SURFACE.wood];
+         box(l-.02,t-.07,n-.02,r+.02,t,z+.02,trim);
+         for(const x of [l,l+(r-l)-.06]){
+           box(x,b,n-.015,x+.06,t-.07,n,trim);
+           box(x,b,z,x+.06,t-.07,z+.015,trim);
+         }
+       }
+     }
+   }
    if(livedIn){
      // Render-only, appended after the original floor support and door ranges.
      const lift=groundFloorRenderLiftM+.003;

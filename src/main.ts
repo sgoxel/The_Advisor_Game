@@ -2286,7 +2286,7 @@ function residenceCameraAccess(source:ResidenceInteriorSource){
 function residenceDoorMode(source:ResidenceInteriorSource){
   return inspectDoorMode(residenceCameraAccess(source).ok,debugMode.enabled,Boolean(source.closedLeafDetailRange));
 }
-function reachableResidenceDoor(view:InspectionSession){
+function reachableResidenceDoor(view:InspectionSession,lockedFarmsteadOnly=false){
   if(!view.pose.grounded||residenceOpenDraw)return;
   const p=inspectionViewPoint(view.frame,view.pose);
   let nearest:(ResidenceDoorIntent&{distance:number})|undefined;
@@ -2297,7 +2297,9 @@ function reachableResidenceDoor(view:InspectionSession){
     for(const source of owner.residenceInteriorSources??[]){
       if(!source.closedLeafDetailRange)continue;
       const d=residenceDoorReach(source,p.x,p.z);
-      if(d===undefined||(nearest&&d>=nearest.distance)||residenceDoorMode(source)==="denied")continue;
+      if(d===undefined||(nearest&&d>=nearest.distance)||(lockedFarmsteadOnly&&!source.farmsteadInteriorPilot))continue;
+      const denied=residenceDoorMode(source)==="denied";
+      if(lockedFarmsteadOnly?!denied:denied)continue;
       // Grounded outside approach must be physically clear to the real frame,
       // without asking the capsule to cross the still-closed leaf.
       const x=wrapX(source.entranceX+.52*source.sinYaw*source.unitsPerMetreX);
@@ -2557,10 +2559,11 @@ function syncResidenceDoorAction(){
       shell.road=prepareResidenceRoadDraw(owner,shell);
     }else if(tryResidenceOpen())pendingResidenceDoor=undefined;
   }
-  button.hidden=!target||Boolean(residenceOpenDraw);
-  button.disabled=Boolean(pendingResidenceDoor);
+  const lockedBarn=!target&&!residenceOpenDraw&&reachableResidenceDoor(view,true);
+  button.hidden=(!target&&!lockedBarn)||Boolean(residenceOpenDraw);
+  button.disabled=Boolean(pendingResidenceDoor)||Boolean(lockedBarn);
   if(!button.hidden){
-    const label=pendingResidenceDoor?"Preparing room…":view.touch?"Open door":"Open door (E)";
+    const label=lockedBarn?"Barn locked":pendingResidenceDoor?"Preparing room…":view.touch?"Open door":"Open door (E)";
     if(button.textContent!==label)button.textContent=label;
   }
 }
@@ -2590,7 +2593,7 @@ function tryResidenceOpen(){
       const point=view.frame.renderToSource(x/CANONICAL_METRES_PER_SOURCE_UNIT,z/CANONICAL_METRES_PER_SOURCE_UNIT);
       return shell.placement.fromWorld({...point,y:0});
     },
-  },doorKey=>shell.hinges.get(doorKey)?.state.angle??0,source.hasWindowOpenings===true,
+  },doorKey=>shell.hinges.get(doorKey)?.state.angle??0,source.hasWindowOpenings===true||source.farmsteadInteriorPilot===true,
   shell.physicsProps?.length?bounds=>pilotPropSolids(view,shell.id,shell.serial,bounds):undefined):undefined;
   const fail=(reason:string)=>{const intent={key:shell.key,id:shell.id,serial:shell.serial,frame:view.frame};
     if(sameResidenceIntent(pendingResidenceDoor,intent))failedResidenceDraw={intent,reason};

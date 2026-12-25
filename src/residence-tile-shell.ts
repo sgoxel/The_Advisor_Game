@@ -6,7 +6,7 @@ import { LocalRenderFrame } from "./render-frame.ts";
 import { buildResidenceEntryFloor } from "./residence-entry-floor.ts";
 import { buildResidenceEntryPlan } from "./residence-entry-plan.ts";
 import { placeResidenceEntry } from "./residence-entry-placement.ts";
-import {residenceFacadeWallOwnership, type ResidenceInteriorSource } from "./residence-interior-source.ts";
+import {residenceFacadeWallOwnership,residenceInteriorSource, type ResidenceInteriorSource } from "./residence-interior-source.ts";
 import { planResidenceShell } from "./residence-shell.ts";
 import {residenceFrontFacadeCoverage} from "./residence-facade-skin.ts";
 import { buildResidenceShellMesh } from "./residence-shell-mesh.ts";
@@ -113,6 +113,15 @@ export function buildResidenceTileShell(
   }
   const stock=planResidenceShell(plan,storeys,height,roomProgram);
   if(!stock)return;
+  if(source.farmsteadInteriorPilot){
+    const f=featuresFor(tile).find(f=>f.code===source.interiorId),canonical=f&&residenceInteriorSource(f,tile.size);
+    if(!canonical?.farmsteadInteriorPilot||canonical.ownerId!==source.ownerId||canonical.entranceX!==source.entranceX||
+      canonical.entranceZ!==source.entranceZ||canonical.centreX!==source.centreX||canonical.centreZ!==source.centreZ||
+      canonical.entranceAcrossM!==source.entranceAcrossM||!source.closedLeafDetailRange||
+      source.closedLeafDetailRange[1]-source.closedLeafDetailRange[0]!==30)return;
+    const mesh=shellMesh(stock);if(!mesh||!stock.roomPlan||stock.roomPlan.rooms.length!==1||!stock.farmsteadFixtures?.length)return;
+    return {portalKey:plan.portalKey,tileKey:tile.key,shell:stock,mesh,placement,floor,physicsProps:undefined,livedIn:undefined};
+  }
   if(tile.size===2&&seededResidenceLayoutPilot(campaignSeed,source,tile.key)){
     const roomPlan=chooseSeededResidenceLayout(campaignSeed,source,plan.floor.halfWidthM,plan.floor.depthM,stock.clearHeightM,options.layoutFacts);
     if(roomPlan){

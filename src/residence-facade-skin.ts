@@ -16,7 +16,20 @@ export function residenceFrontFacadeCoverage(source:ResidenceInteriorSource,floo
  const east=wrapSourceX(source.entranceX-source.centreX)/source.unitsPerMetreX,
    south=(source.entranceZ-source.centreZ)/source.unitsPerMetreZ,
    lx=east*source.cosYaw-south*source.sinYaw,lz=east*source.sinYaw+south*source.cosYaw;
- if(![lx,lz].every(Number.isFinite)||Math.abs(lx)>1e-5||Math.abs(lz-d)>1e-5)return;
+ if(![lx,lz].every(Number.isFinite)||Math.abs(lz-d)>1e-5)return;
+ if(source.farmsteadInteriorPilot){
+   const door=source.entranceAcrossM;
+   if(door===undefined||!Number.isFinite(door)||Math.abs(door)>.9||Math.abs(lx-door)>1e-5||w!==9||d!==7.5||h!==4.8||a!==.65||b!==2.2)return;
+   // Barn wall slabs are measured in the centre basis but the floor is
+   // measured from its exact offset doorway; translate only the X bounds.
+   const bottom=dy-.05,top=dy+h-.05;
+   return [
+     {left:-w-door,right:-a,bottom,top},
+     {left:a,right:w-door,bottom,top},
+     {left:-a,right:a,bottom:dy+b,top},
+   ];
+ }
+ if(Math.abs(lx)>1e-5)return;
  if(source.hasWindowOpenings){
    const p=residenceWindowPlan(2*w,2*d,h,1,2*a,b),front=p&&buildWindowWallFaces(p,2*a,b)?.find(s=>s.side===0);
    return front?.bands.map(r=>({...r,bottom:r.bottom+dy,top:r.top+dy}));

@@ -6,7 +6,8 @@ import { climateSampleAt } from "./climate.ts";
 import { countries, places, type Place } from "./geography.ts";
 import { characterForRole, type CharacterAge, type CharacterSex } from "./characters.ts";
 import { politicalSettlementSiteById } from "./political-settlement-access.ts";
-import { digest, finalSurfaceAt, GENERATOR_VERSION, resolvedSettlementHomeDoorFor } from "./world.ts";
+import {residenceInteriorSource} from "./residence-interior-source.ts";
+import { digest, finalSurfaceAt, GENERATOR_VERSION, resolvedSettlementHomeDoorFor,featuresFor,tileForPosition } from "./world.ts";
 import { drainageSegmentsInBounds, RIVER_BANK_HALF_WIDTH_SOURCE } from "./hydrology.ts";
 import type { FinalSurface } from "./final-surface.ts";
 import { settlementExteriorFor, settlementHomeAnchorFor, GUARD_POST_BUILDING_WIDTH_M } from "./settlement-exterior.ts";
@@ -3170,8 +3171,22 @@ export class LazySimulation {
    * character, or grant a guest permission. Missing ownership fails closed. */
   residenceCameraAccess(actor:string|undefined, target:Readonly<{
     interiorId:string;ownerId?:string;entranceX:number;entranceZ:number;
+    farmsteadInteriorPilot?:true;centreX?:number;centreZ?:number;
   }>) {
     if(!actor||actor!==target.ownerId)return {ok:false,reason:"not-owner"} as const;
+    if(target.farmsteadInteriorPilot){
+      const identity=this.residentIdentityByCode(actor),place=identity&&places.find(p=>p.id===identity.settlement);
+      if(!identity||identity.role!=="farmer"||!place||identity.workplace!==place.code+"/SERVICE/FARMSTEAD")
+        return {ok:false,reason:"unknown-owner"} as const;
+      if(target.interiorId!==WORLD_SEED+"/"+GENERATOR_VERSION+"/F/"+place.id+"/"+place.code+"/PLOT/FARMSTEAD"||
+        ![target.centreX,target.centreZ,target.entranceX,target.entranceZ].every(Number.isFinite))
+        return {ok:false,reason:"wrong-home"} as const;
+      const f=featuresFor(tileForPosition(target.centreX!,target.centreZ!,15)).find(f=>f.code===target.interiorId),
+        native=f&&residenceInteriorSource(f,8);
+      if(!native?.farmsteadInteriorPilot||native.ownerId!==actor||native.entranceX!==target.entranceX||native.entranceZ!==target.entranceZ||
+        native.centreX!==target.centreX||native.centreZ!==target.centreZ)return {ok:false,reason:"wrong-portal"} as const;
+      return {ok:true,scope:"camera-only",actor,home:place.code+"/PLOT/FARMSTEAD",portal:place.code+"/PLOT/FARMSTEAD/ENTRANCE",service:"farmstead"} as const;
+    }
     const identity=this.residentIdentityByCode(actor);
     if(!identity||identity.code!==actor||identity.homeOwner!==actor||
       identity.homeEntrance!==identity.homeBuilding+"/ENTRANCE")return {ok:false,reason:"unknown-owner"} as const;

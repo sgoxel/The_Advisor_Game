@@ -22,8 +22,8 @@ export function buildResidenceEntryFloor(
   if(!plan || plan.floor.halfWidthM*2>MAX_FLOOR_WIDTH_M) return;
   const placement=placeResidenceEntry(campaignSeed,source,plan,insideY);
   if(!placement) return;
-  const {halfWidthM:h,depthM:d,material}=plan.floor;
-  const vertices=[[-h,0],[h,0],[h,d],[-h,d]].map(([x,z])=>project(placement.toWorld(x,z)));
+  const {halfWidthM:h,depthM:d,material}=plan.floor,[l,r]=plan.floor.lateral??[-h,h];
+  const vertices=[[l,0],[r,0],[r,d],[l,d]].map(([x,z])=>project(placement.toWorld(x,z)));
   if(!vertices.every(v=>[v.x,v.y,v.z].every(x=>Number.isFinite(x)&&Number.isFinite(Math.fround(x)))))return;
   const positions=Float32Array.from(vertices.flatMap(v=>[v.x,v.y,v.z]));
   const cross=(a:number,b:number,c:number)=>{

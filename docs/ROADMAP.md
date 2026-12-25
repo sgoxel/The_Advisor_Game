@@ -424,6 +424,9 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 #### [WP-S010-005-064 — Resolve single-room storage and shack entry readiness](https://github.com/sgoxel/The_Advisor_Game/issues/1357)
 - Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
 
+#### [WP-S010-005-065 — Make farmstead barns and door-bearing service buildings enterable](https://github.com/sgoxel/The_Advisor_Game/issues/1359)
+- First native front-door barn scope: actual 18 x 15 m service owner, exact front aperture and offset, lawful farmer or Debug Mode, native rotating leaf, one furnished full floor. Side/corner-door and other service types remain open.
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior

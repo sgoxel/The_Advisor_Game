@@ -1,3 +1,5 @@
+import {farmsteadPortalEligible} from "./farmstead-portal.ts";
+import type {ServiceEntrance} from "./settlement-service-entrance.ts";
 import {beginInspection,INSPECTION_BODY,type InspectionCollision} from "./inspection-locomotion.ts";
 import {inspectionHalo,inspectionTile} from "./inspection-view.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
@@ -10,7 +12,7 @@ import {certifiedChateauOwner,chateauDoorProjection} from "./chateau-native-plan
 type SourcePoint=Readonly<{x:number;z:number}>;
 type Shape={
   x:number; z:number; y:number; kind:string; code:string;
-  yawRad?:number; widthM?:number; depthM?:number; entranceX?:number; entranceZ?:number;
+  yawRad?:number; widthM?:number; depthM?:number; entranceX?:number; entranceZ?:number; ownerId?:string;service?:string;serviceEntrance?:ServiceEntrance;fpsSupplement?:boolean;
 };
 type Footprint=Readonly<{feature:Shape; widthM:number; depthM:number; yaw:number}>;
 type HousePlan=Readonly<{
@@ -49,7 +51,7 @@ export function planInspectionEntry(focus:SourcePoint, features:readonly Shape[]
   if(inside.length===0)return {kind:"open",outside};
   if(inside.length!==1)return {kind:"unavailable"};
   const site=inside[0], f=site.feature;
-  if((f.kind!=="residence"&&!(f.kind==="keep"&&(f.code===KEEP_PILOT.id||certifiedChateauOwner(f.code)!==undefined)))||f.entranceX===undefined||f.entranceZ===undefined||
+  if((f.kind!=="residence"&&!farmsteadPortalEligible(f)&&!(f.kind==="keep"&&(f.code===KEEP_PILOT.id||certifiedChateauOwner(f.code)!==undefined)))||f.entranceX===undefined||f.entranceZ===undefined||
     !Number.isFinite(f.entranceX)||!Number.isFinite(f.entranceZ))return {kind:"unavailable"};
 
   // Only residence features currently own a canonical +Z front-wall door.
