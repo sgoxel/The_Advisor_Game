@@ -6,14 +6,29 @@ import {inspectionCollision} from "./inspection-contact.ts";
 import {INSPECTION_BODY} from "./inspection-locomotion.ts";
 import {LocalRenderFrame} from "./render-frame.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M} from "./planet.ts";
-import {roomDoorCoordinates,roomDoorPoint} from "./residence-door-frame.ts";
+import {roomDoorCoordinates,roomDoorPoint,selectReachableRoomDoor} from "./residence-door-frame.ts";
 import {startRoomHinge} from "./residence-door-hinge.ts";
+import {prepareExteriorLeaf} from "./residence-detail-leaf.ts";
+import type {Geometry} from "./geometry-core.ts";
+import type {Tile} from "./world.ts";
+import {TWO_FLOOR_TRANSFERS} from "./residence-two-floor-layout.ts";
+
+/** Short-lived proof from the current native detail owner; never a new leaf. */
+export type ResidenceExteriorProof=Readonly<{tile:Tile;sourceId:string;serial:number;geometry:Geometry}>;
+function exteriorProofFor(packet:ResidenceTileShellPacket,proof:ResidenceExteriorProof|undefined,frame:LocalRenderFrame){
+ if(!proof||proof.tile.key!==packet.tileKey)return;
+ const tile=proof.tile,f=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2),
+  p=packet.placement.toWorld(-packet.placement.closedLeaf.widthM*.5,.34,0),pivot=f.sourceToRender(p.x,p.z,p.y);
+ return prepareExteriorLeaf(proof.geometry,pivot,frame.patchTransform(tile));
+}
+const EXTERIOR_ANGLES=[86,95,105] as const;
+
 
 /** Bounded near-home preflight against the actual candidate's emitted contact
  * triangles, conservative physical fixture boxes and independently closed/open
  * door angles. Exterior native terrain is unchanged and remains the caller's
  * ownership/contact gate; this only approves a walkable internal programme. */
-export function verifyRetainedResidenceRoutes(packet:ResidenceTileShellPacket,fixtures:readonly GenericHomeDressingReceipt[]){
+export function verifyRetainedResidenceRoutes(packet:ResidenceTileShellPacket,fixtures:readonly GenericHomeDressingReceipt[],proof?:ResidenceExteriorProof){
  const {shell,placement,floor}=packet,plan=shell.roomPlan;
  if(plan?.layout!=="circulation-rects"||shell.storeys!==1||fixtures.length>12||plan.partitions.length!==2)return false;
  const origin=placement.toWorld(0,0,0),frame=new LocalRenderFrame(origin.x,origin.z);
@@ -29,10 +44,13 @@ export function verifyRetainedResidenceRoutes(packet:ResidenceTileShellPacket,fi
    {project:point,local:(x,z)=>placement.fromWorld({...frame.renderToSource(x/M,z/M),y:floor.floorY})},
    key=>angles.get(key)??0,true,()=>boxes);
  if(!contact)return false;
+ const exterior=exteriorProofFor(packet,proof,frame);if(proof&&!exterior)return false;
+ let angle:number=86;
  const world=inspectionCollision({supports:(x,z)=>contact.ground(x,z,INSPECTION_BODY.radiusM,floor.floorY+.1)?.hit,
-   solids:b=>contact.solids(b)});
+   solids:b=>[...contact.solids(b),...(exterior?.solidsAt(angle,b)??[])]});
  const start={x:0,z:.85},lobbyEnd=plan.rooms[0].far;
  const hall=plan.style==="L"?plan.circulation?.at(-1):undefined,centre=hall?(hall[0]+hall[2])*.5:0;
+ const verify=()=>{
  for(const d of plan.partitions){
    angles.clear();
    const mid=(d.opening.left+d.opening.right)*.5,room=plan.rooms.find(r=>r.id===d.rooms[1]);
@@ -46,6 +64,11 @@ export function verifyRetainedResidenceRoutes(packet:ResidenceTileShellPacket,fi
    if(d.axis==="x")way.push({x:centre,z:mid});
    else way.push({x:0,z:d.z-.90},{x:mid,z:d.z-.90});
    way.push(common);
+   // Test the exact same aimed, same-side offer as normal touch at its
+   // ordinary common approach, before changing any leaf collision.
+   if(exterior){const from=way[way.length-2],face=roomDoorPoint(d,mid,0),dx=face.x-from.x,dz=face.z-from.z,len=Math.hypot(dx,dz);if(len<=0)return false;
+     if(selectReachableRoomDoor(plan.partitions,{acrossM:from.x,inwardM:from.z},{acrossM:from.x+dx/len,inwardM:from.z+dz/len},0,()=>false,
+       q=>world.clear(point(from.x,from.z),point(q.x,q.z),INSPECTION_BODY)===true)?.doorKey!==d.doorKey)return false;}
    for(let i=1;i<way.length;i++){
      const a=point(way[i-1].x,way[i-1].z),b=point(way[i].x,way[i].z);
      if(world.clear(a,b,INSPECTION_BODY)!==true||!world.ground(b.x,b.z,INSPECTION_BODY.radiusM))return false;
@@ -65,6 +88,8 @@ export function verifyRetainedResidenceRoutes(packet:ResidenceTileShellPacket,fi
      if(!world.clear(a,b,INSPECTION_BODY)||!world.clear(b,a,INSPECTION_BODY)||!world.ground(b.x,b.z,INSPECTION_BODY.radiusM))return false;}
  }
  return true;
+ };
+ return (exterior?EXTERIOR_ANGLES:[86]).every(a=>{angle=a;return verify();});
 }
 
 
@@ -135,28 +160,42 @@ export function verifyStockFloorRoutes(packet:ResidenceTileShellPacket,level:num
 /** Exact two-floor common routes and independent room doors; stair ascent is
  * separately exercised on the actual native support/tread sequence. Never
  * approve a private partition at the original flight or transfer lane. */
-export function verifyTwoFloorIndependentRoutes(packet:ResidenceTileShellPacket,level:number,fixtures:readonly GenericHomeDressingReceipt[]){
+export function verifyTwoFloorIndependentRoutes(packet:ResidenceTileShellPacket,level:number,fixtures:readonly GenericHomeDressingReceipt[],proof?:ResidenceExteriorProof){
  const {shell,placement,floor}=packet,plan=level===0?shell.roomPlan:shell.upperRoomPlan,slab=shell.floors[level],flight=shell.stairs[0];
  if(shell.storeys!==2||!slab||!flight||plan?.layout!=="circulation-rects"||plan.rooms.length!==3||plan.partitions.length!==2||fixtures.length>10||fixtures.some(r=>r.storey!==level))return false;
  const origin=placement.toWorld(0,0,0),frame=new LocalRenderFrame(origin.x,origin.z),height=floor.floorY+slab.yM;
  const point=(x:number,z:number,y=slab.yM)=>{const w=placement.toWorld(x,z,y),r=frame.sourceToRender(w.x,w.z,w.y);return {x:r.x*M,z:r.z*M,y:w.y};};
  const boxes=fixtures.map(({bounds:b})=>{const q=[point(b.x0,b.z0,b.y0),point(b.x0,b.z1,b.y1),point(b.x1,b.z0,b.y0),point(b.x1,b.z1,b.y1)];return {minX:Math.min(...q.map(r=>r.x)),maxX:Math.max(...q.map(r=>r.x)),minY:q[0].y,maxY:q[1].y,minZ:Math.min(...q.map(r=>r.z)),maxZ:Math.max(...q.map(r=>r.z))};});
  const angles=new Map<string,number>(),contact=buildResidenceWalkContact(shell,floor.floorY,{project:point,local:(x,z)=>placement.fromWorld({...frame.renderToSource(x/M,z/M),y:floor.floorY})},key=>angles.get(key)??0,"left",()=>boxes);if(!contact)return false;
- const world=inspectionCollision({supports:(x,z)=>contact.ground(x,z,INSPECTION_BODY.radiusM,height+.06)?.hit,solids:b=>contact.solids(b)});
+ const exterior=level===0?exteriorProofFor(packet,proof,frame):undefined;if(level===0&&proof&&!exterior)return false;
+ let angle:number=86;
+ const world=inspectionCollision({supports:(x,z)=>contact.ground(x,z,INSPECTION_BODY.radiusM,height+.06)?.hit,solids:b=>[...contact.solids(b),...(exterior?.solidsAt(angle,b)??[])]});
  const route=(a:{x:number;z:number},b:{x:number;z:number})=>{const A=point(a.x,a.z),B=point(b.x,b.z);if(world.clear(A,B,INSPECTION_BODY)!==true||world.clear(B,A,INSPECTION_BODY)!==true)return false;
    const steps=Math.max(1,Math.ceil(Math.hypot(A.x-B.x,A.z-B.z)/.20));for(let i=0;i<=steps;i++){const t=i/steps,g=world.ground(A.x+(B.x-A.x)*t,A.z+(B.z-A.z)*t,INSPECTION_BODY.radiusM);if(!g||Math.abs(g.heightM-height)>.06)return false;}return true;};
- const fordhand=packet.tileKey==="ADVISOR-0126-ALDERWICK/PLANET/v5/F1/L21/1614264/597269/PATCH"&&
-   shell.upperRoomPlan?.rooms.some(r=>r.id.endsWith("/RESIDENCE/12/FLOOR/1/PRIVATE-SLEEPING"));
  const transfer=plan.circulation?.[1];
- if(level===0&&fordhand&&(!transfer||Math.abs((transfer[1]+transfer[3])*.5-.66)>1e-8))return false;
- const landingZ=level===0?(fordhand ? .66 : .70):flight.endZM+.55,entry={x:0,z:landingZ},sx=(flight.opening[0]+flight.opening[2])/2,far=shell.floors[0].panels[0][3];
+ if(!transfer)return false;
+ const landingZ=(transfer[1]+transfer[3])*.5;
+ if(level===0&&!TWO_FLOOR_TRANSFERS.some(v=>Math.abs(v-landingZ)<1e-8)||level===1&&Math.abs(landingZ-flight.endZM-.55)>1e-8)return false;
+ const entry={x:0,z:landingZ},sx=(flight.opening[0]+flight.opening[2])/2,far=shell.floors[0].panels[0][3];
+ const verify=()=>{
+ angles.clear();
  if(!route({x:0,z:.85},{x:0,z:far-.82})||!route(entry,{x:sx,z:landingZ}))return false;
  for(const door of plan.partitions){if(door.floor!==level||door.axis!=="x"||door.rooms[0]!==plan.rooms[0].id)return false;
    angles.clear();const mid=(door.opening.left+door.opening.right)/2,common={x:door.z+.65,z:mid},target={x:door.z-1.35,z:mid},room=plan.rooms.find(r=>r.id===door.rooms[1]);
    if(!room?.lateral||target.x<room.lateral[0]||target.x>room.lateral[1]||!route(entry,{x:0,z:mid})||!route({x:0,z:mid},common))return false;
+   if(proof&&selectReachableRoomDoor(plan.partitions,{acrossM:0,inwardM:mid},{acrossM:-1,inwardM:mid},0,()=>false,
+     q=>world.clear(point(0,mid),point(q.x,q.z),INSPECTION_BODY)===true)?.doorKey!==door.doorKey)return false;
    if(world.clear(point(common.x,common.z),point(target.x,target.z),INSPECTION_BODY)!==false)return false;
    const c=roomDoorCoordinates(door,{acrossM:common.x,inwardM:common.z});angles.set(door.doorKey,startRoomHinge(c.normal,c.plane).target);
-   if(!route(common,target))return false;
+   // A rotated leaf may leave the exact centreline marginally occupied.
+   // Admit only a real continuous same-floor path including the short shifts
+   // on both sides; never waive the swept standing-body check.
+   if(!route(common,target)&&!(exterior&&[.06,-.06,.12,-.12].some(delta=>{
+     const a={x:common.x,z:mid+delta},b={x:target.x,z:mid+delta};
+     return route(common,a)&&route(a,b)&&route(b,target);
+   })))return false;
  }
  return true;
+ };
+ return (exterior?EXTERIOR_ANGLES:[86]).every(a=>{angle=a;return verify();});
 }

@@ -5,7 +5,8 @@ import {featuresFor,WORLD_SEED,finalSurfaceAt,type Tile} from "../src/world.ts";
 import {inspectionTile,inspectionHalo} from "../src/inspection-view.ts";
 import {inspectionEntryPlanAt,beginDoorInspection} from "../src/inspection-entry-target.ts";
 import {buildResidenceTileShell,residenceRuntimeLayoutFactsNeeded} from "../src/residence-tile-shell.ts";
-import {roomDoorCoordinates,roomDoorPoint} from "../src/residence-door-frame.ts";
+import {retainResidenceLeaf,prepareExteriorLeaf} from "../src/residence-detail-leaf.ts";
+import {roomDoorCoordinates,roomDoorPoint,selectReachableRoomDoor} from "../src/residence-door-frame.ts";
 import {startRoomHinge} from "../src/residence-door-hinge.ts";
 import {buildResidenceWalkContact} from "../src/residence-walk-contact.ts";
 import {LazySimulation} from "../src/simulation.ts";
@@ -21,7 +22,7 @@ import {eligibleSeededResidenceLayout,eligibleResidenceLayoutRecovery,seededResi
 import {verifyRetainedResidenceRoutes,retainedFixtureClearOfDoorSweep} from "../src/residence-layout-admission.ts";
 import {createResidenceDressingStream} from "../src/residence-dressing-stream.ts";
 import type {TileGeometry} from "../src/geometry-core.ts";
-const seed=process.env.AD_RESIDENCE_ROLLOUT_SEED??"ADVISOR-0126-ALDERWICK";
+const seed=process.env.AD_RESIDENCE_ROLLOUT_SEED??"ADVISOR-0126-ALDERWICK",coupled=process.env.AD_RESIDENCE_COUPLED_MATRIX!=="0";
 const witnesses=seed==="ADVISOR-0126-KERRAN"?[
  {name:"Valebrook House",x:-33350.126167331844,z:23487.16161740301,style:"compact",role:"innkeeper",urban:false,width:6,depth:9},
  {name:"Greywright House",x:-32922.57825707561,z:9328.210338870394,style:"I",role:"innkeeper",urban:false,width:6,depth:8},
@@ -44,14 +45,17 @@ const witnesses=seed==="ADVISOR-0126-KERRAN"?[
  {name:"Briarhand House",x:-49783.9087903246,z:11602.153982268674,style:"general",role:"laborer",urban:true,width:7,depth:9},
 ] as const;
 assert.equal(WORLD_SEED,seed);
-for(const site of witnesses)test("generic real native "+site.style+" "+site.name,async t=>{
+const matrix=seed==="ADVISOR-0126-ALDERWICK"?[...witnesses,{name:"Dalebrook House",x:-48967.28959292569,z:11609.904088132409,style:"general",role:"butcher",urban:false,width:7,depth:9},{name:"Stoneford House",x:-49790.00365652982,z:11592.512786648907,style:"general",role:"guard-officer",urban:true,width:7,depth:8}]:witnesses;
+const selected=coupled?matrix:witnesses;
+if(coupled&&seed==="ADVISOR-0126-ALDERWICK")assert.equal(new Set(selected.map(r=>`${r.urban}/${r.width}/${r.depth}`)).size,13,"all four cottage and nine townhouse combinations");
+for(const site of selected)test("generic real native "+site.style+" "+site.name,async t=>{
  const {x,z}=site,tile=inspectionTile(x,z)!,f=featuresFor(tile).find(f=>f.kind==="residence"&&f.name===site.name&&Math.hypot(f.x-x,f.z-z)<.00001);assert(f);
  const plan=inspectionEntryPlanAt({x,z});assert(plan.kind==="door"&&plan.code===f.code);
  const observations=new Map<string,Tile>();
  for(const point of [...plan.candidates,{x,z}])for(const q of inspectionHalo(inspectionTile(point.x,point.z)!)!)observations.set(q.key,q);
  type Packet={data?:TileGeometry;natural?:{surfaceVertices:number};error?:string};
  type Index=NonNullable<ReturnType<typeof buildInspectionNativeIndex>>;
- let packet:Packet|undefined,source:NonNullable<TileGeometry["residenceInteriorSources"]>[number]|undefined;
+ let ownerGeometry:TileGeometry|undefined;let packet:Packet|undefined,source:NonNullable<TileGeometry["residenceInteriorSources"]>[number]|undefined;
  const before=globalThis.fetch,self=Object.getOwnPropertyDescriptor(globalThis,"self"),indices=new Map<string,Index>();
  Object.defineProperty(globalThis,"self",{configurable:true,value:{postMessage(q:Packet){packet=q;}}});
  globalThis.fetch=async input=>{const url=typeof input==="string"?new URL(input):input instanceof URL?input:new URL(input.url);if(url.protocol!=="file:")throw Error("CPU test offline");return new Response(await readFile(url));};
@@ -62,7 +66,7 @@ for(const site of witnesses)test("generic real native "+site.style+" "+site.name
     packet=undefined;await renderTileJob({tile:q,kind:"detail",includeResidenceInteriorSources:true},performance.now());
     const p=packet as Packet|undefined;assert(p?.data&&p.natural,p?.error);const c=captureInspectionTileSource(p.natural.surfaceVertices,p.data)!;assert(c);
     const idx=buildInspectionNativeIndex(...c.layerArgs);assert(idx);indices.set(key,idx);
-    if(key===tile.key)source=p.data.residenceInteriorSources?.find(r=>r.interiorId===f.code);
+    if(key===tile.key){ownerGeometry=p.data;source=p.data.residenceInteriorSources?.find(r=>r.interiorId===f.code);}
   };
   for(const [key,q] of observations)await load(key,q);
   assert(source);
@@ -78,33 +82,38 @@ for(const site of witnesses)test("generic real native "+site.style+" "+site.name
  assert.equal(home.halfWidthM*2,site.width);assert.equal(home.halfDepthM*2,site.depth);
  assert(residenceRuntimeLayoutFactsNeeded(seed,home,tile),"runtime requests facts for actual ordinary one-floor profile");const layoutFacts=residenceRuntimeLayoutFactsNeeded(seed,home,tile)?{identity:sim.residenceCameraAccess(home.ownerId,home).ok?identity:undefined,zone:climateSampleAt(sourceToLonLat(home.centreX,home.centreZ),home.centreY).zone}:undefined;assert(layoutFacts?.identity);
  if(site.name==="Valebrook House")assert.equal(layoutFacts.zone,"Temperate");
- const frame=new LocalRenderFrame(plan.door.x,plan.door.z);
+ const frame=new LocalRenderFrame(coupled?site.x:plan.door.x,coupled?site.z:plan.door.z);
  const project=(p:{x:number;z:number;y:number})=>{const q=frame.sourceToRender(p.x,p.z,p.y);return {x:q.x*M,y:p.y,z:q.z*M};};
- let opened=false,active:ReturnType<typeof buildResidenceWalkContact>;const angles=new Map<string,number>();
+ let exterior:ReturnType<typeof prepareExteriorLeaf>|undefined;let opened=false,active:ReturnType<typeof buildResidenceWalkContact>;const angles=new Map<string,number>();
  const world=createInspectionNativeWorld({frame,index:q=>indices.get(q.key),tileAtSource:p=>inspectionTile(p.x,p.z),neighbourhood:inspectionHalo,
-  isDryWalkable(p){const q=finalSurfaceAt(p.x,p.z);return q.walkable&&q.water.kind==="none"&&q.deckHeight===null;},openResidenceLeaf:(q,id)=>opened&&q.key===tile.key&&id===home.interiorId,activeResidence:()=>active});
+  isDryWalkable(p){const q=finalSurfaceAt(p.x,p.z);return q.walkable&&q.water.kind==="none"&&q.deckHeight===null;},openResidenceLeaf:(q,id)=>opened&&q.key===tile.key&&id===home.interiorId,activeResidenceLeaf:b=>opened&&exterior?exterior.solidsAt(86,b):[],activeResidence:()=>active});
  const start=beginDoorInspection(plan,frame,world);assert(start?.grounded);
  const facade=(a:number)=>project({x:home.entranceX-a*home.sinYaw*home.unitsPerMetreX,z:home.entranceZ-a*home.cosYaw*home.unitsPerMetreZ,y:start.feet.y});
  const a=facade(-.2),b=facade(.2),outsideY=world.portalSurfacePoint(a.x,a.z)?.heightM,insideY=world.portalSurfacePoint(b.x,b.z)?.heightM;assert(outsideY!==undefined&&insideY!==undefined);
- const seam={outsideY,insideY},options={groundFloorRenderLiftM:.035,layoutFacts};
+  assert(ownerGeometry&&home.closedLeafDetailRange);const leaf=retainResidenceLeaf(ownerGeometry.detail,home.closedLeafDetailRange)!;assert(leaf);
+ const nativeExterior={tile,serial:7,sourceId:home.interiorId,geometry:leaf};
+ const seam={outsideY,insideY},options={groundFloorRenderLiftM:.035,layoutFacts,...(coupled?{nativeExterior,requireNativeExterior:true}:{})};
  const stock=buildResidenceTileShell(tile,seed,home,seam,{groundFloorRenderLiftM:.035})!,p=buildResidenceTileShell(tile,seed,home,seam,options)!;assert(stock&&p);
  const stamp={tileKey:tile.key,serial:7,seed,interiorId:home.interiorId},input={tile,source:home,installed:stamp,opened:stamp,access,inventory:{stamp,complete:true as const,fixtures:[]}};
  const old=planGenericHomeDressing({...input,packet:stock}),props=planGenericHomeDressing({...input,packet:p});
+ if(coupled){const prior=buildResidenceTileShell(tile,seed,home,seam,{groundFloorRenderLiftM:.035,layoutFacts})!,priorProps=planGenericHomeDressing({...input,packet:prior});
+   if(verifyRetainedResidenceRoutes(prior,priorProps,nativeExterior)){assert.deepEqual(p.shell,prior.shell,"keep the already safe layout");assert.deepEqual(props,priorProps);}
+ }
  const foreign=buildResidenceTileShell(tile,seed,home,seam,{...options,layoutFacts:{...layoutFacts,identity:{...identity,code:"foreign"}}})!;
  assert(!foreign.retainedDressing);assert.deepEqual(foreign.shell,stock.shell,"foreign owner cannot activate migration");
  const rp=p.shell.roomPlan;assert(rp&&rp.layout==="circulation-rects");
  assert.deepEqual(buildResidenceTileShell(tile,seed,home,seam,options)!.shell,p.shell);
- if(site.style==="recovery"||site.style==="general"){
-   assert(site.style==="recovery"?p.replannedDressing&&!p.retainedDressing:p.replannedDressing||p.retainedDressing,JSON.stringify({name:site.name,old:old.map(r=>r.recipe.key),style:rp.style}));
+ if(coupled||site.style==="recovery"||site.style==="general"){
+   assert(!coupled&&site.style==="recovery"?p.replannedDressing&&!p.retainedDressing:p.replannedDressing||p.retainedDressing,JSON.stringify({name:site.name,old:old.map(r=>r.recipe.key),style:rp.style}));
    if(site.name==="Valefield House")assert(old.length===4&&old.some(r=>r.recipe.key==="kitchen-rack"));
    assert(old.every(prior=>props.some(r=>r.id===prior.id&&r.recipe.variantId===prior.recipe.variantId)));
-   assert(rp.partitions.every(d=>d.rooms[0]===rp.rooms[0].id));if(site.name==="Reed House")assert.equal(rp.style,"H");
+   assert(rp.partitions.every(d=>d.rooms[0]===rp.rooms[0].id));if(!coupled&&site.name==="Reed House")assert.equal(rp.style,"H");
    assert(p.shell.floors[0].panels[0][3]/(site.depth-.3)>=.90);
  }else{
    assert.equal(rp.style,site.style);assert.equal(p.retainedDressing?.length,3);assert.equal(old.length,3);
    for(const prior of old){const next=props.find(r=>r.id===prior.id)!;assert(next);assert.deepEqual(next.recipe,prior.recipe);assert.deepEqual(next.centerM,prior.centerM);assert.deepEqual(next.bounds,prior.bounds);assert.deepEqual(next.worldCenter,prior.worldCenter);assert.deepEqual(next.worldFront,prior.worldFront);assert.equal(next.yawRad,prior.yawRad);assert(rp.partitions.every(d=>retainedFixtureClearOfDoorSweep(d,next.bounds)));}
  }
- assert(rp.rooms.every(r=>props.some(q=>q.roomKey===r.id)));assert(verifyRetainedResidenceRoutes(p,props));
+ assert(rp.rooms.every(r=>props.some(q=>q.roomKey===r.id)));assert(verifyRetainedResidenceRoutes(p,props,coupled?nativeExterior:undefined));
  const portal=rp.partitions[0],doorPoint=roomDoorPoint(portal,(portal.opening.left+portal.opening.right)/2,0);
  assert(!retainedFixtureClearOfDoorSweep(portal,{x0:doorPoint.x-.12,x1:doorPoint.x+.12,z0:doorPoint.z-.12,z1:doorPoint.z+.12,y0:0,y1:.5}));
  for(const k of ["floors","ceiling","walls","opening","stairs"] as const)assert.deepEqual(p.shell[k],stock.shell[k]);
@@ -123,6 +132,7 @@ for(const site of witnesses)test("generic real native "+site.style+" "+site.name
  const walk=(start:InspectionPose,target:{x:number;z:number})=>{let pose=start;const gap=()=>Math.hypot(pose.feet.x-target.x,pose.feet.z-target.z);for(let i=0;i<290&&gap()>.09;i++){const {x,z}=pose.feet;pose=stepInspection({...pose,yaw:Math.atan2(target.x-x,z-target.z)},{forward:true,back:false,left:false,right:false},1/30,world);assert(pose.grounded);}return {pose,gap:gap()};};
  const at=(pose:InspectionPose,x:number,z:number)=>{const r=walk(pose,point(x,z));assert(r.gap<.09,JSON.stringify({site,x,z,gap:r.gap}));return r.pose;};
  assert(walk(start,point(0,1.2)).gap>.7,"closed native exterior");
+ if(coupled){const tf=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2),q=p.placement.toWorld(-p.placement.closedLeaf.widthM/2,.34,0);exterior=prepareExteriorLeaf(leaf,tf.sourceToRender(q.x,q.z,q.y),frame.patchTransform(tile));}
  opened=true;active=buildResidenceWalkContact(p.shell,p.floor.floorY,{project:point,local:(x,z)=>p.placement.fromWorld({...frame.renderToSource(x/M,z/M),y:p.floor.floorY})},key=>angles.get(key)??0,true,()=>boxes);assert(active);
  let lobby=at(start,0,1.2);
  if(rp.style==="H"){const rear=rp.circulation!.at(-1)!,z=(rear[1]+rear[3])/2;let pose=at(lobby,0,z);pose=at(pose,rear[0]+.65,z);pose=at(pose,rear[2]-.65,z);pose=at(pose,0,z);lobby=at(pose,0,1.2);}const hall=rp.style==="L"?rp.circulation!.at(-1)!:null,centre=hall?(hall[0]+hall[2])/2:0,lobbyEnd=rp.rooms[0].far;
@@ -135,6 +145,7 @@ for(const site of witnesses)test("generic real native "+site.style+" "+site.name
   if(hall){before=at(before,0,lobbyEnd-.65);before=at(before,centre,lobbyEnd-.65);}
   if(door.axis==="x")before=at(before,centre,mid);
   else {before=at(before,0,door.z-.90);before=at(before,mid,door.z-.90);}
+  if(coupled){const l=p.placement.fromWorld({...frame.renderToSource(before.feet.x/M,before.feet.z/M),y:before.feet.y}),face=roomDoorPoint(door,mid,0),dx=face.x-l.acrossM,dz=face.z-l.inwardM,len=Math.hypot(dx,dz);assert.equal(selectReachableRoomDoor(rp.partitions,l,{acrossM:l.acrossM+dx/len,inwardM:l.inwardM+dz/len},0,()=>false,q=>world.clear(before.feet,point(q.x,q.z),INSPECTION_BODY)===true)?.doorKey,door.doorKey);}
   before=at(before,common.x,common.z);
   assert(walk(before,point(target.x,target.z)).gap>.8,"unopened private door blocks");
   const coords=roomDoorCoordinates(door,{acrossM:common.x,inwardM:common.z});
