@@ -1,3 +1,4 @@
+import {certifyOrchardWorkArea,ORCHARD_PILOT,type OrchardWorkArea} from "./orchard-work-dressing.ts";
 import {EMPTY_FUNGAL_GROUND,groundFungalForTile,applyFungalGround} from "./fungal-ground-light.ts";
 import {installFungalGroundTerrain} from "./surface-presentation.ts";
 import {FOREST_BIOME_RELEASE_SEED,marshReleaseOwner,fungalForestReleaseOwner} from "./forest-biome-release.ts";
@@ -481,7 +482,7 @@ type CachedTile = {
   chimneyMouths?:readonly ChimneyMouth[];
   streetlampPools?:{geometry:Uint32Array;mesh:pc.Mesh;anchors:readonly StreetlampPoolAnchor[];localKey:string;instance?:pc.MeshInstance};
   fieldCropFields?:Float64Array;
-  marketDressing?:TileGeometry["marketDressing"]; poiDressing?:TileGeometry["poiDressing"];streetDressing?:TileGeometry["streetDressing"];civicDressing?:TileGeometry["civicDressing"];cafeDressing?:TileGeometry["cafeDressing"];frontageDressing?:readonly ResidenceFrontageReceipt[];
+  marketDressing?:TileGeometry["marketDressing"]; poiDressing?:TileGeometry["poiDressing"];streetDressing?:TileGeometry["streetDressing"];civicDressing?:TileGeometry["civicDressing"];cafeDressing?:TileGeometry["cafeDressing"];frontageDressing?:readonly ResidenceFrontageReceipt[];orchardWorkArea?:OrchardWorkArea;
   residenceInteriorSources?: readonly ResidenceInteriorSource[];
   residenceDoorDetail?: Uint32Array;
   residenceDoorLeaves?:ReadonlyMap<string,Geometry>;
@@ -3350,7 +3351,7 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
       inspectionBorderGate:inspectionSource?next.data.inspectionBorderGate:undefined,
       chimneyMouths: next.data.chimneyMouths,streetlampPools,
       fieldCropFields: next.data.fieldCropFields,
-      marketDressing: next.data.marketDressing,poiDressing:next.data.poiDressing,streetDressing:next.data.streetDressing,civicDressing:next.data.civicDressing,cafeDressing:next.data.cafeDressing,frontageDressing,
+      marketDressing: next.data.marketDressing,poiDressing:next.data.poiDressing,streetDressing:next.data.streetDressing,civicDressing:next.data.civicDressing,cafeDressing:next.data.cafeDressing,frontageDressing,orchardWorkArea:next.kind==="detail"&&next.workerSeed===WORLD_SEED?next.data.orchardWorkArea:undefined,
       ...(next.workerSeed === WORLD_SEED && next.kind === "detail" && next.tile.size === 2
         && next.data.residenceInteriorSources?.length ? { residenceInteriorSources: next.data.residenceInteriorSources } : {}),
       ...(next.data.residenceInteriorSources?.length ? {residenceDoorDetail:next.data.detail.indices} : {}),residenceDoorLeaves,
@@ -5932,7 +5933,36 @@ async function start() {
     }
     return checked.world;
   }
+  // Exact native owner and complete installed contact halo are required.
+  // Re-certify only when one of those actual indices is replaced, not per frame.
+  let orchardProof:{area:OrchardWorkArea;signature:string;rows:ReturnType<typeof certifyOrchardWorkArea>}|undefined;
+  const orchardRings=new WeakMap<OrchardWorkArea,readonly string[]>();
+  function orchardFor(t:CachedTile){
+    const a=t.orchardWorkArea,v=inspection;
+    if(!a||!v||t.tile.key!==ORCHARD_PILOT.tile||t.kind!=="detail"||t.workerSeed!==WORLD_SEED||
+       !t.entity.enabled||!t.entity.findByName("structures")?.enabled)return;
+    let ring=orchardRings.get(a);
+    if(!ring){
+      const keys=new Set<string>();
+      for(const p of [...a.rows.flatMap(r=>r.samples),...a.lane]){
+        const tile=inspectionTile(p.x,p.z),halo=tile&&inspectionHalo(tile);if(!halo)return;
+        for(const q of halo)keys.add(q.key);
+      }
+      if(keys.size>15)return;
+      ring=[...keys];orchardRings.set(a,ring);
+    }
+    const signature:string[]=[];
+    for(const key of ring){const row=tileCache.get(key);
+      if(!row?.entity.enabled||row.kind!=="detail"||row.workerSeed!==WORLD_SEED||!inspectionDetail?.get(key,row.serial))return;
+      signature.push(key+":"+row.serial);
+    }
+    const stamp=signature.join("|");
+    if(orchardProof?.area!==a||orchardProof.signature!==stamp)
+      orchardProof={area:a,signature:stamp,rows:certifyOrchardWorkArea(a,v.frame,v.native)};
+    return orchardProof.rows;
+  }
   function updateThemedExterior(enabled:boolean){
+    if(orchardProof&&(!enabled||!activeKeys.includes(ORCHARD_PILOT.tile)||!tileCache.get(ORCHARD_PILOT.tile)?.entity.enabled))orchardProof=undefined;
     const cafeFor=(t:CachedTile)=>allowCityDressing&&t.kind==="detail"&&t.cafeDressing?.length===2&&
       t.entity.findByName("closeDetail")?.enabled?t.cafeDressing:undefined;
     const forestFor=(t:CachedTile)=>allowForestDressing&&layers.nature?groundBillboards?.forestReceipts(t.tile.key,t.serial):undefined;
@@ -5958,9 +5988,9 @@ async function start() {
         if(verge)variants+=i+":"+verge.model+":"+verge.variant+"|";
       }
       const mask=allowCityDressing?t.frontageDressing?.reduce((n,row,i)=>frontageReady(t,row)?n|(1<<i):n,0)??0:0;
-      const cafe=Boolean(cafeFor(t));
+      const cafe=Boolean(cafeFor(t)), orchard=orchardFor(t)?.length??0;
       return (allowMarketDressing&&t.marketDressing?.length)||t.poiDressing?.length||t.streetDressing?.length||
-        forestCount||fungal?.props.length||mask||cafe||(allowCityDressing&&t.civicDressing?.length)?t.serial+":"+forestCount+":"+mask+":"+variants+":"+Number(cafe):"";
+        forestCount||fungal?.props.length||mask||cafe||orchard||(allowCityDressing&&t.civicDressing?.length)?t.serial+":"+forestCount+":"+mask+":"+variants+":"+Number(cafe)+":"+orchard:"";
     }).filter(Boolean).join(","):"";
     if(themedExteriorKey===key)return exteriorThemedSources;
     themedExteriorKey=key;
@@ -5983,6 +6013,7 @@ async function start() {
         }),
         ...(allowCityDressing?t.civicDressing??[]:[]).map(row=>({id:row.id,art:row.model,x:row.x,y:row.y,z:row.z,yaw:row.yaw})),
         ...(cafeFor(t)??[]),
+        ...(orchardFor(t)??[]).map(({id,art,x,y,z,yaw})=>({id,art,x,y,z,yaw})),
         ...(allowCityDressing?t.frontageDressing??[]:[]).filter(row=>frontageReady(t,row))
           .map(row=>({id:row.id,art:row.art,x:row.x,y:row.y,z:row.z,yaw:row.yaw})),
         ...(t.streetDressing??[]).map(row=>({

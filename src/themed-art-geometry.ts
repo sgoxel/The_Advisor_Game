@@ -1,3 +1,4 @@
+import {buildOrchardArt,ORCHARD_ART_RECIPES,type OrchardArtKey} from "./orchard-work-art.ts";
 import {buildResidencePendant,RESIDENCE_PENDANT_SIZE_M} from "./residence-pendant-art.ts";
 import {buildFungalArt,FUNGAL_ART_RECIPES,type FungalArtKey} from "./fungal-prop-art.ts";
 import {buildCafeServingArt,CAFE_SERVING_LIMITS,type CafeServingKind} from "./cafe-serving-art.ts";
@@ -13,7 +14,7 @@ import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
 type XYZ=readonly [number,number,number];
 type Band=0|1|2;
 type Builder={quad(a:XYZ,b:XYZ,c:XYZ,d:XYZ,rgb:XYZ,band?:Band):void;box(x:number,y:number,z:number,w:number,h:number,d:number,rgb:XYZ,band?:Band):void};
-export type ThemedArtKey= FungalArtKey|HouseholdFrontageArt|
+export type ThemedArtKey= OrchardArtKey|FungalArtKey|HouseholdFrontageArt|
  {family:"cafe";kind:CafeServingKind;variant:0}|
  {family:"market";kind:MarketPropKind;variant:0|1}|
  {family:"medieval";kind:"barrel"|"wash-basin";variant:0|1}|
@@ -75,6 +76,10 @@ export function themedArtGeometry(art:ThemedArtKey){
   if(art.variant>1||!Object.hasOwn(HOUSEHOLD_FRONTAGE_ART,art.kind))return undefined;
   const r=HOUSEHOLD_FRONTAGE_ART[art.kind];
   sizeM=r.sizeM;maxTriangles=r.maxTriangles;emit=b=>buildHouseholdFrontageArt(b,art.kind,art.variant);break;
+ }
+ case "orchard":{
+  if(variant!==0||!Object.hasOwn(ORCHARD_ART_RECIPES,art.kind))return undefined;
+  const r=ORCHARD_ART_RECIPES[art.kind];sizeM=r.sizeM;maxTriangles=r.triangles;emit=b=>buildOrchardArt(b,art.kind);break;
  }
  case "fungal":{
   if(!Object.hasOwn(FUNGAL_ART_RECIPES,art.kind))return undefined;

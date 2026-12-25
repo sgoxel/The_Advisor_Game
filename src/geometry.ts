@@ -1,3 +1,4 @@
+import {nativeOrchardWorkArea} from "./orchard-work-dressing.ts";
 import type {NativeSwampPigmentTile} from "./swamp-biome.ts";
 import {isOakfieldGarden,paintOakfieldGardenRowTop,oakfieldLeafClusters,OAKFIELD_GARDEN_TILE,GARDEN_CROP_FRACTION,GARDEN_CROP_WIDTH_M,STOCK_GARDEN_ROW_RGB} from "./stock-garden-rows.ts";
 import {isSleepyCatFineTile,nativeSleepyCatServings,SLEEPY_CAT_OWNER} from "./cafe-table-dressing.ts";
@@ -2043,6 +2044,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
   const marketUtilities=new Map<string,readonly MarketDressingReceipt[]>();
   const civicDressing:TownSquareProp[]=city?[...closedSquareVergeForTile(tile,stockFeatures)]:[];
   const frontageDressing=closedHomeFrontageForTile(tile);
+  const orchardWorkArea=nativeOrchardWorkArea(tile,stockFeatures);
   const cafeOwners=isSleepyCatFineTile(WORLD_SEED,tile)?stockFeatures.filter(f=>f.code===SLEEPY_CAT_OWNER):[];
   let nativeCafe:{owner:typeof stockFeatures[number];start:number;end:number}|undefined;
   for(const feature of stockFeatures){
@@ -2274,6 +2276,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       ...(dressedStreet.length?{streetDressing:dressedStreet}:{}),
       ...(civicDressing.length?{civicDressing}:{}),
       ...(frontageDressing.length?{frontageDressing}:{}),
+      ...(orchardWorkArea?{orchardWorkArea}:{}),
       nightGlowByBuilding: [...windowGlows.values()]
         .map(({ builder, spill, building }): NightGlowBuilding => {
           const interiorGeometry = spill?.finish();
