@@ -2207,6 +2207,14 @@ body.inspection-mode :is(.bottom-bar, #focus-coordinates, #compass, #label-leade
 @media (max-height: 500px) {
   #inspection-navigation-hud { top: calc(57px + env(safe-area-inset-top)); }
 }
+/* Reserve both side-control gutters on narrow portrait phones, including 320px.
+   Long coordinates wrap instead of shrinking or drawing across the Info control. */
+@media (orientation: portrait) and (max-width: 500px) {
+  #inspection-navigation-hud {
+    width: min(336px, calc(100vw - 152px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  }
+  body:has(#region-panel:not(.minimized)) #inspection-navigation-hud { visibility: hidden; }
+}
 body:has(dialog[open],[aria-modal="true"]:not([hidden])) #inspection-navigation-hud { visibility: hidden; }
 #inspection-touch[hidden] { display: none; }
 #inspection-touch { position: fixed; inset: 0; z-index: 12; pointer-events: none; }
