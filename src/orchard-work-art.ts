@@ -1,14 +1,6 @@
 import ladder from "./generated/orchard/orchard-tripod-ladder-108.json" with {type:"json"};
 import rack from "./generated/orchard/orchard-fruit-rack-176.json" with {type:"json"};
-type XYZ=readonly [number,number,number];
-type Band=0|1|2;
-type Builder={quad(a:XYZ,b:XYZ,c:XYZ,d:XYZ,rgb:XYZ,band?:Band):void;box(x:number,y:number,z:number,w:number,h:number,d:number,rgb:XYZ,band?:Band):void};
-export type OrchardArtKind="tripod-ladder"|"fruit-drying-rack";
-export type OrchardArtKey=Readonly<{family:"orchard";kind:OrchardArtKind;variant:0}>;
-export const ORCHARD_ART_RECIPES=Object.freeze({
- "tripod-ladder":{id:"orchard-tripod-ladder-108",sizeM:[.55,1.45,.70] as const,triangles:108},
- "fruit-drying-rack":{id:"orchard-fruit-rack-176",sizeM:[.48,.46,.34] as const,triangles:176},
-});
+import {ORCHARD_ART_RECIPES,type OrchardArtKind,type OrchardBuilder as Builder,type OrchardXYZ as XYZ,type OrchardBand as Band} from "./orchard-art-metadata.ts";
 const triplet=(v:unknown):v is XYZ=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
 type Call={kind:"quad";vertices:readonly XYZ[];rgb:XYZ;band:Band}|{kind:"box";center:XYZ;size:XYZ;rgb:XYZ;band:Band};
 type Validated=readonly {id:string;calls:readonly Call[]}[];

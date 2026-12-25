@@ -1,4 +1,4 @@
-import {ORCHARD_ART_RECIPES,type OrchardArtKind,type OrchardArtKey} from "./orchard-work-art.ts";
+import {ORCHARD_ART_RECIPES,type OrchardArtKind,type OrchardArtKey} from "./orchard-art-metadata.ts";
 import {sourceUnitsPerMetreAt,metresToSource} from "./physical-scale.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M,wrapSourceX} from "./planet.ts";
 import type {LocalRenderFrame} from "./render-frame.ts";

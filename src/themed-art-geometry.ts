@@ -1,4 +1,5 @@
-import {buildOrchardArt,ORCHARD_ART_RECIPES,type OrchardArtKey} from "./orchard-work-art.ts";
+import {ORCHARD_ART_RECIPES,type OrchardArtKey,type OrchardArtEmitter} from "./orchard-art-metadata.ts";
+import {GLAZED_BASIN_ART_SIZE_M} from "./themed-art-metadata.ts";
 import {buildResidencePendant,RESIDENCE_PENDANT_SIZE_M} from "./residence-pendant-art.ts";
 import {buildFungalArt,FUNGAL_ART_RECIPES,type FungalArtKey} from "./fungal-prop-art.ts";
 import {buildCafeServingArt,CAFE_SERVING_LIMITS,type CafeServingKind} from "./cafe-serving-art.ts";
@@ -25,10 +26,9 @@ export type ThemedArtKey= OrchardArtKey|FungalArtKey|HouseholdFrontageArt|
  {family:"marsh";kind:"marsh-driftwood-102";variant:0}|
  {family:"poi";kind:MedievalPoiDressingKind;variant:number};
 const WORLD_MAX_TRIANGLES=384;
-/** The exterior household basin is decorative, not the dynamic bowl profile. */
-export const GLAZED_BASIN_ART_SIZE_M=[.28,.17,.25] as const;
+export {GLAZED_BASIN_ART_SIZE_M} from "./themed-art-metadata.ts";
 export const themedArtId=(art:ThemedArtKey)=>art.family+"/"+art.kind+"/"+art.variant+(art.family==="residence"&&art.visual?"/"+art.visual:"");
-export function themedArtGeometry(art:ThemedArtKey){
+export function themedArtGeometry(art:ThemedArtKey,orchardEmitter?:OrchardArtEmitter){
  const {variant}=art;
  if(!Number.isInteger(variant)||variant<0)return undefined;
  let sizeM:XYZ,maxTriangles:number,emit:(b:Builder)=>void;
@@ -78,8 +78,8 @@ export function themedArtGeometry(art:ThemedArtKey){
   sizeM=r.sizeM;maxTriangles=r.maxTriangles;emit=b=>buildHouseholdFrontageArt(b,art.kind,art.variant);break;
  }
  case "orchard":{
-  if(variant!==0||!Object.hasOwn(ORCHARD_ART_RECIPES,art.kind))return undefined;
-  const r=ORCHARD_ART_RECIPES[art.kind];sizeM=r.sizeM;maxTriangles=r.triangles;emit=b=>buildOrchardArt(b,art.kind);break;
+  if(!orchardEmitter||variant!==0||!Object.hasOwn(ORCHARD_ART_RECIPES,art.kind))return undefined;
+  const r=ORCHARD_ART_RECIPES[art.kind];sizeM=r.sizeM;maxTriangles=r.triangles;emit=b=>orchardEmitter(b,art.kind);break;
  }
  case "fungal":{
   if(!Object.hasOwn(FUNGAL_ART_RECIPES,art.kind))return undefined;
@@ -137,6 +137,7 @@ export function themedArtGeometry(art:ThemedArtKey){
  };
  emit({quad,box});
  const triangles=positions.length/9;
+ if(art.family==="orchard"&&triangles!==maxTriangles)throw new RangeError(themedArtId(art)+": mismatched exact deferred geometry count");
  if(!triangles||triangles>maxTriangles)throw new RangeError(themedArtId(art)+": "+triangles+" triangles exceeds "+maxTriangles);
  return {positions,normals,colors,uvs,triangles,sizeM};
 }

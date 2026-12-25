@@ -1,3 +1,5 @@
+import {orchardArtTriangles} from "./orchard-art-metadata.ts";
+import {createDeferredOrchardArt,orchardReadyCandidates} from "./orchard-art-loader.ts";
 import {isLuminousFungalCap,FUNGAL_CAP_EMISSION_GLSL,FUNGAL_CAP_EMISSION_WGSL,FUNGAL_OMNI_GAIN} from "./fungal-light-tone.ts";
 import {EMPTY_FUNGAL_GROUND,type FungalGroundSource} from "./fungal-ground-light.ts";
 import * as pc from "playcanvas";
@@ -54,6 +56,11 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  const stats=new Map<string,number|undefined>();
  const transform=new pc.Mat4(),position=new pc.Vec3(),rotation=new pc.Quat(),scale=new pc.Vec3();
  let lastX=NaN,lastZ=NaN,lastQuality:ThemedPropQuality|undefined,lastRebase=-1,disposed=false,uploads=0,deferred=false;
+ // A pending download is not an upload retry; only ready geometry wakes the
+ // stationary scene through the existing fair GPU admission scheduling.
+ const orchardArt=createDeferredOrchardArt(()=>{if(!disposed)deferred=true;},
+  error=>{console.warn("Orchard detail art unavailable",error);});
+
  function index(){
   const ids=new Set<string>();buckets.clear();duplicates=0;
   for(const source of [...sources.values()].sort((a,b)=>b.serial-a.serial||order(a.id,b.id))){
@@ -61,7 +68,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
     if(!row.id||![row.x,row.y,row.z,row.yaw].every(Number.isFinite))continue;
     if(ids.has(row.id)){duplicates++;continue;}
     const artId=themedArtId(row.art),tier=themedMineLightTier(row),group=artId+(tier?"/mine-lit-"+tier:"")+(row.art.family==="residence-light"&&row.residenceLight?.enabled===false?"/unlit":"");
-    if(!stats.has(artId))stats.set(artId,themedArtGeometry(row.art)?.triangles);
+    if(!stats.has(artId))stats.set(artId,row.art.family==="orchard"?orchardArtTriangles(row.art):themedArtGeometry(row.art)?.triangles);
     const triangles=stats.get(artId);if(!triangles)continue;
     const point=frame.sourceToRender(row.x,row.z,row.y);
     if(!Number.isFinite(point.x+point.y+point.z))continue;
@@ -83,7 +90,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   batch.instance.setInstancing(batch.buffer,false);previous.destroy();
  }
  function make(first:VisibleProp){
-  const geometry=themedArtGeometry(first.row.art);
+  const geometry=themedArtGeometry(first.row.art,orchardArt.emitter);
   if(!geometry)throw new Error("Missing admitted themed mesh "+first.group);
   const mesh=new pc.Mesh(device);
   mesh.setPositions(geometry.positions);mesh.setNormals(geometry.normals);
@@ -166,7 +173,8 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   // An alternate is admitted only as a complete shared instance batch.
   // If this frame cannot upload it, keep selecting the actual stock branch,
   // rather than remove its ID while waiting for a new group.
-  const alternate=candidates.map(p=>{
+  const available=orchardReadyCandidates(candidates,quality,active,orchardArt,p=>p.row.art.family==="orchard");
+  const alternate=available.map(p=>{
    if(!p.row.marshReplacement||p.row.art.family!=="natural"||p.row.art.kind!=="fallen-branch"||!Number.isFinite(p.row.marshReplacement.y))return p;
    const art={family:"marsh" as const,kind:"marsh-driftwood-102" as const,variant:0 as const};
    const group=themedArtId(art);if(!stats.has(group))stats.set(group,themedArtGeometry(art)?.triangles);
@@ -176,7 +184,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   });
   const marshKey=MARSH_GROUP,oldMarsh=groups.get(marshKey);
   let marshReserved=false;
-  const {selected,retry:marshRetry}=selectMarshReplacement(candidates,alternate,quality,active,marshRows=>{
+  const {selected,retry:marshRetry}=selectMarshReplacement(available,alternate,quality,active,marshRows=>{
    if(oldMarsh&&!moved&&oldMarsh.rows.length===marshRows.length&&marshRows.every((p,i)=>sameRow(p,oldMarsh.rows[i])))return true;
    const request=(oldMarsh?0:marshRows[0].triangles*3*36+(surface?0:ATLAS_BASE_BYTES*2))+marshRows.length*128;
    if(uploadAvailable&&admit(request)){marshReserved=true;return true;}
@@ -248,7 +256,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   }
  }
  function dispose(){
-  if(disposed)return;disposed=true;app.off("destroy",dispose);
+  if(disposed)return;disposed=true;orchardArt.dispose();app.off("destroy",dispose);
   for(const [key,b] of groups)release(key,b);
   root.destroy();luminousCapMaterial?.destroy();pendantMaterial?.destroy();for(const m of mineMaterials.values())m.destroy();mineMaterials.clear();surface?.dispose();surface=undefined;
   dimensions.clear();sources.clear();active.clear();stats.clear();buckets.clear();nextOwned=0;
