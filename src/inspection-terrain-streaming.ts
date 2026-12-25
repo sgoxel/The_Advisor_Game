@@ -26,7 +26,7 @@ export function emergencyTerrainRootVisible(fineComplete:boolean,desktopInspecti
  * of drawing its buildings over the close tile. No extra collision tiles. */
 export function inspectionSceneryFringe(coverage: readonly Tile[], near: readonly Tile[],
   limit: number, childAt: (level: number, x: number, z: number) => Tile,
-  focus?: Readonly<{x:number;z:number}>): Tile[] {
+  focus?: Readonly<{x:number;z:number}>, priority?: (tile:Tile)=>boolean): Tile[] {
   const ancestor = (a: Tile, b: Tile) => {
     if (a.level > b.level) return false;
     const factor = 2 ** (b.level - a.level);
@@ -48,13 +48,36 @@ export function inspectionSceneryFringe(coverage: readonly Tile[], near: readonl
   for (const tile of coverage) visit(tile, near);
   // Coarse, disjoint outer regions first so tiny gaps in the near ring cannot
   // consume the entire budget before a farther town receives its first mesh.
-  const selected = fringe.sort((a, b) => b.size - a.size).slice(0, Math.max(0, limit));
+  const count=Math.max(0,limit);
+  const coarse=fringe.sort((a,b)=>b.size-a.size);
+  const selected=coarse.slice(0,count);
   if (!focus) return selected;
   const distance = (tile: Tile) => Math.hypot(
     Math.max(0, Math.abs(wrapSourceX(tile.minX + tile.size / 2 - focus.x)) - tile.size / 2),
     Math.max(0, Math.abs(tile.minZ + tile.size / 2 - focus.z) - tile.size / 2),
   );
-  return selected.sort((a, b) => distance(a) - distance(b));
+  // A size-first truncation can leave the middle ring without structures:
+  // a wall is visible from a coarse patch and close native tile, but not
+  // from the smaller split fringe. Replace only up to four smallest
+  // non-wall slots, preserving the existing far reserves and total budget.
+  if(priority&&selected.length===count&&count>0){
+    const cache=new Map<string,boolean>();
+    const owns=(tile:Tile)=>{
+      let yes=cache.get(tile.key);
+      if(yes===undefined){yes=priority(tile);cache.set(tile.key,yes);}
+      return yes;
+    };
+    const keys=new Set(selected.map(t=>t.key));
+    const missing=coarse.filter(t=>!keys.has(t.key)&&owns(t))
+      .sort((a,b)=>distance(a)-distance(b)||b.size-a.size);
+    const cap=Math.min(4,Math.floor(count/4));
+    for(const tile of missing.slice(0,cap)){
+      let i=selected.length-1;while(i>=0&&owns(selected[i]))i--;
+      if(i<0)break;
+      selected[i]=tile;
+    }
+  }
+  return selected.sort((a,b)=>distance(a)-distance(b));
 }
 
 

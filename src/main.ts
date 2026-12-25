@@ -1,3 +1,4 @@
+import {fpsVillageWallPriority} from "./settlement-wall-fringe.ts";
 import {certifyOrchardWorkArea,ORCHARD_PILOT,type OrchardWorkArea} from "./orchard-work-dressing.ts";
 import {EMPTY_FUNGAL_GROUND,groundFungalForTile,applyFungalGround} from "./fungal-ground-light.ts";
 import {installFungalGroundTerrain} from "./surface-presentation.ts";
@@ -2069,7 +2070,7 @@ function refreshSelection() {
       const nearTiles = [...preferred.values()].slice(0,limit - reserve);
       inspectionStartupDetail = reserve ? nearTiles : undefined;
       wanted = reserve ? [...nearTiles,
-        ...inspectionSceneryFringe(coverageTiles, nearTiles, limit - nearTiles.length, tileAt, localView)] : nearTiles;
+        ...inspectionSceneryFringe(coverageTiles, nearTiles, limit - nearTiles.length, tileAt, localView, fpsVillageWallPriority(localView,graphicsPreferences.distanceM))] : nearTiles;
     }
   }
   inspectionPlanAnchor=inspection?.pose;
