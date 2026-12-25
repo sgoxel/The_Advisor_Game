@@ -9,7 +9,8 @@ import {buildInspectionNativeIndex} from "../src/inspection-native-index.ts";
 import {createInspectionNativeWorld} from "../src/inspection-native-world.ts";
 import {LocalRenderFrame} from "../src/render-frame.ts";
 import {nativeOrchardWorkArea,certifyOrchardWorkArea,ORCHARD_PILOT} from "../src/orchard-work-dressing.ts";
-import {ORCHARD_ART_RECIPES} from "../src/orchard-work-art.ts";
+import {ORCHARD_ART_RECIPES} from "../src/orchard-art-metadata.ts";
+import {buildOrchardArt} from "../src/orchard-work-art.ts";
 import {themedArtGeometry} from "../src/themed-art-geometry.ts";
 import type {TileGeometry} from "../src/geometry-core.ts";
 test("hash-matched corrected orchard assets keep exact normalized geometry and shared materials",async()=>{
@@ -19,11 +20,11 @@ test("hash-matched corrected orchard assets keep exact normalized geometry and s
  ] as const){
   const raw=await readFile(new URL("../src/generated/orchard/"+file,import.meta.url));
   assert.equal(createHash("sha256").update(raw).digest("hex"),hash);
-  const g=themedArtGeometry({family:"orchard",kind,variant:0})!,r=ORCHARD_ART_RECIPES[kind];
+  const g=themedArtGeometry({family:"orchard",kind,variant:0},buildOrchardArt)!,r=ORCHARD_ART_RECIPES[kind];
   assert.equal(g.triangles,r.triangles);assert.deepEqual(g.sizeM,r.sizeM);
   assert(g.positions.every(v=>Math.abs(v)<=.500001));assert.equal(Math.min(...g.positions.filter((_,i)=>i%3===1)),-.5);
   assert(g.uvs.filter((_,i)=>i%2===0).every(u=>u<1/3||kind==="fruit-drying-rack"&&u>2/3),"wood and dry fruit, never shared metal band");
-  assert.equal(themedArtGeometry({family:"orchard",kind,variant:1 as 0}),undefined);
+  assert.equal(themedArtGeometry({family:"orchard",kind,variant:1 as 0},buildOrchardArt),undefined);
  }
 });
 test("native Mosswright Acre emits exactly two off-crop fixtures only with complete real owner support",async t=>{

@@ -8,7 +8,8 @@ import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
 import {residenceDressingRecipe} from "./residence-dressing-art.ts";
 import {ROAD_SHOULDER_M,roadWidthM} from "./road-dimensions.ts";
 import {settlementExteriorFor,settlementShopFor} from "./settlement-exterior.ts";
-import {GLAZED_BASIN_ART_SIZE_M,type ThemedArtKey} from "./themed-art-geometry.ts";
+import {GLAZED_BASIN_ART_SIZE_M} from "./themed-art-metadata.ts";
+import type {ThemedArtKey} from "./themed-art-geometry.ts";
 import {featuresFor,finalSurfaceAt,finalSurfaceLocalSlopeAt,GENERATOR_VERSION,MAX_LEVEL,tileAt,tileForPosition,WORLD_SEED,type Tile} from "./world.ts";
 
 type Feature=ReturnType<typeof featuresFor>[number];
