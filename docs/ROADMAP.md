@@ -211,6 +211,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 #### [WP-S010-003-026 — Keep settlement walls visible continuously through FPS distance transitions](https://github.com/sgoxel/The_Advisor_Game/issues/1352)
 - Preserve the actual native enclosure owner through a bounded FPS distance handoff.
 
+#### [WP-S010-003-027 — Display FPS coordinates, SEED and heading ruler](https://github.com/sgoxel/The_Advisor_Game/issues/1358)
+
 ## STAGE S009 — Performance, Stability & Release Verification
 
 ### Device performance & runtime reliability

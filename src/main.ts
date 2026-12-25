@@ -55,6 +55,7 @@ import {createTouchInspectionInput,mountTouchInspection,touchInspectionPhone} fr
 import { movementReleaseSettings } from "./movement-release-settings.ts";
 import { applyEvidencePin, evidenceAllowsPin, evidenceAllowsSave, runEvidenceSafeSave, type EvidenceClockState } from "./evidence-clock.ts";
 import {createInspectionInput} from "./inspection-input.ts";
+import {mountInspectionHud} from "./inspection-hud.ts";
 import { DEFAULT_GRAPHICS, FPS_DISTANCES, GRAPHICS_PREFERENCES_KEY, GRAPHICS_QUALITIES,
   fixedGraphicsRatio, readGraphicsPreferences, storeGraphicsPreferences, validGraphicsPreferences,
   type GraphicsPreferences } from "./graphics-preferences.ts";
@@ -6129,9 +6130,14 @@ async function start() {
   }
 
   let billboardSelectionKey="", billboardTiles:readonly BillboardInput[]=[];
+  let inspectionNavigationHud:ReturnType<typeof mountInspectionHud>|undefined;
   app.on("update", (dt: number) => {
     if (rendererState.phase === "lost") return;
     prepareInspectionFrame(dt);
+    if(inspection){
+      inspectionNavigationHud??=mountInspectionHud(WORLD_SEED);
+      inspectionNavigationHud.update(inspection.frame,inspection.pose);
+    }else inspectionNavigationHud?.hide();
     const underground=inspection&&currentCaveDraw(inspection.frame);
     const physicallyInside=Boolean(underground?.open&&underground.motion?.currentSide()==="underground");
     const wasDeep=deepSurfacePaused;

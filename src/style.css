@@ -2177,6 +2177,37 @@ body.inspection-mode :is(.bottom-bar, #focus-coordinates, #compass, #label-leade
   visibility: hidden;
 }
 
+/* A passive FPS-only heading strip: no gesture or keyboard target. */
+#inspection-navigation-hud[hidden], body:not(.inspection-mode) #inspection-navigation-hud { display: none; }
+#inspection-navigation-hud {
+  position: fixed; top: calc(76px + env(safe-area-inset-top)); left: 50%;
+  transform: translateX(-50%); width: min(336px, calc(100vw - 84px));
+  box-sizing: border-box; z-index: 3; pointer-events: none; user-select: none;
+  text-align: center; color: #fff7d8; background: #111c19e8; border: 1px solid #d2c29466;
+  border-radius: 6px; padding: 3px 7px 5px; font: 600 12px/1.25 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px #000;
+}
+.inspection-compass-ruler { position: relative; height: 23px; overflow: hidden; }
+.inspection-compass-track { position: absolute; left: 50%; top: 0; height: 100%; }
+.inspection-compass-tick {
+  position: absolute; top: 0; height: 100%; transform: translateX(-50%); white-space: nowrap;
+  font-size: 10px; font-weight: 600; color: #e1d4ad;
+}
+.inspection-compass-tick::after {
+  content: ""; position: absolute; bottom: 1px; left: 50%; height: 4px; width: 1px; background: #e1d4ad;
+}
+.inspection-compass-tick.major::after { height: 7px; }
+.inspection-compass-marker {
+  position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
+  border-left: 4px solid transparent; border-right: 4px solid transparent; border-bottom: 6px solid #f5e2ae;
+}
+.inspection-heading { color: #fff7d8; font-size: 13px; }
+.inspection-position, .inspection-seed { overflow-wrap: anywhere; font-size: 11px; }
+.inspection-seed { color: #e1d4ad; }
+@media (max-height: 500px) {
+  #inspection-navigation-hud { top: calc(57px + env(safe-area-inset-top)); }
+}
+body:has(dialog[open],[aria-modal="true"]:not([hidden])) #inspection-navigation-hud { visibility: hidden; }
 #inspection-touch[hidden] { display: none; }
 #inspection-touch { position: fixed; inset: 0; z-index: 12; pointer-events: none; }
 .inspection-touch-stick,
