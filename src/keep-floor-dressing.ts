@@ -1,5 +1,5 @@
 import {KEEP_PILOT} from "./keep-native-plan.ts";
-import {CHATEAU_PILOT} from "./chateau-native-plan.ts";
+import {certifiedChateauOwner} from "./chateau-native-plan.ts";
 import {LocalRenderFrame} from "./render-frame.ts";
 import type {buildResidenceTileShell} from "./residence-tile-shell.ts";
 import {residenceActualPlane} from "./residence-room-light.ts";
@@ -13,8 +13,9 @@ type KeepRow=ThemedWorldProp&{roomKey:string;storey:number};
 /** Exact installed native floor and ceiling (not approximate height), no
  * content until the pre-existing Debug-only portal has been authorized. */
 export function createKeepFloorDressing(packet:Packet,tile:Pick<Tile,"key"|"minX"|"minZ"> & {size:number},source:ResidenceInteriorSource,authorized:()=>boolean){
- const chateau=source.chateauInteriorPilot===true&&source.interiorId===CHATEAU_PILOT.owner&&tile.key===CHATEAU_PILOT.tile&&
-  packet.shell.storeys===source.authoredStoreys&&packet.shell.storeys>=4&&packet.shell.storeys<=5&&packet.shell.fortificationRoomPlans?.length===packet.shell.storeys;
+ const profile=certifiedChateauOwner(source.interiorId);
+ const chateau=source.chateauInteriorPilot===true&&profile!==undefined&&tile.key===profile.tile&&
+  packet.shell.storeys===profile.storeys&&packet.shell.storeys===source.authoredStoreys&&packet.shell.storeys>=4&&packet.shell.storeys<=5&&packet.shell.fortificationRoomPlans?.length===packet.shell.storeys;
  const keep=source.keepInteriorPilot===true&&source.interiorId===KEEP_PILOT.id&&tile.key===KEEP_PILOT.tile&&packet.shell.storeys===3;
  if(!keep&&!chateau||source.ownerId||packet.tileKey!==tile.key||!source.closedLeafDetailRange)return;
  const doorX=chateau?(packet.placement.fromWorld({x:source.centreX,z:source.centreZ,y:source.centreY}).acrossM*-1):0;
