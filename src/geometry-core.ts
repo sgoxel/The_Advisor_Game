@@ -81,6 +81,8 @@ export type TileGeometry = {
   inspectionCornGroundCrateContact?:import("./corn-ground-crate-art.ts").CornCrateContact;
   /** Base fine-mesh tops, excluding interleaved skirts and later water underlay. */
   inspectionTerrainTops?: readonly StructureSurfaceRange[];
+  /** Native finest water-only worker receipt: known absence of physical support/solids. */
+  inspectionEmptyOcean?:import("./inspection-ocean-receipt.ts").InspectionEmptyOceanReceipt;
   /** Top faces of explicitly authored outdoor steps and aprons in structures. */
   inspectionStairTreads?: readonly StructureSurfaceRange[];
   /** Walkable top faces of the actual low mine rail beams in detail. */

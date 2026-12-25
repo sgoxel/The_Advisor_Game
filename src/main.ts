@@ -3381,7 +3381,7 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
     const billboardInput=next.kind==="detail"&&next.tile.size===2?
       {tile:next.tile,serial:uploadSerial,terrain:{positions:ground.positions,indices:ground.indices,colors:ground.colors}}:undefined;
     const inspectionSource=inspectionDetail&&next.kind==="detail"&&next.tile.size===2&&next.workerSeed===WORLD_SEED
-      ? captureInspectionTileSource(next.natural?.replaced===true?(next.natural.surfaceVertices??0):0,next.data)
+      ? captureInspectionTileSource(next.natural?.replaced===true?(next.natural.surfaceVertices??0):0,next.data,next.tile.key)
       : undefined;
     const caveSource=inspectionSource&&(next.data.caveMouthReceipts?.length||next.data.mineMouthReceipts?.length||next.data.sunkenStairMouthReceipts?.length)?
       {data:next.data,topVertices:next.natural?.replaced===true?(next.natural.surfaceVertices??0):0,

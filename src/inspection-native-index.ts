@@ -46,11 +46,13 @@ function validRanges(ranges:readonly (StructureSurfaceRange|OwnedBridgeTopRange|
 // coordinates remain relative to the tile's own patch and are in metres.
 // No synthetic surface, skirts, foliage or lower-LOD terrain can grant entry.
 export function buildInspectionNativeIndex(
-  terrain:Layer, topVertexCount:number, solids:readonly Layer[], metresPerUnit:number,
+  terrain:Layer, topVertexCount:number, solids:readonly Layer[], metresPerUnit:number, emptyOcean=false,
 ) {
   if(!Number.isFinite(metresPerUnit)||metresPerUnit<=0||
-    !Number.isInteger(topVertexCount)||topVertexCount<0||(!topVertexCount&&!terrain.surfaceRanges?.length)||
+    !Number.isInteger(topVertexCount)||topVertexCount<0||(!topVertexCount&&!terrain.surfaceRanges?.length&&!emptyOcean)||
     topVertexCount*3>terrain.positions.length) return;
+  // Only an explicit worker negative receipt may use the empty index.
+  if(emptyOcean&&(topVertexCount!==0||terrain.positions.length||terrain.indices.length||terrain.surfaceRanges?.length||solids.length))return;
   const decks=new Map<string,(Face & {owner:string})[]>(),stacked=new Map<string,(Face & {owner:string})[]>();
   const floors=new Map<string,Face[]>(), treads=new Map<string,Face[]>(), obstacles=new Map<string,InspectionSolid[]>();
   let faces=0, solidFaces=0, refs=0;
@@ -118,7 +120,7 @@ export function buildInspectionNativeIndex(
     }
     return true;
   }
-  if(!ingest(terrain,true)||!floors.size||!solids.every(layer=>ingest(layer,false)))return;
+  if(!ingest(terrain,true)||(!floors.size&&!emptyOcean)||!solids.every(layer=>ingest(layer,false)))return;
   return {
     // Conservative planning estimate for JS cells, facets and their references.
     estimatedBytes:faces*320+solidFaces*144+refs*12+(floors.size+treads.size+obstacles.size+decks.size+stacked.size)*192,

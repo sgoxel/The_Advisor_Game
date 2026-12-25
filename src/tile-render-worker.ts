@@ -1,3 +1,4 @@
+import {issueInspectionEmptyOceanReceipt} from "./inspection-ocean-receipt.ts";
 import {appendNativeBorderGateFrame} from "./border-gate-frame-runtime.ts";
 import {appendNativeBorderTower} from "./border-watchtower-runtime.ts";
 import {prepareReleasedNativeSwampPigment} from "./swamp-biome.ts";
@@ -83,6 +84,10 @@ export async function renderTileJob(job: TileJob, started: number) {
     if(job.kind==='detail'){
       confirmMerchantVergeTerrain(tile,data,natural.surfaceVertices);
       confirmRing14FlowerTerrain(tile,data,natural.surfaceVertices);
+    }
+    if(job.kind==="detail"&&tile.size===2){
+      const empty=issueInspectionEmptyOceanReceipt(tile,data,natural.surfaceVertices,natural.replaced);
+      if(empty)data.inspectionEmptyOcean=empty;
     }
     for (const g of Object.values(data)) {
       if (!isGeometryLayer(g)) continue;
