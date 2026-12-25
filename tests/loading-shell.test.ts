@@ -28,11 +28,35 @@ test("WP #355 the critical shell cannot outrank the real stylesheet", () => {
   const headEnd = html.indexOf("</head>");
   const inlineAt = html.indexOf("<style>");
   assert.ok(inlineAt > 0 && inlineAt < headEnd, "the shell is inside <head>");
-  assert.ok(html.indexOf('type="module"') > headEnd, "the application module loads after <head>");
+  // Match the real source markup, not the inline guard's CSS selector string
+  // `script[type="module"]`, which deliberately occurs earlier in the head.
+  const entries = [...html.matchAll(/<script\b[^>]*\btype="module"[^>]*\bsrc="\/src\/bootstrap\.ts"[^>]*>/g)];
+  assert.equal(entries.length, 1, "one actual application entry module");
+  assert.ok(entries[0].index! > headEnd, "the application module loads after <head>");
+  const guardAt = html.indexOf('<script id="advisor-critical-guard">');
+  assert.ok(inlineAt < guardAt && guardAt < headEnd && guardAt < entries[0].index!,
+    "the independent classic recovery guard runs after critical CSS and before the application module");
   const loadingTag = /<div id="loading"[^>]*>/.exec(html);
   assert.ok(loadingTag, "the loading overlay exists in the markup");
   assert.ok(!/\shidden(?=[\s>/])/.test(loadingTag![0]),
     "the overlay is visible at first paint, not hidden until script runs");
+});
+
+test("WP #1347 critical recovery keeps raw controls hidden without replacing the normal loading cascade", () => {
+  const head = html.slice(0, html.indexOf("</head>"));
+  const inline = /<style>([\s\S]*?)<\/style>/.exec(head)![1];
+  assert.match(html, /<html\b[^>]*data-advisor-shell="pending"/, "pending shell exists before scripts run");
+  assert.match(inline, /\.icon-sprite\s*\{[^}]*width:\s*0;[^}]*height:\s*0;[^}]*overflow:\s*hidden/,
+    "SVG symbol sheet never paints oversized controls without external CSS");
+  assert.match(inline, /html\[data-advisor-shell="blocked"\] body > :not\(#advisor-critical-recovery\)\s*\{\s*visibility:\s*hidden\s*!important/,
+    "only the independent recovery panel is exposed while core presentation is absent");
+  assert.match(inline, /#advisor-critical-recovery\s*\{[^}]*position:\s*fixed;[^}]*inset:\s*0/);
+  assert.match(html, /<div id="advisor-critical-recovery"[^>]*\shidden(?=[\s>])/, "healthy loading does not show a recovery error");
+  assert.match(html, /<button id="advisor-critical-retry"[^>]*>Retry game<\/button>/);
+  const entryCss = readFileSync(new URL("../src/seed-dialog.css", import.meta.url), "utf8");
+  const mainCss = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
+  assert.match(entryCss, /--advisor-entry-css:\s*1/);
+  assert.match(mainCss, /--advisor-main-css:\s*1/);
 });
 
 test("WP #355 the loading overlay is released only by the composite readiness gate", () => {
