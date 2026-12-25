@@ -40,13 +40,12 @@ try{
    interaction.renderer=await page.evaluate(()=>advisorWorld.renderer.backend);
    assert.equal(interaction.renderer,'webgl2');
  }
- const seq=landscape90?[[844,390],[800,450],[412,839],[360,800],[844,390]]:[[412,839],[360,800],[839,412]];
+ const seq=landscape90?[[844,390],[800,450],[412,839],[360,800],[945,1575],[844,390],[412,839],[844,390]]:[[412,839],[360,800],[839,412]];
  for(const [w,h] of seq){
-   await cdp.send('Emulation.setDeviceMetricsOverride',{width:w,height:h,screenWidth:w,screenHeight:h,mobile:true,deviceScaleFactor:2.625,
+   await cdp.send('Emulation.setDeviceMetricsOverride',{width:w,height:h,screenWidth:w,screenHeight:h,mobile:true,deviceScaleFactor:w===945?1:2.625,
      screenOrientation:{type:w<h?'portraitPrimary':'landscapePrimary',angle:w<h?0:90}});
-   const expected=landscape90&&w>h?2*Math.atan(h/w)*180/Math.PI:
-     (kind==='wide'||landscape90)&&w<h?Math.max(124,Math.min(130,2*Math.atan(h/w)*180/Math.PI)):124;
-   const expectedHorizontal=2*Math.atan(Math.tan(expected*Math.PI/360)*w/h)*180/Math.PI;
+   const expectedHorizontal=w>h?90:60;
+   const expected=2*Math.atan(Math.tan(expectedHorizontal*Math.PI/360)*h/w)*180/Math.PI;
    const resizedAt=Date.now();
    await until(([w,h,expected,expectedHorizontal])=>{
      const i=advisorWorld.inspectionEvidence(),c=document.getElementById('world');
@@ -59,6 +58,7 @@ try{
    const s=await page.evaluate(()=>({fps:advisorWorld.inspectionEvidence(),coverage:advisorWorld.graphicsEvidence().coverage.length,seed:advisorWorld.seed}));
    assert(Math.abs(s.fps.horizontalFovDeg-expectedHorizontal)<.2);
    assert(Math.abs(s.fps.verticalFovDeg-expected)<.12,JSON.stringify({expected,observed:s.fps.verticalFovDeg}));
+   assert(Math.abs(Math.tan(s.fps.horizontalFovDeg*Math.PI/360)/w-Math.tan(s.fps.verticalFovDeg*Math.PI/360)/h)<1e-5,"equal physical ray slopes per pixel");
    assert.equal(s.fps.farM,1000);assert(s.coverage>0&&s.coverage<=16);
    if(frames.length){assert.deepEqual(s.fps.pose,frames[0].fps.pose);assert.deepEqual(s.fps.direction,frames[0].fps.direction);}
    frames.push({w,h,opticsMs,...s});console.log(kind,w,h,s.fps.horizontalFovDeg,s.fps.verticalFovDeg);

@@ -204,6 +204,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-003-023 - Increase mobile first-person touch camera sensitivity](https://github.com/sgoxel/The_Advisor_Game/issues/1308)
 
+#### [WP-S010-003-024 — Narrow portrait mobile FPS horizontal FOV to 60 degrees](https://github.com/sgoxel/The_Advisor_Game/issues/1345)
+
 #### [WP-S010-003-025 — Make portrait phone FPS left and right camera swipes equally smooth](https://github.com/sgoxel/The_Advisor_Game/issues/1350)
 
 #### [WP-S010-003-026 — Keep settlement walls visible continuously through FPS distance transitions](https://github.com/sgoxel/The_Advisor_Game/issues/1352)
@@ -409,6 +411,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-061 - Add enterable seeded watchtowers at border gates](https://github.com/sgoxel/The_Advisor_Game/issues/1332)
 - Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
+
+#### [WP-S010-005-062 — Furnish castle halls with at least five times more themed objects](https://github.com/sgoxel/The_Advisor_Game/issues/1346)
 
 ## STAGE S011 — Living Fauna
 

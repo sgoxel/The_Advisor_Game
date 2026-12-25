@@ -21,13 +21,12 @@ export function inspectionTerrainCoverageView(eye:{x:number;z:number}, aspect:nu
 }
 export function inspectionVerticalFov(touch = false, aspect = 16/9): number {
   if(!touch)return DESKTOP_FOV_Y_DEG;
-  if(!Number.isFinite(aspect)||aspect<=0)return 124;
-  // Derive vertical framing from a fixed 90° horizontal lens in landscape.
-  if(aspect>1)return 2*Math.atan(1/aspect)*180/Math.PI;
-  if(aspect===1)return 124;
-  // Aim for 90° horizontally in portrait, but cap the vertical
-  // angle on unusually tall screens instead of stretching toward 180°.
-  return Math.max(124,Math.min(130,2*Math.atan(1/aspect)*180/Math.PI));
+  // Use the same horizontal convention in both phone orientations. The
+  // real aspect derives the vertical lens, keeping square pixels and the
+  // existing centre ray; desktop retains its fixed vertical angle.
+  const a=Number.isFinite(aspect)&&aspect>0?aspect:1;
+  if(a>1)return 2*Math.atan(1/a)*180/Math.PI;
+  return 2*Math.atan(Math.tan(Math.PI/6)/a)*180/Math.PI;
 }
 const offsets:ReadonlyArray<readonly [number,number]>=[[0,0],[-.5,0],[.5,0],[0,-.5],[0,.5],
   [-.8,-.8],[.8,-.8],[-.8,.8],[.8,.8]];
