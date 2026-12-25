@@ -4,6 +4,7 @@ import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE,wrapSourceX} from "./planet.ts";
 import type {LocalRenderFrame} from "./render-frame.ts";
 import {featuresFor,tileAt,tileForPosition,type Tile} from "./world.ts";
+import {KEEP_PILOT} from "./keep-native-plan.ts";
 
 type SourcePoint=Readonly<{x:number;z:number}>;
 type Shape={
@@ -47,7 +48,7 @@ export function planInspectionEntry(focus:SourcePoint, features:readonly Shape[]
   if(inside.length===0)return {kind:"open",outside};
   if(inside.length!==1)return {kind:"unavailable"};
   const site=inside[0], f=site.feature;
-  if(f.kind!=="residence"||f.entranceX===undefined||f.entranceZ===undefined||
+  if((f.kind!=="residence"&&!(f.kind==="keep"&&f.code===KEEP_PILOT.id))||f.entranceX===undefined||f.entranceZ===undefined||
     !Number.isFinite(f.entranceX)||!Number.isFinite(f.entranceZ))return {kind:"unavailable"};
 
   // Only residence features currently own a canonical +Z front-wall door.

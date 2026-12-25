@@ -62,6 +62,7 @@ import {residenceFrontageCurrent,type ResidenceFrontageReceipt} from "./residenc
 import {streetDressingModelSize} from "./street-themed-dressing.ts";
 import type {createThemedWorldScene,ThemedWorldSource} from "./themed-world-scene.ts";
 import {residenceRoomPendant} from "./residence-room-light.ts";
+import {createKeepFloorDressing} from "./keep-floor-dressing.ts";
 import {applyResidenceBounce,installResidenceBounce,roomBounce} from "./residence-room-bounce.ts";
 import {createResidenceDressingStream} from "./residence-dressing-stream.ts";
 import {residenceDressingRuntime} from "./residence-dressing-runtime.ts";
@@ -2578,7 +2579,7 @@ function tryResidenceOpen(){
           layoutFacts:packet.shell.storeys===2&&source.ownerId?{identity:simulation.residentIdentityByCode(source.ownerId)}:undefined,
           inventory:{stamp:installed,complete:true,fixtures:[]}});
     shell.roomLightAccess=access.ok&&access.scope==="camera-only";
-    shell.dressingStream=createResidenceDressingStream(packet,shell.id,generate,d=>{
+    shell.dressingStream=source.keepInteriorPilot&&residenceOpenDraw.debugOnly?createKeepFloorDressing(packet,owner.tile,source,()=>debugMode.enabled&&residenceOpenDraw?.id===shell.id&&residenceOpenDraw.serial===shell.serial):createResidenceDressingStream(packet,shell.id,generate,d=>{
       const c=d.worldCenter,q=d.worldFront,u=sourceUnitsPerMetreAt(c.z);
       const variant:0|1=d.recipe.condition==="maintained"?0:1;
       const art="visual" in d&&d.visual==="briar-round-stool"&&d.recipe.key==="low-stool"
@@ -2589,7 +2590,7 @@ function tryResidenceOpen(){
     // The player just opened the near native leaf; prewarm only the entrance
     // room while outside, not every rear room. The actual source still obeys
     // the existing inside-only camera/owner admission and draw budget.
-    if(point.inwardM<.12&&point.inwardM>=-2&&Math.abs(point.acrossM)<=1.3){
+    if(shell.dressingStream&&point.inwardM<.12&&point.inwardM>=-2&&Math.abs(point.acrossM)<=1.3){
       const props=shell.dressingStream.update({...point,inwardM:.13},performance.now(),true);
       if(props.length)shell.themed={id:"residence/"+shell.id,serial:shell.serial,props};
     }
