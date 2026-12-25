@@ -29,9 +29,10 @@ export function buildResidenceEntryPlan(campaignSeed: string, source: ResidenceI
       openingWidthM < MIN_CLEAR_OPENING_M || openingHeightM < 1.9) return;
   const thickness=source.chateauInteriorPilot?.42:source.keepInteriorPilot?.45:RESIDENCE_OUTER_THICKNESS_M;
   const halfWidth = halfWidthM - thickness;
-  const depth = (source.keepInteriorPilot||source.chateauInteriorPilot||source.farmsteadInteriorPilot)?2*halfDepthM-thickness:Math.min(MAX_ENTRY_DEPTH_M, 2 * halfDepthM - thickness);
-  const lateral=source.farmsteadInteriorPilot&&Number.isFinite(source.entranceAcrossM)?[-halfWidth-source.entranceAcrossM!,halfWidth-source.entranceAcrossM!] as const:undefined;
-  if(source.farmsteadInteriorPilot&&(!lateral||Math.abs(source.entranceAcrossM!)>.9))return;
+  const depth = (source.keepInteriorPilot||source.chateauInteriorPilot||source.farmsteadInteriorPilot||source.watchhouseInteriorPilot)?2*halfDepthM-thickness:Math.min(MAX_ENTRY_DEPTH_M, 2 * halfDepthM - thickness);
+  const lateral=(source.farmsteadInteriorPilot||source.watchhouseInteriorPilot)&&Number.isFinite(source.entranceAcrossM)?[-halfWidth-source.entranceAcrossM!,halfWidth-source.entranceAcrossM!] as const:undefined;
+  if(source.watchhouseInteriorPilot&&(!lateral||Math.abs(source.entranceAcrossM!)>.9))return;
+  if(source.farmsteadInteriorPilot&&(!lateral||Math.abs(source.entranceAcrossM!)>2.1||halfWidth-Math.abs(source.entranceAcrossM!)<6))return;
   const [left,right]=lateral??[-halfWidth,halfWidth];
   const opening = openingWidthM / 2;
   if (halfWidth - opening < .15 || depth < 1.6) return;
@@ -39,7 +40,7 @@ export function buildResidenceEntryPlan(campaignSeed: string, source: ResidenceI
   return {
     portalKey: key,
     opening: { widthM: openingWidthM, heightM: openingHeightM },
-    floor: { halfWidthM: halfWidth, depthM: depth, ...(lateral?{lateral}:{}),material: (source.keepInteriorPilot||source.chateauInteriorPilot||source.farmsteadInteriorPilot)?"flagstone":variety % 2 ? "plank" : "flagstone" },
+    floor: { halfWidthM: halfWidth, depthM: depth, ...(lateral?{lateral}:{}),material: (source.keepInteriorPilot||source.chateauInteriorPilot||source.farmsteadInteriorPilot||source.watchhouseInteriorPilot)?"flagstone":variety % 2 ? "plank" : "flagstone" },
     wallFinish: source.farmsteadInteriorPilot?"timber":(variety >>> 6) & 1 ? "timber" : "limewash",
     wallRuns: [
       [left, 0, -opening, 0],

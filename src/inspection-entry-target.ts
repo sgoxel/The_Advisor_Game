@@ -1,4 +1,5 @@
-import {farmsteadPortalEligible} from "./farmstead-portal.ts";
+import {watchhousePortalEligible} from "./watchhouse-portal.ts";
+import {farmsteadPortalFrame} from "./farmstead-portal.ts";
 import type {ServiceEntrance} from "./settlement-service-entrance.ts";
 import {beginInspection,INSPECTION_BODY,type InspectionCollision} from "./inspection-locomotion.ts";
 import {inspectionHalo,inspectionTile} from "./inspection-view.ts";
@@ -50,19 +51,19 @@ export function planInspectionEntry(focus:SourcePoint, features:readonly Shape[]
   const inside=footprints.filter(f=>contains(focus,f));
   if(inside.length===0)return {kind:"open",outside};
   if(inside.length!==1)return {kind:"unavailable"};
-  const site=inside[0], f=site.feature;
-  if((f.kind!=="residence"&&!farmsteadPortalEligible(f)&&!(f.kind==="keep"&&(f.code===KEEP_PILOT.id||certifiedChateauOwner(f.code)!==undefined)))||f.entranceX===undefined||f.entranceZ===undefined||
+  const site=inside[0], f=site.feature, barn=farmsteadPortalFrame(f);
+  if((f.kind!=="residence"&&!barn&&!watchhousePortalEligible(f)&&!(f.kind==="keep"&&(f.code===KEEP_PILOT.id||certifiedChateauOwner(f.code)!==undefined)))||f.entranceX===undefined||f.entranceZ===undefined||
     !Number.isFinite(f.entranceX)||!Number.isFinite(f.entranceZ))return {kind:"unavailable"};
 
-  // Only residence features currently own a canonical +Z front-wall door.
-  // Service and guard-post targets can be vicinity markers, not doors. Even
-  // for a residence, an off-facade coordinate must not produce a guess.
+  // Admit only actual native residence or certified service portal coordinates;
+  // unsupported service and guard-post vicinity markers must not create a guess.
   const projected=certifiedChateauOwner(f.code)!==undefined?chateauDoorProjection(f):undefined;
   if(certifiedChateauOwner(f.code)!==undefined&&!projected)return {kind:"unavailable"};
-  const door=projected?{x:projected.x,z:projected.z}:{x:f.entranceX,z:f.entranceZ}, local=metricPoint(door,site);
-  if(Math.abs(local.front-site.depthM*.5)>.025||
-    Math.abs(local.across)>site.widthM*.5-outsideMarginM)return {kind:"unavailable"};
-  const u=sourceUnitsPerMetreAt(f.z), ox=Math.sin(site.yaw)*u.x, oz=Math.cos(site.yaw)*u.z;
+  const portalSite=barn?{...site,widthM:2*barn.halfWidthM,depthM:2*barn.halfDepthM,yaw:site.yaw+barn.wallYaw}:site;
+  const door=projected?{x:projected.x,z:projected.z}:{x:f.entranceX,z:f.entranceZ}, local=metricPoint(door,portalSite);
+  if((barn&&Math.abs(local.across-barn.across)>1e-5)||Math.abs(local.front-portalSite.depthM*.5)>.025||
+    Math.abs(local.across)>portalSite.widthM*.5-outsideMarginM)return {kind:"unavailable"};
+  const u=sourceUnitsPerMetreAt(f.z), ox=Math.sin(portalSite.yaw)*u.x, oz=Math.cos(portalSite.yaw)*u.z;
   const candidates:SourcePoint[]=[], tiles=new Map<string,Tile>();
   // Short, ordered candidates on the exact door axis. These are camera
   // clearances rather than a new entrance, route, or permission.
