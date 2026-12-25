@@ -9,6 +9,7 @@ import {
 } from "./vegetation-render.ts";
 import {leafyWindSeed,leafyWindWeight} from "./fps-leafy-wind.ts";
 import { vegetationForTile, type VegetationFeature } from "./vegetation.ts";
+import {fpsTreeTrunkProfile,emitFpsTrunk,fpsLowTreeCanopy} from "./fps-tree-trunk.ts";
 import { WORLD_SEED, type Tile } from "./world.ts";
 
 type Point = [number, number, number];
@@ -24,6 +25,8 @@ export type VegetationGeometry = {
   /** Complete index-range prefixes: stable shared trees, then seeded surplus groups. */
   leafyDensityEnds?: Uint32Array;
   leafyTrunks?:readonly FpsTrunkReceipt[];
+  /** Exact opt-in physical trunk index spans (canopy excluded). */
+  trunkRanges?: Uint32Array;
 };
 
 const TREE_COLORS: Readonly<Record<ForestFamily, readonly [RGB, RGB]>> = {
@@ -53,6 +56,7 @@ class Builder {
   private indices: number[] = [];
   get indexCount(){return this.indices.length;}
   private foliage: FoliageUvSlice[] = [];
+  private trunkRanges:number[]=[];
 
   private wind: {phase:number; rigidM:number; tipM:number} | undefined;
   private windPairs?: number[];
@@ -60,12 +64,13 @@ class Builder {
   setLeafWind(treeCode:string,bottom:number,top:number) {
     this.wind={phase:leafyWindSeed(WORLD_SEED,treeCode),rigidM:bottom*.65,tipM:top};
   }
-  woodlandCards(angle:number, radius:number, bottom:number, top:number, shades:readonly RGB[]) {
+  woodlandCards(angle:number, radius:number, bottom:number, top:number, shades:readonly RGB[],offsetX=0,offsetZ=0) {
     const wind=this.wind;
     emitWoodlandCrownCards(angle,radius,bottom,top,([a,b,c,d],uv,side)=>{
       this.foliage.push({offset:this.indices.length,uv});
       const first=this.indices.length;
-      this.quad([...a],[...b],[...c],[...d],shades[side%2]);
+      const shifted=(p:readonly [number,number,number]):Point=>[p[0]+offsetX,p[1],p[2]+offsetZ];
+      this.quad(shifted(a),shifted(b),shifted(c),shifted(d),shades[side%2]);
       if (this.windPairs && wind) {
         [a,b,c,a,c,d].forEach((point,i)=>{
           this.windPairs![(first+i)*2]=leafyWindWeight(point[1],wind.rigidM,wind.tipM)*wind.tipM*this.origin.sy;
@@ -103,6 +108,12 @@ class Builder {
   private quad(a: Point, b: Point, c: Point, d: Point, tint: RGB) {
     this.triangle(a, b, c, tint);
     this.triangle(a, c, d, tint);
+  }
+
+  variedTrunk(tree:Parameters<typeof fpsTreeTrunkProfile>[0],profile:Parameters<typeof fpsTreeTrunkProfile>[1],tint:RGB){
+    const start=this.indexCount;
+    emitFpsTrunk(fpsTreeTrunkProfile(tree,profile),(a,b,c)=>this.triangle([...a],[...b],[...c],tint));
+    this.trunkRanges.push(start,this.indexCount);
   }
 
   crossedTrunk(angle:number, bottom:number, top:number, halfWidth:number, tint:RGB) {
@@ -182,6 +193,7 @@ class Builder {
       indices: new Uint32Array(this.indices),
       ...(this.windPairs ? {leafyWind:new Float32Array(this.windPairs)} : {}),
       ...(this.foliage.length ? {uvs: foliageBatchUvs(this.indices.length,this.foliage)} : {}),
+      ...(this.trunkRanges.length?{trunkRanges:Uint32Array.from(this.trunkRanges)}:{}),
     };
   }
 }
@@ -239,12 +251,19 @@ export function fpsLeafyBranchLandmarks(patch:Pick<ForestCover,"variant"|"radius
   });
 }
 
-function drawCloseForestTree(builder: Builder, patch: FpsLeafyTree, timber: RGB, woodlandCards: boolean, allLeafy = false) {
+function drawCloseForestTree(builder: Builder, patch: FpsLeafyTree, timber: RGB, woodlandCards: boolean, allLeafy = false,variedTrunks=false) {
   const p = closeForestTreeProfile(patch), h = p.heightM, low = p.firstFoliageM;
   const r = patch.radiusM, angle = variantAngle(patch.variant), colors = TREE_COLORS[patch.family];
-  builder.box(0,-.05,0,.48,low + (h-low)*.52 + .05,.48,timber);
-  for (const b of fpsLeafyBranchLandmarks(patch,p))
-    builder.branch(b.rootY,b.heading,b.length,b.rise,timber);
+  if(variedTrunks&&!patch.roadside){
+    builder.variedTrunk(patch,p,timber);
+    const lowCrown=fpsLowTreeCanopy(patch,p);
+    if(lowCrown){builder.setLeafWind(patch.code,lowCrown.bottom,lowCrown.top);
+      builder.woodlandCards(angle+.41,lowCrown.radius,lowCrown.bottom,lowCrown.top,colors,lowCrown.x,lowCrown.z);}
+  }
+  else{
+    builder.box(0,-.05,0,.48,low + (h-low)*.52 + .05,.48,timber);
+    for (const b of fpsLeafyBranchLandmarks(patch,p))builder.branch(b.rootY,b.heading,b.length,b.rise,timber);
+  }
   if (allLeafy || (woodlandCards && patch.family === "warm-dry-woodland")) {
     drawFpsLeafyCrown(builder,patch,p);
   } else if (patch.family === "conifer-boreal") {
@@ -272,15 +291,16 @@ export function buildCloseForestTrees(tile: Tile, trees: readonly ForestCover[],
 
 /** FPS levels share the four-plane cutout exactly. The proxy spends its
  * remaining four triangles on a rooted trunk. Use the two-sided leaf material. */
-export function buildFpsLeafyForestPilot(tile:Tile,trees:readonly FpsLeafyTree[],detail:"leafy"|"mid"|"proxy"){
+export function buildFpsLeafyForestPilot(tile:Tile,trees:readonly FpsLeafyTree[],detail:"leafy"|"mid"|"proxy",variedTrunks:boolean|((id:string)=>boolean)=false){
   const builder=new Builder(true),timber:RGB=[78,59,42],trunks:FpsTrunkReceipt[]=[];
   const add=(tree:FpsLeafyTree)=>{
     builder.placeAt(tree.x-tile.minX-tile.size/2,elevationToRenderY(tree.y),
       tree.z-tile.minZ-tile.size/2,tree.z);
     if(detail==="leafy"){
       const first=builder.indexCount,p=closeForestTreeProfile(tree);
-      drawCloseForestTree(builder,tree,timber,true,true);
-      if(!tree.isolated&&!tree.roadside)trunks.push({id:tree.code,x:tree.x,z:tree.z,y:tree.y,topM:p.firstFoliageM+(p.heightM-p.firstFoliageM)*.52,halfWidthM:.24,endIndex:first+30});
+      const varied=!tree.isolated&&!tree.roadside&&(typeof variedTrunks==="function"?variedTrunks(tree.code):variedTrunks);
+      drawCloseForestTree(builder,tree,timber,true,true,varied);
+      if(!varied&&!tree.isolated&&!tree.roadside)trunks.push({id:tree.code,x:tree.x,z:tree.z,y:tree.y,topM:p.firstFoliageM+(p.heightM-p.firstFoliageM)*.52,halfWidthM:.24,endIndex:first+30});
       return;
     }
     const p=closeForestTreeProfile(tree);
@@ -309,7 +329,7 @@ export function buildFpsLeafyForestPilot(tile:Tile,trees:readonly FpsLeafyTree[]
  * Preserve the existing rock/isolated-tree prefix exactly: the standard
  * builder appends forest stands last (4x side + top box, then crown cones).
  * Do not change the native worker or any authoritative terrain input. */
-export function buildFpsForestGeometry(tile: Tile, forest = forestCoverForTile(tile), woodlandCards = false, leafyPilot: false | "leafy" | "mid" | "proxy" = false, baseGeometry?:VegetationGeometry, convert=true, preparedVegetation?:ReturnType<typeof vegetationForTile>) {
+export function buildFpsForestGeometry(tile: Tile, forest = forestCoverForTile(tile), woodlandCards = false, leafyPilot: false | "leafy" | "mid" | "proxy" = false, baseGeometry?:VegetationGeometry, convert=true, preparedVegetation?:ReturnType<typeof vegetationForTile>,variedTrunks:boolean|((id:string)=>boolean)=false) {
   const vegetation=leafyPilot?(preparedVegetation??vegetationForTile(tile)):undefined;
   const trees=vegetation?[...forest.patches,...vegetation.features.flatMap(feature=>{
     const tree=fpsIsolatedLeafyTree(feature);return tree?[tree]:[];
@@ -319,7 +339,7 @@ export function buildFpsForestGeometry(tile: Tile, forest = forestCoverForTile(t
   const forestVertices=vegetation?0:forest.patches.reduce((n,tree)=>n+3*(tree.family==="conifer-boreal"?22:29),0);
   const prefix=base.indices.length-forestVertices;
   if (prefix<0||base.indices.length!==base.positions.length/3||base.indices[prefix-1]>=prefix) return;
-  const close = leafyPilot?buildFpsLeafyForestPilot(tile,trees,leafyPilot):buildCloseForestTrees(tile,forest.patches,woodlandCards);
+  const close = leafyPilot?buildFpsLeafyForestPilot(tile,trees,leafyPilot,variedTrunks):buildCloseForestTrees(tile,forest.patches,woodlandCards);
   const positions = new Float32Array(prefix*3+close.positions.length),
     normals = new Float32Array(prefix*3+close.normals.length),
     colors = new Uint8Array(prefix*4+close.colors.length),
@@ -333,6 +353,7 @@ export function buildFpsForestGeometry(tile: Tile, forest = forestCoverForTile(t
   if(close.leafyWind){geometry.leafyWind=new Float32Array(indices.length*2);geometry.leafyWind.set(close.leafyWind,prefix*2);}
   if(close.leafyDensityEnds)geometry.leafyDensityEnds=close.leafyDensityEnds.map(end=>end+prefix);
   if(close.leafyTrunks)geometry.leafyTrunks=close.leafyTrunks.map(t=>({...t,endIndex:t.endIndex+prefix}));
+  if(close.trunkRanges)geometry.trunkRanges=close.trunkRanges.map(end=>end+prefix);
   if (close.uvs) {
     geometry.uvs = foliageBatchUvs(indices.length);
     geometry.uvs.set(close.uvs,prefix*2);

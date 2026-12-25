@@ -38,7 +38,7 @@ import { buildResidenceTileShell,stockUpperPrivatePilot,planResidencePrewarmShel
 import { clipResidenceRoadGeometry } from "./residence-road-overlay-geometry.ts";
 import { buildResidenceWalkContact } from "./residence-walk-contact.ts";
 import {advanceRoomHinge,startRoomHinge,type RoomHinge} from "./residence-door-hinge.ts";
-import type {InspectionSolid,InspectionBounds} from "./inspection-contact.ts";
+import {inspectionCollision,type InspectionSolid,type InspectionBounds} from "./inspection-contact.ts";
 import type {PilotFracture,PilotSaveScope} from "./residence-prop-save.ts";
 type PropsPilot = ReturnType<typeof import("./residence-prop-pilot-render.ts").mountResidencePropPilot>;
 import type {StructureSurfaceRange} from "./geometry-core.ts";
@@ -48,6 +48,7 @@ import { localLampCandidates, unownedPoolIndices, type StreetlampPoolAnchor } fr
 import { createStreetlampLocalScene } from "./streetlamp-local-scene.ts";
 import {certifyForestFungal,type ForestFungalCandidate,type ForestFungalWorld} from "./forest-fungal-runtime.ts";
 import {buildFpsForestGeometry,type FpsTrunkReceipt} from "./fps-forest-scene.ts";
+import {captureFpsTrunkContact,fpsTrunkSolids,presentedFpsTrunkSolids,activeFpsTrunkPilot,type TrunkContactReceipt} from "./fps-tree-trunk.ts";
 import {createTouchInspectionInput,mountTouchInspection,touchInspectionPhone} from "./inspection-touch.ts";
 import { movementReleaseSettings } from "./movement-release-settings.ts";
 import { applyEvidencePin, evidenceAllowsPin, evidenceAllowsSave, runEvidenceSafeSave, type EvidenceClockState } from "./evidence-clock.ts";
@@ -75,7 +76,7 @@ import {borderTowerDressing,borderTowerDressingFloor} from "./border-watchtower-
 import {borderTowerOwnsPoint,borderTowerDoorApproach} from "./border-watchtower-runtime.ts";
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
 import {beginDoorInspection,inspectionEntryPlanAt,type InspectionDoorCandidateReceipt} from "./inspection-entry-target.ts";
-import {INSPECTION_BODY,inspectionWheelAction,lookInspection,lookTouchInspection,stepInspection,inspectionStepDuration,type InspectionCollision,type InspectionPose,type InspectionKeys} from "./inspection-locomotion.ts";
+import {INSPECTION_BODY,INSPECTION_CROUCH,inspectionWheelAction,lookInspection,lookTouchInspection,stepInspection,inspectionStepDuration,type InspectionCollision,type InspectionPose,type InspectionKeys} from "./inspection-locomotion.ts";
 import {inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionNearCandidates,inspectionRecenterMotion,inspectionStreamRefresh,inspectionTile,inspectionViewLine,inspectionViewPoint,inspectionVerticalFov,inspectionTerrainCoverageView,INSPECTION_LENS} from "./inspection-view.ts";
 import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
 import {captureInspectionTileSource,createInspectionDetailCache,type InspectionTileSource} from "./inspection-detail-cache.ts";
@@ -461,7 +462,8 @@ let surfaceDetail = 1;
 let lodTransition: { oldKeys: string[]; newKeys: string[]; started: number } | undefined;
 type CachedTile = {
   billboardInput?: BillboardInput;
-  fpsForest?: {treeCount:number; replacement:pc.Entity; replacementBytes:number;trunks?:readonly FpsTrunkReceipt[]};
+  fpsForest?: {treeCount:number; replacement:pc.Entity; replacementBytes:number;contact?:TrunkContactReceipt;serial:number;mesh:pc.Mesh;fullIndices:number;trunks?:readonly FpsTrunkReceipt[]};
+  fpsForestDeferred?: {serial:number;trunks:TrunkContactReceipt;fullIndices:number};
   noFpsForest?:boolean;
   inspectionSource?:InspectionTileSource;
   inspectionBorderTower?:TileGeometry["inspectionBorderTower"];
@@ -529,6 +531,7 @@ type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement
 let residenceOpenDraw:{key:string;serial:number;id:string;mesh:pc.Mesh;original:Uint32Array;road?:ResidenceRoadDraw;
   walk?:ReturnType<typeof buildResidenceWalkContact>;frame:LocalRenderFrame;debugOnly:boolean}|undefined;
 const activeFpsForest = new Set<string>();
+const deferredFpsForest = new Set<string>();
 // Each mesh owns one index buffer; moving the primitive count only changes its
 // one submitted draw. Shared coarse trees are an always-drawn prefix.
 const fpsLeafyDensityEnds=new WeakMap<pc.Mesh,Uint32Array>();
@@ -942,6 +945,17 @@ function offerInspection(touch=false, startup=false){
         return caveDraw.packet.collision;
       return r?.entity.enabled&&r.kind==="detail"&&r.tile.size===2&&r.workerSeed===WORLD_SEED
         ? inspectionDetail.get(tile.key,r.serial):undefined;
+    },
+    presentedNatureSolids(tile,transform,bounds){
+      // Only the live native close replacement receives physical contacts.
+      // Culling between map, mid, and close cannot leave an invisible wall.
+      if(currentCaveDraw(frame)?.motion?.currentSide()==="underground")return [];
+      const record=tileCache.get(tile.key),close=record?.fpsForest;
+      if(!record||!close?.contact||record.kind!=="detail"||record.workerSeed!==WORLD_SEED||record.tile.size!==2)return [];
+      const instance=close.replacement.render?.meshInstances[0],mesh=instance?.mesh,primitive=mesh?.primitive[0];
+      return presentedFpsTrunkSolids({receipt:close.contact,serial:close.serial,currentSerial:record.serial,mesh:close.mesh,currentMesh:mesh??undefined,
+        enabled:Boolean(record.entity.enabled&&close.replacement.enabled&&close.replacement.render?.enabled&&instance?.visible),
+        primitiveBase:primitive?.base??-1,visibleIndices:primitive?.count??-1,fullIndices:close.fullIndices},transform,bounds);
     },
     openResidenceLeaf(tile,id){
       const active=activeEntrance();
@@ -1791,21 +1805,36 @@ function updateFpsForestPromotions(now:number){
       const instance=(record?.entity.findByName(name) as pc.Entity|null|undefined)?.render?.meshInstances[0];
       const mesh=instance?.mesh;
       if(!mesh)continue;
+      // Mid foliage retains the ordinary density progression. Native close
+      // trunks install all at once after this promotion, never grow a new
+      // physical wall under the avatar through a delayed index prefix.
+      if(name==="fpsNature"&&record?.fpsForest?.contact&&record.fpsForest.mesh===mesh){mesh.primitive[0].count=record.fpsForest.fullIndices;continue;}
       const ends=fpsLeafyDensityEnds.get(mesh);
       if(ends)mesh.primitive[0].count=forestPromotionIndexCount(ends,elapsed);
     }
     if(finish)fpsForestPromotions.delete(key);
   }
 }
+function fpsTrunkPlacementClear(record:CachedTile,trunks:TrunkContactReceipt,fullIndices:number){
+  if(!inspection)return false;
+  const {frame,pose}=inspection,transform=frame.patchTransform(record.tile),body=pose.crouched?INSPECTION_CROUCH:INSPECTION_BODY;
+  const collision=inspectionCollision({supports:()=>undefined,solids:q=>fpsTrunkSolids(trunks,transform,fullIndices,q)});
+  return collision.clear(pose.feet,pose.feet,body)===true;
+}
+function clearDeferredFpsForest(record:CachedTile){
+  const pending=record.fpsForestDeferred;if(!pending)return;
+  record.bytes-=pending.trunks.bytes;cachedGeometryBytes-=pending.trunks.bytes;
+  record.fpsForestDeferred=undefined;deferredFpsForest.delete(record.tile.key);
+}
 function syncFpsForestOwner(record:CachedTile) {
-  const mid=record.entity.findByName("fpsMidNature");
-  if(!mid) return;
-  const close=record.fpsForest?.replacement;
-  const visible=tileLayerVisible("nature");
-  if(close) close.enabled=Boolean(inspection)&&visible;
-  mid.enabled=Boolean(inspection)&&visible&&!close?.enabled;
-  const stock=record.entity.findByName("nature");
-  if(stock)stock.enabled=visible&&!mid.enabled&&!close?.enabled;
+  const mid=record.entity.findByName("fpsMidNature"),close=record.fpsForest;
+  const visible=tileLayerVisible("nature"),stock=record.entity.findByName("nature");
+  if(close){
+    const valid=Boolean(inspection)&&visible&&(!close.contact||close.serial===record.serial);
+    close.replacement.enabled=valid&&(!close.contact||close.replacement.enabled||fpsTrunkPlacementClear(record,close.contact,close.fullIndices));
+  }
+  if(mid)mid.enabled=Boolean(inspection)&&visible&&!close?.replacement.enabled;
+  if(stock&&(mid||close))stock.enabled=visible&&!mid?.enabled&&!close?.replacement.enabled;
 }
 function setLayers() {
   for (const record of tileCache.values()) {
@@ -2115,7 +2144,7 @@ function updateFpsForest(material:pc.StandardMaterial) {
   const point=inspection&&tileLayerVisible("nature")?inspectionViewPoint(inspection.frame,inspection.pose):undefined;
   const requested=point&&inspectionTile(point.x,point.z);
   leafyForestHaloCenter=holdLeafyForestHalo(leafyForestHaloCenter,requested,point);
-  if (!point && !activeFpsForest.size) return;
+  if (!point && !activeFpsForest.size&&!deferredFpsForest.size) return;
   const near=leafyForestHaloCenter??requested;
   const halo=near?[near,...(inspectionHalo(near)??[]).filter(tile=>tile.key!==near.key)]:[];
   const wanted=new Set(halo.map(tile=>tile.key));
@@ -2131,31 +2160,49 @@ function updateFpsForest(material:pc.StandardMaterial) {
     }
     activeFpsForest.delete(key);
   }
+  for(const key of deferredFpsForest){const r=tileCache.get(key);
+    if(r?.entity.enabled&&wanted.has(key)&&r.fpsForestDeferred?.serial===r.serial)continue;
+    if(r)clearDeferredFpsForest(r);deferredFpsForest.delete(key);
+  }
   let built=false;
   for (const tile of halo) {
     const record=tileCache.get(tile.key);
-    if (!record?.entity.enabled || record.noFpsForest || record.tile.size!==2) continue;
+    if (!record?.entity.enabled || record.noFpsForest || record.tile.size!==2||record.workerSeed!==WORLD_SEED||record.kind!=="detail") continue;
     const standard=record.entity.findByName("nature");
     if (!standard) {record.noFpsForest=true;continue;}
-    if (!record.fpsForest && !built && !captureStreamingQuiesced &&
+    const pilot=activeFpsTrunkPilot(WORLD_SEED,tile.key);
+    if (!record.fpsForest && !built && !captureStreamingQuiesced && (!pilot||!fpsForestPromotions.has(tile.key))&&
         uploadsThisFrame<streamingBudget.maxUploadsPerFrame) {
+      // Keep only a compact receipt while overlap prevents an upload; never
+      // regenerate the candidate on each frame or camera turn.
+      if(record.fpsForestDeferred){const d=record.fpsForestDeferred;
+        if(d.serial===record.serial&&!fpsTrunkPlacementClear(record,d.trunks,d.fullIndices))continue;
+        clearDeferredFpsForest(record);
+      }
       const {cpuBytes,gpuBytes}=terrainAdmissionEstimate();
       if(!streamingMemoryReservationFits(cpuBytes,gpuBytes,512*1024,streamingBudget)) continue;
       built=true;
-      const close=buildFpsForestGeometry(record.tile,undefined,true,"leafy");
+      const close=buildFpsForestGeometry(record.tile,undefined,true,"leafy",undefined,true,undefined,pilot??false);
       if(!close){record.noFpsForest=true;continue;}
-      uploadGeometry(close.geometry,record.entity,"fpsNature",close.geometry.uvs ? foliageCardMaterial! : material);
+      const contact=pilot?captureFpsTrunkContact(close.geometry):undefined;if(pilot&&!contact){record.noFpsForest=true;continue;}
+      const fullIndices=close.geometry.indices.length,replacementBytes=estimateGeometryBytes({mesh:close.geometry})+(contact?.bytes??0)+(close.geometry.leafyTrunks?.length??0)*192;
+      if(contact&&!streamingMemoryReservationFits(cpuBytes,gpuBytes,replacementBytes*2,streamingBudget))continue;
+      if(contact&&!fpsTrunkPlacementClear(record,contact,fullIndices)){
+        record.fpsForestDeferred={serial:record.serial,trunks:contact,fullIndices};deferredFpsForest.add(tile.key);
+        record.bytes+=contact.bytes;cachedGeometryBytes+=contact.bytes;continue;
+      }
+      const mesh=uploadGeometry(close.geometry,record.entity,"fpsNature",close.geometry.uvs ? foliageCardMaterial! : material);
       const replacement=record.entity.findByName("fpsNature") as pc.Entity|null;
-      if (replacement) {
-        const replacementBytes=estimateGeometryBytes({mesh:close.geometry})+(close.geometry.leafyTrunks?.length??0)*192;
-        record.fpsForest={treeCount:close.treeCount,replacement,replacementBytes,trunks:close.geometry.leafyTrunks};
+      if (replacement&&mesh) {
+        record.fpsForest={treeCount:close.treeCount,replacement,replacementBytes,serial:record.serial,mesh,fullIndices,contact,trunks:close.geometry.leafyTrunks};
         cachedGeometryBytes+=replacementBytes;record.bytes+=replacementBytes;
         uploadsThisFrame++;
         maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
         activeFpsForest.add(tile.key);
       }
     }
-    if (record.fpsForest) {standard.enabled=false;record.fpsForest.replacement.enabled=true;}
+    if (record.fpsForest?.contact)syncFpsForestOwner(record);
+    else if(record.fpsForest){standard.enabled=false;record.fpsForest.replacement.enabled=true;}
   }
 }
 
@@ -3464,7 +3511,7 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
         else if(residenceOpenDraw?.key===key&&residenceOpenDraw.serial===record.serial)closeResidenceDoor();
         if(caveDraw?.target.key===key&&caveDraw.target.serial===record.serial)clearCaveDraw();
         record.entity.destroy();
-        activeFpsForest.delete(key);
+        activeFpsForest.delete(key);deferredFpsForest.delete(key);
         tileCache.delete(key);
         inspectionDetail?.drop(key);
         inspectionCachedSourceBytes-=(record.inspectionSource?.charge??0)+(record.caveSource?.bytes??0);
@@ -7087,6 +7134,9 @@ async function start() {
         eyeM:inspection?inspectionViewLine(inspection.frame,inspection.pose).eyeM:null,
         forestDetailTiles: [...activeFpsForest],
         forestDetailTrees: [...activeFpsForest].reduce((count,key)=>count+(tileCache.get(key)?.fpsForest?.treeCount??0),0),
+        forestTrunkContacts: [...activeFpsForest].flatMap(key=>{const r=tileCache.get(key),f=r?.fpsForest;
+          return r?.entity.enabled&&f?.contact&&f.replacement.enabled&&f.serial===r.serial?[{key,serial:r.serial,trees:f.contact.ranges.length/2,bytes:f.contact.bytes,indexCount:f.mesh.primitive[0].count}]:[];}),
+        forestTrunkDeferred:deferredFpsForest.size,
         direction:{x:camera.forward.x,y:camera.forward.y,z:camera.forward.z},
         ...(residenceLocalEvidence?{entryCheck:(()=>{
           const plan=inspectionEntryProbe?.plan;

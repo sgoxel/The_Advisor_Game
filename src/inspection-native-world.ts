@@ -25,6 +25,7 @@ type Input=Readonly<{
   /** Exact current visible structure owner, with a ground-floor datum for
    * ordinary initial footing. No permission for unloaded/stale geometry. */
   stackedStructure?(p:SourcePoint):{owner:string;tileKey:string;foundationYM:number;inside?:boolean}|undefined;
+  presentedNatureSolids?(tile:Tile,transform:PatchTransform,bounds:InspectionBounds):readonly InspectionSolid[];
   isDryWalkable?(p:SourcePoint):boolean;
   classifySupport?(p:SourcePoint): {kind:"dry"} | {kind:"dryBridgeLanding";heightM:number} | {
     kind:"bridge";heightM:number;owners:readonly string[];dryLanding:boolean;
@@ -144,6 +145,7 @@ export function createInspectionNativeWorld(input:Input):InspectionCollision & {
       solid.push(...(input.activeResidenceLeaf?.(a)??[]));
       const room=input.activeResidence?.();
       if(room)solid.push(...room.solids(a));
+      else if(input.presentedNatureSolids)for(const tile of ring)solid.push(...input.presentedNatureSolids(tile,at(tile).transform,a));
       return solid;
     },
   });
