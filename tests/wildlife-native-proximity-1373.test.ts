@@ -17,6 +17,33 @@ for(const [label,p] of [['wolf',wp],['gazelle',{...gs,elevation:gp.elevation}],[
  const origin={...sourceToLonLat(p.x,p.z),elevation:p.elevation},id=label==='wolf'?pack.members[0].code:label==='gazelle'?gazelle.code:rabbit.code;const events=[];const reactive=createWildlifePlayerProximity(ev=>events.push(ev));let state=reactive.resolve(label,id,origin,0,context);assert(state,`first actual ${label} reaction`);const startDistance=greatCircleDistance(origin,context.player);let peak=0,seenAttack=false;
  for(let tick=1;tick<=100;tick++){const old=state;state=reactive.resolve(label,id,origin,tick,context)??state;const q=lonLatToSource(state.position.lon,state.position.lat);assert(finalSurfaceAt(q.x,q.z).walkable&&finalSurfaceAt(q.x,q.z).water.kind==='none');assert.equal(state.code,id);peak=Math.max(peak,greatCircleDistance(origin,state.position));if(state.reaction==='attack')seenAttack=true;assert(greatCircleDistance(old.position,state.position)<.22);}
  assert(peak>1.2,`${label} actual displacement ${peak}`);if(label==='wolf'){assert(seenAttack&&events.length>=1&&events.every((v,i)=>i===0||v.tick-events[i-1].tick>=69),`actual wolf contact ${JSON.stringify({state,events})}`);}else assert(greatCircleDistance(state.position,context.player)>startDistance+2,`${label} actual flee distance`);
+ // Captured from actual cold FPS 827 witness (candidate-827-wolf-cold-1715).
+ // Reconstruct the final three real native member positions, exact grounded
+ // player, and fixed teammates while the selected member flanks. This
+ // isolates the proven obstruction without inventing an attack receipt.
+ if(label==='wolf'){
+  const src={x:-30987.6960909005,z:15091.715976539343},local=frame.sourceToRender(src.x,src.z),pose=beginInspection(local.x*M,local.z*M,0,world);assert(pose);
+  const ctx=wildlifeNativeProximity(frame,world,pose);assert(ctx);
+  const captured=[
+   {lon:-0.7427287099457107,lat:-0.3617266060935729,elevation:23.023116063174694},
+   {lon:-0.742727466698069,lat:-0.36172480355404835,elevation:23.022780877258654},
+   {lon:-0.7427299109213745,lat:-0.3617284562274138,elevation:23.023448783327733},
+  ];
+  const codes=pack.members.map(m=>m.code),hits=[],crowd=createWildlifePlayerProximity(v=>hits.push(v));for(const i of [2,0,1])assert(crowd.resolve('wolf',codes[i],captured[i],0,ctx),`actual snapshot member ${i+1}`);
+  const start=greatCircleDistance(captured[0],ctx.player);assert(start>1.40&&start<1.42);
+  assert(greatCircleDistance(captured[0],captured[1])>1.3&&greatCircleDistance(captured[0],captured[2])>1.3);
+  let s=crowd.current(codes[0]),flank=false;for(let tick=1;tick<=120;tick++){
+   const previous=s;s=crowd.resolve('wolf',codes[0],captured[0],tick,ctx);assert(s);
+   assert.equal(s.code,codes[0]);assert(greatCircleDistance(previous.position,s.position)<=.177);
+   for(const i of [1,2])assert(greatCircleDistance(s.position,captured[i])>=1.3,'native flank preserves full pack separation');
+   if(greatCircleDistance(s.position,ctx.player)>start+.005)flank=true;
+   if(s.reaction==='attack')break;
+  }
+  assert(flank,'must take lawful lateral progress rather than deadlock');
+  assert.equal(s.reaction,'attack',JSON.stringify(s));assert.equal(hits.length,1);
+  assert(greatCircleDistance(s.position,ctx.player)<=1.15&&ctx.contact('wolf',s.position,ctx.player),'same genuine contact authority');
+  t.diagnostic(JSON.stringify({actualPackSnapshot:{start,final:greatCircleDistance(s.position,ctx.player),travel:s.travelledM,events:hits.length}}));
+ }
  const held=reactive.resolve(label,id,origin,101);assert.deepEqual(held?.position,state.position);
  const ring=inspectionHalo(inspectionTile(p.x,p.z)),missing=ring[0],saved=indices.get(missing.key);assert(saved);indices.delete(missing.key);const uncertain=createWildlifePlayerProximity();assert.equal(uncertain.resolve(label,id,origin,0,context),undefined,"missing native owner must prevent reaction");indices.set(missing.key,saved);t.diagnostic(JSON.stringify({label,id,tiles:tiles.size,indexed:indices.size,startDistance,peak,finalDistance:greatCircleDistance(state.position,context.player),events:events.length,state:state.reaction,normalStance:stance.src}));
 }

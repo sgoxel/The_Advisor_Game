@@ -12,7 +12,7 @@ export type WildlifeReactionContext=Readonly<{player:CanonicalPosition;
   step:(species:WildlifeSpecies,from:CanonicalPosition,to:CanonicalPosition)=>CanonicalPosition|undefined;
   contact:(species:WildlifeSpecies,from:CanonicalPosition,to:CanonicalPosition)=>boolean}>;
 export type WildlifeReactionState=Readonly<{code:string;species:WildlifeSpecies;position:CanonicalPosition;bearing:number;reaction:WildlifeReaction;travelledM:number;moving:boolean}>;
-type Track={state:WildlifeReactionState;anchor:CanonicalPosition;tick:number;attackUntil:number;cooldownUntil:number};
+type Track={state:WildlifeReactionState;anchor:CanonicalPosition;tick:number;attackUntil:number;cooldownUntil:number;flankSide:number;flankM:number};
 const MAX_TRACKS=64, MAX_STEP_M=.20, ATTACK_TICKS=Math.ceil(.45*TIME_SCALE), COOLDOWN_TICKS=Math.ceil(2.4*TIME_SCALE);
 const finite=(p:CanonicalPosition)=>[p.lon,p.lat,p.elevation].every(Number.isFinite)&&Math.abs(p.lat)<=Math.PI/2;
 function bearing(a:CanonicalPosition,b:CanonicalPosition){const lon=normalizeLongitude(b.lon-a.lon);return Math.atan2(Math.sin(lon)*Math.cos(b.lat),Math.cos(a.lat)*Math.sin(b.lat)-Math.sin(a.lat)*Math.cos(b.lat)*Math.cos(lon));}
@@ -40,16 +40,16 @@ export function createWildlifePlayerProximity(onAttack:(event:Readonly<{code:str
     return (predator?d<initialRange:d>initialRange)&&groupClear(code,species,candidate)&&!!context.step(species,base,candidate);
    });
    if(!possible&&!(predator&&initialRange<=cfg.reachM&&context.contact(species,base,target!)))return;
-   t={state:{code,species,position:base,bearing:yaw,reaction:predator?"chase":"flee",travelledM:0,moving:false},anchor:base,tick,attackUntil:0,cooldownUntil:0};tracks.set(code,t);return t.state;
+   t={state:{code,species,position:base,bearing:yaw,reaction:predator?"chase":"flee",travelledM:0,moving:false},anchor:base,tick,attackUntil:0,cooldownUntil:0,flankSide:0,flankM:0};tracks.set(code,t);return t.state;
   }
-  if(tick<t.tick){t.tick=tick;t.attackUntil=0;t.cooldownUntil=0;t.state={...t.state,reaction:"recover",moving:false};return t.state;}
+  if(tick<t.tick){t.tick=tick;t.attackUntil=0;t.cooldownUntil=0;t.flankSide=0;t.flankM=0;t.state={...t.state,reaction:"recover",moving:false};return t.state;}
   const ticks=Math.min(4,tick-t.tick);if(!ticks)return t.state;t.tick=tick;
   let {position,bearing:yaw,reaction,travelledM}=t.state;let moving=false;
   if(!context){t.state={...t.state,reaction:"recover",moving:false};return t.state;}
   const d=range(position), toAnchor=greatCircleDistance(position,t.anchor);
   if(reaction==="attack"&&tick<t.attackUntil){t.state={...t.state,moving:false};return t.state;}
   if(reaction==="attack"||reaction==="cooldown")reaction=tick<t.cooldownUntil?"cooldown":d<cfg.exitM?"chase":"recover";
-  if(reaction==="recover"&&d<=cfg.enterM&&toAnchor<cfg.maxRangeM)reaction=predator?"chase":"flee";
+  if(reaction==="recover"&&d<=cfg.enterM&&toAnchor<cfg.maxRangeM){reaction=predator?"chase":"flee";t.flankSide=0;t.flankM=0;}
   // A prey that has reached safe separation waits there while the player
   // remains near its original range; do not repeatedly run back toward danger.
   if(!predator&&reaction==="flee"&&(d>=cfg.exitM||toAnchor>=cfg.maxRangeM)&&range(t.anchor)<cfg.exitM){t.state={...t.state,moving:false};return t.state;}
@@ -61,7 +61,7 @@ export function createWildlifePlayerProximity(onAttack:(event:Readonly<{code:str
    const lunge=Math.min(.16,Math.max(0,d-.86));
    if(lunge>.002){const candidate=towards(position,yaw,lunge),hit=groupClear(code,species,candidate)?context.step(species,position,candidate):undefined;
     if(hit&&finite(hit)&&greatCircleDistance(position,hit)<=lunge+.002){travelledM+=greatCircleDistance(position,hit);position=hit;}}
-   t.attackUntil=tick+ATTACK_TICKS;t.cooldownUntil=t.attackUntil+COOLDOWN_TICKS;reaction="attack";
+   t.flankSide=0;t.flankM=0;t.attackUntil=tick+ATTACK_TICKS;t.cooldownUntil=t.attackUntil+COOLDOWN_TICKS;reaction="attack";
    t.state={...t.state,position,bearing:yaw,travelledM,reaction,moving:false};attacks++;onAttack({code,tick,position});return t.state;
   }
   if(reaction==="cooldown"){t.state={...t.state,reaction,moving:false};return t.state;}
@@ -72,15 +72,30 @@ export function createWildlifePlayerProximity(onAttack:(event:Readonly<{code:str
    const dist=greatCircleDistance(position,goal);
    if(recovering&&dist<.0001){tracks.delete(code);return;}
    const step=Math.min(MAX_STEP_M,remaining,recovering?dist:predator?Math.max(0,dist-cfg.reachM+.02):remaining);if(step<=1e-6)break;
-   const direct=bearing(position,goal)+(reaction==="flee"?Math.PI:0);let next:CanonicalPosition|undefined;
+   const direct=bearing(position,goal)+(reaction==="flee"?Math.PI:0);let next:CanonicalPosition|undefined;let packBlocked=false;
    for(const offset of [0,Math.PI/4,-Math.PI/4,Math.PI/2,-Math.PI/2]){
     const candidate=towards(position,direct+offset,step),nextDistance=greatCircleDistance(candidate,goal);
     if(!recovering&&greatCircleDistance(candidate,t.anchor)>cfg.maxRangeM+.001)continue;
     if(reaction==="flee"?nextDistance<=dist+1e-4:nextDistance>=dist-1e-4)continue;
-    if(!groupClear(code,species,candidate))continue;
+    if(!groupClear(code,species,candidate)){packBlocked=true;continue;}
     const lawful=context.step(species,position,candidate);if(!lawful||!finite(lawful))continue;
     const moved=greatCircleDistance(position,lawful);if(moved>step+.002||moved<1e-5)continue;
     next=lawful;yaw=bearing(position,next);travelledM+=moved;moving=true;break;
+   }
+   // A pack member can be physically boxed out by an ally in front even
+   // when a lawful lateral lane exists. A short, stable-sided flank is
+   // permitted only when the ordinary progress choices were pack-blocked.
+   // Bound the detour per chase and certify the same native body sweep;
+   // check the intermediate group radius too. No wider contact distance.
+   if(!next&&predator&&reaction==="chase"&&packBlocked&&dist>cfg.reachM&&t.flankM<4){
+    for(const side of t.flankSide?[t.flankSide]:[1,-1]){
+     const flankStep=Math.min(step,4-t.flankM),angle=direct+side*Math.PI/2;
+     const candidate=towards(position,angle,flankStep),mid=towards(position,angle,flankStep/2);
+     if(greatCircleDistance(candidate,t.anchor)>cfg.maxRangeM+.001||!groupClear(code,species,mid)||!groupClear(code,species,candidate))continue;
+     const lawful=context.step(species,position,candidate);if(!lawful||!finite(lawful)||!groupClear(code,species,lawful))continue;
+     const moved=greatCircleDistance(position,lawful);if(moved>flankStep+.002||moved<1e-5)continue;
+     t.flankSide=side;t.flankM+=moved;next=lawful;yaw=bearing(position,next);travelledM+=moved;moving=true;break;
+    }
    }
    if(!next)break;position=next;remaining-=step;
   }
