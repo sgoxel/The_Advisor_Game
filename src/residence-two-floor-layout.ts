@@ -53,6 +53,12 @@ export function fordhandSixRoomPlans(seed:string,source:ResidenceInteriorSource,
  if(!transfer||ground.circulation?.length!==2)return;
  // This actual rotated Fordhand stair permits lateral ground transfer at
  // .66m, not the generic .70m. Preserve the .50m half-width walk strip.
- const fordGround={...ground,circulation:[ground.circulation[0],[transfer[0],.16,transfer[2],1.16] as const]};
+ const [groundFront,groundBack]=ground.partitions;
+ if(!groundFront||!groundBack||groundFront.axis!=="x"||groundFront.z!==-.9||groundFront.opening.left!==1||groundFront.opening.right!==2)return;
+ // The opened exterior leaf folds inward beside the first new private room.
+ // Keep its new private doorway one half metre farther into the same room.
+ // The old 1..2m opening overlaps the real exterior leaf's swept body lane.
+ const fordGround={...ground,partitions:[{...groundFront,opening:{...groundFront.opening,left:1.5,right:2.5}},groundBack],
+  circulation:[ground.circulation[0],[transfer[0],.16,transfer[2],1.16] as const]};
  return [fordGround,{...upper,rooms:[common,frontRoom,sleep],partitions:doors}];
 }

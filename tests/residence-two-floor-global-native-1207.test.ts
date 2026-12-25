@@ -15,7 +15,8 @@ import {sourceUnitsPerMetreAt} from "../src/physical-scale.ts";
 import {LocalRenderFrame} from "../src/render-frame.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M,sourceToLonLat} from "../src/planet.ts";
 import {climateSampleAt} from "../src/climate.ts";
-import {roomDoorCoordinates} from "../src/residence-door-frame.ts";
+import {retainResidenceLeaf,prepareExteriorLeaf} from "../src/residence-detail-leaf.ts";
+import {roomDoorCoordinates,selectReachableRoomDoor} from "../src/residence-door-frame.ts";
 import {startRoomHinge} from "../src/residence-door-hinge.ts";
 import {residenceDoorPartitions,residenceDoorsOnFloor} from "../src/residence-shell.ts";
 import {planGenericHomeDressing} from "../src/residence-dressing-generic.ts";
@@ -41,9 +42,9 @@ test("actual native six-room two-floor independent "+site.name,async t=>{
  assert(owner);const source=owner.residenceInteriorSources?.find(s=>s.interiorId===f.code);assert(source?.ownerId&&source.hasUpperLeftWindowOpenings&&source.closedLeafDetailRange&&source.authoredStoreys===2);assert.equal(Boolean(stockUpperPrivatePilot(WORLD_SEED,source,tile)),fordhand);
  const sim=new LazySimulation(),identity=sim.residentIdentityByCode(source.ownerId),access=sim.residenceCameraAccess(source.ownerId,source);assert(identity?.role===site.role&&access.ok);
  assert(residenceRuntimeLayoutFactsNeeded(WORLD_SEED,source,tile),"the real runtime preflight must supply facts for this native nonpilot");assert(!residenceRuntimeLayoutFactsNeeded("foreign-seed",source,tile));assert(!residenceRuntimeLayoutFactsNeeded(WORLD_SEED,source,{...tile,key:"foreign-tile"}));const facts=residenceRuntimeLayoutFactsNeeded(WORLD_SEED,source,tile)?{identity:sim.residenceCameraAccess(source.ownerId,source).ok?identity:undefined,zone:climateSampleAt(sourceToLonLat(source.centreX,source.centreZ),source.centreY).zone}:undefined;assert(facts?.identity);
- const frame=new LocalRenderFrame(plan.door.x,plan.door.z),project=(p:{x:number;z:number;y:number})=>{const q=frame.sourceToRender(p.x,p.z,p.y);return {x:q.x*M,y:p.y,z:q.z*M};};
- let opened=false,active:ReturnType<typeof buildResidenceWalkContact>;const angles=new Map<string,number>();
- const world=createInspectionNativeWorld({frame,index:q=>indices.get(q.key),tileAtSource:p=>inspectionTile(p.x,p.z),neighbourhood:inspectionHalo,isDryWalkable(p){const q=finalSurfaceAt(p.x,p.z);return q.walkable&&q.water.kind==="none"&&q.deckHeight===null;},openResidenceLeaf:(q,id)=>opened&&q.key===tile.key&&id===source.interiorId,activeResidence:()=>active});
+ const frame=new LocalRenderFrame(fordhand?site.x:plan.door.x,fordhand?site.z:plan.door.z),project=(p:{x:number;z:number;y:number})=>{const q=frame.sourceToRender(p.x,p.z,p.y);return {x:q.x*M,y:p.y,z:q.z*M};};
+ let exterior:ReturnType<typeof prepareExteriorLeaf>|undefined, exteriorAngle=86;let opened=false,active:ReturnType<typeof buildResidenceWalkContact>;const angles=new Map<string,number>();
+ const world=createInspectionNativeWorld({frame,index:q=>indices.get(q.key),tileAtSource:p=>inspectionTile(p.x,p.z),neighbourhood:inspectionHalo,isDryWalkable(p){const q=finalSurfaceAt(p.x,p.z);return q.walkable&&q.water.kind==="none"&&q.deckHeight===null;},openResidenceLeaf:(q,id)=>opened&&q.key===tile.key&&id===source.interiorId,activeResidenceLeaf:b=>opened&&exterior?exterior.solidsAt(exteriorAngle,b):[],activeResidence:()=>active});
  const start=beginDoorInspection(plan,frame,world);assert(start?.grounded);let pose:InspectionPose=start;
  const seam=(a:number)=>{const q=project({x:source.entranceX-a*source.sinYaw*source.unitsPerMetreX,z:source.entranceZ-a*source.cosYaw*source.unitsPerMetreZ,y:start.feet.y});return world.portalSurfacePoint(q.x,q.z)?.heightM;};const outsideY=seam(-.2),insideY=seam(.2);assert(outsideY!==undefined&&insideY!==undefined);
  const stock=buildResidenceTileShell(tile,WORLD_SEED,source,{outsideY,insideY},{groundFloorRenderLiftM:.035})!,p=buildResidenceTileShell(tile,WORLD_SEED,source,{outsideY,insideY},{groundFloorRenderLiftM:.035,layoutFacts:facts})!;
@@ -89,10 +90,31 @@ test("actual native six-room two-floor independent "+site.name,async t=>{
  const at=(x:number,z:number,y:number)=>{const gap=move(x,z);assert(gap<.095,JSON.stringify({x,z,y,gap,actual:local()}));assert(pose.grounded&&Math.abs(local().aboveFloorM-y)<.08,JSON.stringify({x,z,y,actual:local()}));};
  assert(move(0,1.2,150)>.7,"closed native exterior");opened=true;
  active=buildResidenceWalkContact(p.shell,p.floor.floorY,{project:point,local:(x,z)=>p.placement.fromWorld({...frame.renderToSource(x/M,z/M),y:p.floor.floorY})},key=>angles.get(key)??0,"left",()=>boxes);assert(active);
+ if(fordhand){
+  const leaf=retainResidenceLeaf(owner.detail,source.closedLeafDetailRange)!;assert(leaf);const at=p.placement.toWorld(-p.placement.closedLeaf.widthM/2,.34,0),pivot=renderFrame.sourceToRender(at.x,at.z,at.y);exterior=prepareExteriorLeaf(leaf,pivot,frame.patchTransform(tile));
+  const d=doors[0],mid=(d.opening.left+d.opening.right)/2;
+  assert.deepEqual(d.opening,{left:1.5,right:2.5,height:2.1});
+  // Exact failed real EVPC stance and approach target before the new opening
+  // was moved. The open exterior leaf, not an invisible/no-floor owner, vetoes it.
+  const observed=point(-.000001765,1.558405861757398),oldTarget=point(d.z+.52,1.5);
+  assert.equal(world.clear(observed,oldTarget,INSPECTION_BODY),false);
+  const retained=exterior;exterior=undefined;
+  assert.equal(world.clear(observed,oldTarget,INSPECTION_BODY),true);exterior=retained;
+  for(const z of [mid,mid+.058405861757398,mid-.058405861757398]){
+   const at={acrossM:0,inwardM:z},ahead={acrossM:-1,inwardM:z};
+   for(const angle of [86,95,105]){exteriorAngle=angle;
+    const selected=selectReachableRoomDoor(residenceDoorsOnFloor(p.shell,0),at,ahead,-.02,()=>false,q=>world.clear(point(0,z),point(q.x,q.z),INSPECTION_BODY)===true);
+    assert.equal(selected?.doorKey,d.doorKey,JSON.stringify({z,angle}));
+   }
+  }
+  exteriorAngle=86;
+ }
  const lowerTransfer=fordhand ? .66 : .70;
  at(0,lowerTransfer,0);
  const enterBoth=(level:number)=>{const y=p.shell.floors[level].yM;for(const d of doors.filter(q=>q.floor===level)){
-   const mid=(d.opening.left+d.opening.right)/2;at(0,mid,y);at(d.z+.65,mid,y);assert(move(d.z-1.35,mid,150)>.8,"closed sibling blocks independent route");
+   const mid=(d.opening.left+d.opening.right)/2;at(0,mid,y);
+   if(fordhand){const l=local(),selected=selectReachableRoomDoor(residenceDoorsOnFloor(p.shell,y),l,{acrossM:l.acrossM-1,inwardM:l.inwardM},0,k=>angles.has(k),q=>world.clear(pose.feet,point(q.x,q.z,y),INSPECTION_BODY)===true);assert.equal(selected?.doorKey,d.doorKey,"actual ordinary mobile action selects same closed leaf");}
+   at(d.z+.65,mid,y);assert(move(d.z-1.35,mid,150)>.8,"closed sibling blocks independent route");
    at(d.z+.65,mid,y);const c=roomDoorCoordinates(d,{acrossM:d.z+.65,inwardM:mid});angles.set(d.doorKey,startRoomHinge(c.normal,c.plane).target);
    at(d.z-1.35,mid,y);at(d.z+.65,mid,y);at(0,mid,y);
  }};
