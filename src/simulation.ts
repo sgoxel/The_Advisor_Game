@@ -3171,7 +3171,7 @@ export class LazySimulation {
    * character, or grant a guest permission. Missing ownership fails closed. */
   residenceCameraAccess(actor:string|undefined, target:Readonly<{
     interiorId:string;ownerId?:string;entranceX:number;entranceZ:number;
-    farmsteadInteriorPilot?:true;watchhouseInteriorPilot?:true;centreX?:number;centreZ?:number;
+    farmsteadInteriorPilot?:true;watchhouseInteriorPilot?:true;centreX?:number;centreZ?:number;sinYaw?:number;cosYaw?:number;halfWidthM?:number;halfDepthM?:number;entranceAcrossM?:number;
   }>) {
     if(!actor||actor!==target.ownerId)return {ok:false,reason:"not-owner"} as const;
     if(target.watchhouseInteriorPilot){
@@ -3195,7 +3195,7 @@ export class LazySimulation {
       const f=featuresFor(tileForPosition(target.centreX!,target.centreZ!,15)).find(f=>f.code===target.interiorId),
         native=f&&residenceInteriorSource(f,8);
       if(!native?.farmsteadInteriorPilot||native.ownerId!==actor||native.entranceX!==target.entranceX||native.entranceZ!==target.entranceZ||
-        native.centreX!==target.centreX||native.centreZ!==target.centreZ)return {ok:false,reason:"wrong-portal"} as const;
+        native.centreX!==target.centreX||native.centreZ!==target.centreZ||native.sinYaw!==target.sinYaw||native.cosYaw!==target.cosYaw||native.halfWidthM!==target.halfWidthM||native.halfDepthM!==target.halfDepthM||native.entranceAcrossM!==target.entranceAcrossM)return {ok:false,reason:"wrong-portal"} as const;
       return {ok:true,scope:"camera-only",actor,home:place.code+"/PLOT/FARMSTEAD",portal:place.code+"/PLOT/FARMSTEAD/ENTRANCE",service:"farmstead"} as const;
     }
     const identity=this.residentIdentityByCode(actor);

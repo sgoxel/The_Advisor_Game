@@ -24,12 +24,19 @@ const {retainResidenceLeaf,prepareExteriorLeaf}=await import("../src/residence-d
 const {startRoomHinge,advanceRoomHinge}=await import("../src/residence-door-hinge.ts");
 const {LazySimulation}=await import("../src/simulation.ts");
 assert.equal(WORLD_SEED,seed);
-const site=seed==="ADVISOR-0126-KERRAN"?{name:"Ashfield Farm",x:-30826.274104152177,z:14959.966386450304}:{name:"Ashley Farm",x:-48940.46192602688,z:11610.878345784166};
-test("actual worker front farmstead "+site.name+" has a lawful owned physical portal and furnished full barn",async t=>{
+const sites=seed==="ADVISOR-0126-KERRAN"?
+ [{name:"Ashfield Farm",x:-30826.274104152177,z:14959.966386450304,orientation:"front"}]:
+ [{name:"Ashley Farm",x:-48940.46192602688,z:11610.878345784166,orientation:"front"},
+  {name:"Millwell Farm",x:-56038.3871652798,z:9844.977659402337,orientation:"side"},
+  {name:"Oakbrook Steading",x:-50562.97160489453,z:17659.157247654995,orientation:"rear"}];
+for(const site of sites.filter(s=>!process.env.AD_FARMSTEAD_ROTATED||s.orientation===process.env.AD_FARMSTEAD_ROTATED)){
+const side=site.orientation==="side",rear=site.orientation==="rear";
+test("actual worker farmstead "+site.name+" has a lawful owned physical portal and furnished full barn",async t=>{
  const tile=inspectionTile(site.x,site.z)!;
  const f=featuresFor(tile).find(f=>f.kind==="service"&&f.service==="farmstead"&&Math.hypot(f.x-site.x,f.z-site.z)<1e-6);assert(f&&f.ownerId);
  const plan=inspectionEntryPlanAt(f);assert(plan.kind==="door"&&plan.code===f.code&&plan.candidates.length>=1);
- assert.equal(residenceInteriorSource({...f,serviceEntrance:{...f.serviceEntrance!,wallYaw:Math.PI/2}},2),undefined,"side door not admitted");
+ assert.equal(residenceInteriorSource({...f,serviceEntrance:{...f.serviceEntrance!,x:9,z:6.68,wallYaw:Math.PI/2}},2),undefined,"corner door not admitted");
+ assert.equal(f.serviceEntrance!.wallYaw,side?-Math.PI/2:rear?Math.PI:0);
  assert.equal(residenceInteriorSource(f,16),undefined,"far tile cannot admit interior");
  const previous=Object.getOwnPropertyDescriptor(globalThis,"self"),fetchBefore=globalThis.fetch;
  let packet:{data?:TileGeometry;natural?:{surfaceVertices:number};error?:string}|undefined;
@@ -44,10 +51,12 @@ test("actual worker front farmstead "+site.name+" has a lawful owned physical po
  const sim=new LazySimulation(),identity=sim.residentIdentityByCode(f.ownerId);assert.equal(identity?.role,"farmer");assert(sim.residenceCameraAccess(f.ownerId,src).ok);
  assert(!sim.residenceCameraAccess(undefined,src).ok);assert(!sim.residenceCameraAccess(f.ownerId.replace(/3$/,"4"),src).ok);
  assert(!sim.residenceCameraAccess(f.ownerId,{...src,entranceX:src.entranceX+.001}).ok);
+ assert(!sim.residenceCameraAccess(f.ownerId,{...src,sinYaw:src.sinYaw+.01}).ok);
+ assert(!sim.residenceCameraAccess(f.ownerId,{...src,halfWidthM:src.halfWidthM+.01}).ok);
  const h=(q:number)=>finalSurfaceAt(src.entranceX-q*src.sinYaw*src.unitsPerMetreX,src.entranceZ-q*src.cosYaw*src.unitsPerMetreZ).surfaceHeight;
  const p=buildResidenceTileShell(tile,seed,src,{outsideY:h(-.2),insideY:h(.2)},{groundFloorRenderLiftM:.035});assert(p);
  assert.equal(p.shell.roomPlan?.rooms.length,1);assert.equal(p.shell.roomPlan?.partitions.length,0);assert.equal(p.shell.stairs.length,0);
- const [l,n,r,z]=p.shell.floors[0].panels[0];assert(Math.abs(r-l-17.4)<1e-8&&n===0&&z===14.7);
+ const [l,n,r,z]=p.shell.floors[0].panels[0];assert(Math.abs(r-l-(side?14.4:17.4))<1e-8&&n===0&&z===(side?17.7:14.7));
  assert.equal(p.shell.farmsteadFixtures?.length,5);assert(p.shell.farmsteadFixtures.every(f=>f.box[0]>=l&&f.box[3]<=r&&f.box[2]>1&&f.box[5]<z&&!(f.box[0]<1.5&&f.box[3]>-1.5)));
  const receipt=captureInspectionTileSource(natural.surfaceVertices,data);assert(receipt);
  const [ground,top,layers,scale]=receipt.layerArgs,idx=buildInspectionNativeIndex(ground,top,layers,scale);assert(idx);
@@ -113,3 +122,4 @@ test("actual worker front farmstead "+site.name+" has a lawful owned physical po
  assert(residenceDoorReach(src,src.entranceX+.85*src.sinYaw*src.unitsPerMetreX,src.entranceZ+.85*src.cosYaw*src.unitsPerMetreZ)!<1);
  t.diagnostic(JSON.stringify({seed,code:f.code,owner:f.ownerId,door:src.entranceAcrossM,tile:tile.key,floor:[l,n,r,z],fixtures:p.shell.farmsteadFixtures.length,triangles:p.mesh.geometry.indices.length/3,leaf:range,hinge:state.angle,priorOverlapM2:overlap(old),remainingOverlapM2:overlap(next),supportReceipts:p.mesh.supports,ceilingReceipts:p.mesh.ceilingUndersides}));
 });
+}

@@ -141,7 +141,7 @@ export function buildResidenceTileShell(
     const f=featuresFor(tile).find(f=>f.code===source.interiorId),canonical=f&&residenceInteriorSource(f,tile.size);
     if(!canonical?.farmsteadInteriorPilot||canonical.ownerId!==source.ownerId||canonical.entranceX!==source.entranceX||
       canonical.entranceZ!==source.entranceZ||canonical.centreX!==source.centreX||canonical.centreZ!==source.centreZ||
-      canonical.entranceAcrossM!==source.entranceAcrossM||!source.closedLeafDetailRange||
+      canonical.entranceAcrossM!==source.entranceAcrossM||canonical.sinYaw!==source.sinYaw||canonical.cosYaw!==source.cosYaw||canonical.halfWidthM!==source.halfWidthM||canonical.halfDepthM!==source.halfDepthM||!source.closedLeafDetailRange||
       source.closedLeafDetailRange[1]-source.closedLeafDetailRange[0]!==30)return;
     const mesh=shellMesh(stock);if(!mesh||!stock.roomPlan||stock.roomPlan.rooms.length!==1||!stock.farmsteadFixtures?.length)return;
     return {portalKey:plan.portalKey,tileKey:tile.key,shell:stock,mesh,placement,floor,physicsProps:undefined,livedIn:undefined};

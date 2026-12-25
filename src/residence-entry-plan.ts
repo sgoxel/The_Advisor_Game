@@ -31,7 +31,8 @@ export function buildResidenceEntryPlan(campaignSeed: string, source: ResidenceI
   const halfWidth = halfWidthM - thickness;
   const depth = (source.keepInteriorPilot||source.chateauInteriorPilot||source.farmsteadInteriorPilot||source.watchhouseInteriorPilot)?2*halfDepthM-thickness:Math.min(MAX_ENTRY_DEPTH_M, 2 * halfDepthM - thickness);
   const lateral=(source.farmsteadInteriorPilot||source.watchhouseInteriorPilot)&&Number.isFinite(source.entranceAcrossM)?[-halfWidth-source.entranceAcrossM!,halfWidth-source.entranceAcrossM!] as const:undefined;
-  if((source.farmsteadInteriorPilot||source.watchhouseInteriorPilot)&&(!lateral||Math.abs(source.entranceAcrossM!)>.9))return;
+  if(source.watchhouseInteriorPilot&&(!lateral||Math.abs(source.entranceAcrossM!)>.9))return;
+  if(source.farmsteadInteriorPilot&&(!lateral||Math.abs(source.entranceAcrossM!)>2.1||halfWidth-Math.abs(source.entranceAcrossM!)<6))return;
   const [left,right]=lateral??[-halfWidth,halfWidth];
   const opening = openingWidthM / 2;
   if (halfWidth - opening < .15 || depth < 1.6) return;

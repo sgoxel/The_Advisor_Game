@@ -1,6 +1,6 @@
 import {residenceEntranceWidthM} from "./residence-dimensions.ts";
 import {watchhousePortalEligible,WATCHHOUSE_HEIGHT,watchhouseFront} from "./watchhouse-portal.ts";
-import {farmsteadPortalEligible} from "./farmstead-portal.ts";
+import {farmsteadPortalFrame} from "./farmstead-portal.ts";
 import type {ServiceEntrance} from "./settlement-service-entrance.ts";
 import {buildWindowWallFaces,residenceWindowPlan,stockUpperLeftResidenceWindowPlan} from "./residence-window-plan.ts";
 import { INTERIOR_PREWARM_RADIUS_M, rectangularInteriorDistanceSquaredM, type InteriorPrewarmSource } from "./interior-prewarm.ts";
@@ -72,7 +72,7 @@ const localOffset = (source: ResidenceInteriorSource, x: number, z: number) => {
 
 /** Use only canonical features emitted by the close detail tile, never a new world query. */
 export function residenceInteriorSource(feature: ResidenceFeature, tileSize: number): ResidenceInteriorSource | undefined {
-  const farmstead=farmsteadPortalEligible(feature),watchhouse=watchhousePortalEligible(feature);
+  const farmstead=farmsteadPortalFrame(feature),watchhouse=watchhousePortalEligible(feature);
   if (!(tileSize > 0 && tileSize <= 8) || (feature.kind !== "residence"&&!farmstead&&!watchhouse) || feature.fpsSupplement || !feature.code) return;
   const { x, y, z, widthM, depthM, yawRad, entranceX, entranceZ } = feature;
   const wallHeightM = farmstead?4.8:watchhouse?WATCHHOUSE_HEIGHT:feature.house?.wallHeightM;
@@ -90,8 +90,8 @@ export function residenceInteriorSource(feature: ResidenceFeature, tileSize: num
   };
   const source: ResidenceInteriorSource = {
     interiorId: feature.code, ...(Object.keys(hints).length?{layoutHints:hints}:{}), ...(feature.ownerId?{ownerId:feature.ownerId}:{}), recipeVersion: "residence-entry-1",
-    centreX: x, centreY: y, centreZ: z, halfWidthM: widthM / 2, halfDepthM: depthM / 2,
-    unitsPerMetreX: units.x, unitsPerMetreZ: units.z, sinYaw: Math.sin(yawRad), cosYaw: Math.cos(yawRad),
+    centreX: x, centreY: y, centreZ: z, halfWidthM: farmstead?.halfWidthM??widthM / 2, halfDepthM: farmstead?.halfDepthM??depthM / 2,
+    unitsPerMetreX: units.x, unitsPerMetreZ: units.z, sinYaw: Math.sin(yawRad+(farmstead?.wallYaw??0)), cosYaw: Math.cos(yawRad+(farmstead?.wallYaw??0)),
     entranceX, entranceZ, authoredStoreys:feature.house?.storeys??1, authoredWallHeightM:wallHeightM,
     ...(roomCount !== undefined && Number.isSafeInteger(roomCount) && roomCount > 0 ? {authoredRoomCount:roomCount} : {}),
     // Match geometry.ts' existing close facade. Do not widen an authored opening here.
@@ -100,8 +100,8 @@ export function residenceInteriorSource(feature: ResidenceFeature, tileSize: num
   };
   const [lx, lz] = localOffset(source, entranceX, entranceZ);
   if(watchhouse)return watchhouseFront(feature.serviceEntrance!.x)&&Math.abs(lx-feature.serviceEntrance!.x)<1e-5&&Math.abs(lz-source.halfDepthM)<1e-5?{...source,watchhouseInteriorPilot:true,entranceAcrossM:feature.serviceEntrance!.x,authoredStoreys:1,authoredRoomCount:1}:undefined;
-  if(farmstead)return Math.abs(lx-feature.serviceEntrance!.x)<1e-5&&Math.abs(lz-source.halfDepthM)<1e-5?
-    {...source,farmsteadInteriorPilot:true,entranceAcrossM:feature.serviceEntrance!.x,authoredStoreys:1,authoredRoomCount:1}:undefined;
+  if(farmstead)return Math.abs(lx-farmstead.across)<1e-5&&Math.abs(lz-source.halfDepthM)<1e-5?
+    {...source,farmsteadInteriorPilot:true,entranceAcrossM:farmstead.across,authoredStoreys:1,authoredRoomCount:1}:undefined;
   if (!(Math.abs(lx) <= .03 && Math.abs(lz - source.halfDepthM) <= .03)) return;
   // For the first supported shell, all four generated walls enclose exactly
   // the authored room. Deep rooms with a capped back wall and shops retain their old shell.

@@ -1,14 +1,21 @@
 import type {ServiceEntrance} from "./settlement-service-entrance.ts";
 
 export type FarmsteadPortalFeature=Readonly<{kind:string;service?:string;ownerId?:string;code:string;widthM?:number;depthM?:number;serviceEntrance?:ServiceEntrance;fpsSupplement?:boolean}>;
-/** The ordinary 18x15m front-door barn; the side/corner-door envelopes retain
- * their stock closed facade until their differently oriented route is certified. */
-export function farmsteadPortalEligible(f:FarmsteadPortalFeature):boolean{
+/** Exact native rectangular farmhouse portal. Keep front pilot unchanged;
+ * side/rear doors are bounded to clear noncorner service openings. */
+export function farmsteadPortalFrame(f:FarmsteadPortalFeature){
  const e=f.serviceEntrance;
- return f.kind==="service"&&f.service==="farmstead"&&!f.fpsSupplement&&!!f.ownerId&&f.code.endsWith("/PLOT/FARMSTEAD")&&
-    f.widthM===18&&f.depthM===15&&!!e&&[e.x,e.z,e.wallYaw,e.width,e.height].every(Number.isFinite)&&
-    Math.abs(e.x)<=.9&&Math.abs(e.z-7.5)<1e-8&&Math.abs(e.wallYaw)<1e-8&&e.width===1.3&&e.height===2.2;
+ if(f.kind!=="service"||f.service!=="farmstead"||f.fpsSupplement||!f.ownerId||!f.code.endsWith("/PLOT/FARMSTEAD")||
+    f.widthM!==18||f.depthM!==15||!e||![e.x,e.z,e.wallYaw,e.width,e.height].every(Number.isFinite)||e.width!==1.3||e.height!==2.2)return;
+ const wallYaw=[0,Math.PI/2,-Math.PI/2,Math.PI].find(t=>Math.abs(t-e.wallYaw)<1e-8);
+ if(wallYaw===undefined)return;
+ const side=Math.abs(Math.sin(wallYaw))>.5,halfWidthM=side?7.5:9,halfDepthM=side?9:7.5;
+ const across=e.x*Math.cos(wallYaw)-e.z*Math.sin(wallYaw),outside=e.x*Math.sin(wallYaw)+e.z*Math.cos(wallYaw);
+ if(Math.abs(outside-halfDepthM)>1e-8)return;
+ if(wallYaw===0?Math.abs(across)>.9:Math.abs(across)>2.1||halfWidthM-Math.abs(across)<6.3)return;
+ return {wallYaw,halfWidthM,halfDepthM,across} as const;
 }
+export function farmsteadPortalEligible(f:FarmsteadPortalFeature):boolean{return farmsteadPortalFrame(f)!==undefined;}
 export type FarmsteadFixture=Readonly<{box:readonly [number,number,number,number,number,number];kind:"crate"|"hay"|"trough"}>;
 /** Small grounded fixed barn contents, clear of the central entry lane. */
 export function farmsteadFixtures(left:number,right:number,far:number,key:string):readonly FarmsteadFixture[]{

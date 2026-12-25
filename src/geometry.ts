@@ -1,3 +1,4 @@
+import {farmsteadPortalFrame} from "./farmstead-portal.ts";
 import {nativeOrchardWorkArea} from "./orchard-work-dressing.ts";
 import type {NativeSwampPigmentTile} from "./swamp-biome.ts";
 import {isOakfieldGarden,paintOakfieldGardenRowTop,oakfieldLeafClusters,OAKFIELD_GARDEN_TILE,GARDEN_CROP_FRACTION,GARDEN_CROP_WIDTH_M,STOCK_GARDEN_ROW_RGB} from "./stock-garden-rows.ts";
@@ -245,7 +246,7 @@ function pyramidRoofYaw(builder: Builder, x: number, y: number, z: number, width
   }
 }
 
-function addServiceGeometry(structures: Builder, detail: Builder, service: string | undefined, x: number, y: number, z: number, width: number, depth: number, yaw: number, close = false, hasMarketPlatform = false, farmDoor?:Readonly<{across:number;width:number;height:number}>,watchDoor?:Readonly<{across:number;width:number;height:number}>) {
+function addServiceGeometry(structures: Builder, detail: Builder, service: string | undefined, x: number, y: number, z: number, width: number, depth: number, yaw: number, close = false, hasMarketPlatform = false, farmDoor?:Readonly<{across:number;width:number;height:number;wallYaw:number;halfWidthM:number;halfDepthM:number}>,watchDoor?:Readonly<{across:number;width:number;height:number}>) {
   const timber = color(82, 60, 40), plaster = color(201, 183, 143), stone = color(154, 153, 136), roof = color(103, 67, 49), dark = color(75, 72, 64);
   if (service === "market" || service === "merchant") {
     if (!hasMarketPlatform) structures.boxYaw(x, y + .02, z, width, .16, depth, yaw, color(154, 132, 83));
@@ -282,16 +283,16 @@ function addServiceGeometry(structures: Builder, detail: Builder, service: strin
   }
   if (service === "farmstead") {
     if(farmDoor){
-      const t=RESIDENCE_OUTER_THICKNESS_M,H=4.8,g=farmDoor.width,a=farmDoor.across,doorH=farmDoor.height,front=depth*.5;
+      const t=RESIDENCE_OUTER_THICKNESS_M,H=4.8,g=farmDoor.width,a=farmDoor.across,doorH=farmDoor.height,front=farmDoor.halfDepthM,wallWidth=2*farmDoor.halfWidthM,wallDepth=2*front,wallYaw=yaw+farmDoor.wallYaw;
       const shell=(lx:number,lz:number,w:number,h:number,d:number,bottom=y-.05)=>{
-        const p=offsetLocal(x,z,yaw,lx,lz);
-        structures.boxYaw(p.x,bottom,p.z,w,h,d,yaw,authoredSurface(color(137,105,70),"wood"));
+        const p=offsetLocal(x,z,wallYaw,lx,lz);
+        structures.boxYaw(p.x,bottom,p.z,w,h,d,wallYaw,authoredSurface(color(137,105,70),"wood"));
       };
-      shell(0,-front+t*.5,width,H,t);
-      for(const side of [-1,1])shell(side*(width*.5-t*.5),0,t,H,depth-2*t);
+      shell(0,-front+t*.5,wallWidth,H,t);
+      for(const side of [-1,1])shell(side*(wallWidth*.5-t*.5),0,t,H,wallDepth-2*t);
       const left=a-g*.5,right=a+g*.5;
-      shell((-width*.5+left)*.5,front-t*.5,left+width*.5,H,t);
-      shell((width*.5+right)*.5,front-t*.5,width*.5-right,H,t);
+      shell((-wallWidth*.5+left)*.5,front-t*.5,left+wallWidth*.5,H,t);
+      shell((wallWidth*.5+right)*.5,front-t*.5,wallWidth*.5-right,H,t);
       shell(a,front-t*.5,g,H-doorH-.05,t,y+doorH);
       const extension=.34-t;
       for(const side of [-1,1])shell(a+side*(g*.5+.045),front-t-extension*.5,.09,doorH,extension);
@@ -299,7 +300,8 @@ function addServiceGeometry(structures: Builder, detail: Builder, service: strin
     }else structures.boxYaw(x, y - .05, z, width, 4.8, depth, yaw, color(137, 105, 70));
     structures.boxYaw(x, y + 4.55, z, width * 1.04, .72, depth * 1.04, yaw, roof);
     const loft = offsetLocal(x, z, yaw, 0, depth * .505);
-    detail.boxYaw(loft.x, y + (farmDoor?farmDoor.height+.05:2.05), loft.z, width * .32, farmDoor?4.55-(farmDoor.height+.05):2.5, .18, yaw, dark);
+    const frontDoor=farmDoor?.wallYaw===0?farmDoor:undefined;
+    detail.boxYaw(loft.x, y + (frontDoor?frontDoor.height+.05:2.05), loft.z, width * .32, frontDoor?4.55-(frontDoor.height+.05):2.5, .18, yaw, dark);
     return;
   }
   if (service === "blacksmith") {
@@ -1857,7 +1859,8 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
   } else if (feature.kind === "service") {
     const hasMarketPlatform=Boolean(close&&feature.service==="market"&&market&&
       addWalkableBazaarPlatform(frameOf(structures,yaw),feature,width,depth,market.tread,market.rearDeck));
-    const barn=residence?.farmsteadInteriorPilot?{across:residence.entranceAcrossM!,width:residence.openingWidthM,height:residence.openingHeightM}:undefined;
+    const farmFrame=residence?.farmsteadInteriorPilot?farmsteadPortalFrame(feature):undefined;
+    const barn=residence&&farmFrame?{...farmFrame,width:residence.openingWidthM,height:residence.openingHeightM}:undefined;
     const watch=residence?.watchhouseInteriorPilot?{across:residence.entranceAcrossM!,width:residence.openingWidthM,height:residence.openingHeightM}:undefined;
     addServiceGeometry(structures, detail, feature.service, x, y, z, width, depth, yaw, close, hasMarketPlatform,barn,watch);
     if(watch){
@@ -1874,15 +1877,15 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
     }
     const entrance = feature.serviceEntrance;
     const serviceDoor=barn??watch;if(serviceDoor){
-      const front=depth*.5,back=front-.34,p=offsetLocal(x,z,yaw,serviceDoor.across,back),start=detail.i.length;
-      detail.boxYaw(p.x,y-.075,p.z,serviceDoor.width+.04,serviceDoor.height+.095,.07,yaw,authoredSurface(color(81,53,36),"doorWood"));
+      const wallYaw=yaw+(barn?.wallYaw??0),front=barn?.halfDepthM??depth*.5,back=front-.34,p=offsetLocal(x,z,wallYaw,serviceDoor.across,back),start=detail.i.length;
+      detail.boxYaw(p.x,y-.075,p.z,serviceDoor.width+.04,serviceDoor.height+.095,.07,wallYaw,authoredSurface(color(81,53,36),"doorWood"));
       closedResidenceLeaf?.([start,detail.i.length]);
       for(const side of [-1,1]){
-        const jamb=offsetLocal(x,z,yaw,serviceDoor.across+side*(serviceDoor.width*.5+.045),front+.015);
-        detail.boxYaw(jamb.x,y,jamb.z,.09,serviceDoor.height+.07,.085,yaw,authoredSurface(color(107,75,49),"wood"));
+        const jamb=offsetLocal(x,z,wallYaw,serviceDoor.across+side*(serviceDoor.width*.5+.045),front+.015);
+        detail.boxYaw(jamb.x,y,jamb.z,.09,serviceDoor.height+.07,.085,wallYaw,authoredSurface(color(107,75,49),"wood"));
       }
       const sillStart=structures.i.length,metric=sourceUnitsPerMetreAt(feature.z);
-      const q=(lx:number,lz:number):Point=>{const p=offsetLocal(x,z,yaw,serviceDoor.across+lx,lz);
+      const q=(lx:number,lz:number):Point=>{const p=offsetLocal(x,z,wallYaw,serviceDoor.across+lx,lz);
         return [p.x,finalSurfaceAt(feature.x+p.x*metric.x,feature.z+p.z*metric.z).surfaceHeight-feature.y+.065,p.z];};
       const l=-serviceDoor.width*.5-.008,r=serviceDoor.width*.5+.008,lip=front+.015;
       structures.quad(q(l,back),q(l,lip),q(r,lip),q(r,back),authoredSurface(color(163,145,119),"stone"));

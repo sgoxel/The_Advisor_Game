@@ -25,7 +25,7 @@ export function residenceFrontFacadeCoverage(source:ResidenceInteriorSource,floo
  }
  if(source.farmsteadInteriorPilot){
    const door=source.entranceAcrossM;
-   if(door===undefined||!Number.isFinite(door)||Math.abs(door)>.9||Math.abs(lx-door)>1e-5||w!==9||d!==7.5||h!==4.8||a!==.65||b!==2.2)return;
+   if(door===undefined||!Number.isFinite(door)||Math.abs(door)>2.1||w-Math.abs(door)<6.3||Math.abs(lx-door)>1e-5||!((w===9&&d===7.5)||(w===7.5&&d===9))||h!==4.8||a!==.65||b!==2.2)return;
    // Barn wall slabs are measured in the centre basis but the floor is
    // measured from its exact offset doorway; translate only the X bounds.
    const bottom=dy-.05,top=dy+h-.05;
