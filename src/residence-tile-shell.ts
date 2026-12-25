@@ -1,4 +1,5 @@
-import {verifyRetainedResidenceRoutes} from "./residence-layout-admission.ts";
+import {planTwoFloorResidenceRooms} from "./residence-two-floor-layout.ts";
+import {verifyRetainedResidenceRoutes,verifyTwoFloorIndependentRoutes} from "./residence-layout-admission.ts";
 import {chooseSeededResidenceLayout,seededResidenceLayoutPilot,eligibleSeededResidenceLayout,seededResidenceMigrationCandidates,eligibleResidenceLayoutRecovery,seededResidenceRecoveryCandidates,HEARTHBROOK_FURNISHED_HOME,type ResidenceLayoutFacts} from "./residence-seeded-layout.ts";
 import {planGenericHomeDressing,verifyIronleyCompactHost,type RetainedResidenceFixture,type GenericHomeDressingReceipt} from "./residence-dressing-generic.ts";
 import {IRONLEY_COMPACT_ACTOR,IRONLEY_COMPACT_HOME,IRONLEY_COMPACT_SEED,IRONLEY_COMPACT_TILE,planUpperPrivateRoom} from "./residence-room-plan.ts";
@@ -192,6 +193,27 @@ export function buildResidenceTileShell(
         const shell={...stock,roomPlan},mesh=shellMesh(shell);if(!mesh||mesh.roomLeaves.length!==roomPlan.partitions.length||!mesh.roomLeaves.every(r=>r.end-r.start===36))continue;
         const candidate={...baseline,shell,mesh},fixtures=planGenericHomeDressing({...input,packet:candidate,relocation:originals});
         if(new Set(fixtures.map(r=>r.id)).size===fixtures.length&&originals.every(old=>fixtures.some(q=>q.id===old.id&&q.recipe.variantId===old.recipe.variantId))&&roomPlan.rooms.every(r=>fixtures.some(q=>q.roomKey===r.id))&&verifyRetainedResidenceRoutes(candidate,fixtures))return {...candidate,replannedDressing:fixtures};
+      }
+    }
+  }
+  // General nonpilot stock two-storey residence only. The existing named
+  // upper-private pilots retain exact IDs and geometry pending their own audit.
+  if(!upperPilot&&!livedIn&&!physicsProps?.length&&tile.size===2&&source.closedLeafDetailRange&&[30,36].includes(source.closedLeafDetailRange[1]-source.closedLeafDetailRange[0])&&identity&&options.layoutFacts&&
+    source.centreX>=tile.minX&&source.centreX<tile.minX+tile.size&&source.centreZ>=tile.minZ&&source.centreZ<tile.minZ+tile.size&&tile.key.startsWith(campaignSeed+"/PLANET/")){
+    const plans=planTwoFloorResidenceRooms(campaignSeed,source,stock,options.layoutFacts);
+    const feature=plans&&featuresFor(tile).find(f=>f.kind==="residence"&&f.code===source.interiorId&&!f.fpsSupplement&&!f.shop&&!f.service);
+    if(plans&&feature){
+      const stamp={tileKey:tile.key,seed:campaignSeed,interiorId:source.interiorId,serial:1},access={ok:true as const,scope:"camera-only" as const,actor:identity.code,home:identity.homeBuilding,portal:identity.homeBuilding+"/ENTRANCE"};
+      const input={tile,source,installed:stamp,opened:stamp,access,layoutFacts:options.layoutFacts,inventory:{stamp,complete:true as const,fixtures:[]}};
+      // Preflight only physical descriptors, not themed models. Stock roster
+      // is resolved per floor using the same existing seed/role and slab.
+      const old=[0,1].map(level=>planGenericHomeDressing({...input,packet:baseline,roomKeys:new Set([source.interiorId+"/FLOOR/"+level+"/OPEN-HALL"])}));
+      for(const programme of [plans,...[1,2,3].map(n=>planTwoFloorResidenceRooms(campaignSeed,source,stock,options.layoutFacts!,n))].filter((p):p is NonNullable<typeof plans>=>!!p)){
+        const shell={...stock,roomPlan:programme[0],upperRoomPlan:programme[1]},mesh=shellMesh(shell);if(!mesh||mesh.roomLeaves.length!==4||!mesh.roomLeaves.every(r=>r.end-r.start===36))continue;
+        const candidate={...baseline,shell,mesh},fixtures=[0,1].map(level=>planGenericHomeDressing({...input,packet:candidate,relocation:old[level],relocationFloor:level}));
+        if(fixtures.every((rows,level)=>new Set(rows.map(r=>r.id)).size===rows.length&&old[level].every(o=>rows.some(r=>r.id===o.id&&r.recipe.variantId===o.recipe.variantId))&&programme[level].rooms.every(r=>rows.some(q=>q.roomKey===r.id))&&verifyTwoFloorIndependentRoutes(candidate,level,rows))){
+          const all=fixtures.flat();if(new Set(all.map(r=>r.id)).size===all.length)return {...candidate,replannedDressing:all};
+        }
       }
     }
   }

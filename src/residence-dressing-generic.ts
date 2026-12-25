@@ -1,5 +1,5 @@
 import {verifyStockFloorRoutes,retainedFixtureClearOfDoorSweep} from "./residence-layout-admission.ts";
-import {buildWindowWallFaces,residenceWindowPlan} from "./residence-window-plan.ts";
+import {buildWindowWallFaces,residenceWindowPlan,stockUpperLeftResidenceWindowPlan} from "./residence-window-plan.ts";
 import {roomDoorPoint} from "./residence-door-frame.ts";
 import {HEARTHBROOK_FURNISHED_HOME,HEARTHBROOK_FURNISHED_TILE,type ResidenceLayoutFacts} from "./residence-seeded-layout.ts";
 import {rectangularCirculationBounds} from "./residence-circulation-bounds.ts";
@@ -38,6 +38,7 @@ export type GenericHomeDressingInput=Readonly<{
  layoutFacts?:ResidenceLayoutFacts;
  /** Internal preflight only: stock semantic fixture receipts to relocate. */
  relocation?:readonly GenericHomeDressingReceipt[];
+ relocationFloor?:number;
 }>;
 export type GenericHomeDressingReceipt=ResidenceDressingPlacement & Readonly<{
  visual?:typeof BRIAR_ROUND_STOOL_VISUAL;
@@ -131,7 +132,7 @@ function exclusionsAroundCuts(
  * by proximity or debug alone, and no new physics body is installed. */
 export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly GenericHomeDressingReceipt[]{
  const {tile,packet:p,source,installed,opened,inventory,access}=input;
- const upperPlan=p.shell.upperRoomPlan,requested=input.roomKeys,upperPrivate=upperPlan?.rooms.find(r=>r.purpose==="sleeping");
+ const upperPlan=p.shell.upperRoomPlan,requested=input.roomKeys,upperPrivate=upperPlan?.layout==="upper-private"?upperPlan.rooms.find(r=>r.purpose==="sleeping"):undefined;
  if(upperPrivate&&requested){
    const keys=new Set<string>();
    if(requested.has(source.interiorId+"/FLOOR/0/OPEN-HALL"))keys.add(source.interiorId+"/FLOOR/0/OPEN-HALL");
@@ -217,6 +218,24 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
   if(owner.seed!==IRONLEY_COMPACT_SEED||owner.interiorId!==IRONLEY_COMPACT_HOME||owner.tileKey!==IRONLEY_COMPACT_TILE||
      access.actor!==IRONLEY_COMPACT_ACTOR||!verifyIronleyCompactHost(p,frame))return [];
   return ironleyCompactDressing(input,owner,outer,stage[0][0]);
+ }
+ if(programme?.layout==="circulation-rects"&&upperPlan?.layout==="circulation-rects"&&shell.storeys===2){
+   if([...programme.partitions,...upperPlan.partitions].some(q=>!meshContainsLeaf(p,q.doorKey)))return [];
+   if(p.replannedDressing){if(inventory.fixtures.length)return [];return p.replannedDressing.filter(r=>!input.roomKeys||input.roomKeys.has(r.roomKey)).map(r=>({...r,owner}));}
+   const level=input.relocationFloor;
+   if(!input.relocation||(level!==0&&level!==1))return [];
+   const plan=level===0?programme:upperPlan,rects=rectangularCirculationBounds(plan,outer,shell.clearHeightM,level,{x:0,z:level===0?.7:shell.stairs[0].endZM+.55});
+   if(!rects)return [];
+   const y=shell.floors[level].yM,roof=y+shell.clearHeightM;
+   const base=exclusionsAroundCuts(source,{...shell,roomPlan:undefined},outer,level,y,roof).filter(e=>e.kind!=="window");
+   // This exact frame owns four upper-left apertures only; all other sides
+   // are solid. Use the actual vertical sill so a low bed under a true pane
+   // does not consume its daylight, while tall furniture cannot occlude it.
+   const windows=stockUpperLeftResidenceWindowPlan(2*source.halfWidthM,2*source.halfDepthM,source.authoredWallHeightM!,source.openingWidthM,source.openingHeightM);
+   if(!windows||!source.hasUpperLeftWindowOpenings)return [];
+   if(level===1)for(const w of windows.windows)base.push({kind:"window",bounds:physicalVolume([outer[0],source.halfDepthM-w.right,outer[0]+.68,source.halfDepthM-w.left],w.bottom-.10,w.top+.10)});
+   const shift=rects.exclusions.map(e=>({...e,bounds:{...e.bounds,y0:e.bounds.y0+y,y1:e.bounds.y1+y}}));
+   return relocateTwoFloorFixtures(input,owner,stage[level],rects,[...base,...shift],level);
  }
  if(programme?.layout==="circulation-rects"){
   if(shell.storeys!==1||shell.stairs.length||programme.partitions.some(p=>!meshContainsLeaf(input.packet,p.doorKey)))return [];
@@ -818,4 +837,48 @@ function relocateRectangularDressing(input:GenericHomeDressingInput,owner:Generi
    out.push(...more);
  }
  return enrichRectangularDressing(input,owner,panels,program,base,out);
+}
+
+/** One physical floor's static descriptor migration. Shared art IDs/recipes
+ * survive; actual slab rectangles, window/stair/door sweeps, and separately
+ * measured local route veto unsafe admission. No upper floor mesh or render
+ * objects are emitted by this planner. */
+function relocateTwoFloorFixtures(input:GenericHomeDressingInput,owner:GenericHomeStamp,
+ panels:readonly {rect:Rect;key:string;lift:number}[],program:NonNullable<ReturnType<typeof rectangularCirculationBounds>>,
+ base:readonly DressingExclusion[],level:number):readonly GenericHomeDressingReceipt[]{
+ const {packet:p,source,inventory,relocation}=input,plan=level===0?p.shell.roomPlan:p.shell.upperRoomPlan,y=p.shell.floors[level].yM,roof=y+p.shell.clearHeightM,out:GenericHomeDressingReceipt[]=[];
+ if(!plan||!inventory||!relocation||relocation.length>5||relocation.some(r=>r.storey!==level||r.recipe.anchor!=="ground-center"))return [];
+ const areas=program.rooms.map((r,i)=>({...r,purpose:plan.rooms[i].purpose}));
+ const priority=(kind:ResidenceDressingKind,purpose:typeof areas[number]["purpose"])=>kind==="trestle-table"||kind==="carved-chair"||kind==="low-stool"?(purpose==="shared-living"?5:0):
+   kind==="sleeping-pallet"?(purpose==="sleeping"?5:0):kind==="washstand"?(purpose==="wash"?5:purpose==="sleeping"?3:0):
+   purpose==="storage"||purpose==="trade-storage"||purpose==="tool-storage"?5:purpose==="shared-living"?2:0;
+ const place=(part:typeof areas[number],kind:ResidenceDressingKind,old?:GenericHomeDressingReceipt)=>{
+   if(out.filter(r=>r.roomKey===part.id).length>=4)return;
+   const recipe=old?.recipe??residenceDressingRecipe(kind,residenceCondition(source.interiorId)),rect=part.rect,token={roomKey:part.id,storey:level},zone=recipe.zones[0];
+   const room:DressingRoom={key:part.id,storey:level,bounds:physicalVolume(rect,y,roof),zones:[zone],condition:recipe.condition};
+   const proof=panels.map(s=>({...s,rect:clip(s.rect,rect)})).filter(s=>goodRect(s.rect));
+   const supports:DressingSupport[]=proof.map(s=>({...token,key:s.key,kind:"floor",y,contact:physicalVolume(s.rect,y,roof)}));
+   const slots:DressingSlot[]=[];
+   for(const [i,a] of [.16,.84,.35,.65,.5].entries())for(const [j,b] of [.17,.83,.35,.65,.5].entries()){
+     const x=rect[0]+a*(rect[2]-rect[0]),z=rect[1]+b*(rect[3]-rect[1]),panel=proof.find(q=>contains(q.rect,[x,z,x,z]));if(!panel)continue;
+     for(const direction of [0,1] as const)slots.push({...token,key:`two-floor-rehome/${kind}/${i}/${j}/${direction}`,supportKey:panel.key,zone,allowed:[kind],x,y,z,direction,priority:20-i-j});
+   }
+   const route:DressingExclusion[]=[],door=plan.partitions.find(q=>q.rooms[1]===part.id);
+   if(door){const mid=(door.opening.left+door.opening.right)/2;route.push({kind:"passage",bounds:physicalVolume([door.z-1.75,mid-.38,door.z+.39,mid+.38],y,roof)});}
+   const extra:DressingExclusion[]=[...inventory.fixtures,...out.map(r=>r.bounds)].map(bounds=>({kind:"fixture",bounds}));
+   const [row]=planResidenceThemedDressing({seed:owner.seed,interiorId:owner.interiorId,room,supports,anchors:slots,limit:1,exclusions:[...base,...route,...extra]});if(!row)return;
+   const lift=proof.find(q=>q.key===row.supportKey)?.lift;if(lift===undefined||row.recipe.variantId!==recipe.variantId)return;
+   const [x,a,z]=row.centerM,sceneCenterM=[x,a+lift,z] as const;
+   return {...row,...(old?{id:old.id,slotKey:old.slotKey}:{}),owner,sceneCenterM,worldCenter:p.placement.toWorld(x,z,a+lift),worldFront:p.placement.toWorld(x+Math.sin(row.yawRad),z+Math.cos(row.yawRad),a+lift)};
+ };
+ for(const old of [...relocation].sort((a,b)=>Number(b.recipe.key==="sleeping-pallet")-Number(a.recipe.key==="sleeping-pallet"))){let row:GenericHomeDressingReceipt|undefined;
+   const choices=[...areas].sort((a,b)=>priority(old.recipe.key,b.purpose)-priority(old.recipe.key,a.purpose)||Number(out.some(q=>q.roomKey===a.id))-Number(out.some(q=>q.roomKey===b.id)));
+   for(const part of choices){if(old.recipe.key==="sleeping-pallet"&&part.purpose!=="sleeping")continue;row=place(part,old.recipe.key,old);if(row)break;}
+   if(!row)return [];out.push(row);
+ }
+ for(const part of areas){if(out.some(q=>q.roomKey===part.id))continue;
+   const kinds:ResidenceDressingKind[]=part.purpose==="sleeping"?["sleeping-pallet","travel-trunk"]:part.purpose==="wash"?["washstand","low-stool"]:part.purpose==="tool-storage"?["hearth-tool-basket","travel-trunk"]:part.purpose==="shared-living"?["trestle-table","low-stool"]:["food-hutch","travel-trunk"];
+   let row:GenericHomeDressingReceipt|undefined;for(const k of kinds){row=place(part,k);if(row)break;}if(!row)return [];out.push(row);
+ }
+ return out;
 }

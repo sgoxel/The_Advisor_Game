@@ -12,7 +12,8 @@ export function residenceDressingRooms(packet:Pick<Packet,"shell">,interiorId:st
  const {shell}=packet,outer=shell.floors[0]?.panels[0];if(!interiorId||!outer||shell.floors.length>(shell.fortificationRoomPlans?5:3))return [];
  const result:ResidenceDressingStreamRoom[]=shell.fortificationRoomPlans?
     shell.fortificationRoomPlans.flatMap((p,level)=>p.rooms.map(r=>({key:r.id,storey:level,rect:[r.lateral![0],r.near,r.lateral![1],r.far] as const,
-      floorYM:shell.floors[level].yM}))):shell.upperRoomPlan?
+      floorYM:shell.floors[level].yM}))):shell.roomPlan?.layout==="circulation-rects"&&shell.upperRoomPlan?.layout==="circulation-rects"?
+    [shell.roomPlan,shell.upperRoomPlan].flatMap((p,level)=>p.rooms.map(r=>({key:r.id,storey:level,rect:[r.lateral![0],r.near,r.lateral![1],r.far] as const,floorYM:shell.floors[level].yM}))):shell.upperRoomPlan?
     [{key:interiorId+"/FLOOR/0/OPEN-HALL",storey:0,rect:outer,floorYM:0},
      ...shell.upperRoomPlan.rooms.map(r=>({key:r.id,storey:1,rect:[r.lateral![0],r.near,r.lateral![1],r.far] as const,
       floorYM:shell.floors[1].yM,...(r.id.endsWith("/OPEN-HALL")?{preferredLantern:[0,(outer[1]+outer[3])*.5] as const}:{})}))]:

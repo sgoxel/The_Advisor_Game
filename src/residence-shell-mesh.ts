@@ -84,8 +84,10 @@ export function buildResidenceShellMesh(
      box(x0,0,z0,x,shell.ceiling.yM,z,WALL);
    }
    const w=shell.floors[0].panels[0][2],divider=shell.roomPlan?.divider;
-   if(divider)box(divider[0],0,divider[1],divider[2],shell.ceiling.yM,divider[3],WALL);
-   for(const wall of shell.roomPlan?.solidWalls??[])box(wall[0],0,wall[1],wall[2],shell.ceiling.yM,wall[3],WALL);
+   const firstRoof=shell.floors[1]?shell.floors[1].yM-shell.slabThicknessM:shell.ceiling.yM;
+   if(divider)box(divider[0],0,divider[1],divider[2],firstRoof,divider[3],WALL);
+   for(const wall of shell.roomPlan?.solidWalls??[])box(wall[0],0,wall[1],wall[2],firstRoof,wall[3],WALL);
+   if(shell.upperRoomPlan?.solidWalls?.length&&shell.floors[1])for(const wall of shell.upperRoomPlan.solidWalls)box(wall[0],shell.floors[1].yM,wall[1],wall[2],shell.ceiling.yM,wall[3],WALL);
    for(const [level,programme] of (shell.fortificationRoomPlans??[]).entries()){
      const floor=shell.floors[level],next=shell.floors[level+1],roof=next?next.yM-shell.slabThicknessM:shell.ceiling.yM;
      for(const wall of programme.solidWalls??[])box(wall[0],floor.yM,wall[1],wall[2],roof,wall[3],WALL);

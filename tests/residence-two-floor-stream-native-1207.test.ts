@@ -146,9 +146,9 @@ for(const site of sites)test("stock two-floor independent native furnishings "+s
  travel("right",q=>q.feet.x<=.02);travel("back",q=>q.feet.z<-.7&&q.grounded);
  assert.equal(stream.evidence().generated.length,2);
  // The bounded admitted owners get one actual upstairs private sleeping
- // room, not an invented six-room house. All other stock owners remain stock.
+ // room, not an invented six-room house. Ordinary eligible nonpilot owners use separate measured circulation.
  const candidate=buildResidenceTileShell(tile,WORLD_SEED,source,{outsideY:sample(-.2),insideY:sample(.2)},{groundFloorRenderLiftM:.035,layoutFacts:{identity}})!;
- if(site.role==="noble"){assert.equal(candidate.shell.upperRoomPlan,undefined);return;}
+ if(site.role==="noble"){assert.equal(candidate.shell.roomPlan?.rooms.length,3);assert.equal(candidate.shell.upperRoomPlan?.rooms.length,3);assert(candidate.replannedDressing);return;}
  assert(stockUpperPrivatePilot(WORLD_SEED,source,tile));
  assert(!stockUpperPrivatePilot("foreign-seed",source,tile));
  assert(!stockUpperPrivatePilot(WORLD_SEED,{...source,interiorId:"foreign"},tile));
