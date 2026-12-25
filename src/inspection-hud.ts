@@ -39,7 +39,7 @@ export function mountInspectionHud(seed:string){
     const d=wrapHeading(degree),tick=doc.createElement("span");
     tick.className="inspection-compass-tick";
     tick.style.left=`${(degree+180)/RULER_TRACK_SPAN*100}%`;
-    if(d%45===0||d%30===0){tick.classList.add("major");tick.textContent=headingLabel(d);}
+    if(d%45===0||d%30===0){tick.classList.add("major");if(d%45===0)tick.classList.add("cardinal");tick.textContent=headingLabel(d);}
     track.append(tick);
   }
   ruler.append(track);
@@ -48,7 +48,8 @@ export function mountInspectionHud(seed:string){
   const heading=doc.createElement("div");heading.className="inspection-heading";
   const position=doc.createElement("div");position.className="inspection-position";
   const identity=doc.createElement("div");identity.className="inspection-seed";identity.textContent=`SEED ${seed}`;
-  root.append(heading,position,identity);doc.body.append(root);
+  root.append(heading,position,identity);
+  (doc.querySelector(".masthead")??doc.body).append(root);
   let lastPose:InspectionPose|undefined,lastFrame:LocalRenderFrame|undefined,lastRebase=-1,
     lastHeading=-1,lastHeadingLabel="",lastPosition="";
   return {

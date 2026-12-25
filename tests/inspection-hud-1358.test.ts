@@ -55,3 +55,15 @@ test("FPS navigation mounts once from live pose and never consumes pointer input
   assert.match(css,/#inspection-navigation-hud \{[^}]*pointer-events: none;/);
   assert.doesNotMatch(src,/addEventListener|onclick|tabIndex|requestPointerLock|\.innerHTML/);
 });
+
+test("FPS compact masthead preserves the single passive compass, date/time and actual 44px control targets",()=>{
+  const css=readFileSync(new URL("../src/style.css",import.meta.url),"utf8");
+  const src=readFileSync(new URL("../src/inspection-hud.ts",import.meta.url),"utf8");
+  assert.match(src,/doc.querySelector\("\.masthead"\)\?\?doc.body/);
+  assert.match(css,/body\.inspection-mode \.masthead \{[^}]*top: calc\(4px \+ env\(safe-area-inset-top\)\)[^}]*pointer-events: none;/);
+  assert.match(css,/body\.inspection-mode \.masthead > :is\(button,a\) \{ pointer-events: auto;/);
+  assert.match(css,/body\.inspection-mode #region-panel\.minimized #toggle-region-panel \{[^}]*min-width: 44px; min-height: 44px;/);
+  assert.match(css,/#inspection-navigation-hud \{[^}]*width: 168px;[^}]*font: 600 8px\/1.15/);
+  assert.match(css,/\.inspection-position,\.inspection-seed \{[^}]*overflow-wrap: anywhere; font-size: 8px;/);
+  assert.match(css,/@media \(max-width: 380px\) \{[^]*?#build-badge \{ position: absolute;/);
+});

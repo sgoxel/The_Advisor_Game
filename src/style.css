@@ -2177,43 +2177,94 @@ body.inspection-mode :is(.bottom-bar, #focus-coordinates, #compass, #label-leade
   visibility: hidden;
 }
 
-/* A passive FPS-only heading strip: no gesture or keyboard target. */
+/* FPS display only: one compact, safe-inset top row. Existing buttons retain
+   real 44px hit targets; titles/decoration stay in the normal map header. */
+body.inspection-mode .masthead {
+  position: fixed; top: calc(4px + env(safe-area-inset-top));
+  left: calc(52px + env(safe-area-inset-left)); right: calc(4px + env(safe-area-inset-right));
+  display: flex; align-items: center; justify-content: center; gap: 3px;
+  pointer-events: none;
+}
+body.inspection-mode .masthead > :is(button,a) { pointer-events: auto; margin: 0; }
+body.inspection-mode .masthead > :is(.crest,.masthead-title,.live) { display: none; }
+body.inspection-mode #region-panel.minimized {
+  position: fixed; top: calc(4px + env(safe-area-inset-top)); left: calc(4px + env(safe-area-inset-left));
+  width: 44px; height: 44px; max-width: none; padding: 0; border: 0;
+  background: transparent; box-shadow: none; z-index: 4;
+}
+body.inspection-mode #region-panel.minimized #toggle-region-panel {
+  width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; margin: 0;
+}
+body.inspection-mode #region-panel:not(.minimized) { top: calc(58px + env(safe-area-inset-top)); z-index: 4; }
+body.inspection-mode .masthead :is(#header-help,.dialogue-map-link,#graphics-settings-button) {
+  flex: 0 0 44px; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0;
+}
+body.inspection-mode .masthead #header-help { order: 0; }
+body.inspection-mode .masthead #build-badge {
+  order: 1; flex: 0 0 auto; box-sizing: border-box; min-width: 44px; min-height: 44px;
+  display: inline-flex; align-items: center; justify-content: center; padding: 0 4px;
+  font-size: 8px; letter-spacing: 0;
+}
+body.inspection-mode .masthead #build-badge[hidden] { display: none; }
+body.inspection-mode .masthead #protagonist-chip { order: 2; flex: 0 1 auto; max-width: 128px; min-width: 44px; min-height: 44px; font-size: 9px; padding: 0 6px; }
+body.inspection-mode .masthead .protagonist-chip-label { display: none; }
+body.inspection-mode .masthead .dialogue-map-link { order: 3; }
+body.inspection-mode .masthead .world-clock {
+  order: 5; flex: 0 0 70px; box-sizing: border-box; min-width: 0; min-height: 44px;
+  padding: 2px 3px; gap: 0; justify-content: center; text-align: center;
+}
+body.inspection-mode .masthead .world-clock :is(time,.eyebrow,.local-time) {
+  font: 600 8px/1.15 system-ui,sans-serif; letter-spacing: 0; margin: 0; white-space: normal; overflow-wrap: anywhere;
+}
+body.inspection-mode .masthead #graphics-settings-button { order: 6; }
+
+/* Passive mini-compass retains every coordinate and full SEED. One fixed
+   track translation, no hit area or new control. */
 #inspection-navigation-hud[hidden], body:not(.inspection-mode) #inspection-navigation-hud { display: none; }
 #inspection-navigation-hud {
-  position: fixed; top: calc(76px + env(safe-area-inset-top)); left: 50%;
-  transform: translateX(-50%); width: min(336px, calc(100vw - 84px));
-  box-sizing: border-box; z-index: 3; pointer-events: none; user-select: none;
-  text-align: center; color: #fff7d8; background: #111c19e8; border: 1px solid #d2c29466;
-  border-radius: 6px; padding: 3px 7px 5px; font: 600 12px/1.25 system-ui, sans-serif;
+  order: 4; position: relative; flex: 0 1 168px; width: 168px; min-width: 0;
+  box-sizing: border-box; pointer-events: none; user-select: none;
+  display: grid; grid-template-columns: minmax(0,1fr) auto;
+  grid-template-areas: "ruler heading" "position position" "seed seed"; align-items: center;
+  column-gap: 2px; text-align: center; color: #fff7d8; background: #111c19e8; border: 1px solid #d2c29466;
+  border-radius: 5px; padding: 2px 3px; font: 600 8px/1.15 system-ui,sans-serif;
   font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px #000;
 }
-.inspection-compass-ruler { position: relative; height: 23px; overflow: hidden; }
+.inspection-compass-ruler { grid-area: ruler; position: relative; height: 14px; overflow: hidden; }
 .inspection-compass-track { position: absolute; left: 50%; top: 0; height: 100%; }
 .inspection-compass-tick {
   position: absolute; top: 0; height: 100%; transform: translateX(-50%); white-space: nowrap;
-  font-size: 10px; font-weight: 600; color: #e1d4ad;
+  font-size: 8px; font-weight: 600; color: #e1d4ad;
 }
 .inspection-compass-tick::after {
-  content: ""; position: absolute; bottom: 1px; left: 50%; height: 4px; width: 1px; background: #e1d4ad;
+  content: ""; position: absolute; bottom: 1px; left: 50%; height: 3px; width: 1px; background: #e1d4ad;
 }
-.inspection-compass-tick.major::after { height: 7px; }
+.inspection-compass-tick.major::after { height: 4px; }
 .inspection-compass-marker {
   position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
-  border-left: 4px solid transparent; border-right: 4px solid transparent; border-bottom: 6px solid #f5e2ae;
+  border-left: 3px solid transparent; border-right: 3px solid transparent; border-bottom: 4px solid #f5e2ae;
 }
-.inspection-heading { color: #fff7d8; font-size: 13px; }
-.inspection-position, .inspection-seed { overflow-wrap: anywhere; font-size: 11px; }
-.inspection-seed { color: #e1d4ad; }
-@media (max-height: 500px) {
-  #inspection-navigation-hud { top: calc(57px + env(safe-area-inset-top)); }
-}
-/* Reserve both side-control gutters on narrow portrait phones, including 320px.
-   Long coordinates wrap instead of shrinking or drawing across the Info control. */
-@media (orientation: portrait) and (max-width: 500px) {
-  #inspection-navigation-hud {
-    width: min(336px, calc(100vw - 152px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+.inspection-heading { grid-area: heading; color: #fff7d8; font-size: 9px; white-space: nowrap; }
+.inspection-position,.inspection-seed { min-width: 0; overflow-wrap: anywhere; font-size: 8px; }
+.inspection-position { grid-area: position; }
+.inspection-seed { grid-area: seed; color: #e1d4ad; }
+@media (max-width: 700px) {
+  body.inspection-mode .masthead { justify-content: space-between; }
+  body.inspection-mode .masthead .world-clock { flex-basis: 60px; }
+  /* Secondary campaign identity remains usable when a narrow screen has no
+     room for another 44px target in the primary navigation row. */
+  body.inspection-mode .masthead #protagonist-chip {
+    position: absolute; top: calc(100% + 3px); left: 52px; max-width: 112px;
   }
-  body:has(#region-panel:not(.minimized)) #inspection-navigation-hud { visibility: hidden; }
+}
+@media (max-width: 380px) {
+  body.inspection-mode .masthead #build-badge { position: absolute; top: calc(100% + 3px); left: 0; }
+  #inspection-navigation-hud { flex-grow: 1; }
+}
+@media (max-width: 520px) {
+  /* Retain all 15° marks and cardinal/diagonal labels; the precise numerical
+     heading remains visible in its own cell without crowded tiny labels. */
+  .inspection-compass-tick.major:not(.cardinal) { color: transparent; }
 }
 body:has(dialog[open],[aria-modal="true"]:not([hidden])) #inspection-navigation-hud { visibility: hidden; }
 #inspection-touch[hidden] { display: none; }
