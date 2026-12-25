@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {createTouchInspectionInput,createTouchObjectGesture,touchInspectionPhone} from "../src/inspection-touch.ts";
+import {createTouchInspectionInput,createTouchObjectGesture,touchInspectionPhone,mountTouchInspection,touchLookStart} from "../src/inspection-touch.ts";
 import {stepInspection,lookInspection,lookTouchInspection} from "../src/inspection-locomotion.ts";
 
 test("touch-primary phones only, independent of rotation and pointer lock",()=>{
@@ -91,4 +91,59 @@ test("phone pitch clamps at +/-85 degrees, yaw wraps, and non-finite input is ig
  const input=createTouchInspectionInput();input.stick(.3,-.57);
  const movement=input.sample();lookTouchInspection(cameraOrigin,160,-60);
  assert.deepEqual(input.sample(),movement);
+});
+
+// The actual pointer listeners installed by mountTouchInspection are exercised
+// on a tiny DOM/capture harness. It models browser capture retargeting, not an
+// Android gesture recognizer. Only the real EVPC browser witness can validate
+// hit testing/render timing beyond this event-contract integration test.
+test("portrait actual HUD starts repeated equal swipes on both interior halves, retains capture across controls, and releases correctly",()=>{
+ const owners=new Map<number,FakeElement>();
+ class FakeElement extends EventTarget {
+  hidden=false;id="";className="";textContent="";type="";dataset:Record<string,string>={};style:Record<string,string>={};children:FakeElement[]=[];
+  bounds={left:0,top:0,width:390,height:844,right:390,bottom:844};
+  setAttribute(){} append(...els:FakeElement[]){this.children.push(...els);}
+  getBoundingClientRect(){return this.bounds;}
+  setPointerCapture(id:number){owners.set(id,this);}hasPointerCapture(id:number){return owners.get(id)===this;}
+  releasePointerCapture(id:number){owners.delete(id);}
+ }
+ const canvas=new FakeElement(),body=new FakeElement(),prior=Object.getOwnPropertyDescriptor(globalThis,"document");
+ Object.defineProperty(globalThis,"document",{configurable:true,value:{body,createElement:()=>new FakeElement()}});
+ try{
+  let enabled=true,pose=cameraOrigin;const input=createTouchInspectionInput(),deltas:number[][]=[];
+  const hud=mountTouchInspection(canvas as unknown as HTMLCanvasElement,input,()=>enabled,(dx,dy)=>{deltas.push([dx,dy]);pose=lookTouchInspection(pose,dx,dy);});hud.show(true);
+  const overlay=new FakeElement();
+  const send=(hit:FakeElement,type:string,id:number,x:number,y=300,pointerType="touch")=>{
+   const target=owners.get(id)??hit;target.dispatchEvent(Object.assign(new Event(type,{cancelable:true}),{pointerId:id,pointerType,clientX:x,clientY:y}));
+   if(type==="pointerup"||type==="pointercancel"||type==="lostpointercapture")owners.delete(id);
+  };
+  for(let repeat=0;repeat<4;repeat++){
+   pose=cameraOrigin;deltas.length=0;
+   for(const direction of [1,-1]){
+    const start=direction===1?110:280;assert.equal(start>=195,direction===-1,"historical right-half gate loses every rightward reset");
+    send(canvas,"pointerdown",1,start);assert.equal(owners.get(1),canvas);
+    for(let i=1;i<=8;i++)send(i===4?overlay:canvas,"pointermove",1,start+direction*20*i);
+    send(overlay,"pointerup",1,start+direction*160);assert(!owners.has(1));
+    near(pose.yaw,direction===1?160*.0044:0);
+   }
+   assert.equal(deltas.length,16);assert.deepEqual(deltas.map(q=>q[0]),[...Array(8).fill(20),...Array(8).fill(-20)]);
+  }
+  // A visible UI control remains the hit target for a new touch. Capture is
+  // never stolen from another pointer; loss, cancellation and clear release
+  // the active gesture without a yaw jump from the previous finger.
+  deltas.length=0;send(overlay,"pointerdown",3,120);send(overlay,"pointermove",3,180);assert.equal(deltas.length,0);
+  for(const event of ["pointercancel","lostpointercapture"]){send(canvas,"pointerdown",1,120);send(canvas,"pointerdown",2,270);send(canvas,"pointermove",2,220);assert.equal(deltas.length,0);send(canvas,event,1,120);send(canvas,"pointermove",1,170);assert.equal(deltas.length,0);}
+  send(canvas,"pointerdown",1,120);hud.clear();assert(!owners.has(1));send(canvas,"pointermove",1,200);assert.equal(deltas.length,0);
+  enabled=false;send(canvas,"pointerdown",1,120);assert(!owners.has(1));enabled=true;
+  send(canvas,"pointerdown",1,10);assert(!owners.has(1));send(canvas,"pointerdown",1,380);assert(!owners.has(1));
+  canvas.bounds={left:0,top:0,width:844,height:390,right:844,bottom:390};
+  send(canvas,"pointerdown",1,200);assert(!owners.has(1),"landscape retains right-half start");send(canvas,"pointerdown",1,460);assert.equal(owners.get(1),canvas);send(canvas,"pointermove",1,500);near(deltas[0][0],40);send(canvas,"pointerup",1,500);
+  send(canvas,"pointerdown",1,500,300,"mouse");assert(!owners.has(1),"desktop never captured by touch HUD");
+ }finally{if(prior)Object.defineProperty(globalThis,"document",prior);else Reflect.deleteProperty(globalThis,"document");}
+});
+
+test("portrait clear-canvas starts are symmetric with translated bounds; landscape unchanged",()=>{
+ const b={left:10,width:390,height:844};for(const offset of [0,4,23,24,25,80,145,195])assert.equal(touchLookStart(b,b.left+offset),touchLookStart(b,b.left+b.width-offset));
+ assert(touchLookStart(b,110));assert(touchLookStart(b,290));assert(!touchLookStart(b,15));
+ assert(!touchLookStart({left:0,width:844,height:390},421));assert(touchLookStart({left:0,width:844,height:390},422));
 });
