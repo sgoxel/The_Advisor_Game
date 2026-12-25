@@ -52,7 +52,15 @@ test("actual worker blacksmith "+site.name+" has lawful physical portal and furn
  assert(!sim.residenceCameraAccess(f.ownerId,{...src,sinYaw:src.sinYaw+.01}).ok);
  assert(!sim.residenceCameraAccess(f.ownerId,{...src,halfWidthM:src.halfWidthM+.01}).ok);
  const h=(q:number)=>finalSurfaceAt(src.entranceX-q*src.sinYaw*src.unitsPerMetreX,src.entranceZ-q*src.cosYaw*src.unitsPerMetreZ).surfaceHeight;
- const p=buildResidenceTileShell(tile,seed,src,{outsideY:h(-.2),insideY:h(.2)},{groundFloorRenderLiftM:.035});assert(p);
+ const nativeLeaf=retainResidenceLeaf(data.detail,src.closedLeafDetailRange);assert(nativeLeaf&&nativeLeaf.indices.length===30);
+ const seam={outsideY:h(-.2),insideY:h(.2)};
+ const exterior={tile,sourceId:src.interiorId,serial:1,geometry:nativeLeaf};
+ const options={groundFloorRenderLiftM:.035,preparePhysicsProps:true,nativeExterior:exterior,requireNativeExterior:true};
+ const p=buildResidenceTileShell(tile,seed,src,seam,options);assert(p);
+ for(const stale of [{...exterior,serial:0},{...exterior,sourceId:src.interiorId+"/stale"},
+    {...exterior,tile:{...tile,key:tile.key+"/stale"}},{...exterior,geometry:{...nativeLeaf,indices:nativeLeaf.indices.slice(0,-3)}}])
+   assert.equal(buildResidenceTileShell(tile,seed,src,seam,{...options,nativeExterior:stale}),undefined,"reject stale or malformed native leaf authority");
+
  assert.equal(p.shell.roomPlan?.rooms.length,1);assert.equal(p.shell.roomPlan?.partitions.length,0);assert.equal(p.shell.stairs.length,0);
  const [l,n,r,z]=p.shell.floors[0].panels[0];assert(Math.abs(r-l-12.4)<1e-8&&n===0&&z===11.7);assert.equal(p.shell.clearHeightM,3.88);
  assert.equal(p.shell.forgeFixtures?.length,3);assert.deepEqual(p.shell.forgeFixtures.map(f=>f.kind),["anvil","bench","coal-box"]);assert.equal(p.shell.farmsteadFixtures,undefined);assert(p.shell.forgeFixtures.every(f=>f.box[0]>=l&&f.box[3]<=r&&f.box[2]>1&&f.box[5]<z&&!(f.box[0]<1.5&&f.box[3]>-1.5)));
@@ -127,7 +135,7 @@ test("actual worker blacksmith "+site.name+" has lawful physical portal and furn
  assert.equal(base.clear(approach,a,INSPECTION_BODY),true);assert.equal(base.clear(a,b,INSPECTION_BODY),false);
  const range=src.closedLeafDetailRange;assert.equal(range[1]-range[0],30);
  assert.deepEqual(layers[1].residenceLeaves?.find(x=>x[2]===src.interiorId),[...range,src.interiorId]);
- const leaf=retainResidenceLeaf(data.detail,range);assert(leaf&&leaf.indices.length===30);
+ const leaf=nativeLeaf;assert(leaf.indices.length===30);
  const pivot=frame.sourceToRender(...(()=>{const q=p.placement.toWorld(-p.placement.closedLeaf.widthM*.5,.34);return [q.x,q.z,q.y] as const})());
  const motion=prepareExteriorLeaf(leaf,pivot,frame.patchTransform(tile));
  const walk=buildResidenceWalkContact(p.shell,p.floor.floorY,{project:(x,z,y)=>at(x,z,y),local:(x,z)=>p.placement.fromWorld({...frame.renderToSource(x/M,z/M),y:0})},undefined,true);assert(walk);
@@ -146,7 +154,7 @@ test("actual worker blacksmith "+site.name+" has lawful physical portal and furn
  assert.equal(open.clear(b,a,INSPECTION_BODY),true,"return through same physical door");
  for(const q of [a,b,at(0,6),at(0,8)])assert(open.ground(q.x,q.z,INSPECTION_BODY.radiusM,p.floor.floorY+.1)?.walkable,"actual support along route");
  assert(residenceDoorReach(src,src.entranceX+.85*src.sinYaw*src.unitsPerMetreX,src.entranceZ+.85*src.cosYaw*src.unitsPerMetreZ)!<1);
- t.diagnostic(JSON.stringify({seed,code:f.code,owner:f.ownerId,door:src.entranceAcrossM,tile:tile.key,floor:[l,n,r,z],fixtures:p.shell.forgeFixtures.length,nativeRingTiles:indices.size,triangles:p.mesh.geometry.indices.length/3,leaf:range,hinge:state.angle,priorOverlapM2:overlap(old),remainingOverlapM2:overlap(next),supportReceipts:p.mesh.supports,ceilingReceipts:p.mesh.ceilingUndersides}));
+ t.diagnostic(JSON.stringify({seed,code:f.code,owner:f.ownerId,door:src.entranceAcrossM,tile:tile.key,floor:[l,n,r,z],fixtures:p.shell.forgeFixtures.length,nativeRingTiles:indices.size,actualExteriorSerial:exterior.serial,staleExteriorRejects:4,triangles:p.mesh.geometry.indices.length/3,leaf:range,hinge:state.angle,priorOverlapM2:overlap(old),remainingOverlapM2:overlap(next),supportReceipts:p.mesh.supports,ceilingReceipts:p.mesh.ceilingUndersides}));
 });
 }
 
