@@ -149,6 +149,14 @@ for(const site of sites)test("stock two-floor independent native furnishings "+s
  // room, not an invented six-room house. Ordinary eligible nonpilot owners use separate measured circulation.
  const candidate=buildResidenceTileShell(tile,WORLD_SEED,source,{outsideY:sample(-.2),insideY:sample(.2)},{groundFloorRenderLiftM:.035,layoutFacts:{identity}})!;
  if(site.role==="noble"){assert.equal(candidate.shell.roomPlan?.rooms.length,3);assert.equal(candidate.shell.upperRoomPlan?.rooms.length,3);assert(candidate.replannedDressing);return;}
+ if(site.name==="Fordhand House"&&WORLD_SEED==="ADVISOR-0126-ALDERWICK"){
+   assert.equal(candidate.shell.roomPlan?.rooms.length,3);assert.equal(candidate.shell.upperRoomPlan?.rooms.length,3);
+   assert(candidate.replannedDressing);assert(rows.every(old=>candidate.replannedDressing!.some(q=>q.id===old.id&&q.recipe.variantId===old.recipe.variantId)));
+   const oldDoor=candidate.shell.upperRoomPlan!.partitions.find(q=>q.doorKey===source.interiorId+"/FLOOR/1/CONNECTION/0-1");
+   assert(oldDoor&&oldDoor.z===-.9&&oldDoor.opening.left===6.15&&oldDoor.opening.right===7.15);
+   assert.deepEqual(candidate.shell.stairs,p.shell.stairs);
+   return; // the exact Fordhand six-room test proves actual four independent leaves, all stairs and glass rays.
+ }
  assert(stockUpperPrivatePilot(WORLD_SEED,source,tile));
  assert(!stockUpperPrivatePilot("foreign-seed",source,tile));
  assert(!stockUpperPrivatePilot(WORLD_SEED,{...source,interiorId:"foreign"},tile));
