@@ -5731,9 +5731,40 @@ async function start() {
   const labelNodes = new Map<string, HTMLElement>();
   const labels = $("map-labels");
   // Presentation-only ambient exchange between nearby rendered residents.
-  const chatter = createAmbientChatter($("ambient-chatter"), { readClock: () => performance.now() });
   const chatterHead = new pc.Vec3(), chatterScreen = new pc.Vec3();
-  let chatterSpeakers: ChatterActor[] = [], lastChatterScan = 0;
+  const chatterOcclusion=new Map<pc.Entity,{code:string;x:number;y:number;z:number;screenX:number;screenY:number;camera:pc.Vec3;visible:boolean}>();
+  const chatterBodyOcclusion=new Map<string,boolean>();
+  let chatterPairMemo:{key:string;clear:boolean}|undefined,lastChatterScan=-Infinity,chatterScanDue=false;
+  const chatter = createAmbientChatter($("ambient-chatter"), {
+    readClock: () => performance.now(),
+    pairVisible:(a,b)=>{
+      const key=[a.code,b.code].sort().join("|");
+      if(chatterPairMemo?.key===key)return chatterPairMemo.clear;
+      if(!chatterScanDue||!camera.camera)return false;
+      // Only the bounded candidate pairs: a visible head above a wall is not sufficient
+      // if the actual painted resident body is hidden behind that wall.
+      const lens=camera.camera,rect=canvas.getBoundingClientRect();
+      const bodyVisible=(p:ChatterActor)=>{
+        const actor=actors.find(v=>v.enabled&&actorResidents.get(v)?.code===p.code&&actorSources.has(v));
+        if(!actor)return false;
+        const known=chatterBodyOcclusion.get(p.code);if(known!==undefined)return known;
+        const head=new pc.Vec3(),middle=new pc.Vec3(),screen=new pc.Vec3();
+        characterVisuals.headPoint(actor,head);middle.lerp(actor.getPosition(),head,.5);lens.worldToScreen(middle,screen);
+        const visible=screen.x>=0&&screen.y>=0&&screen.x<=rect.width&&screen.y<=rect.height&&document.elementFromPoint(rect.left+screen.x,rect.top+screen.y)===canvas&&
+          !solidWorldBlocksTap(screen.x,screen.y,lens.viewMatrix.transformPoint(middle,new pc.Vec3()).z,lens,true);
+        chatterBodyOcclusion.set(p.code,visible);return visible;
+      };
+      let clear=bodyVisible(a)&&bodyVisible(b);
+      if(clear&&inspection){
+        // Current native walls/terrain/open leaves: a narrow chest-level
+        // line is read-only sight validation, not a character walking command.
+        const m=CANONICAL_METRES_PER_SOURCE_UNIT;
+        const inFrame=(p:ChatterActor)=>{const s=renderFrame.renderToSource(p.x/m,p.z/m),v=inspection!.frame.sourceToRender(s.x,s.z);return {x:v.x*m,z:v.z*m,y:(p.y??0)+1.2};};
+        clear=inspection.native.clear(inFrame(a),inFrame(b),{radiusM:.035,heightM:.08})===true;
+      }
+      chatterPairMemo={key,clear};return clear;
+    },
+  });
   let labelFingerprint = "";
   let labelAnchorKey = "";
   let labelMeasurementsDirty = true;
@@ -6597,62 +6628,56 @@ async function start() {
     // Face from the final drawn transform. FPS uses the camera's heading so a
     // close pass cannot swing an upright illustration edge-on.
     if(!deepSurfacePaused)for (const actor of actors) if (actor.enabled) characterVisuals.face(actor, camera, !!inspection);
-    // Nearby people occasionally trade a short line. This is scenery, not a
-    // conversation with the Advisor and never a command or world fact. The
-    // screen scan is throttled; bubbles still follow the cached anchors.
+    // Full candidate/depth scans remain throttled. Once paired, refresh only
+    // the two actual drawn actors every frame: identity, feet, and screen head.
     const chatterNow = performance.now();
     if (projectionTransition <= 0.001 && camera.camera && visibleActors.length > 1) {
-      if (chatterNow - lastChatterScan > 400) {
-        lastChatterScan = chatterNow;
-        chatterSpeakers = [];
-        const lens = camera.camera, rect = canvas.getBoundingClientRect();
-        for (const [actor, source] of visibleActors) {
-          const resident = actorResidents.get(actor);
-          if (!resident || !residentInFrontOfCamera(actor)) continue;
-          characterVisuals.headPoint(actor, chatterHead);
-          lens.worldToScreen(chatterHead, chatterScreen);
-          const screenX = chatterScreen.x + rect.left, screenY = chatterScreen.y + rect.top;
-          if (screenX < 12 || screenX > innerWidth - 12 ||
-              screenY < 100 || screenY > innerHeight - 110) continue;
-          const headX = chatterScreen.x, headY = chatterScreen.y;
-          let visible: boolean | undefined;
-          chatterSpeakers.push({
-            code: resident.code, name: resident.name, role: String(resident.role),
-            x: actor.getPosition().x, z: actor.getPosition().z, screenX, screenY,
-            context: () => {
-              // Resolve the painted position to a real nearby place, not just
-              // the home town of a character who may be travelling elsewhere.
-              const place = places.find((entry) =>
-                (entry.kind === "city" || entry.kind === "village") &&
-                Math.hypot(wrapSourceX(entry.x - source.x), entry.z - source.z) <
-                  (entry.kind === "city" ? metresToSource(760) : metresToSource(300)));
-              return {
-                scene: place ? { id: place.id, settlement: place.name, region: countryOf(place),
-                  kind: place.kind === "city" ? "city" : "village" } : undefined,
-                second: localSecondOfDay(simulationTick, flatToLonLat(source.x, source.z).lon),
-                travelling: resident.travelProgress !== undefined,
-                activity: resident.activity,
-                mood: resident.mood.value,
-                sociability: resident.traits.personality.sociability,
-              };
-            },
-            // Only candidates that could speak run the scene-depth ray, once
-            // per scan. No per-frame GPU picking or extra residents.
-            visible: () => visible ??= (() => {
-              if (!actor.enabled || !hasResidentMesh(actor) || document.elementFromPoint(screenX, screenY) !== canvas) return false;
-              characterVisuals.headPoint(actor, chatterHead);
-              const depth = lens.viewMatrix.transformPoint(chatterHead, chatterScreen).z;
-              return !solidWorldBlocksTap(headX, headY, depth, lens, true);
-            })(),
-          });
-        }
-        // Stable order keeps the pair choice identical between scans.
-        chatterSpeakers.sort((a, b) => a.code.localeCompare(b.code));
+      chatterScanDue=chatterNow-lastChatterScan>400;
+      if(chatterScanDue){lastChatterScan=chatterNow;chatterOcclusion.clear();chatterBodyOcclusion.clear();chatterPairMemo=undefined;}
+      const activeCodes=chatter.activeCodes;
+      const scan=activeCodes.length?visibleActors.filter(([actor])=>activeCodes.includes(actorResidents.get(actor)?.code??"")):
+        chatterScanDue?visibleActors:[];
+      const chatterSpeakers:ChatterActor[]=[];
+      const lens=camera.camera,rect=scan.length?canvas.getBoundingClientRect():undefined,m=CANONICAL_METRES_PER_SOURCE_UNIT;
+      for(const [actor,source] of scan){
+        if(!rect)break;
+        const resident=actorResidents.get(actor);
+        if(!resident||!resident.grounded||resident.indoors||!actor.enabled||!residentInFrontOfCamera(actor))continue;
+        characterVisuals.headPoint(actor,chatterHead);
+        lens.worldToScreen(chatterHead,chatterScreen);
+        const headX=chatterScreen.x,headY=chatterScreen.y,screenX=headX+rect.left,screenY=headY+rect.top;
+        if(screenX<12||screenX>innerWidth-12||screenY<100||screenY>innerHeight-110)continue;
+        const pos=actor.getPosition(),x=pos.x*m,y=pos.y*m,z=pos.z*m,depth=lens.viewMatrix.transformPoint(chatterHead,chatterScreen).z;
+        chatterSpeakers.push({
+          code:resident.code,name:resident.name,role:String(resident.role),x,y,z,screenX,screenY,
+          context:()=>{
+            const place=places.find(entry=>(entry.kind==="city"||entry.kind==="village")&&
+              Math.hypot(wrapSourceX(entry.x-source.x),entry.z-source.z)<(entry.kind==="city"?metresToSource(760):metresToSource(300)));
+            return {scene:place?{id:place.id,settlement:place.name,region:countryOf(place),kind:place.kind==="city"?"city":"village"}:undefined,
+              second:localSecondOfDay(simulationTick,flatToLonLat(source.x,source.z).lon),travelling:resident.travelProgress!==undefined,
+              activity:resident.activity,mood:resident.mood.value,sociability:resident.traits.personality.sociability};
+          },
+          visible:()=>{
+            // Cheap current admission and screen hit are never cached.
+            if(!actor.enabled||actorResidents.get(actor)?.code!==resident.code||!actorSources.has(actor)||!hasResidentMesh(actor)||
+              document.elementFromPoint(screenX,screenY)!==canvas)return false;
+            const known=chatterOcclusion.get(actor),eye=camera.getPosition();
+            if(known&&known.code===resident.code){
+              // Significant movement invalidates stale depth before the next
+              // bounded scan. Cancel instead of showing an orphan reply.
+              return known.visible&&Math.hypot(x-known.x,y-known.y,z-known.z)<=.35&&
+                Math.hypot(screenX-known.screenX,screenY-known.screenY)<=12&&eye.distance(known.camera)*m<=.35;
+            }
+            if(!chatterScanDue)return false;
+            const visible=!solidWorldBlocksTap(headX,headY,depth,lens,true);
+            chatterOcclusion.set(actor,{code:resident.code,x,y,z,screenX,screenY,camera:eye.clone(),visible});return visible;
+          },
+        });
       }
-      chatter.update(chatterNow, simulationTick, chatterSpeakers);
+      chatter.update(chatterNow,simulationTick,chatterSpeakers);
     } else {
-      chatterSpeakers = [];
-      chatter.update(chatterNow, simulationTick, []);
+      chatterOcclusion.clear();chatterBodyOcclusion.clear();chatterPairMemo=undefined;
+      chatter.update(chatterNow,simulationTick,[]);
     }
     // Keep one screen-space marker attached to the actual enabled 3D-world actor.
     // A popup with no rendered, onscreen resident gets no invented world anchor.
@@ -7548,6 +7573,23 @@ async function start() {
             ageMs: Math.round(performance.now() - batch.dispatchedAtMs),
           })),
         };
+      },
+      /** On-demand current active chatter receipt, not a pairing input or a
+       * simulation mutation. The ordinary public witness can check real feet,
+       * painted heads and the exact speaker without guessing from a bubble. */
+      ambientChatterEvidence(){
+        const codes=[...chatter.activeCodes],m=CANONICAL_METRES_PER_SOURCE_UNIT,rect=canvas.getBoundingClientRect();
+        const pair=codes.flatMap(code=>{
+          const actor=actors.find(a=>a.enabled&&actorResidents.get(a)?.code===code&&actorSources.has(a));
+          if(!actor||!camera.camera)return [];
+          const resident=actorResidents.get(actor)!,pos=actor.getPosition(),head=new pc.Vec3(),screen=new pc.Vec3();
+          characterVisuals.headPoint(actor,head);camera.camera.worldToScreen(head,screen);
+          return [{code,name:resident.name,grounded:resident.grounded,indoors:resident.indoors,drawable:hasResidentMesh(actor),
+            physical:{x:pos.x*m,y:pos.y*m,z:pos.z*m},head:{x:screen.x+rect.left,y:screen.y+rect.top},source:actorSources.get(actor)}];
+        });
+        const bubble=document.querySelector<HTMLElement>("#ambient-chatter .chat-bubble:not([hidden])");
+        return {codes,pair,mounted:chatter.mounted,...chatter.presentation,speakerCode:bubble?.dataset.speakerCode??null,body:bubble?.textContent??null,
+          nativePairClear:inspection?chatterPairMemo?.clear??null:null};
       },
       /** Read-only: every actor currently drawn, beside its authoritative
        * Simulation state at this Fantasy Time. The single source of truth for

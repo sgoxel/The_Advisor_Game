@@ -88,6 +88,10 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S006-005-002 — Walk at real pace inside the player’s buffered focus area ([#941](https://github.com/sgoxel/The_Advisor_Game/issues/941))
 - WP-S006-005-003 — Move animals at natural speeds within the player’s buffered focus area ([#943](https://github.com/sgoxel/The_Advisor_Game/issues/943))
 
+### Ambient conversations
+
+#### [WP-S006-007-001 — Keep ambient NPC conversations paired with physically present residents](https://github.com/sgoxel/The_Advisor_Game/issues/1349)
+
 ## STAGE S007 — World Visuals, Vegetation & Atmosphere
 
 ### World models & character art
