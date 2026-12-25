@@ -1,6 +1,6 @@
 import {verifyRetainedResidenceRoutes} from "./residence-layout-admission.ts";
-import {chooseSeededResidenceLayout,seededResidenceLayoutPilot,eligibleSeededResidenceLayout,seededResidenceMigrationCandidates,HEARTHBROOK_FURNISHED_HOME,type ResidenceLayoutFacts} from "./residence-seeded-layout.ts";
-import {planGenericHomeDressing,verifyIronleyCompactHost,type RetainedResidenceFixture} from "./residence-dressing-generic.ts";
+import {chooseSeededResidenceLayout,seededResidenceLayoutPilot,eligibleSeededResidenceLayout,seededResidenceMigrationCandidates,eligibleResidenceLayoutRecovery,seededResidenceRecoveryCandidates,HEARTHBROOK_FURNISHED_HOME,type ResidenceLayoutFacts} from "./residence-seeded-layout.ts";
+import {planGenericHomeDressing,verifyIronleyCompactHost,type RetainedResidenceFixture,type GenericHomeDressingReceipt} from "./residence-dressing-generic.ts";
 import {IRONLEY_COMPACT_ACTOR,IRONLEY_COMPACT_HOME,IRONLEY_COMPACT_SEED,IRONLEY_COMPACT_TILE,planUpperPrivateRoom} from "./residence-room-plan.ts";
 import { LocalRenderFrame } from "./render-frame.ts";
 import { buildResidenceEntryFloor } from "./residence-entry-floor.ts";
@@ -41,6 +41,7 @@ export type ResidenceTileShellPacket=Readonly<{
  physicsProps:ReturnType<typeof planMillwellPhysicsProps>|undefined;
  livedIn:ReturnType<typeof planMillwellLivedIn>;
  retainedDressing?:readonly RetainedResidenceFixture[];
+ replannedDressing?:readonly GenericHomeDressingReceipt[];
 }>;
 
 /** Certify the native fortification once through the same owner/source
@@ -165,6 +166,23 @@ export function buildResidenceTileShell(
         const preserved=planGenericHomeDressing({...input,packet:candidate});
         if(originals.every(old=>preserved.some(r=>r.id===old.id&&r.recipe.variantId===old.recipe.variantId&&r.centerM.every((v,i)=>Math.abs(v-old.centerM[i])<.001)))&&
           roomPlan.rooms.every(room=>preserved.some(r=>r.roomKey===room.id))&&verifyRetainedResidenceRoutes(candidate,preserved))return candidate;
+      }
+    }
+  }
+  // General ordinary 1F recovery: existing successful pilots and exact-pose
+  // migrations above keep identity and layout. Here only noninteractive
+  // stock furniture can move; preserve each semantic receipt, incl. real rack.
+  if(!livedIn&&!physicsProps?.length&&!seededResidenceLayoutPilot(campaignSeed,source,tile.key)&&
+    eligibleResidenceLayoutRecovery(campaignSeed,source,tile)&&identity&&identity.code===source.ownerId&&identity.homeOwner===identity.code&&source.interiorId.endsWith("/"+identity.homeBuilding)){
+    const feature=featuresFor(tile).find(f=>f.code===source.interiorId&&f.kind==="residence");
+    if(feature&&!feature.fpsSupplement&&!feature.shop&&!feature.service){
+      const stamp={tileKey:tile.key,seed:campaignSeed,interiorId:source.interiorId,serial:1},access={ok:true as const,scope:"camera-only" as const,actor:identity.code,home:identity.homeBuilding,portal:identity.homeBuilding+"/ENTRANCE"};
+      const input={tile,source,installed:stamp,opened:stamp,access,inventory:{stamp,complete:true as const,fixtures:[]}};
+      const originals=planGenericHomeDressing({...input,packet:baseline}),storage=originals.some(r=>r.recipe.key==="food-hutch"||r.recipe.key==="kitchen-rack");
+      for(const roomPlan of seededResidenceRecoveryCandidates(campaignSeed,source,plan.floor.halfWidthM,plan.floor.depthM,stock.clearHeightM,options.layoutFacts,storage)){
+        const shell={...stock,roomPlan},mesh=shellMesh(shell);if(!mesh||mesh.roomLeaves.length!==roomPlan.partitions.length||!mesh.roomLeaves.every(r=>r.end-r.start===36))continue;
+        const candidate={...baseline,shell,mesh},fixtures=planGenericHomeDressing({...input,packet:candidate,relocation:originals});
+        if(new Set(fixtures.map(r=>r.id)).size===fixtures.length&&originals.every(old=>fixtures.some(q=>q.id===old.id&&q.recipe.variantId===old.recipe.variantId))&&roomPlan.rooms.every(r=>fixtures.some(q=>q.roomKey===r.id))&&verifyRetainedResidenceRoutes(candidate,fixtures))return {...candidate,replannedDressing:fixtures};
       }
     }
   }

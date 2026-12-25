@@ -36,6 +36,8 @@ export type GenericHomeDressingInput=Readonly<{
  roomKeys?:ReadonlySet<string>;
  /** Canonical resident identity from the authorized native owner. */
  layoutFacts?:ResidenceLayoutFacts;
+ /** Internal preflight only: stock semantic fixture receipts to relocate. */
+ relocation?:readonly GenericHomeDressingReceipt[];
 }>;
 export type GenericHomeDressingReceipt=ResidenceDressingPlacement & Readonly<{
  visual?:typeof BRIAR_ROUND_STOOL_VISUAL;
@@ -217,6 +219,13 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
   if(!rects)return [];
   const exterior=exclusionsAroundCuts(source,{...shell,roomPlan:undefined},outer,0,0,shell.clearHeightM).filter(e=>e.kind!=="passage");
   if(owner.interiorId===HEARTHBROOK_FURNISHED_HOME)return hearthbrookFurnishedDressing(input,owner,frame,stage[0][0],rects,[...exterior,...rects.exclusions]);
+  if(p.replannedDressing){
+    // Certified immutable near-home descriptor; actual GPU receipt still needs
+    // matching opened/installed/access stamps and only the requested room.
+    if(inventory.fixtures.length)return [];
+    return p.replannedDressing.filter(r=>!input.roomKeys||input.roomKeys.has(r.roomKey)).map(r=>({...r,owner}));
+  }
+  if(input.relocation)return relocateRectangularDressing(input,owner,frame,stage[0],rects,[...exterior,...rects.exclusions]);
   if(p.retainedDressing)return retainedRectangularDressing(input,owner,stage[0],rects,[...exterior,...rects.exclusions],p.retainedDressing);
   return rectangularDressing(input,owner,stage[0],rects,[...exterior,...rects.exclusions]);
  }
@@ -742,4 +751,66 @@ function hearthbrookFurnishedDressing(input:GenericHomeDressingInput,owner:Gener
  // support and historical receipt before exposing only the requested room.
  const enriched=enrichRectangularDressing(input,owner,[measured],program,base,out);
  return input.roomKeys?enriched.filter(r=>input.roomKeys!.has(r.roomKey)):enriched;
+}
+
+/** Adapt generated, noninteractive stock fixtures to the new room ownership.
+ * Existing IDs and semantic recipes survive; only their measured support and
+ * pose may change. A rack requires a real uninterrupted emitted wall face.
+ * This is used only after the older exact-pose migration has declined. */
+function relocateRectangularDressing(input:GenericHomeDressingInput,owner:GenericHomeStamp,frame:LocalRenderFrame,
+ panels:readonly {rect:Rect;key:string;lift:number}[],program:NonNullable<ReturnType<typeof rectangularCirculationBounds>>,
+ base:readonly DressingExclusion[]):readonly GenericHomeDressingReceipt[]{
+ const {packet:p,source,inventory,relocation}=input,plan=p.shell.roomPlan,roof=p.shell.clearHeightM,out:GenericHomeDressingReceipt[]=[];
+ if(!plan||!inventory||!relocation||relocation.length>4||new Set(relocation.map(r=>r.id)).size!==relocation.length)return [];
+ const areas=program.rooms.map((r,i)=>({...r,purpose:plan.rooms[i].purpose}));
+ const toReceipt=(row:ResidenceDressingPlacement,old:GenericHomeDressingReceipt, lift:number)=>{const [x,y,z]=row.centerM,sceneCenterM=[x,y+lift,z] as const;
+   return {...row,id:old.id,slotKey:old.slotKey,owner,sceneCenterM,worldCenter:p.placement.toWorld(x,z,y+lift),worldFront:p.placement.toWorld(x+Math.sin(row.yawRad),z+Math.cos(row.yawRad),y+lift)};};
+ const extras=():DressingExclusion[]=>[...inventory.fixtures,...out.map(r=>r.bounds)].map(bounds=>({kind:"fixture",bounds}));
+ const priority=(kind:ResidenceDressingKind,purpose:typeof areas[number]["purpose"])=>kind==="travel-trunk"?(purpose==="shared-living"?4:purpose==="sleeping"?3:0):
+   kind==="washstand"?(purpose==="wash"?4:purpose==="sleeping"?3:0):purpose==="storage"||purpose==="trade-storage"?4:purpose==="tool-storage"?3:0;
+ const roomOrder=(kind:ResidenceDressingKind)=>[...areas].sort((a,b)=>priority(kind,b.purpose)-priority(kind,a.purpose)||Number(out.some(r=>r.roomKey===a.id))-Number(out.some(r=>r.roomKey===b.id)));
+ for(const old of relocation){
+   if(old.recipe.anchor!=="ground-center"&&old.recipe.key!=="kitchen-rack")return [];
+   let grant:GenericHomeDressingReceipt|undefined;
+   for(const part of roomOrder(old.recipe.key)){
+     const token={roomKey:part.id,storey:0},zone=old.recipe.zones[0],rect=part.rect;
+     if(old.recipe.anchor==="ground-center"){
+       const room:DressingRoom={key:part.id,storey:0,bounds:physicalVolume(rect,0,roof),zones:[zone],condition:old.recipe.condition};
+       const proof=panels.map(s=>({...s,rect:clip(s.rect,rect)})).filter(s=>goodRect(s.rect));
+       const supports:DressingSupport[]=proof.map(s=>({...token,key:s.key,kind:"floor",y:0,contact:physicalVolume(s.rect,0,roof)}));
+       const slots:DressingSlot[]=[];
+       for(const [i,a] of [.24,.76,.40,.60,.50].entries())for(const [j,b] of [.20,.80,.38,.62,.50].entries()){
+         const x=rect[0]+a*(rect[2]-rect[0]),z=rect[1]+b*(rect[3]-rect[1]),panel=proof.find(q=>contains(q.rect,[x,z,x,z]));if(!panel)continue;
+         for(const direction of [1,3] as const)slots.push({...token,key:`rehome/${i}/${j}/${direction}`,supportKey:panel.key,zone,allowed:[old.recipe.key],x,y:0,z,direction,priority:10-j-i});
+       }
+       const [row]=planResidenceThemedDressing({seed:owner.seed,interiorId:owner.interiorId,room,supports,anchors:slots,limit:1,exclusions:[...base,...extras()]});
+       if(row){const lift=proof.find(q=>q.key===row.supportKey)?.lift;if(lift!==undefined)grant=toReceipt(row,old,lift);}
+     }else{
+       const faces:Array<{l:number;r:number;plane:number;host:Rect}>=[];
+       for(const wall of plan.solidWalls??[])faces.push({l:wall[0],r:wall[2],plane:wall[3],host:wall});
+       for(const d of plan.partitions)if((d.axis??"z")==="z"&&d.span){const host:Rect=[d.span[0],d.z-.06,d.span[1],d.z+.06];faces.push({l:d.span[0],r:d.opening.left,plane:d.z+.06,host},{l:d.opening.right,r:d.span[1],plane:d.z+.06,host});}
+       for(const face of faces){
+         if(Math.abs(rect[1]-face.plane)>.012||face.r-face.l<old.recipe.sizeM[0]+.10)continue;
+         let found=false;for(let i=0;i+6<=p.mesh.geometry.indices.length;i+=6)if(verifiedWallFace(p,frame,i,face.l,face.r,face.plane,roof)){found=true;break;}if(!found)continue;
+         const l=Math.max(rect[0],face.l+.015),r=Math.min(rect[2],face.r-.015),half=old.recipe.sizeM[0]/2;if(r-l<2*half+.10)continue;
+         const key="rehome-wall/"+face.plane+"/"+face.l,room:DressingRoom={key:part.id,storey:0,bounds:physicalVolume([rect[0],face.plane,rect[2],rect[3]],0,roof),zones:[zone],condition:old.recipe.condition};
+         const support:DressingSupport={...token,key,kind:"wall",direction:0,plane:face.plane,along0:l,along1:r,y0:0,y1:roof};
+         const slots:DressingSlot[]=[(l+r)/2,l+half+.04,r-half-.04].map((x,i)=>({...token,key:"rehome/rack/"+i,supportKey:key,zone,allowed:[old.recipe.key],x,y:Math.max(1.19,old.recipe.mountHeightM??0),z:face.plane,direction:0,priority:3-i}));
+         const [row]=planResidenceThemedDressing({seed:owner.seed,interiorId:owner.interiorId,room,supports:[support],anchors:slots,limit:1,
+           exclusions:[...base.filter(e=>!(e.kind==="fixture"&&axisEqual([e.bounds.x0,e.bounds.z0,e.bounds.x1,e.bounds.z1],face.host))),...extras()]});
+         if(row){grant=toReceipt(row,old,0);break;}
+       }
+     }
+     if(grant)break;
+   }
+   if(!grant||grant.recipe.variantId!==old.recipe.variantId)return [];
+   out.push(grant);
+ }
+ // Every separate room gets at least one real supported object, even if the
+ // old open/serial plan had fewer fixtures. Existing semantics take priority.
+ for(const part of areas){if(out.some(q=>q.roomKey===part.id))continue;
+   const more=rectangularDressing({...input,roomKeys:new Set([part.id])},owner,panels,program,[...base,...extras()]);if(!more.length)return [];
+   out.push(...more);
+ }
+ return enrichRectangularDressing(input,owner,panels,program,base,out);
 }

@@ -56,6 +56,14 @@ export function verifyRetainedResidenceRoutes(packet:ResidenceTileShellPacket,fi
    angles.set(d.doorKey,startRoomHinge(c.normal,c.plane).target);
    if(world.clear(a,b,INSPECTION_BODY)!==true||world.clear(b,a,INSPECTION_BODY)!==true||!world.ground(b.x,b.z,INSPECTION_BODY.radiusM))return false;
  }
+ // H has a real rear crossbar, not just a decorative topology label. All
+ // leafs closed; body may reach both outer ends and return via common hall.
+ if(plan.style==="H"){
+   angles.clear();const rear=plan.circulation?.at(-1);if(!rear)return false;
+   const z=(rear[1]+rear[3])*.5,way=[start,{x:0,z},{x:rear[0]+.6,z},{x:rear[2]-.6,z},{x:0,z},start];
+   for(let i=1;i<way.length;i++){const a=point(way[i-1].x,way[i-1].z),b=point(way[i].x,way[i].z);
+     if(!world.clear(a,b,INSPECTION_BODY)||!world.clear(b,a,INSPECTION_BODY)||!world.ground(b.x,b.z,INSPECTION_BODY.radiusM))return false;}
+ }
  return true;
 }
 
