@@ -1,3 +1,4 @@
+import {forgePortalEligible} from "./forge-portal.ts";
 import {watchhousePortalEligible} from "./watchhouse-portal.ts";
 import {farmsteadPortalFrame} from "./farmstead-portal.ts";
 import type {ServiceEntrance} from "./settlement-service-entrance.ts";
@@ -52,7 +53,7 @@ export function planInspectionEntry(focus:SourcePoint, features:readonly Shape[]
   if(inside.length===0)return {kind:"open",outside};
   if(inside.length!==1)return {kind:"unavailable"};
   const site=inside[0], f=site.feature, barn=farmsteadPortalFrame(f);
-  if((f.kind!=="residence"&&!barn&&!watchhousePortalEligible(f)&&!(f.kind==="keep"&&(f.code===KEEP_PILOT.id||certifiedChateauOwner(f.code)!==undefined)))||f.entranceX===undefined||f.entranceZ===undefined||
+  if((f.kind!=="residence"&&!barn&&!watchhousePortalEligible(f)&&!forgePortalEligible(f)&&!(f.kind==="keep"&&(f.code===KEEP_PILOT.id||certifiedChateauOwner(f.code)!==undefined)))||f.entranceX===undefined||f.entranceZ===undefined||
     !Number.isFinite(f.entranceX)||!Number.isFinite(f.entranceZ))return {kind:"unavailable"};
 
   // Admit only actual native residence or certified service portal coordinates;

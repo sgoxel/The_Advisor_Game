@@ -1,3 +1,4 @@
+import {forgeFixtures,type ForgeFixture} from "./forge-portal.ts";
 import {watchhouseFixtures,type WatchhouseFixture} from "./watchhouse-portal.ts";
 import {farmsteadFixtures,type FarmsteadFixture} from "./farmstead-portal.ts";
 import {planIronleyCompact,planResidenceRooms,type ResidenceRoomPlan,type RoomPartition} from "./residence-room-plan.ts";
@@ -19,7 +20,7 @@ function panels(width:number,depth:number,hole?:Box):readonly Box[]{
 }
 /** The physical room's load-bearing surfaces only. Door authority belongs to
  * the real facade; this shell never makes, unlocks or moves the exterior leaf. */
-export function planResidenceShell(base:ResidenceEntryPlan, storeys:number, wallHeightM:number,roomProgram?:Readonly<{homeId:string;roomCount?:number;ironleyCompact?:true;watchhouse?:true}>){
+export function planResidenceShell(base:ResidenceEntryPlan, storeys:number, wallHeightM:number,roomProgram?:Readonly<{homeId:string;roomCount?:number;ironleyCompact?:true;watchhouse?:true;forge?:true}>){
  if(!Number.isInteger(storeys)||storeys<1||storeys>3||!Number.isFinite(wallHeightM))return;
  const height=wallHeightM/storeys, {halfWidthM:w,depthM:d,lateral}=base.floor;
  const roomPanels=lateral?[[lateral[0],0,lateral[1],d] as Box]:undefined;
@@ -50,7 +51,8 @@ export function planResidenceShell(base:ResidenceEntryPlan, storeys:number, wall
    walls:base.wallRuns,opening:base.opening,stairs,
    upperRoomPlan:undefined as ResidenceRoomPlan|undefined,
    ...({} as {fortificationRoomPlans?:readonly ResidenceRoomPlan[]}),
-   ...((lateral&&!roomProgram?.watchhouse?{farmsteadFixtures:farmsteadFixtures(lateral[0],lateral[1],d,base.portalKey)}:{}) as {farmsteadFixtures?:readonly FarmsteadFixture[]}),
+   ...((lateral&&!roomProgram?.watchhouse&&!roomProgram?.forge?{farmsteadFixtures:farmsteadFixtures(lateral[0],lateral[1],d,base.portalKey)}:{}) as {farmsteadFixtures?:readonly FarmsteadFixture[]}),
+   ...((lateral&&roomProgram?.forge?{forgeFixtures:forgeFixtures(lateral[0],lateral[1],d)}:{}) as {forgeFixtures?:readonly ForgeFixture[]}),
    ...((lateral&&roomProgram?.watchhouse?{watchhouseFixtures:watchhouseFixtures(lateral[0],lateral[1],d)}:{}) as {watchhouseFixtures?:readonly WatchhouseFixture[]}),roomPlan:lateral&&roomProgram?{rooms:[{id:roomProgram.homeId+"/FLOOR/0/ROOM/0",near:0,far:d,lateral,purpose:roomProgram.watchhouse?"shared-living" as const:"tool-storage" as const}],partitions:[]}:roomProgram?
     (roomProgram.ironleyCompact?planIronleyCompact(roomProgram.homeId,storeys,roomProgram.roomCount,w,d,height-SLAB):undefined)
     ??planResidenceRooms(roomProgram.homeId,storeys,roomProgram.roomCount,w,d,height-SLAB):undefined};

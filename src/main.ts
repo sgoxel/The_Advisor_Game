@@ -2303,7 +2303,7 @@ function reachableResidenceDoor(view:InspectionSession,lockedFarmsteadOnly=false
     for(const source of owner.residenceInteriorSources??[]){
       if(!source.closedLeafDetailRange)continue;
       const d=residenceDoorReach(source,p.x,p.z);
-      if(d===undefined||(nearest&&d>=nearest.distance)||(lockedFarmsteadOnly&&!source.farmsteadInteriorPilot&&!source.watchhouseInteriorPilot))continue;
+      if(d===undefined||(nearest&&d>=nearest.distance)||(lockedFarmsteadOnly&&!source.farmsteadInteriorPilot&&!source.watchhouseInteriorPilot&&!source.forgeInteriorPilot))continue;
       const denied=residenceDoorMode(source)==="denied";
       if(lockedFarmsteadOnly?!denied:denied)continue;
       // Grounded outside approach must be physically clear to the real frame,
@@ -2569,7 +2569,8 @@ function syncResidenceDoorAction(){
   button.hidden=(!target&&!lockedBarn)||Boolean(residenceOpenDraw);
   button.disabled=Boolean(pendingResidenceDoor)||Boolean(lockedBarn);
   if(!button.hidden){
-    const label=lockedBarn?(tileCache.get(lockedBarn.key)?.residenceInteriorSources?.find(s=>s.interiorId===lockedBarn.id)?.watchhouseInteriorPilot?"Watchhouse locked":"Barn locked"):pendingResidenceDoor?"Preparing room…":view.touch?"Open door":"Open door (E)";
+    const lockedSource=lockedBarn?tileCache.get(lockedBarn.key)?.residenceInteriorSources?.find(s=>s.interiorId===lockedBarn.id):undefined;
+    const label=lockedBarn?(lockedSource?.watchhouseInteriorPilot?"Watchhouse locked":lockedSource?.forgeInteriorPilot?"Forge locked":"Barn locked"):pendingResidenceDoor?"Preparing room…":view.touch?"Open door":"Open door (E)";
     if(button.textContent!==label)button.textContent=label;
   }
 }
@@ -2599,7 +2600,7 @@ function tryResidenceOpen(){
       const point=view.frame.renderToSource(x/CANONICAL_METRES_PER_SOURCE_UNIT,z/CANONICAL_METRES_PER_SOURCE_UNIT);
       return shell.placement.fromWorld({...point,y:0});
     },
-  },doorKey=>shell.hinges.get(doorKey)?.state.angle??0,source.hasWindowOpenings===true||source.farmsteadInteriorPilot===true||source.watchhouseInteriorPilot===true,
+  },doorKey=>shell.hinges.get(doorKey)?.state.angle??0,source.hasWindowOpenings===true||source.farmsteadInteriorPilot===true||source.watchhouseInteriorPilot===true||source.forgeInteriorPilot===true,
   shell.physicsProps?.length?bounds=>pilotPropSolids(view,shell.id,shell.serial,bounds):undefined):undefined;
   const fail=(reason:string)=>{const intent={key:shell.key,id:shell.id,serial:shell.serial,frame:view.frame};
     if(sameResidenceIntent(pendingResidenceDoor,intent))failedResidenceDraw={intent,reason};
@@ -2665,11 +2666,11 @@ function tryResidenceOpen(){
     // and stairs only; its known Millwell furnished pack uses its own audit.
     // A new furniture/fixture emitter must supply its real occupancy first.
     const generate=(roomKeys?:ReadonlySet<string>)=>packet.livedIn?residenceDressingRuntime(packet,installed,opened):
-      source.watchhouseInteriorPilot||packet.physicsProps?.length||!access.ok||access.scope!=="camera-only"?[]:
+      source.watchhouseInteriorPilot||source.forgeInteriorPilot||packet.physicsProps?.length||!access.ok||access.scope!=="camera-only"?[]:
         planGenericHomeDressing({tile:owner.tile,packet,source,installed,opened,access,roomKeys,
           layoutFacts:packet.shell.storeys===2&&source.ownerId?{identity:simulation.residentIdentityByCode(source.ownerId)}:undefined,
           inventory:{stamp:installed,complete:true,fixtures:[]}});
-    shell.roomLightAccess=access.ok&&access.scope==="camera-only"||Boolean((source.chateauInteriorPilot||source.watchhouseInteriorPilot)&&residenceOpenDraw.debugOnly);
+    shell.roomLightAccess=access.ok&&access.scope==="camera-only"||Boolean((source.chateauInteriorPilot||source.watchhouseInteriorPilot||source.forgeInteriorPilot)&&residenceOpenDraw.debugOnly);
     shell.dressingStream=(source.keepInteriorPilot||source.chateauInteriorPilot)&&residenceOpenDraw.debugOnly?createKeepFloorDressing(packet,owner.tile,source,()=>debugMode.enabled&&residenceOpenDraw?.id===shell.id&&residenceOpenDraw.serial===shell.serial):createResidenceDressingStream(packet,shell.id,generate,d=>{
       const c=d.worldCenter,q=d.worldFront,u=sourceUnitsPerMetreAt(c.z);
       const variant:0|1=d.recipe.condition==="maintained"?0:1;
