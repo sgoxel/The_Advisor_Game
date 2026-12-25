@@ -1,5 +1,5 @@
-import {planTwoFloorResidenceRooms,fordhandSixRoomPlans} from "./residence-two-floor-layout.ts";
-import {verifyRetainedResidenceRoutes,verifyTwoFloorIndependentRoutes,retainedFixtureClearOfDoorSweep} from "./residence-layout-admission.ts";
+import {planTwoFloorResidenceRooms,fordhandSixRoomPlans,TWO_FLOOR_TRANSFERS} from "./residence-two-floor-layout.ts";
+import {verifyRetainedResidenceRoutes,verifyTwoFloorIndependentRoutes,retainedFixtureClearOfDoorSweep,type ResidenceExteriorProof} from "./residence-layout-admission.ts";
 import {chooseSeededResidenceLayout,seededResidenceLayoutPilot,eligibleSeededResidenceLayout,seededResidenceMigrationCandidates,eligibleResidenceLayoutRecovery,seededResidenceRecoveryCandidates,HEARTHBROOK_FURNISHED_HOME,type ResidenceLayoutFacts} from "./residence-seeded-layout.ts";
 import {planGenericHomeDressing,verifyIronleyCompactHost,type RetainedResidenceFixture,type GenericHomeDressingReceipt} from "./residence-dressing-generic.ts";
 import {IRONLEY_COMPACT_ACTOR,IRONLEY_COMPACT_HOME,IRONLEY_COMPACT_SEED,IRONLEY_COMPACT_TILE,planUpperPrivateRoom} from "./residence-room-plan.ts";
@@ -83,9 +83,16 @@ export function planResidencePrewarmShell(tile:Tile,campaignSeed:string,source:R
 export function buildResidenceTileShell(
   tile:Tile, campaignSeed:string, source:ResidenceInteriorSource,
   seam:Readonly<{outsideY:number;insideY:number}>,
-  options:Readonly<{groundFloorRenderLiftM?:number;preparePhysicsProps?:boolean;layoutFacts?:ResidenceLayoutFacts}>={},
+  options:Readonly<{groundFloorRenderLiftM?:number;preparePhysicsProps?:boolean;layoutFacts?:ResidenceLayoutFacts;nativeExterior?:ResidenceExteriorProof;requireNativeExterior?:boolean}>={},
 ):ResidenceTileShellPacket|undefined {
   if(![tile.minX,tile.minZ,tile.size].every(Number.isFinite)||tile.size<=0||tile.size>8)return;
+  const exterior=options.nativeExterior;
+  if(exterior&&(exterior.tile.key!==tile.key||exterior.tile.size!==tile.size||exterior.tile.minX!==tile.minX||exterior.tile.minZ!==tile.minZ||
+    exterior.sourceId!==source.interiorId||!Number.isSafeInteger(exterior.serial)||exterior.serial<1||
+    !source.closedLeafDetailRange||exterior.geometry.indices.length!==source.closedLeafDetailRange[1]-source.closedLeafDetailRange[0]||
+    exterior.geometry.positions.length%3!==0||!exterior.geometry.positions.length||!exterior.geometry.positions.every(Number.isFinite)||
+    !exterior.geometry.indices.every(i=>i<exterior.geometry.positions.length/3)))return;
+  if(options.requireNativeExterior&&!exterior&&residenceRuntimeLayoutFactsNeeded(campaignSeed,source,tile))return;
   const plan=buildResidenceEntryPlan(campaignSeed,source);
   if(!plan)return;
   const frame=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2);
@@ -198,7 +205,7 @@ export function buildResidenceTileShell(
         const candidate={...baseline,shell,mesh,retainedDressing};
         const preserved=planGenericHomeDressing({...input,packet:candidate});
         if(originals.every(old=>preserved.some(r=>r.id===old.id&&r.recipe.variantId===old.recipe.variantId&&r.centerM.every((v,i)=>Math.abs(v-old.centerM[i])<.001)))&&
-          roomPlan.rooms.every(room=>preserved.some(r=>r.roomKey===room.id))&&verifyRetainedResidenceRoutes(candidate,preserved))return candidate;
+          roomPlan.rooms.every(room=>preserved.some(r=>r.roomKey===room.id))&&verifyRetainedResidenceRoutes(candidate,preserved,exterior))return candidate;
       }
     }
   }
@@ -215,7 +222,7 @@ export function buildResidenceTileShell(
       for(const roomPlan of seededResidenceRecoveryCandidates(campaignSeed,source,plan.floor.halfWidthM,plan.floor.depthM,stock.clearHeightM,options.layoutFacts,storage)){
         const shell={...stock,roomPlan},mesh=shellMesh(shell);if(!mesh||mesh.roomLeaves.length!==roomPlan.partitions.length||!mesh.roomLeaves.every(r=>r.end-r.start===36))continue;
         const candidate={...baseline,shell,mesh},fixtures=planGenericHomeDressing({...input,packet:candidate,relocation:originals});
-        if(new Set(fixtures.map(r=>r.id)).size===fixtures.length&&originals.every(old=>fixtures.some(q=>q.id===old.id&&q.recipe.variantId===old.recipe.variantId))&&roomPlan.rooms.every(r=>fixtures.some(q=>q.roomKey===r.id))&&verifyRetainedResidenceRoutes(candidate,fixtures))return {...candidate,replannedDressing:fixtures};
+        if(new Set(fixtures.map(r=>r.id)).size===fixtures.length&&originals.every(old=>fixtures.some(q=>q.id===old.id&&q.recipe.variantId===old.recipe.variantId))&&roomPlan.rooms.every(r=>fixtures.some(q=>q.roomKey===r.id))&&verifyRetainedResidenceRoutes(candidate,fixtures,exterior))return {...candidate,replannedDressing:fixtures};
       }
     }
   }
@@ -225,9 +232,12 @@ export function buildResidenceTileShell(
   const fordhand=Boolean(upperPilot?.role==="artisan"&&upperPilot.seed==="ADVISOR-0126-ALDERWICK"&&upperRoomPlan&&
     tile.key==="ADVISOR-0126-ALDERWICK/PLANET/v5/F1/L21/1614264/597269/PATCH");
   if((!upperPilot||fordhand)&&!livedIn&&!physicsProps?.length&&eligibleTwoFloorResidenceLayout(campaignSeed,source,tile)&&identity&&options.layoutFacts){
-    const programmes=[0,1,2,3].map(n=>fordhand?
-      fordhandSixRoomPlans(campaignSeed,source,stock,upperRoomPlan,options.layoutFacts!,n):
-      planTwoFloorResidenceRooms(campaignSeed,source,stock,options.layoutFacts!,n)).filter((p):p is NonNullable<typeof p>=>!!p);
+    // Try the native seed's preferred split first, with a fixed bounded set
+    // of supported ground transfer candidates. Only the completed contact
+    // and fitting proof below can authorize an alternative.
+    const programmes=[0,1,2,3].flatMap(n=>fordhand?
+      [fordhandSixRoomPlans(campaignSeed,source,stock,upperRoomPlan,options.layoutFacts!,n)]:
+      TWO_FLOOR_TRANSFERS.map(z=>planTwoFloorResidenceRooms(campaignSeed,source,stock,options.layoutFacts!,n,z))).filter((p):p is NonNullable<typeof p>=>!!p);
     const feature=programmes.length&&featuresFor(tile).find(f=>f.kind==="residence"&&f.code===source.interiorId&&!f.fpsSupplement&&!f.shop&&!f.service);
     if(programmes.length&&feature){
       const stamp={tileKey:tile.key,seed:campaignSeed,interiorId:source.interiorId,serial:1},access={ok:true as const,scope:"camera-only" as const,actor:identity.code,home:identity.homeBuilding,portal:identity.homeBuilding+"/ENTRANCE"};
@@ -240,7 +250,7 @@ export function buildResidenceTileShell(
       for(const programme of programmes){
         const shell={...stock,roomPlan:programme[0],upperRoomPlan:programme[1]},mesh=shellMesh(shell);if(!mesh||mesh.roomLeaves.length!==4||!mesh.roomLeaves.every(r=>r.end-r.start===36))continue;
         const candidate={...baseline,shell,mesh},fixtures=[0,1].map(level=>planGenericHomeDressing({...input,packet:candidate,relocation:old[level],relocationFloor:level}));
-        if(fixtures.every((rows,level)=>new Set(rows.map(r=>r.id)).size===rows.length&&old[level].every(o=>rows.some(r=>r.id===o.id&&r.recipe.variantId===o.recipe.variantId))&&programme[level].rooms.every(r=>rows.some(q=>q.roomKey===r.id))&&(!fordhand||rows.every(r=>programme[level].partitions.every(d=>retainedFixtureClearOfDoorSweep(d,r.bounds,shell.floors[level].yM))))&&verifyTwoFloorIndependentRoutes(candidate,level,rows))){
+        if(fixtures.every((rows,level)=>new Set(rows.map(r=>r.id)).size===rows.length&&old[level].every(o=>rows.some(r=>r.id===o.id&&r.recipe.variantId===o.recipe.variantId))&&programme[level].rooms.every(r=>rows.some(q=>q.roomKey===r.id))&&(!fordhand||rows.every(r=>programme[level].partitions.every(d=>retainedFixtureClearOfDoorSweep(d,r.bounds,shell.floors[level].yM))))&&verifyTwoFloorIndependentRoutes(candidate,level,rows,exterior))){
           const all=fixtures.flat();if(new Set(all.map(r=>r.id)).size===all.length)return {...candidate,replannedDressing:all};
         }
       }

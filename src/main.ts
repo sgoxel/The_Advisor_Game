@@ -2841,7 +2841,12 @@ function syncResidenceDraw() {
       simulation.residentIdentityByCode(source.ownerId):undefined,
     zone:climateSampleAt(sourceToLonLat(source.centreX,source.centreZ),source.centreY).zone,
   }:undefined;
-  const packet=buildResidenceTileShell(owner.tile,WORLD_SEED,source,{outsideY,insideY},{groundFloorRenderLiftM:.035,preparePhysicsProps:true,layoutFacts});
+  // The same current native detail-owner leaf will be installed by the
+  // entrance hinge. Preflight its real open contact before admitting a plan.
+  const nativeLeaf=owner.residenceDoorLeaves?.get(source.interiorId);
+  const nativeExterior=nativeLeaf&&tileCache.get(key)===owner&&owner.serial===intent.serial&&owner.workerSeed===WORLD_SEED
+    ?{tile:owner.tile,sourceId:source.interiorId,serial:owner.serial,geometry:nativeLeaf}:undefined;
+  const packet=buildResidenceTileShell(owner.tile,WORLD_SEED,source,{outsideY,insideY},{groundFloorRenderLiftM:.035,preparePhysicsProps:true,layoutFacts,nativeExterior,requireNativeExterior:true});
   if(!packet){fail("Residence floor or shell is incompatible with the native threshold");return;}
   const bytes=estimateGeometryBytes({mesh:packet.mesh.geometry});
   const memory=terrainAdmissionEstimate();
