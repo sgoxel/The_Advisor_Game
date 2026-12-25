@@ -1,3 +1,4 @@
+import {hallDressingSlots,HALL_PROP_TARGET} from "./fortification-hall-dressing.ts";
 import {KEEP_PILOT} from "./keep-native-plan.ts";
 import {certifiedChateauOwner} from "./chateau-native-plan.ts";
 import {LocalRenderFrame} from "./render-frame.ts";
@@ -35,6 +36,27 @@ export function createKeepFloorDressing(packet:Packet,tile:Pick<Tile,"key"|"minX
      if(!mounted(x,z,w/2+.015,d/2+.015))continue;
      const q=packet.placement.toWorld(x,z,floor.yM+h/2+.035*(floor.level===0?1:0));
      content.push({id:room.key+"/"+kind,roomKey:room.key,storey:room.storey,art:{family:"residence",kind,variant:recipe.condition==="maintained"?0:1},...q,yaw:0});
+   }
+   // Expand only the large native hall, preserving existing props/IDs and all
+   // private room furniture. No new geometry or light is created at a distance.
+   if(!chateau||gallery){
+     const occupied=content.map(row=>{const a=packet.placement.fromWorld(row),recipe=seededResidenceDressing((row.art as {kind:ResidenceDressingKind}).kind,profile?.seed??KEEP_PILOT.seed,source.interiorId,room.storey);
+       const half=Math.hypot(recipe.sizeM[0],recipe.sizeM[2])/2;return [a.acrossM-half,a.inwardM-half,a.acrossM+half,a.inwardM+half];});
+     const overlaps=(a:readonly number[],b:readonly number[],pad=0)=>a[0]<b[2]+pad&&a[2]>b[0]-pad&&a[1]<b[3]+pad&&a[3]>b[1]-pad;
+     const reserved:readonly (readonly number[])[]=[[-1.1,n,1.1,f],
+       ...packet.shell.stairs.filter(s=>s.fromLevel===room.storey||s.toLevel===room.storey).map(s=>[s.opening[0]-.35,s.startZM-.6,s.opening[2]+.35,s.endZM+.7]),
+       ...(chateau?[[-7.1-doorX,.42,7.1-doorX,1.8],[-7.1-doorX,7.3,7.1-doorX,8.74]]:
+         [[-7.05,2.95,7.05,4.02],[-7.05,7.97,7.05,9.1],[-7.5,0,-4.3,3.2],[4.3,0,7.5,3.2]])];
+     const target=chateau?HALL_PROP_TARGET.gallery:HALL_PROP_TARGET.keep;
+     for(const [kind,x,z,yaw,role] of hallDressingSlots(chateau,doorX)){
+       const recipe=seededResidenceDressing(kind,profile?.seed??KEEP_PILOT.seed,source.interiorId,room.storey),[w,h,d]=recipe.sizeM;
+       const box=[x-w/2,z-d/2,x+w/2,z+d/2];
+       if(content.length>=target||box[0]<l+.12||box[1]<n+.12||box[2]>r-.12||box[3]>f-.12||
+         reserved.some(a=>overlaps(a,box))||occupied.some(a=>overlaps(a,box,.12))||!mounted(x,z,w/2+.015,d/2+.015))continue;
+       const q=packet.placement.toWorld(x,z,floor.yM+h/2+.035*(floor.level===0?1:0));
+       content.push({id:room.key+"/hall-density-v1/"+role,roomKey:room.key,storey:room.storey,art:{family:"residence",kind,variant:recipe.condition==="maintained"?0:1},...q,yaw:Math.atan2(-source.sinYaw,-source.cosYaw)+yaw});
+       occupied.push(box);
+     }
    }
    const positions:readonly (readonly [number,number])[]=chateau?gallery?[[-3.4-doorX,1.4],[3.4-doorX,1.4],[-2-doorX,5.7],[2-doorX,5.7]]:[[side*3.6-doorX,10.8]]:[[-3,3.5],[3,3.5],[-3,9.4],[3,9.4]];
    for(const [i,[x,z]] of positions.entries()){

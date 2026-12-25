@@ -1,3 +1,4 @@
+import {assertHallDensity,hallRenderBudget} from "./fortification-hall-density-check.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {readFile} from "node:fs/promises";
@@ -88,7 +89,7 @@ for(const site of witnesses)test("actual native "+site.name+" locked normally, s
    const rows=stream.update(pos,now,true);now+=300;
    const active=stream.activeRoom(pos);assert.equal(active,room.key);assert.equal(stream.evidence().generated.length,roomIndex+1,"only current admitted room generated");
    const own=rows.filter(q=>q.id.startsWith(room.key+"/")),lamps=own.filter(q=>q.residenceLight);
-   assert(own.length>=2&&lamps.length>=1,JSON.stringify({room:room.key,own}));
+   assert.equal(own.filter(q=>!q.residenceLight).length,room.key.endsWith("/GALLERY")?10:1,JSON.stringify({room:room.key,own}));assert(lamps.length>=1);if(room.key.endsWith("/GALLERY"))assertHallDensity(p,tile,room,own,true);
    for(const row of own){assert(themedArtGeometry(row.art));assert(!identities.has(row.id));identities.add(row.id);
      if(row.art.family==="residence")assert.equal(row.art.variant,seededResidenceDressing(row.art.kind,profile.seed,source.interiorId,room.storey).condition==="maintained"?0:1);
    }
@@ -97,7 +98,7 @@ for(const site of witnesses)test("actual native "+site.name+" locked normally, s
    const sample=(x:number,z:number,y:number)=>{const w=p.placement.toWorld(x,z,y),q=frame.sourceToRender(w.x,w.z,w.y);return [q.x,q.y,q.z] as const;};
    assert(roomBounceContains(bounce,sample(pos.acrossM,pos.inwardM,room.floorYM)));assert(!roomBounceContains(bounce,sample(pos.acrossM,pos.inwardM,room.floorYM-.25)));
  }
- assert.equal(stream.lightSwitches().length,storeys*3);assert.equal(stream.props.filter(q=>!q.residenceLight).length,storeys*4);assert.equal(stream.props.filter(q=>q.residenceLight).length,storeys*6);approved=false;assert.equal(stream.activeRoom({acrossM:0,inwardM:2,aboveFloorM:0}),undefined);
+ const hallBudget=hallRenderBudget(stream.props);t.diagnostic(JSON.stringify({hallBudget}));assert.equal(stream.lightSwitches().length,storeys*3);assert.equal(stream.props.filter(q=>!q.residenceLight).length,storeys*12);assert.equal(stream.props.filter(q=>q.residenceLight).length,storeys*6);approved=false;assert.equal(stream.activeRoom({acrossM:0,inwardM:2,aboveFloorM:0}),undefined);
  const point=(a:number,b:number,y=0)=>project(p.placement.toWorld(a,b,y)),local=()=>p.placement.fromWorld({...frame.renderToSource(pose.feet.x/M,pose.feet.z/M),y:pose.feet.y});
  const move=(a:number,b:number,max=900)=>{const end=point(a,b),distance=()=>Math.hypot(pose.feet.x-end.x,pose.feet.z-end.z);for(let i=0;i<max&&distance()>.075;i++){const {x,z}=pose.feet;pose=stepInspection({...pose,yaw:Math.atan2(end.x-x,z-end.z)},{forward:true,back:false,left:false,right:false},1/60,world);assert(pose.feet.y>=p.floor.floorY-.05,JSON.stringify({target:[a,b],actual:local()}));}for(let i=0;i<60&&!pose.grounded;i++)pose=stepInspection(pose,{forward:false,back:false,left:false,right:false},1/60,world);return distance();};
  assert(move(0,1.2,150)>.7,"closed actual native leaf blocks traversal");opened=true;
