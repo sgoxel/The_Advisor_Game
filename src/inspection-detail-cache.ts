@@ -1,3 +1,4 @@
+import {currentEmptyOceanReceipt} from "./inspection-ocean-receipt.ts";
 import type {TileGeometry} from "./geometry-core.ts";
 import {buildInspectionNativeIndex} from "./inspection-native-index.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE} from "./planet.ts";
@@ -9,10 +10,15 @@ type Index=NonNullable<ReturnType<typeof buildInspectionNativeIndex>>;
 type Record={serial:number;bytes:number;source:Layers;query?:Index;failed?:boolean};
 const DEFAULT_BYTES=32*1024*1024, MAX_PACKETS=48;
 
-export type InspectionTileSource=Readonly<{layerArgs:Layers;charge:number}>;
+export type InspectionTileSource=Readonly<{layerArgs:Layers;charge:number;emptyOceanKey?:string}>;
 
 /** A narrow receipt tied to the renderer's actual upload serial. */
-export function captureInspectionTileSource(topVertices:number,data:TileGeometry):InspectionTileSource|undefined{
+export function captureInspectionTileSource(topVertices:number,data:TileGeometry,key?:string):InspectionTileSource|undefined{
+  if(data.inspectionEmptyOcean){
+    const ocean=currentEmptyOceanReceipt(data,topVertices,key);
+    if(!ocean)return;
+    return {layerArgs:[{positions:new Float32Array(),indices:new Uint32Array()},0,[],SCALE,true],charge:256,emptyOceanKey:ocean.tileKey};
+  }
   if(!Number.isInteger(topVertices)||topVertices<0||(!topVertices&&!data.inspectionTerrainTops?.length)||
     topVertices*3>data.terrain.positions.length)return;
   const renderOnly = data.inspectionBridgeShell?.length
@@ -61,8 +67,10 @@ export function createInspectionDetailCache(limitBytes=DEFAULT_BYTES) {
     return false;
   }
   function retainCaptured(key:string,serial:number,receipt:InspectionTileSource,protectedKeys:ReadonlySet<string>){
-    drop(key);
     const {charge,layerArgs}=receipt;
+    if((layerArgs[4]===true)!==(receipt.emptyOceanKey!==undefined)||
+      (receipt.emptyOceanKey!==undefined&&(receipt.emptyOceanKey!==key||!Number.isSafeInteger(serial)||serial<=0)))return false;
+    drop(key);
     if(records.size===MAX_PACKETS){
       for(const candidate of records.keys())if(!protectedKeys.has(candidate)){drop(candidate);break;}
       if(records.size===MAX_PACKETS)return false;
@@ -80,7 +88,7 @@ export function createInspectionDetailCache(limitBytes=DEFAULT_BYTES) {
     retainCaptured,
     has(key:string,serial:number){return records.get(key)?.serial===serial;},
     retain(key:string,serial:number,topVertices:number,data:TileGeometry,protectedKeys:ReadonlySet<string>){
-      const receipt=captureInspectionTileSource(topVertices,data);
+      const receipt=captureInspectionTileSource(topVertices,data,key);
       if(!receipt){drop(key);return false;}
       return retainCaptured(key,serial,receipt,protectedKeys);
     },
