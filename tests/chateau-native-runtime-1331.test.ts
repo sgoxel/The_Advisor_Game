@@ -14,7 +14,7 @@ import {LazySimulation} from "../src/simulation.ts";
 import {INSPECTION_BODY,stepInspection,type InspectionPose} from "../src/inspection-locomotion.ts";
 import {LocalRenderFrame} from "../src/render-frame.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M} from "../src/planet.ts";
-import {CHATEAU_PILOT,GREYFIELD_FOUR_PILOT,planNativeChateau,chateauDoorProjection} from "../src/chateau-native-plan.ts";
+import {CHATEAU_PILOT,GREYFIELD_FOUR_PILOT,KERRAN_ALD_PILOT,planNativeChateau,chateauDoorProjection} from "../src/chateau-native-plan.ts";
 import {buildResidenceEntryPlan} from "../src/residence-entry-plan.ts";
 import {planResidenceShell,residenceDoorPartitions} from "../src/residence-shell.ts";
 import {roomDoorPoint} from "../src/residence-door-frame.ts";
@@ -24,15 +24,18 @@ import {createKeepFloorDressing} from "../src/keep-floor-dressing.ts";
 import {residenceDressingRooms} from "../src/residence-dressing-stream.ts";
 import {roomBounce,roomBounceContains} from "../src/residence-room-bounce.ts";
 import {selectResidenceLight} from "../src/residence-room-light.ts";
+import {seededResidenceDressing} from "../src/residence-dressing-art.ts";
 import {themedArtGeometry} from "../src/themed-art-geometry.ts";
 import {makeBillboardPlacementGuard} from "../src/billboard-placement-guard.ts";
 import {heroGroundCoverForTile,billboardFitsGround} from "../src/hero-ground-cover.ts";
 import {billboardGuardRadius,wideGrassGuardRadius} from "../src/ground-billboard-data.ts";
 import {retainResidenceLeaf} from "../src/residence-detail-leaf.ts";
-const witnesses=[{name:"Lakewell Hall",x:-46849.97681009974,z:14122.004262357414,profile:CHATEAU_PILOT},{name:"Greyfield Tower",x:-47536.73124403151,z:10112.624961004529,profile:GREYFIELD_FOUR_PILOT}] as const;
+const witnesses=WORLD_SEED===KERRAN_ALD_PILOT.seed?
+ [{name:"Ald Keep",x:-41095.43418933238,z:15684.01326951478,profile:KERRAN_ALD_PILOT}] as const:
+ [{name:"Lakewell Hall",x:-46849.97681009974,z:14122.004262357414,profile:CHATEAU_PILOT},{name:"Greyfield Tower",x:-47536.73124403151,z:10112.624961004529,profile:GREYFIELD_FOUR_PILOT}] as const;
 for(const site of witnesses)test("actual native "+site.name+" locked normally, shared Debug hinge and "+site.profile.storeys+"-floor stream",async t=>{
  const {profile}=site,storeys=profile.storeys,tile=inspectionTile(site.x,site.z)!,f=featuresFor(tile).find(f=>f.code===profile.owner)!;assert(f);assert.equal(tile.key,profile.tile);assert.equal(f.name,site.name);
- const c=planNativeChateau(WORLD_SEED,tile,f)!;assert(c&&c.storeys===storeys);assert(!planNativeChateau(WORLD_SEED,tile,f,6));assert(!planNativeChateau(WORLD_SEED,{...tile,key:"foreign"},f));const door=chateauDoorProjection(f)!;
+ const c=planNativeChateau(WORLD_SEED,tile,f)!;assert(c&&c.storeys===storeys);assert(!planNativeChateau(WORLD_SEED,tile,f,6));assert(!planNativeChateau(WORLD_SEED,{...tile,key:"foreign"},f));assert(!planNativeChateau("foreign-seed",tile,f));const door=chateauDoorProjection(f)!;
  const plan=inspectionEntryPlanAt({x:f.x,z:f.z});assert(plan.kind==="door"&&plan.code===f.code&&Math.hypot(plan.door.x-door.x,plan.door.z-door.z)<.000001);
  const tiles=new Map<string,Tile>();for(const pt of [...plan.candidates,{x:f.x,z:f.z},...[-6.9,0,6.9].flatMap(x=>[.2,6,12].map(z=>c.toWorld(x,z,0)))])for(const q of inspectionHalo(inspectionTile(pt.x,pt.z)!)!)tiles.set(q.key,q);
  type P={data?:TileGeometry;natural?:{surfaceVertices:number};error?:string};type Native=NonNullable<ReturnType<typeof buildInspectionNativeIndex>>;
@@ -86,7 +89,9 @@ for(const site of witnesses)test("actual native "+site.name+" locked normally, s
    const active=stream.activeRoom(pos);assert.equal(active,room.key);assert.equal(stream.evidence().generated.length,roomIndex+1,"only current admitted room generated");
    const own=rows.filter(q=>q.id.startsWith(room.key+"/")),lamps=own.filter(q=>q.residenceLight);
    assert(own.length>=2&&lamps.length>=1,JSON.stringify({room:room.key,own}));
-   for(const row of own){assert(themedArtGeometry(row.art));assert(!identities.has(row.id));identities.add(row.id);}
+   for(const row of own){assert(themedArtGeometry(row.art));assert(!identities.has(row.id));identities.add(row.id);
+     if(row.art.family==="residence")assert.equal(row.art.variant,seededResidenceDressing(row.art.kind,profile.seed,source.interiorId,room.storey).condition==="maintained"?0:1);
+   }
    const lamp=selectResidenceLight(rows,active,new Set(rows.map(q=>q.id)));assert(lamp);
    const bounce=roomBounce({plan:p.shell,placement:p.placement},source.interiorId,lamp,frame);assert(bounce);
    const sample=(x:number,z:number,y:number)=>{const w=p.placement.toWorld(x,z,y),q=frame.sourceToRender(w.x,w.z,w.y);return [q.x,q.y,q.z] as const;};

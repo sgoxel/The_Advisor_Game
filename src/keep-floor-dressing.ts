@@ -31,7 +31,7 @@ export function createKeepFloorDressing(packet:Packet,tile:Pick<Tile,"key"|"minX
     [[room.storey===0?"travel-trunk":side<0?"food-hutch":"low-stool",side*5.7-doorX,11.3]]:
     [["low-stool",-3.6,5.4],["travel-trunk",3.6,5.4],["trestle-table",0,9.4]];
    for(const [kind,x,z] of fixturePositions){
-     const recipe=seededResidenceDressing(kind,KEEP_PILOT.seed,source.interiorId,room.storey),[w,h,d]=recipe.sizeM;
+     const recipe=seededResidenceDressing(kind,profile?.seed??KEEP_PILOT.seed,source.interiorId,room.storey),[w,h,d]=recipe.sizeM;
      if(!mounted(x,z,w/2+.015,d/2+.015))continue;
      const q=packet.placement.toWorld(x,z,floor.yM+h/2+.035*(floor.level===0?1:0));
      content.push({id:room.key+"/"+kind,roomKey:room.key,storey:room.storey,art:{family:"residence",kind,variant:recipe.condition==="maintained"?0:1},...q,yaw:0});
