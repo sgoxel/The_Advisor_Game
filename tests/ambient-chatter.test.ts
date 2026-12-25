@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chatterHash, type ChatterContext, chatterPlanFor, createAmbientChatter, chatterReadMs, CHATTER_REPLY_BEAT_MS, CHATTER_QUIET_MS, chatterPairNear, chatterAnchor } from "../src/ambient-chatter.ts";
+import { chatterHash, type ChatterContext, chatterPlanFor, createAmbientChatter, chatterReadMs, CHATTER_REPLY_BEAT_MS, CHATTER_QUIET_MS, chatterPairNear, chatterAnchor, CHATTER_PAIR_SCAN_LIMIT, CHATTER_SUSPEND_MAX_MS } from "../src/ambient-chatter.ts";
 
 const a = { code: "B/RESIDENT/1", name: "Mira", role: "baker" };
 const b = { code: "B/RESIDENT/2", name: "Oda", role: "guard" };
@@ -187,7 +187,9 @@ test("one clearly anchored speaker at a time, with real reading time and quiet b
   assert.equal(root.children.length, 1);
   showB = false;
   chatter.update(replyEnd + CHATTER_QUIET_MS + 1, 92000, pair);
-  assert.equal(root.children.length, 0);
+  assert.equal(chatter.mounted,0);
+  chatter.update(replyEnd + CHATTER_QUIET_MS + 1 + CHATTER_SUSPEND_MAX_MS, 92500, pair);
+  assert.equal(root.children.length,0);
   chatter.update(replyEnd + 2 * CHATTER_QUIET_MS + 2, 93000, pair);
   assert.equal(root.children.length, 0);
 });
@@ -220,11 +222,11 @@ test("projected neighbours must be distinct and physically within five metres on
   chatter.update(0,0,[actor,other]);assert.equal(chatter.mounted,0);
  }
 });
-test("active pair refresh rejects a recycled/removed/hidden or newly separated actor, including during beat",()=>{
+test("active pair refresh rejects a recycled/removed or newly separated actor, including during beat",()=>{
  const p={...a,x:0,y:0,z:0,screenX:120,screenY:165,visible:()=>true};
  const q={...b,x:2,y:0,z:0,screenX:180,screenY:165,visible:()=>true};
- const removed=[p],recycled=[p,{...q,code:"new/resident"}],hidden=[p,{...q,visible:()=>false}],separated=[p,{...q,x:5.01}],overlap=[p,{...q,screenX:121}],duplicates=[p,q,{...q}];
- for(const changed of [removed,recycled,hidden,separated,overlap,duplicates]){
+ const removed=[p],recycled=[p,{...q,code:"new/resident"}],separated=[p,{...q,x:5.01}],overlap=[p,{...q,screenX:121}],duplicates=[p,q,{...q}];
+ for(const changed of [removed,recycled,separated,overlap,duplicates]){
   for(const beat of [false,true]){
    const root=new FakeElement(),chatter=createAmbientChatter(root as unknown as HTMLElement);
    chatter.update(0,0,[p,q]);assert.equal(chatter.mounted,1);assert.deepEqual(chatter.activeCodes,[p.code,q.code]);
@@ -235,13 +237,15 @@ test("active pair refresh rejects a recycled/removed/hidden or newly separated a
   }
  }
 });
-test("occluded native pair cancels coherently and a subsequent legitimate pair can speak",()=>{
+test("persistent occlusion hides immediately, cancels at bounded deadline and retains quiet",()=>{
  let clear=true;const root=new FakeElement(),pair=[{...a,x:0,y:0,z:0,screenX:120,screenY:165},{...b,x:2,y:0,z:0,screenX:180,screenY:165}];
  const chatter=createAmbientChatter(root as unknown as HTMLElement,{pairVisible:()=>clear});
  chatter.update(0,0,pair);assert.equal(chatter.mounted,1);
- clear=false;chatter.update(12,1,pair);assert.equal(chatter.mounted,0);
- clear=true;chatter.update(12+CHATTER_QUIET_MS-1,128,pair);assert.equal(chatter.mounted,0);
- chatter.update(12+CHATTER_QUIET_MS,128,pair);assert.equal(chatter.mounted,1);
+ clear=false;chatter.update(12,1,pair);assert.equal(chatter.mounted,0);assert.deepEqual(chatter.activeCodes,[a.code,b.code]);
+ chatter.update(12+CHATTER_SUSPEND_MAX_MS,128,pair);assert.equal(root.children.length,0);assert.deepEqual(chatter.activeCodes,[]);
+ clear=true;const quiet=12+CHATTER_SUSPEND_MAX_MS+CHATTER_QUIET_MS;
+ chatter.update(quiet-1,128,pair);assert.equal(chatter.mounted,0);
+ chatter.update(quiet,128,pair);assert.equal(chatter.mounted,1);
 });
 test("current speaker anchor and tail track moving projected head and narrow mobile edge clamping",()=>{
  for(const x of [12,30,160,370,378]){const a=chatterAnchor(203,52,390,x,150);assert.equal(a.x+a.tail+5,x);assert(a.x>=8&&a.x+203<=382);}
@@ -250,4 +254,48 @@ test("current speaker anchor and tail track moving projected head and narrow mob
  const moved=[{...p,screenX:200},{...q,screenX:365}],head=moved.find(v=>v.code===opening)!;
  chatter.update(1,1,moved);const anchor=chatterAnchor(el.offsetWidth,el.offsetHeight,root.clientWidth,head.screenX,head.screenY);
  assert.equal(el.style.transform,`translate3d(${anchor.x}px, ${anchor.y}px, 0)`);assert.equal(el.style.properties.get("--chat-tail-x"),`${anchor.tail}px`);
+});
+
+const rankFixture=()=>Array.from({length:5},(_,i)=>({code:`ACTUAL/RESIDENT/${i}`,name:`Resident ${i}`,role:"artisan",x:i*.6,y:0,z:0,screenX:120+i*40,screenY:165}));
+function rankOrder(rows:ReturnType<typeof rankFixture>,tick=0){
+ const ordered=[...rows].sort((a,b)=>a.code.localeCompare(b.code)),pairs:typeof rows[]=[];
+ for(let i=0;i<ordered.length;i++)for(let j=i+1;j<ordered.length;j++)pairs.push([ordered[i],ordered[j]]);
+ return pairs.sort((a,b)=>chatterHash(`${a[0].code}|${a[1].code}|${Math.floor(tick/128)}`)-chatterHash(`${b[0].code}|${b[1].code}|${Math.floor(tick/128)}`));
+}
+const pairKey=(pair:readonly {code:string}[])=>pair.map(x=>x.code).join("|");
+test("blocked first-ranked native pair tries second clear pair in same scan and keeps that authored exchange",()=>{
+ const rows=rankFixture(),ranked=rankOrder(rows),blocked=pairKey(ranked[0]),chosen=pairKey(ranked[1]),calls:string[]=[];
+ const root=new FakeElement(),chatter=createAmbientChatter(root as unknown as HTMLElement,{pairVisible:(a,b)=>{const key=pairKey([a,b]);calls.push(key);return key!==blocked;}});
+ chatter.update(0,0,rows);assert.deepEqual(calls,[blocked,chosen]);assert.equal(chatter.mounted,1);assert.equal(pairKey(chatter.activeCodes.map(code=>({code}))),chosen);
+ const el=root.children[0],plan=chatterPlanFor(ranked[1][0],ranked[1][1],0),read=chatterReadMs(plan.line.text);
+ assert.equal(el.children[1].textContent,plan.line.text);chatter.update(read,128,rows);assert.equal(chatter.mounted,0);
+ chatter.update(read+CHATTER_REPLY_BEAT_MS,128,rows);assert.equal(chatter.mounted,1);assert.equal(el.children[1].textContent,plan.reply.text);assert.equal(el.dataset.speakerCode,plan.reply.speakerCode);
+});
+test("all-blocked selection stays silent, bounded retry advances across same ranked window",()=>{
+ const rows=rankFixture(),ranked=rankOrder(rows),calls:string[]=[];const root=new FakeElement();
+ const chatter=createAmbientChatter(root as unknown as HTMLElement,{pairVisible:(a,b)=>{calls.push(pairKey([a,b]));return false;}});
+ chatter.update(0,0,rows);assert.equal(calls.length,CHATTER_PAIR_SCAN_LIMIT);assert.deepEqual(calls,ranked.slice(0,CHATTER_PAIR_SCAN_LIMIT).map(pairKey));assert.equal(chatter.mounted,0);
+ chatter.update(799,0,rows);assert.equal(calls.length,CHATTER_PAIR_SCAN_LIMIT);
+ chatter.update(800,0,rows);assert.deepEqual(calls,ranked.slice(0,CHATTER_PAIR_SCAN_LIMIT*2).map(pairKey));assert.equal(chatter.mounted,0);
+ chatter.update(1600,0,rows);assert.equal(calls.length,CHATTER_PAIR_SCAN_LIMIT*3);assert.equal(chatter.mounted,0);
+ assert.equal(new Set(calls).size,ranked.length);
+});
+test("brief same-pair occlusion preserves key, exact speaker, remaining reading and reply beat",()=>{
+ let clear=true;const root=new FakeElement(),pair=[{...a,x:0,y:0,z:0,screenX:120,screenY:165},{...b,x:2,y:0,z:0,screenX:180,screenY:165}];
+ const chatter=createAmbientChatter(root as unknown as HTMLElement,{pairVisible:()=>clear});
+ chatter.update(0,0,pair);const el=root.children[0],key=el.dataset.bubbleKey,speaker=el.dataset.speakerCode,opening=el.children[1].textContent,read=chatterReadMs(opening),plan=chatterPlanFor(pair[0],pair[1],0);
+ clear=false;chatter.update(1000,1,pair);assert.equal(chatter.mounted,0);assert.deepEqual(chatter.presentation,{phase:"opening",suspended:true,suspendedMs:0});assert.equal(el.hidden,true);assert.deepEqual(chatter.activeCodes,[a.code,b.code]);
+ clear=true;chatter.update(1400,128,pair);assert.equal(chatter.mounted,1);assert.deepEqual(chatter.presentation,{phase:"opening",suspended:false,suspendedMs:400});assert.equal(el.dataset.bubbleKey,key);assert.equal(el.dataset.speakerCode,speaker);assert.equal(el.children[1].textContent,opening);
+ chatter.update(read+399,128,pair);assert.equal(chatter.mounted,1);chatter.update(read+400,128,pair);assert.equal(chatter.mounted,0);
+ clear=false;chatter.update(read+600,128,pair);clear=true;chatter.update(read+900,256,pair);assert.equal(chatter.mounted,0);
+ chatter.update(read+1499,256,pair);assert.equal(chatter.mounted,0);chatter.update(read+1500,256,pair);assert.equal(chatter.mounted,1);assert.equal(el.dataset.bubbleKey,key);assert.equal(el.dataset.speakerCode,plan.reply.speakerCode);assert.equal(el.children[1].textContent,plan.reply.text);
+});
+test("cumulative suspension has one total bound; missing actor cancels even during hidden grace",()=>{
+ let clear=true;const root=new FakeElement(),pair=[{...a,x:0,y:0,z:0,screenX:120,screenY:165},{...b,x:2,y:0,z:0,screenX:180,screenY:165}],chatter=createAmbientChatter(root as unknown as HTMLElement,{pairVisible:()=>clear});
+ chatter.update(0,0,pair);clear=false;chatter.update(100,1,pair);clear=true;chatter.update(700,128,pair);assert.equal(chatter.mounted,1);
+ clear=false;chatter.update(900,128,pair);assert.equal(chatter.mounted,0);chatter.update(1500,128,pair);assert.deepEqual(chatter.activeCodes,[]);assert.equal(root.children.length,0);
+ clear=true;chatter.update(1500+CHATTER_QUIET_MS-1,256,pair);assert.equal(chatter.mounted,0);
+ chatter.update(1500+CHATTER_QUIET_MS,256,pair);assert.equal(chatter.mounted,1);
+ clear=false;chatter.update(1500+CHATTER_QUIET_MS+10,256,pair);assert.equal(chatter.mounted,0);
+ chatter.update(1500+CHATTER_QUIET_MS+11,256,[pair[0]]);assert.deepEqual(chatter.activeCodes,[]);assert.equal(root.children.length,0);
 });

@@ -232,6 +232,8 @@ export type AmbientChatterOptions = {
 };
 
 export const CHATTER_MAX_PAIR_DISTANCE_M = 5;
+/** Strict bound on fresh candidate-pair visibility/LOS checks in one scan. */
+export const CHATTER_PAIR_SCAN_LIMIT = 4;
 export const CHATTER_MAX_PAIR_HEIGHT_DELTA_M = 1.25;
 /** Physical metres, not screen pixels or unscaled world render units. */
 export function chatterPairNear(a:ChatterActor,b:ChatterActor):boolean {
@@ -248,6 +250,8 @@ export function chatterAnchor(width:number,height:number,rootWidth:number,headX:
 }
 export const CHATTER_REPLY_BEAT_MS = 800;
 export const CHATTER_QUIET_MS = 4400;
+/** Total unseen time allowed for one unchanged pair, never per retry. */
+export const CHATTER_SUSPEND_MAX_MS = 1200;
 export function chatterReadMs(text: string): number {
   const words = text.trim().split(/\s+/).filter(Boolean).length;
   return Math.max(3500, 1400 + words * 220);
@@ -261,6 +265,8 @@ type LiveBubble = {
   plan: ChatterPlan;
   deadline: number;
   phase: "opening" | "beat" | "reply";
+  suspended?: {since:number;remaining:number};
+  suspendedMs:number;
 };
 
 export type AmbientChatter = {
@@ -270,6 +276,8 @@ export type AmbientChatter = {
   readonly mounted: number;
   /** Only these two actors need fresh per-frame admission/projection. */
   readonly activeCodes: readonly string[];
+  /** On-demand read-only proof of the current presentation phase. */
+  readonly presentation: Readonly<{phase:LiveBubble["phase"]|null;suspended:boolean;suspendedMs:number}>;
   destroy(): void;
 };
 
@@ -286,7 +294,7 @@ export function createAmbientChatter(
     minGap = options.minScreenGapPx ?? 34;
   let live: LiveBubble | undefined,
     lastAttemptWindow: number | undefined,
-    nextAttemptAt = 0;
+    nextAttemptAt = 0, retryWindow: number | undefined, retryIndex = 0;
   const byCode = new Map<string, ChatterActor>();
   const duplicateCodes = new Set<string>();
   const eligible=(a:ChatterActor,b:ChatterActor)=>{
@@ -309,25 +317,29 @@ export function createAmbientChatter(
     element.append(who, body);
     root.append(element);
     return { element, who, body, plan, actors: [pair[0].code, pair[1].code],
-      phase: "opening", deadline: now + chatterReadMs(plan.line.text) } satisfies LiveBubble;
+      phase: "opening", deadline: now + chatterReadMs(plan.line.text), suspendedMs:0 } satisfies LiveBubble;
   };
 
-  const place = (bubble: LiveBubble) => {
-    const first = byCode.get(bubble.actors[0]),
-      second = byCode.get(bubble.actors[1]);
-    if (!first || !second || !eligible(first,second) || first.visible?.() === false || second.visible?.() === false || options.pairVisible?.(first,second) === false) return false;
-    if (bubble.phase === "beat") return true;
-    const speech = bubble.phase === "opening" ? bubble.plan.line : bubble.plan.reply;
-    const actor = byCode.get(speech.speakerCode)!;
+  const currentPair=(bubble:LiveBubble):[ChatterActor,ChatterActor]|undefined=>{
+    const a=byCode.get(bubble.actors[0]),b=byCode.get(bubble.actors[1]);
+    return a&&b&&eligible(a,b)?[a,b]:undefined;
+  };
+  const visiblePair=(a:ChatterActor,b:ChatterActor,pairAlreadyChecked=false)=>
+    a.visible?.()!==false&&b.visible?.()!==false&&(pairAlreadyChecked||options.pairVisible?.(a,b)!==false);
+  const paint=(bubble:LiveBubble)=>{
+    if(bubble.phase==="beat")return;
+    const speech=bubble.phase==="opening"?bubble.plan.line:bubble.plan.reply;
+    const actor=byCode.get(speech.speakerCode)!;
     const {x,y,tail}=chatterAnchor(bubble.element.offsetWidth,bubble.element.offsetHeight,root.clientWidth,actor.screenX,actor.screenY);
     bubble.element.style.setProperty("--chat-tail-x", `${Math.round(tail)}px`);
-    bubble.element.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
-    return true;
+    bubble.element.style.transform=`translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
   };
+  const cancel=(now:number)=>{live?.element.remove();live=undefined;nextAttemptAt=afterPaintWork(now)+CHATTER_QUIET_MS;};
 
   return {
     get mounted() { return live && !live.element.hidden ? 1 : 0; },
     get activeCodes() { return live?.actors??[]; },
+    get presentation(){return {phase:live?.phase??null,suspended:live?.suspended!==undefined,suspendedMs:live?.suspendedMs??0};},
     update(now, tick, actors) {
       byCode.clear();duplicateCodes.clear();
       for (const actor of actors) {
@@ -335,26 +347,35 @@ export function createAmbientChatter(
         byCode.set(actor.code,actor);
       }
       for(const code of duplicateCodes)byCode.delete(code);
-      if (live) {
-        if (!place(live) || (live.phase === "reply" && now >= live.deadline)) {
-          live.element.remove();
-          live = undefined;
-          nextAttemptAt = afterPaintWork(now) + CHATTER_QUIET_MS;
-        } else if (now >= live.deadline) {
-          // Transitions start from the current real instant. A late frame must
-          // not skip the reading time of a reply that was not yet visible.
-          if (live.phase === "opening") {
-            live.phase = "beat";
-            live.element.hidden = true;
-            live.deadline = afterPaintWork(now) + CHATTER_REPLY_BEAT_MS;
-          } else {
-            live.phase = "reply";
-            live.who.textContent = live.plan.reply.speaker;
-            live.body.textContent = live.plan.reply.text;
-            live.element.dataset.speakerCode = live.plan.reply.speakerCode;
-            live.element.hidden = false;
-            if(!place(live)){live.element.remove();live=undefined;nextAttemptAt=afterPaintWork(now)+CHATTER_QUIET_MS;return;}
-            live.deadline = afterPaintWork(now) + chatterReadMs(live.plan.reply.text);
+      if(live){
+        // Missing, recycled, separated or offscreen actors are hard loss.
+        // Never retain a bubble or substitute a partner in those cases.
+        const pair=currentPair(live);
+        if(!pair){cancel(now);return;}
+        const clear=visiblePair(...pair),time=afterPaintWork(now);
+        if(live.suspended){
+          const paused=Math.max(0,time-live.suspended.since);
+          if(live.suspendedMs+paused>=CHATTER_SUSPEND_MAX_MS){cancel(now);return;}
+          if(!clear)return;
+          // Only this same present pair may continue. Time spent invisible
+          // never counts toward either line's reading time or the reply beat.
+          live.suspendedMs+=paused;live.deadline=time+live.suspended.remaining;live.suspended=undefined;
+          live.element.hidden=live.phase==="beat";paint(live);return;
+        }
+        if(!clear){
+          if(live.suspendedMs>=CHATTER_SUSPEND_MAX_MS){cancel(now);return;}
+          live.suspended={since:time,remaining:Math.max(0,live.deadline-time)};
+          live.element.hidden=true;return;
+        }
+        if(live.phase==="reply"&&now>=live.deadline){cancel(now);return;}
+        paint(live);
+        if(now>=live.deadline){
+          if(live.phase==="opening"){
+            live.phase="beat";live.element.hidden=true;live.deadline=afterPaintWork(now)+CHATTER_REPLY_BEAT_MS;
+          }else{
+            live.phase="reply";live.who.textContent=live.plan.reply.speaker;live.body.textContent=live.plan.reply.text;
+            live.element.dataset.speakerCode=live.plan.reply.speakerCode;live.element.hidden=false;
+            paint(live);live.deadline=afterPaintWork(now)+chatterReadMs(live.plan.reply.text);
           }
         }
         return;
@@ -362,24 +383,36 @@ export function createAmbientChatter(
       const window = Math.floor(tick / 128);
       if (now < nextAttemptAt || window === lastAttemptWindow || actors.length < 2) return;
 
-      // Same selection and visibility policy: one deterministic pair from the
-      // currently rendered actors. A finished or interrupted exchange never
-      // resumes on a different pair.
-      let best: { pair: [ChatterActor, ChatterActor]; score: number } | undefined;
-      const sorted = [...byCode.values()].sort((a, b) => a.code.localeCompare(b.code));
-      for (let i = 0; i < sorted.length; i++) for (let j = i + 1; j < sorted.length; j++) {
-        const a = sorted[i], b = sorted[j];
-        if (!eligible(a,b)) continue;
-        const score = chatterHash(`${a.code}|${b.code}|${window}`);
-        if ((!best || score < best.score) && a.visible?.() !== false && b.visible?.() !== false) {
-          best = { pair: [a, b], score };
-        }
+      // Keep the original deterministic hash order, but don't let one blocked
+      // pair starve all others. Rank only physically/screen-near pairs; check
+      // current drawable heads and shared body/native LOS for at most four per
+      // scan. If that batch is blocked, continue the same order on the next
+      // throttled attempt. Never reuse a verdict from an earlier scene scan.
+      type Candidate={pair:[ChatterActor,ChatterActor];score:number;order:number};
+      const ranked:Candidate[]=[];
+      const sorted=[...byCode.values()].sort((a,b)=>a.code.localeCompare(b.code));
+      for(let i=0;i<sorted.length;i++)for(let j=i+1;j<sorted.length;j++){
+        const a=sorted[i],b=sorted[j];if(!eligible(a,b))continue;
+        ranked.push({pair:[a,b],score:chatterHash(`${a.code}|${b.code}|${window}`),order:ranked.length});
       }
-      if (!best || options.pairVisible?.(...best.pair) === false) { nextAttemptAt = afterPaintWork(now) + 800; return; }
-      lastAttemptWindow = window;
-      live = mount(best.pair, tick, now);
-      if(!place(live)){live.element.remove();live=undefined;nextAttemptAt=afterPaintWork(now)+CHATTER_QUIET_MS;return;}
-      live.deadline = afterPaintWork(now) + chatterReadMs(live.plan.line.text);
+      ranked.sort((a,b)=>a.score-b.score||a.order-b.order);
+      if(retryWindow!==window){retryWindow=window;retryIndex=0;}
+      const start=ranked.length?retryIndex%ranked.length:0;
+      let best:Candidate|undefined,examined=0;
+      while(examined<Math.min(CHATTER_PAIR_SCAN_LIMIT,ranked.length)){
+        const candidate=ranked[(start+examined++)%ranked.length], [a,b]=candidate.pair;
+        if(a.visible?.()===false||b.visible?.()===false||options.pairVisible?.(a,b)===false)continue;
+        best=candidate;break;
+      }
+      retryIndex=ranked.length?(start+examined)%ranked.length:0;
+      if(!best){nextAttemptAt=afterPaintWork(now)+800;return;}
+      lastAttemptWindow=window;retryIndex=0;
+      live=mount(best.pair,tick,now);
+      // Same synchronous scan already checked this pair's obstruction; still
+      // recheck current anchors/actor visibility after mounting the element.
+      const mountedPair=currentPair(live);
+      if(!mountedPair||!visiblePair(...mountedPair,true)){cancel(now);return;}
+      paint(live);live.deadline = afterPaintWork(now) + chatterReadMs(live.plan.line.text);
     },
     destroy() {
       live?.element.remove();

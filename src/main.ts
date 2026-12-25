@@ -5733,6 +5733,7 @@ async function start() {
   // Presentation-only ambient exchange between nearby rendered residents.
   const chatterHead = new pc.Vec3(), chatterScreen = new pc.Vec3();
   const chatterOcclusion=new Map<pc.Entity,{code:string;x:number;y:number;z:number;screenX:number;screenY:number;camera:pc.Vec3;visible:boolean}>();
+  const chatterBodyOcclusion=new Map<string,boolean>();
   let chatterPairMemo:{key:string;clear:boolean}|undefined,lastChatterScan=-Infinity,chatterScanDue=false;
   const chatter = createAmbientChatter($("ambient-chatter"), {
     readClock: () => performance.now(),
@@ -5740,16 +5741,18 @@ async function start() {
       const key=[a.code,b.code].sort().join("|");
       if(chatterPairMemo?.key===key)return chatterPairMemo.clear;
       if(!chatterScanDue||!camera.camera)return false;
-      // Only the selected pair: a visible head above a wall is not sufficient
+      // Only the bounded candidate pairs: a visible head above a wall is not sufficient
       // if the actual painted resident body is hidden behind that wall.
       const lens=camera.camera,rect=canvas.getBoundingClientRect();
       const bodyVisible=(p:ChatterActor)=>{
         const actor=actors.find(v=>v.enabled&&actorResidents.get(v)?.code===p.code&&actorSources.has(v));
         if(!actor)return false;
+        const known=chatterBodyOcclusion.get(p.code);if(known!==undefined)return known;
         const head=new pc.Vec3(),middle=new pc.Vec3(),screen=new pc.Vec3();
         characterVisuals.headPoint(actor,head);middle.lerp(actor.getPosition(),head,.5);lens.worldToScreen(middle,screen);
-        if(screen.x<0||screen.y<0||screen.x>rect.width||screen.y>rect.height||document.elementFromPoint(rect.left+screen.x,rect.top+screen.y)!==canvas)return false;
-        return !solidWorldBlocksTap(screen.x,screen.y,lens.viewMatrix.transformPoint(middle,new pc.Vec3()).z,lens,true);
+        const visible=screen.x>=0&&screen.y>=0&&screen.x<=rect.width&&screen.y<=rect.height&&document.elementFromPoint(rect.left+screen.x,rect.top+screen.y)===canvas&&
+          !solidWorldBlocksTap(screen.x,screen.y,lens.viewMatrix.transformPoint(middle,new pc.Vec3()).z,lens,true);
+        chatterBodyOcclusion.set(p.code,visible);return visible;
       };
       let clear=bodyVisible(a)&&bodyVisible(b);
       if(clear&&inspection){
@@ -6630,7 +6633,7 @@ async function start() {
     const chatterNow = performance.now();
     if (projectionTransition <= 0.001 && camera.camera && visibleActors.length > 1) {
       chatterScanDue=chatterNow-lastChatterScan>400;
-      if(chatterScanDue){lastChatterScan=chatterNow;chatterOcclusion.clear();chatterPairMemo=undefined;}
+      if(chatterScanDue){lastChatterScan=chatterNow;chatterOcclusion.clear();chatterBodyOcclusion.clear();chatterPairMemo=undefined;}
       const activeCodes=chatter.activeCodes;
       const scan=activeCodes.length?visibleActors.filter(([actor])=>activeCodes.includes(actorResidents.get(actor)?.code??"")):
         chatterScanDue?visibleActors:[];
@@ -6673,7 +6676,7 @@ async function start() {
       }
       chatter.update(chatterNow,simulationTick,chatterSpeakers);
     } else {
-      chatterOcclusion.clear();chatterPairMemo=undefined;
+      chatterOcclusion.clear();chatterBodyOcclusion.clear();chatterPairMemo=undefined;
       chatter.update(chatterNow,simulationTick,[]);
     }
     // Keep one screen-space marker attached to the actual enabled 3D-world actor.
@@ -7585,7 +7588,7 @@ async function start() {
             physical:{x:pos.x*m,y:pos.y*m,z:pos.z*m},head:{x:screen.x+rect.left,y:screen.y+rect.top},source:actorSources.get(actor)}];
         });
         const bubble=document.querySelector<HTMLElement>("#ambient-chatter .chat-bubble:not([hidden])");
-        return {codes,pair,mounted:chatter.mounted,speakerCode:bubble?.dataset.speakerCode??null,body:bubble?.textContent??null,
+        return {codes,pair,mounted:chatter.mounted,...chatter.presentation,speakerCode:bubble?.dataset.speakerCode??null,body:bubble?.textContent??null,
           nativePairClear:inspection?chatterPairMemo?.clear??null:null};
       },
       /** Read-only: every actor currently drawn, beside its authoritative
