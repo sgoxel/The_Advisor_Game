@@ -1,3 +1,4 @@
+:root { --advisor-main-css: 1; }
 .renderer-actions {
   display: flex;
   gap: 12px;

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-advisor-shell="pending">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -39,9 +39,118 @@
         background: #0f1a17; border-radius: 3px; overflow: hidden;
       }
       #loading .load-fill { height: 100%; width: 0; background: #d9b874; }
+      /* Independent of every external asset, including the entry module. */
+      .icon-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+      html[data-advisor-shell="pending"] body > :not(#loading):not(#error):not(#advisor-critical-recovery),
+      html[data-advisor-shell="blocked"] body > :not(#advisor-critical-recovery) { visibility: hidden !important; }
+      #advisor-critical-recovery { position: fixed; inset: 0; z-index: 2147483647; display: flex;
+        flex-direction: column; justify-content: center; align-items: center; gap: 16px; padding: 24px;
+        background: #162521; color: #e8e2d0; text-align: center; font: 16px system-ui, sans-serif; }
+      #advisor-critical-recovery p { max-width: 34em; margin: 0; }
+      #advisor-critical-retry { padding: 10px 20px; background: #d9b874; color: #162521;
+        border: 1px solid #d9b874; border-radius: 5px; font: inherit; cursor: pointer; }
       /* Decorative sprites need their real styles; show none of them unstyled. */
       #loading .load-icons, #loading .load-confetti { display: none; }
     </style>
+    <script id="advisor-critical-guard">
+      (() => {
+        const root = document.documentElement, key = "advisor.staleChunkRecovery.v1", max = 512 * 1024;
+        let busy = false, attempted = false, failed = null, hidden = document.hidden;
+        const page = (() => { try { const u = new URL(location.href); return /^https?:$/.test(u.protocol) && !u.username && !u.password && (u.pathname.endsWith("/") || u.pathname.endsWith("/index.html")) ? new URL("./", u) : null; } catch { return null; } })();
+        const asset = (raw, kind) => {
+          try { if (!page) return null; const u = new URL(raw, page), prefix = page.pathname + "assets/";
+            return u.origin === page.origin && !u.username && !u.password && !u.search && !u.hash && u.pathname.startsWith(prefix) && kind.test(u.pathname.slice(prefix.length)) ? u : null;
+          } catch { return null; }
+        };
+        const gameJs = /^game-[\w-]{6,}\.js$/, gameCss = /^game-[\w-]{6,}\.css$/,
+          mainJs = /^main-[\w-]{6,}\.js$/, mainCss = /^main-[\w-]{6,}\.css$/;
+        const core = raw => asset(raw, /^(?:game-[\w-]{6,}\.(?:js|css)|main-[\w-]{6,}\.css)$/);
+        const single = urls => { const unique = [...new Set(urls.filter(Boolean).map(u=>u.href))]; return unique.length === 1 ? new URL(unique[0]) : null; };
+        const current = () => single([...document.querySelectorAll('script[type="module"][src]')].map(e=>asset(e.src,gameJs)));
+        const sheet = name => getComputedStyle(root).getPropertyValue(name).trim() === "1";
+        const health = () => {
+          const started = root.dataset.advisorBootstrap === "started", main = root.dataset.advisorMain === "started" || root.dataset.advisorWorldReady === "true";
+          return { started, main, entry: sheet("--advisor-entry-css"), mainCss: sheet("--advisor-main-css") };
+        };
+        const overlay = () => document.getElementById("advisor-critical-recovery");
+        const render = (message, checking=false) => {
+          root.dataset.advisorShell = "blocked";
+          const panel=overlay(); if(!panel)return;
+          panel.hidden=false; document.getElementById("advisor-critical-message").textContent=message;
+          document.getElementById("advisor-critical-retry").disabled=checking;
+        };
+        const reload = () => { if (page && page.href !== location.href) location.replace(page.href); else location.reload(); };
+        const attrs = (html, tag, attr, match) => {
+          const results=[];
+          for(const m of html.matchAll(new RegExp("<"+tag+"\\b([^>]*)>","gi"))) {
+            const a=m[1]; if(!match.test(a))continue;
+            const v=new RegExp("(?:^|\\s)"+attr+"\\s*=\\s*([\"'])(.*?)\\1","i").exec(a)?.[2];if(v)results.push(v);
+          } return results;
+        };
+        const mime = (r,type) => type.test(r.headers.get("content-type") || "");
+        const jsMime = /^(?:application|text)\/(?:javascript|ecmascript)(?:\s*;|$)/i, cssMime = /^text\/css(?:\s*;|$)/i;
+        async function proof(entry, failure) {
+          const abort=new AbortController(), timer=setTimeout(()=>abort.abort(),8000);
+          const request=(u,method)=>fetch(u.href,{method,cache:"no-store",credentials:"same-origin",mode:"same-origin",redirect:"error",signal:abort.signal});
+          const exact=(r,u)=>!abort.signal.aborted && (!r.url||r.url===u.href);
+          const text=async(u,type)=>{const r=await request(u,"GET");if(!exact(r,u)||!r.ok||!mime(r,type)||Number(r.headers.get("content-length"))>max)return null;const s=await r.text();return !abort.signal.aborted&&s.length<=max?s:null;};
+          const available=async(u,type)=>{const r=await request(u,"HEAD");return exact(r,u)&&r.status===200&&mime(r,type);};
+          try {
+            // Probe only the actual failed same-origin core resource, when known.
+            // A transient failure may now be available again, even in the same release.
+            if(failure?.url){const old=await request(failure.url,"HEAD");if(!exact(old,failure.url)||!(old.status===404||old.status===410||(old.status===200&&mime(old,failure.url.pathname.endsWith(".css")?cssMime:jsMime))))return false;}
+            const html=await text(page,/^text\/html(?:\s*;|$)/i);if(!html)return false;
+            const next=single(attrs(html,"script","src",/(?:^|\s)type\s*=\s*["']module["'](?:\s|$)/i).map(s=>asset(s,gameJs)));
+            const initial=single(attrs(html,"link","href",/(?:^|\s)rel\s*=\s*["']stylesheet["'](?:\s|$)/i).map(s=>asset(s,gameCss)));
+            if(!next||!initial)return false;
+            // Vite's actual entry contains the quoted main dependency paths.
+            // Read it as bounded inert text; never execute remote HTML or JS.
+            const source=await text(next,jsMime);if(!source)return false;
+            const deps=[...source.matchAll(/["'`](\.\/main-[\w-]{6,}\.(?:css|js))["'`]/g)].map(m=>new URL(m[1],next).href);
+            const main=single(deps.map(s=>asset(s,mainJs))), style=single(deps.map(s=>asset(s,mainCss)));
+            if(!main||!style||!await available(initial,cssMime)||!await available(main,jsMime)||!await available(style,cssMime))return false;
+            return next;
+          } finally {clearTimeout(timer);abort.abort();}
+        }
+        const healthy = h => h.started && h.entry && (!h.main || h.mainCss);
+        async function recover() {
+          if(busy||attempted||document.hidden||!overlay())return;
+          const h=health();
+          if(healthy(h)&&(!failed||root.dataset.advisorWorldReady==="true")){failed=null;attempted=false;root.dataset.advisorShell="ready";overlay().hidden=true;return;}
+          if(!failed&&document.readyState!=="complete")return;
+          const entry=current();root.dataset.advisorShell="blocked";
+          if(navigator.onLine===false){render("Game files are unavailable offline. Reconnect and retry. Your saved campaign is unchanged.");return;}
+          let store;
+          try {store=sessionStorage;if(store.getItem(key)!==null){render("The game files could not load after the automatic retry. Retry manually. Your saved campaign is unchanged.");return;}} catch {render("Browser session storage is unavailable. Retry manually. Your saved campaign is unchanged.");return;}
+          if(!page||!entry){render("Game files could not be loaded. Retry the game. Your saved campaign is unchanged.");return;}
+          attempted=true;busy=true;render("Checking game files before restoring the current release…",true);
+          try {
+            const next=await proof(entry,failed);
+            // No automatic restart if a healthy live world recovered while probing.
+            if(root.dataset.advisorWorldReady==="true"&&healthy(health())){failed=null;attempted=false;root.dataset.advisorShell="ready";overlay().hidden=true;return;}
+            if(!next||document.hidden||navigator.onLine===false){render("Game files could not be confirmed. Check your connection and retry. Your saved campaign is unchanged.");return;}
+            if(store.getItem(key)!==null){render("An automatic retry was already attempted. Retry manually. Your saved campaign is unchanged.");return;}
+            const marker=JSON.stringify({failedEntry:entry.pathname,nextEntry:next.pathname,reason:"critical-shell"});
+            store.setItem(key,marker);if(store.getItem(key)!==marker)throw Error("session marker unavailable");
+            reload();
+          } catch {render("Game files could not be loaded. Check your connection and retry. Your saved campaign is unchanged.");}
+          finally {busy=false;}
+        }
+        function check() {
+          const h=health();
+          if(healthy(h)&&(!failed||root.dataset.advisorWorldReady==="true")){root.dataset.advisorShell="ready";if(overlay())overlay().hidden=true;failed=null;attempted=false;return;}
+          if(failed||document.readyState==="complete")void recover();
+        }
+        // Capture true core load failure even when the module never evaluates.
+        window.addEventListener("error",e=>{const t=e.target, u=t?.tagName==="SCRIPT"?core(t.src):t?.tagName==="LINK"&&t.rel==="stylesheet"?core(t.href):null;if(u){failed={url:u};check();}},true);
+        window.addEventListener("advisor:critical-css-error",e=>{const raw=String(e.detail||""),known=/Unable to preload CSS for\s+(\S+)/i.exec(raw)?.[1],u=known&&core(known);failed={url:u||null};check();});
+        for(const name of ["advisor:bootstrap-started","advisor:main-started","advisor:world-ready"])window.addEventListener(name,check);
+        document.addEventListener("DOMContentLoaded",()=>{document.getElementById("advisor-critical-retry")?.addEventListener("click",reload);check();});
+        window.addEventListener("load",check);
+        window.addEventListener("pageshow",e=>{if(e.persisted||document.wasDiscarded)setTimeout(check,150);});
+        document.addEventListener("visibilitychange",()=>{if(document.hidden)hidden=true;else if(hidden){hidden=false;setTimeout(check,150);}});
+      })();
+    </script>
     <title>The Advisor · World Atlas</title>
   </head>
   <body>
@@ -461,6 +570,9 @@
     </div>
     <div id="campaign-panel" class="campaign-panel" hidden></div>
     <div id="error" role="alert" hidden></div>
+    <div id="advisor-critical-recovery" role="alert" hidden><h2>Restoring the realm</h2>
+      <p id="advisor-critical-message">Checking game files.</p><button id="advisor-critical-retry" type="button">Retry game</button>
+    </div>
     <script type="module" src="/src/bootstrap.ts"></script>
   <script>
   if (new URLSearchParams(location.search).get("grassPrototype") === "120") {
