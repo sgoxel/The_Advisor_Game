@@ -1670,7 +1670,8 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       if(!windowWalls||partialUpperLeft){
         shell(0, -depth / 2 + thickness / 2, width, bodyHeight, thickness);
         for (const side of [-1, 1]) {
-          if(!windowWalls||side!==-1)shell(side * (width / 2 - thickness / 2), 0, thickness, bodyHeight, depth);
+          // Front/rear slabs own the 30cm corners; side slabs meet their inner edges.
+          if(!windowWalls||side!==-1)shell(side * (width / 2 - thickness / 2), 0, thickness, bodyHeight, depth-2*thickness);
           shell(side * (gap / 2 + sideWidth / 2), depth / 2 - thickness / 2,
             sideWidth, bodyHeight, thickness);
         }

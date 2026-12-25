@@ -418,6 +418,12 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-062 â€” Furnish castle halls with at least five times more themed objects](https://github.com/sgoxel/The_Advisor_Game/issues/1346)
 
+#### [WP-S010-005-063 — Remove residence façade and eave coplanar flicker](https://github.com/sgoxel/The_Advisor_Game/issues/1356)
+- Native facade owns the exterior front plane. Trim only covered interior slab side skins and disjoint stock corner spans; retain native floor support, door threshold, apertures, foundation and original materials. Visual acceptance remains on the linked issue.
+
+#### [WP-S010-005-064 — Resolve single-room storage and shack entry readiness](https://github.com/sgoxel/The_Advisor_Game/issues/1357)
+- Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
+
 ## STAGE S011 â€” Living Fauna
 
 ### SEED habitats, animals & behavior

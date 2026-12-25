@@ -8,6 +8,7 @@ import { buildResidenceEntryPlan } from "./residence-entry-plan.ts";
 import { placeResidenceEntry } from "./residence-entry-placement.ts";
 import {residenceFacadeWallOwnership, type ResidenceInteriorSource } from "./residence-interior-source.ts";
 import { planResidenceShell } from "./residence-shell.ts";
+import {residenceFrontFacadeCoverage} from "./residence-facade-skin.ts";
 import { buildResidenceShellMesh } from "./residence-shell-mesh.ts";
 import { planMillwellLivedIn } from "./residence-lived-in-plan.ts";
 import { planMillwellPhysicsProps } from "./prop-physics-pilot.ts";
@@ -79,7 +80,7 @@ export function buildResidenceTileShell(
   const storeys=source.authoredStoreys??1, height=source.authoredWallHeightM??2.8,
     roomProgram={homeId:source.interiorId,roomCount:source.authoredRoomCount};
   const shellMesh=(shell:NonNullable<ReturnType<typeof planResidenceShell>>,livedIn?:ReturnType<typeof planMillwellLivedIn>)=>
-    buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,residenceFacadeWallOwnership(source),livedIn,{floor:plan.floor.material,wall:plan.wallFinish});
+    buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,residenceFacadeWallOwnership(source),livedIn,{floor:plan.floor.material,wall:plan.wallFinish},residenceFrontFacadeCoverage(source,floor.floorY));
   if(source.chateauInteriorPilot){
     const certified=certifiedChateauShell(tile,campaignSeed,source,plan.portalKey);
     if(!certified)return;

@@ -1,3 +1,5 @@
+import {uncoveredResidenceFrontSkin} from "./residence-facade-skin.ts";
+import type {WallRect} from "./residence-window-plan.ts";
 import {roomDoorRect} from "./residence-door-frame.ts";
 import {WORLD_SURFACE} from "./world-metal.ts";
 import type {ResidenceLivedInPlan,FurnitureBox} from "./residence-lived-in-plan.ts";
@@ -18,6 +20,7 @@ export function buildResidenceShellMesh(
  outerWallsFromFacade:boolean|"left"=false,
  livedIn?:ResidenceLivedInPlan,
  finish:Finish={floor:"plank",wall:"limewash"},
+ frontFacadeCoverage?:readonly WallRect[],
 ):{geometry:Geometry; supports:readonly StructureSurfaceRange[];roomLeaves:readonly RoomLeafRange[]}|undefined{
  // The existing seeded plan already authored plank/flagstone and
  // timber/limewash choices, but the renderer previously ignored them.
@@ -46,19 +49,23 @@ export function buildResidenceShellMesh(
     indices.push(...(flip?[k,k+2,k+1,k,k+3,k+2]:[k,k+1,k+2,k,k+2,k+3]));
     if(support)supports.push([start,indices.length]);
  };
- const box=(x1:number,y1:number,z1:number,x2:number,y2:number,z2:number,rgb:readonly number[],support=false)=>{
+ const box=(x1:number,y1:number,z1:number,x2:number,y2:number,z2:number,rgb:readonly number[],support=false,slab=false)=>{
     if(!(x2>x1&&y2>y1&&z2>z1))return;
     const a:Point=[x1,y1,z1],b:Point=[x2,y1,z1],c:Point=[x2,y1,z2],d:Point=[x1,y1,z2],
           e:Point=[x1,y2,z1],f:Point=[x2,y2,z1],g:Point=[x2,y2,z2],h:Point=[x1,y2,z2];
     quad([e,h,g,f],rgb,support);
     quad([a,b,c,d],rgb);
-    quad([a,e,f,b],rgb);quad([b,f,g,c],rgb);quad([c,g,h,d],rgb);quad([d,h,e,a],rgb);
+    if(slab&&z1===0&&frontFacadeCoverage){
+      for(const r of uncoveredResidenceFrontSkin({left:x1,right:x2,bottom:y1,top:y2},frontFacadeCoverage))
+        quad([[r.left,r.bottom,z1],[r.left,r.top,z1],[r.right,r.top,z1],[r.right,r.bottom,z1]],rgb);
+    }else quad([a,e,f,b],rgb);
+    quad([b,f,g,c],rgb);quad([c,g,h,d],rgb);quad([d,h,e,a],rgb);
  };
  try {
    if(!Number.isFinite(groundFloorRenderLiftM)||groundFloorRenderLiftM<0||groundFloorRenderLiftM>.04)return;
    for(const floor of shell.floors)for(const [x1,z1,x2,z2] of floor.panels){
      const surface=floor.yM+(floor.level===0?groundFloorRenderLiftM:0);
-     box(x1,floor.yM-shell.slabThicknessM,z1,x2,surface,z2,FLOOR,true);
+     box(x1,floor.yM-shell.slabThicknessM,z1,x2,surface,z2,FLOOR,true,true);
    }
    for(const flight of shell.stairs)for(const step of flight.steps){
      const [x1,z1,x2,z2]=step.tread;
@@ -67,7 +74,7 @@ export function buildResidenceShellMesh(
      box(x1,step.yM-flight.riseM-.012,z1,x2,step.yM,z2,STAIR,true);
    }
    for(const [x1,z1,x2,z2] of shell.ceiling.panels)
-     box(x1,shell.ceiling.yM,z1,x2,shell.ceiling.yM+shell.slabThicknessM,z2,CEILING);
+     box(x1,shell.ceiling.yM,z1,x2,shell.ceiling.yM+shell.slabThicknessM,z2,CEILING,false,true);
    for(const [x1,z1,x2,z2] of outerWallsFromFacade===true?[]:shell.walls){
      if(outerWallsFromFacade==="left"&&x1===shell.floors[0].panels[0][0]&&x2===x1)continue;
      let x0=Math.min(x1,x2),x=Math.max(x1,x2),z0=Math.min(z1,z2),z=Math.max(z1,z2);
