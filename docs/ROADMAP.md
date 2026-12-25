@@ -200,6 +200,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-003-023 - Increase mobile first-person touch camera sensitivity](https://github.com/sgoxel/The_Advisor_Game/issues/1308)
 
+#### [WP-S010-003-025 — Make portrait phone FPS left and right camera swipes equally smooth](https://github.com/sgoxel/The_Advisor_Game/issues/1350)
+
 ## STAGE S009 — Performance, Stability & Release Verification
 
 ### Device performance & runtime reliability

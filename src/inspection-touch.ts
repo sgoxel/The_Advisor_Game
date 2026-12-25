@@ -54,7 +54,18 @@ export function createTouchInspectionInput() {
 }
 
 // This HUD is not a full-screen input shield: native dialogs and other
-// controls retain their hitboxes, and only right-half canvas drags look.
+// controls retain their hitboxes.
+/** On a narrow portrait canvas a rightward stroke must be able to reset left
+ * of centre. Starting only on the right half asymmetrically discards those
+ * strokes. Extend the *start* surface to both clear canvas halves in portrait;
+ * keep side-edge starts outside the game's new admission area. Native UI
+ * hit-testing and the OS/browser's own gesture cancellation still apply. */
+export function touchLookStart(bounds:Pick<DOMRect,"left"|"width"|"height">,clientX:number){
+  if(![bounds.left,bounds.width,bounds.height,clientX].every(Number.isFinite)||bounds.width<=0||bounds.height<=0)return false;
+  if(bounds.height<=bounds.width)return clientX>=bounds.left+bounds.width*.5;
+  const edge=Math.min(24,bounds.width*.10);
+  return clientX>=bounds.left+edge&&clientX<=bounds.left+bounds.width-edge;
+}
 export function mountTouchInspection(canvas: HTMLCanvasElement, input: ReturnType<typeof createTouchInspectionInput>,
   canUse: () => boolean, look: (dx: number, dy: number) => void, objects?:ObjectActions) {
   const hud=document.createElement("section");
@@ -98,7 +109,7 @@ export function mountTouchInspection(canvas: HTMLCanvasElement, input: ReturnTyp
   pad.addEventListener("pointermove",e=>{if(e.pointerId===moving&&canUse())place(e);});
   canvas.addEventListener("pointerdown",e=>{
     const bounds=canvas.getBoundingClientRect();
-    if(looking===undefined&&e.clientX>=bounds.left+bounds.width*.5&&capture(canvas,e)){
+    if(looking===undefined&&touchLookStart(bounds,e.clientX)&&capture(canvas,e)){
       looking=e.pointerId;lastX=e.clientX;lastY=e.clientY;
     }
   });
