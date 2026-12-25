@@ -9,14 +9,16 @@ export const HOME_DRESSING_STREAM=Object.freeze({lookaheadM:2.5,verticalLookahea
 /** Rooms/floors come from the actual prepared shell, not a generated box or a
  * new owner. Legacy full-floor halls use stable existing furnishing room IDs. */
 export function residenceDressingRooms(packet:Pick<Packet,"shell">,interiorId:string):readonly ResidenceDressingStreamRoom[]{
- const {shell}=packet,outer=shell.floors[0]?.panels[0];if(!interiorId||!outer||shell.floors.length>3)return [];
- const result:ResidenceDressingStreamRoom[]=shell.upperRoomPlan?
+ const {shell}=packet,outer=shell.floors[0]?.panels[0];if(!interiorId||!outer||shell.floors.length>(shell.fortificationRoomPlans?5:3))return [];
+ const result:ResidenceDressingStreamRoom[]=shell.fortificationRoomPlans?
+    shell.fortificationRoomPlans.flatMap((p,level)=>p.rooms.map(r=>({key:r.id,storey:level,rect:[r.lateral![0],r.near,r.lateral![1],r.far] as const,
+      floorYM:shell.floors[level].yM}))):shell.upperRoomPlan?
     [{key:interiorId+"/FLOOR/0/OPEN-HALL",storey:0,rect:outer,floorYM:0},
      ...shell.upperRoomPlan.rooms.map(r=>({key:r.id,storey:1,rect:[r.lateral![0],r.near,r.lateral![1],r.far] as const,
       floorYM:shell.floors[1].yM,...(r.id.endsWith("/OPEN-HALL")?{preferredLantern:[0,(outer[1]+outer[3])*.5] as const}:{})}))]:
     shell.roomPlan?shell.roomPlan.rooms.map(r=>({key:r.id,storey:0,rect:[r.lateral?.[0]??outer[0],r.near,r.lateral?.[1]??outer[2],r.far],floorYM:0})):
   shell.floors.map(f=>({key:interiorId+"/FLOOR/"+f.level+"/OPEN-HALL",storey:f.level,rect:outer,floorYM:f.yM}));
- if(result.length>HOME_DRESSING_STREAM.maxRooms||new Set(result.map(r=>r.key)).size!==result.length||result.some(r=>!r.key||![...r.rect,r.floorYM].every(Number.isFinite)||r.rect[0]>=r.rect[2]||r.rect[1]>=r.rect[3]))return [];
+ if(result.length>(shell.fortificationRoomPlans?15:HOME_DRESSING_STREAM.maxRooms)||new Set(result.map(r=>r.key)).size!==result.length||result.some(r=>!r.key||![...r.rect,r.floorYM].every(Number.isFinite)||r.rect[0]>=r.rect[2]||r.rect[1]>=r.rect[3]))return [];
  return result;
 }
 /** Stand on/within one actual room first, then bounded near-room lookahead.

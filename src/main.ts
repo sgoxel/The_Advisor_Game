@@ -33,8 +33,8 @@ import { cavePhysicalMovement } from "./cave-physical-movement.ts";
 import { splitResidenceDetailLeaf,retainResidenceLeaf,prepareExteriorLeaf } from './residence-detail-leaf.ts';
 import { residenceDoorReach, residencePrewarmCandidate, residenceFacadeWallOwnership, type ResidenceInteriorSource } from "./residence-interior-source.ts";
 import { buildResidenceEntryPlan, type ResidenceEntryPlan } from "./residence-entry-plan.ts";
-import { planResidenceShell,residenceDoorPartitions,residenceDoorFloorYM,residenceDoorsOnFloor } from "./residence-shell.ts";
-import { buildResidenceTileShell,stockUpperPrivatePilot } from "./residence-tile-shell.ts";
+import { residenceDoorPartitions,residenceDoorFloorYM,residenceDoorsOnFloor } from "./residence-shell.ts";
+import { buildResidenceTileShell,stockUpperPrivatePilot,planResidencePrewarmShell } from "./residence-tile-shell.ts";
 import { clipResidenceRoadGeometry } from "./residence-road-overlay-geometry.ts";
 import { buildResidenceWalkContact } from "./residence-walk-contact.ts";
 import {advanceRoomHinge,startRoomHinge,type RoomHinge} from "./residence-door-hinge.ts";
@@ -2261,7 +2261,7 @@ function sameResidenceIntent(a:ResidenceDoorIntent|undefined,b:ResidenceDoorInte
  * the same side of the leaf prevents offers through solid partitions. */
 function reachableInteriorDoor(view:InspectionSession,aimed=false){
   const draw=residenceDraw,open=residenceOpenDraw;
-  if(!view.pose.grounded||!draw||(!draw.plan.roomPlan&&!draw.plan.upperRoomPlan)||!open||open.frame!==view.frame||
+  if(!view.pose.grounded||!draw||(!draw.plan.roomPlan&&!draw.plan.upperRoomPlan&&!draw.plan.fortificationRoomPlans?.length)||!open||open.frame!==view.frame||
      open.id!==draw.id||open.serial!==draw.serial||!draw.entity.enabled||
      tileCache.get(draw.key)?.serial!==draw.serial)return;
   const point=inspectionViewPoint(view.frame,view.pose),p=draw.placement.fromWorld({...point,y:view.pose.feet.y});
@@ -2578,8 +2578,8 @@ function tryResidenceOpen(){
         planGenericHomeDressing({tile:owner.tile,packet,source,installed,opened,access,roomKeys,
           layoutFacts:packet.shell.storeys===2&&source.ownerId?{identity:simulation.residentIdentityByCode(source.ownerId)}:undefined,
           inventory:{stamp:installed,complete:true,fixtures:[]}});
-    shell.roomLightAccess=access.ok&&access.scope==="camera-only";
-    shell.dressingStream=source.keepInteriorPilot&&residenceOpenDraw.debugOnly?createKeepFloorDressing(packet,owner.tile,source,()=>debugMode.enabled&&residenceOpenDraw?.id===shell.id&&residenceOpenDraw.serial===shell.serial):createResidenceDressingStream(packet,shell.id,generate,d=>{
+    shell.roomLightAccess=access.ok&&access.scope==="camera-only"||Boolean(source.chateauInteriorPilot&&residenceOpenDraw.debugOnly);
+    shell.dressingStream=(source.keepInteriorPilot||source.chateauInteriorPilot)&&residenceOpenDraw.debugOnly?createKeepFloorDressing(packet,owner.tile,source,()=>debugMode.enabled&&residenceOpenDraw?.id===shell.id&&residenceOpenDraw.serial===shell.serial):createResidenceDressingStream(packet,shell.id,generate,d=>{
       const c=d.worldCenter,q=d.worldFront,u=sourceUnitsPerMetreAt(c.z);
       const variant:0|1=d.recipe.condition==="maintained"?0:1;
       const art="visual" in d&&d.visual==="briar-round-stool"&&d.recipe.key==="low-stool"
@@ -3155,7 +3155,7 @@ function probeResidencePrewarm() {
   const { feet } = current.pose;
   const support = current.world.ground(feet.x, feet.z, .22);
   if (!support?.walkable || Math.abs(feet.y - support.heightM) > .08) return;
-  const nearby = new Map<string, { source: ResidenceInteriorSource; candidate: ReturnType<typeof residencePrewarmCandidate> }>();
+  const nearby = new Map<string, { tile:Tile; source: ResidenceInteriorSource; candidate: ReturnType<typeof residencePrewarmCandidate> }>();
   for (const key of inspectionFocusKeys) {
     const row = tileCache.get(key);
     if (!row?.entity.enabled || row.workerSeed !== WORLD_SEED) continue;
@@ -3163,7 +3163,7 @@ function probeResidencePrewarm() {
       if ((pendingResidenceDoor&&pendingResidenceDoor.id!==source.interiorId)||nearby.has(source.interiorId)||residenceDoorMode(source)==="denied") continue;
       const candidate = residencePrewarmCandidate(source, point.x, point.z);
       if (candidate.distanceSquaredM < INTERIOR_PREWARM_RADIUS_M ** 2)
-        nearby.set(source.interiorId, { source, candidate });
+        nearby.set(source.interiorId, { tile:row.tile,source, candidate });
     }
   }
   const caves=caveApproaches(current);
@@ -3196,7 +3196,7 @@ function probeResidencePrewarm() {
       const record=nearby.get(identity.interiorId);
       const plan = record && buildResidenceEntryPlan(identity.campaignSeed, record.source);
       if (!record || !plan) throw new Error("No compatible residence entry plan");
-      const shell=planResidenceShell(plan,record.source.authoredStoreys??1,record.source.authoredWallHeightM??2.8);
+      const shell=planResidencePrewarmShell(record.tile,identity.campaignSeed,record.source,plan);
       if(!shell)throw new Error("Canonical residence lacks room for a usable shell");
       lastResidencePrewarm = { id: identity.interiorId, distanceSquaredM: record.candidate.distanceSquaredM, storeys:shell.storeys, stairs:shell.stairs.length };
       residencePrewarmCompleted++;

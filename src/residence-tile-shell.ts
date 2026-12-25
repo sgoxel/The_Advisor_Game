@@ -14,6 +14,7 @@ import { planMillwellPhysicsProps } from "./prop-physics-pilot.ts";
 import {featuresFor,type Tile} from "./world.ts";
 import {planNativeKeepInterior,nativeKeepInteriorSource} from "./keep-native-plan.ts";
 import {WORLD_SURFACE} from "./world-metal.ts";
+import {planNativeChateau,nativeChateauSource,chateauRuntimeShell} from "./chateau-native-plan.ts";
 
 const UPPER_PILOT_SEED="ADVISOR-0126-ALDERWICK";
 const upperPilotCases=[
@@ -36,6 +37,24 @@ export type ResidenceTileShellPacket=Readonly<{
  retainedDressing?:readonly RetainedResidenceFixture[];
 }>;
 
+/** Certify the native fortification once through the same owner/source
+ * contract used by the prewarm descriptor and final mesh. Stock residences
+ * retain the existing three-storey planner cap. */
+function certifiedChateauShell(tile:Tile,campaignSeed:string,source:ResidenceInteriorSource,portalKey:string){
+  if(!source.chateauInteriorPilot)return;
+  const feature=featuresFor(tile).find(f=>f.code===source.interiorId),chateau=feature&&planNativeChateau(campaignSeed,tile,feature);
+  if(!feature||!chateau||source.ownerId||source.authoredStoreys!==chateau.storeys||source.authoredWallHeightM!==chateau.heightM||!source.hasWindowOpenings||!source.closedLeafDetailRange)return;
+  const canonical=nativeChateauSource(chateau,feature);
+  if(!canonical||canonical.entranceX!==source.entranceX||canonical.entranceZ!==source.entranceZ||canonical.centreX!==source.centreX||canonical.centreZ!==source.centreZ||canonical.centreY!==source.centreY)return;
+  return {chateau,shell:chateauRuntimeShell(chateau,portalKey)};
+}
+
+export function planResidencePrewarmShell(tile:Tile,campaignSeed:string,source:ResidenceInteriorSource,plan:NonNullable<ReturnType<typeof buildResidenceEntryPlan>>){
+  return source.chateauInteriorPilot
+    ?certifiedChateauShell(tile,campaignSeed,source,plan.portalKey)?.shell
+    :planResidenceShell(plan,source.authoredStoreys??1,source.authoredWallHeightM??2.8);
+}
+
 /** Renderer packet is relative to the owning exterior tile, not the moving
  * camera frame. Its caller must prove the live tile, seam and entry authority. */
 export function buildResidenceTileShell(
@@ -56,6 +75,13 @@ export function buildResidenceTileShell(
     roomProgram={homeId:source.interiorId,roomCount:source.authoredRoomCount};
   const shellMesh=(shell:NonNullable<ReturnType<typeof planResidenceShell>>,livedIn?:ReturnType<typeof planMillwellLivedIn>)=>
     buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,residenceFacadeWallOwnership(source),livedIn,{floor:plan.floor.material,wall:plan.wallFinish});
+  if(source.chateauInteriorPilot){
+    const certified=certifiedChateauShell(tile,campaignSeed,source,plan.portalKey);
+    if(!certified)return;
+    const {chateau,shell}=certified,mesh=buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,true,undefined,{floor:"flagstone",wall:"limewash"});
+    if(!mesh||mesh.roomLeaves.length!==chateau.roomPortals.length)return;
+    return {portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor,physicsProps:undefined,livedIn:undefined};
+  }
   if(source.keepInteriorPilot){
     const feature=featuresFor(tile).find(f=>f.code===source.interiorId),keep=feature&&planNativeKeepInterior(campaignSeed,tile,feature);
     if(!feature||!keep||source.ownerId||source.authoredStoreys!==3||source.authoredWallHeightM!==10||!source.hasWindowOpenings||!source.closedLeafDetailRange)return;

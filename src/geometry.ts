@@ -24,6 +24,7 @@ import { buildWindowWallFaces, residenceWindowPlan, stockUpperLeftResidenceWindo
 import { FACADE_WINDOW_OUTSET_M, facadeWindows } from "./street-lighting.ts";
 import { residenceInteriorSource, type ResidenceInteriorSource } from "./residence-interior-source.ts";
 import {planNativeKeepInterior,nativeKeepInteriorSource,type KeepBox} from "./keep-native-plan.ts";
+import {chateauEnvelope,planNativeChateau,nativeChateauSource,type ChateauBox} from "./chateau-native-plan.ts";
 export * from "./geometry-core.ts";
 
 import {
@@ -1556,18 +1557,18 @@ type MarketNativeRanges = {paving(start:number,end:number):void; tread?(start:nu
   cornCounter?:CornCounterQueue};
 
 /** Draws one feature into the builders (already placed at the feature origin). */
-function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void, closedResidenceLeaf?: (range: StructureSurfaceRange) => void, residence?: ResidenceInteriorSource, market?: MarketNativeRanges, windowSpill?: Builder, nativeGardenOnlyTile = false, ring14?:RingFlowerQueue, squareWest?:SquareWestGeometry,keep?:NonNullable<ReturnType<typeof planNativeKeepInterior>>) {
+function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void, closedResidenceLeaf?: (range: StructureSurfaceRange) => void, residence?: ResidenceInteriorSource, market?: MarketNativeRanges, windowSpill?: Builder, nativeGardenOnlyTile = false, ring14?:RingFlowerQueue, squareWest?:SquareWestGeometry,keep?:NonNullable<ReturnType<typeof planNativeKeepInterior>>,chateau?:NonNullable<ReturnType<typeof chateauEnvelope>>) {
   const { structures, nature, detail, closeDetail, nightGlow, lampPools } = layers, close = tileSize <= 8;
   const x = 0, z = 0, y = 0, yaw = feature.yawRad || 0,
     width = feature.widthM ?? feature.footprintWidth ?? 8, depth = feature.depthM ?? feature.footprintDepth ?? 8, variant = feature.variant || 0;
-  const windowPlan=!keep&&residence?.hasWindowOpenings
+  const windowPlan=!keep&&!chateau&&residence?.hasWindowOpenings
     ? residenceWindowPlan(width,depth,residence.authoredWallHeightM!,1,residence.openingWidthM,residence.openingHeightM) : residence?.hasUpperLeftWindowOpenings
       ? stockUpperLeftResidenceWindowPlan(width,depth,residence.authoredWallHeightM!,residence.openingWidthM,residence.openingHeightM) : undefined,
     partialUpperLeft=residence?.hasUpperLeftWindowOpenings===true&&!residence.hasWindowOpenings,
     windowWalls=windowPlan&&residence
       ? buildWindowWallFaces(windowPlan,residence.openingWidthM,residence.openingHeightM) : undefined;
   const windowIds=windowWalls&&new Set(windowWalls.flatMap(w=>w.windows.map(p=>p.id)));
-  if(close&&!keep&&["residence","service","keep","guard-post"].includes(feature.kind)&&!["market","merchant"].includes(feature.service)){
+  if(close&&!keep&&!chateau&&["residence","service","keep","guard-post"].includes(feature.kind)&&!["market","merchant"].includes(feature.service)){
     const storeys=feature.house?.storeys??(feature.kind==='keep'?3:feature.kind==='guard-post'?1:1),
       height=feature.house?.wallHeightM??(feature.kind==='keep'?10:feature.kind==='guard-post'?3.8:feature.kind==='residence'?2.8:4);
     const entrance = feature.serviceEntrance ?? (feature.kind === "residence"
@@ -1716,6 +1717,29 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       detail.boxYaw(x+chimney.east, y+chimney.bottomM, z+chimney.south, .34, chimney.heightM, .34, yaw, color(108, 102, 91));
     }
     if (close && (feature.shop === "cafe" || feature.shop === "restaurant")) addShopFront(frameOf(closeDetail, yaw), width, depth, bodyHeight, feature.shop, variant);
+  } else if(feature.kind==="keep"&&chateau){
+    const box=(target:Builder,[l,b,n,r,t,f]:ChateauBox,tint:RGB)=>{
+      const q=offsetLocal(x,z,yaw,(l+r)/2,depth/2-(n+f)/2);
+      target.boxYaw(q.x,y+b,q.z,r-l,t-b,f-n,yaw,tint);
+    };
+    const exact=tileSize===2&&residence?.chateauInteriorPilot===true;
+    if(exact){
+      for(const b of chateau.walls)box(structures,b,authoredSurface(color(157,149,134),"stone"));
+      for(const b of chateau.glass)box(layers.residenceGlass,b,color(171,212,226));
+      // Exactly the existing shared hinge recipe, .34 recess and .04 reveal
+      // overlap, centred on the projected authored entrance.
+      const d=chateau.opening,start=detail.i.length;
+      box(detail,[d.left-.02,-.075,.305,d.right+.02,d.top+.02,.375],authoredSurface(color(55,43,34),"doorWood"));
+      closedResidenceLeaf?.([start,detail.i.length]);
+    }else structures.boxYaw(x,-.1,z,width,chateau.heightM+.1,depth,yaw,authoredSurface(color(157,149,134),"stone"));
+    const roof=chateau.roof,{left:l,right:r,near:n,far:f,eaveY:h,ridgeY:H,ridgeHalfM:k}=roof,mid=(n+f)*.5;
+    const pt=(a:number,b:number,c:number):Point=>{const q=offsetLocal(x,z,yaw,a,depth/2-c);return[q.x,b,q.z];};
+    const A=pt(l,h,n),B=pt(r,h,n),C=pt(r,h,f),D=pt(l,h,f),E=pt(-k,H,mid),F=pt(k,H,mid),slate=color(91,83,78);
+    // Local Z is reflected through the front-wall frame; maintain upwards winding.
+    for(const [a,b,c] of [[A,B,F],[A,F,E],[B,C,F],[C,D,E],[C,E,F],[D,A,E]] as const){
+      const ny=(b[2]-a[2])*(c[0]-a[0])-(b[0]-a[0])*(c[2]-a[2]);
+      if(ny>0)structures.triangle(a,b,c,slate);else structures.triangle(a,c,b,slate);
+    }
   } else if(feature.kind==="keep"&&keep){
     const box=(target:Builder,[l,b,n,r,t,f]:KeepBox,tint:RGB)=>{
       const q=offsetLocal(x,z,yaw,(l+r)/2,depth/2-(n+f)/2);
@@ -2036,7 +2060,9 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     const physical = feature.widthM !== undefined || feature.kind === "roadside-tree";
     for (const builder of all) builder.placeAt(feature.x - originX, elevationToRenderY(feature.y), feature.z - originZ, feature.z, physical);
     const keep=feature.kind==="keep"?planNativeKeepInterior(WORLD_SEED,tile,feature):undefined;
-    const source = feature.kind==="residence" ? residenceInteriorSource(feature, tile.size) : keep?nativeKeepInteriorSource(keep,feature):undefined;
+    const chateau=feature.kind==="keep"?chateauEnvelope(WORLD_SEED,feature):undefined,
+      exactChateau=chateau&&planNativeChateau(WORLD_SEED,tile,feature);
+    const source = feature.kind==="residence" ? residenceInteriorSource(feature, tile.size) : keep?nativeKeepInteriorSource(keep,feature):exactChateau?nativeChateauSource(exactChateau,feature):undefined;
     let windowGlow: Builder | undefined, windowSpill: Builder | undefined;
     if (tile.size <= 8 && ["residence", "service", "keep", "guard-post"].includes(feature.kind) && feature.code) {
       windowGlow = new Builder();
@@ -2096,7 +2122,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       westEntry?{entry:westEntry,tread:(a,b)=>{
         const base=result.structures.indices.length;
         inspectionStairTreads.push([base+a,base+b]);
-      }}:undefined,keep);
+      }}:undefined,keep,chateau);
     if(cafeOwners.length===1&&feature===cafeOwners[0])nativeCafe={owner:feature,start:closeStart,end:layers.closeDetail.i.length};
     if(city&&feature.kind==="park"&&feature.label==="square"&&feature.widthM!==undefined&&feature.depthM!==undefined){
       civicDressing.push(...nativeTownSquareDressing({seed:WORLD_SEED,plan:city.plan,feature,tile,

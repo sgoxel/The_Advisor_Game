@@ -78,6 +78,10 @@ export function buildResidenceShellMesh(
    const w=shell.floors[0].panels[0][2],divider=shell.roomPlan?.divider;
    if(divider)box(divider[0],0,divider[1],divider[2],shell.ceiling.yM,divider[3],WALL);
    for(const wall of shell.roomPlan?.solidWalls??[])box(wall[0],0,wall[1],wall[2],shell.ceiling.yM,wall[3],WALL);
+   for(const [level,programme] of (shell.fortificationRoomPlans??[]).entries()){
+     const floor=shell.floors[level],next=shell.floors[level+1],roof=next?next.yM-shell.slabThicknessM:shell.ceiling.yM;
+     for(const wall of programme.solidWalls??[])box(wall[0],floor.yM,wall[1],wall[2],roof,wall[3],WALL);
+   }
    for(const partition of residenceDoorPartitions(shell)){
      const {opening:{left,right,height}}=partition,floorYM=residenceDoorFloorYM(shell,partition);
      if(floorYM===undefined)return;
@@ -89,9 +93,10 @@ export function buildResidenceShellMesh(
      const doorBox=(a:number,b:number,thick:number,low:number,high:number,rgb:readonly number[])=>{
        const r=roomDoorRect(partition,a,b,-thick,thick);box(r[0],low,r[1],r[2],high,r[3],rgb);
      };
-     doorBox(startX,left,.06,floorYM,y,WALL);
-     doorBox(right,endX,.06,floorYM,y,WALL);
-     doorBox(left,right,.06,floorYM+height,y,WALL);
+     const wallHalf=shell.fortificationRoomPlans?.length?.11:.06;
+     doorBox(startX,left,wallHalf,floorYM,y,WALL);
+     doorBox(right,endX,wallHalf,floorYM,y,WALL);
+     doorBox(left,right,wallHalf,floorYM+height,y,WALL);
      const start=indices.length;
      doorBox(left,right,.04,floorYM,floorYM+height,LEAF);
      roomLeaves.push({doorKey:partition.doorKey,start,end:indices.length});

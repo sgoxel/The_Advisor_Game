@@ -1,4 +1,5 @@
 import {KEEP_PILOT} from "./keep-native-plan.ts";
+import {CHATEAU_PILOT} from "./chateau-native-plan.ts";
 import {LocalRenderFrame} from "./render-frame.ts";
 import type {buildResidenceTileShell} from "./residence-tile-shell.ts";
 import {residenceActualPlane} from "./residence-room-light.ts";
@@ -12,25 +13,34 @@ type KeepRow=ThemedWorldProp&{roomKey:string;storey:number};
 /** Exact installed native floor and ceiling (not approximate height), no
  * content until the pre-existing Debug-only portal has been authorized. */
 export function createKeepFloorDressing(packet:Packet,tile:Pick<Tile,"key"|"minX"|"minZ"> & {size:number},source:ResidenceInteriorSource,authorized:()=>boolean){
- if(!source.keepInteriorPilot||source.interiorId!==KEEP_PILOT.id||source.ownerId||packet.tileKey!==tile.key||tile.key!==KEEP_PILOT.tile||packet.shell.storeys!==3||!source.closedLeafDetailRange)return;
+ const chateau=source.chateauInteriorPilot===true&&source.interiorId===CHATEAU_PILOT.owner&&tile.key===CHATEAU_PILOT.tile&&
+  packet.shell.storeys===source.authoredStoreys&&packet.shell.storeys>=4&&packet.shell.storeys<=5&&packet.shell.fortificationRoomPlans?.length===packet.shell.storeys;
+ const keep=source.keepInteriorPilot===true&&source.interiorId===KEEP_PILOT.id&&tile.key===KEEP_PILOT.tile&&packet.shell.storeys===3;
+ if(!keep&&!chateau||source.ownerId||packet.tileKey!==tile.key||!source.closedLeafDetailRange)return;
+ const doorX=chateau?(packet.placement.fromWorld({x:source.centreX,z:source.centreZ,y:source.centreY}).acrossM*-1):0;
  const frame=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2),rooms=residenceDressingRooms(packet,source.interiorId);
  const planFloor=(room:ResidenceDressingStreamRoom)=>{
    const floor=packet.shell.floors[room.storey],upper=packet.shell.floors[room.storey+1],roof=upper?upper.yM-packet.shell.slabThicknessM:packet.shell.ceiling.yM;
    if(!floor||roof-floor.yM<2.2)return [];
    const mounted=(x:number,z:number,w:number,d:number)=>[-w,0,w].every(dx=>[-d,0,d].every(dz=>residenceActualPlane(packet,frame,x+dx,z+dz,floor.yM,true)));
    const content:KeepRow[]=[],[l,n,r,f]=room.rect;
-   for(const [kind,x,z] of [["low-stool",-3.6,5.4],["travel-trunk",3.6,5.4],["trestle-table",0,9.4]] as readonly [ResidenceDressingKind,number,number][]){
+   const side=room.key.endsWith("/CHAMBER/0")?-1:1,gallery=room.key.endsWith("/GALLERY");
+   const fixturePositions:readonly [ResidenceDressingKind,number,number][]=chateau?
+    gallery?[["trestle-table",-5.7-doorX,1.65],["low-stool",6.15-doorX,7.8]]:
+    [[room.storey===0?"travel-trunk":side<0?"food-hutch":"low-stool",side*5.7-doorX,11.3]]:
+    [["low-stool",-3.6,5.4],["travel-trunk",3.6,5.4],["trestle-table",0,9.4]];
+   for(const [kind,x,z] of fixturePositions){
      const recipe=seededResidenceDressing(kind,KEEP_PILOT.seed,source.interiorId,room.storey),[w,h,d]=recipe.sizeM;
      if(!mounted(x,z,w/2+.015,d/2+.015))continue;
      const q=packet.placement.toWorld(x,z,floor.yM+h/2+.035*(floor.level===0?1:0));
      content.push({id:room.key+"/"+kind,roomKey:room.key,storey:room.storey,art:{family:"residence",kind,variant:recipe.condition==="maintained"?0:1},...q,yaw:0});
    }
-   const positions=[[-3,3.5],[3,3.5],[-3,9.4],[3,9.4]] as const;
+   const positions:readonly (readonly [number,number])[]=chateau?gallery?[[-3.4-doorX,1.4],[3.4-doorX,1.4],[-2-doorX,5.7],[2-doorX,5.7]]:[[side*3.6-doorX,10.8]]:[[-3,3.5],[3,3.5],[-3,9.4],[3,9.4]];
    for(const [i,[x,z]] of positions.entries()){
      if(!mounted(x,z,.14,.14)||![-.14,0,.14].every(dx=>[-.14,0,.14].every(dz=>residenceActualPlane(packet,frame,x+dx,z+dz,roof,false))))continue;
      const world=packet.placement.toWorld(x,z,roof-.16),rangeM=roof-.16-.12-floor.yM+.06;
      const turretClear=Math.hypot(Math.max(4.3-Math.abs(x),0),Math.max(z-3.2,0));
-     const clear=Math.min(x-l,r-x,z-n,f-z,turretClear)-.15;
+     const clear=Math.min(x-l,r-x,z-n,f-z,chateau?99:turretClear)-.15;
      if(rangeM<=0||clear<=0)continue;
      content.push({id:room.key+"/ceiling-lantern-v1/"+i,roomKey:room.key,storey:room.storey,art:{family:"residence-light",kind:"suspended-candle-lantern",variant:0},...world,yaw:0,residenceLight:{roomKey:room.key,rangeM,outerConeDeg:Math.min(55,Math.atan2(clear,rangeM)*180/Math.PI),intensity:2.6,color:[1,.72,.36]}});
    }
