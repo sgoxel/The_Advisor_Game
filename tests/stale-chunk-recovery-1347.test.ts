@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { canonicalGamePage, canonicalGameEntry, isDynamicImportFailure, missingChunk, recoverStaleChunk, STALE_CHUNK_ATTEMPT_KEY, type StaleChunkInput } from "../src/stale-chunk-recovery.ts";
+import { canonicalGamePage, canonicalGameEntry, isDynamicImportFailure, missingChunk, recoverStaleChunk, finishStaleChunkRecovery, STALE_CHUNK_ATTEMPT_KEY, type StaleChunkInput } from "../src/stale-chunk-recovery.ts";
 const page = "https://sgoxel.github.io/The_Advisor_Game/", old = page + "assets/main-AMOcUshE.js", entry = page + "assets/game-OldHash1.js", next = page + "assets/game-NewHash2.js";
 const raw = new TypeError("Failed to fetch dynamically imported module: " + old);
 const html = (src = next) => `<html><head><script type="module" crossorigin src="${src}"></script></head></html>`;
-const memory = (initial: Record<string,string> = {}) => { const values = new Map(Object.entries(initial)); return { values, getItem: (key:string) => values.get(key) ?? null, setItem: (key:string,value:string) => {values.set(key,value);} }; };
+const memory = (initial: Record<string,string> = {}) => { const values = new Map(Object.entries(initial)); return { values, getItem: (key:string) => values.get(key) ?? null, setItem: (key:string,value:string) => {values.set(key,value);}, removeItem: (key:string) => {values.delete(key);} }; };
 function fixture(overrides: Partial<StaleChunkInput> = {}, index = html(), oldStatus = 404, nextStatus = 200) {
  const store = memory({"advisor.campaign.v1":"saved campaign sentinel","advisor.selection.v1":"saved selection sentinel"}), requests: {url:string;init:RequestInit}[] = [];
  const request = async (url:string, init:RequestInit) => { requests.push({url,init}); if(url===old)return new Response(null,{status:oldStatus}); if(url===page)return new Response(index,{headers:{"content-type":"text/html; charset=utf-8"}}); if(url===next)return new Response(null,{status:nextStatus,headers:{"content-type":"application/javascript"}}); throw Error("unexpected URL"); };
@@ -52,4 +52,15 @@ test("only canonical game entry and same-origin hashed failing resource are acce
  for(const url of ["https://evil.invalid/assets/main-AMOcUshE.js",page+"assets/main-AMOcUshE.js?bad=1",page+"src/main.ts",page+"assets/../main-AMOcUshE.js"]){const g=fixture({raw:new TypeError("Failed to fetch dynamically imported module: "+url)});assert(!missingChunk(g.input.raw,canonical));assert.deepEqual(await recoverStaleChunk(g.input),{action:"report",reason:"unconfirmed"});assert.equal(g.requests.length,0);}
  const external=fixture({},html("https://evil.invalid/assets/game-NewHash2.js"));assert.deepEqual(await recoverStaleChunk(external.input),{action:"report",reason:"unconfirmed"});assert.equal(external.requests.length,2);
  assert.equal(canonicalGameEntry(html(next)+html(entry),canonical),undefined);
+});
+
+
+test("only genuine readiness clears the specific marker and allows an independent later release",async()=>{
+ const f=fixture();assert.equal((await recoverStaleChunk(f.input)).action,"reload");const marker=f.store.getItem(STALE_CHUNK_ATTEMPT_KEY);
+ finishStaleChunkRecovery(false,f.store);assert.equal(f.store.getItem(STALE_CHUNK_ATTEMPT_KEY),marker);
+ assert.deepEqual(await recoverStaleChunk({...f.input,build:"b".repeat(40)}),{action:"report",reason:"retry-used"});
+ finishStaleChunkRecovery(true,f.store);assert.equal(f.store.getItem(STALE_CHUNK_ATTEMPT_KEY),null);assert.equal(f.store.getItem("advisor.campaign.v1"),"saved campaign sentinel");assert.equal(f.store.getItem("advisor.selection.v1"),"saved selection sentinel");
+ assert.equal((await recoverStaleChunk({...f.input,build:"b".repeat(40)})).action,"reload");assert.equal(f.requests.length,6);
+ const src=readFileSync(new URL("../src/main.ts",import.meta.url),"utf8");assert.match(src,/if \(!staleRecoveryReadyConfirmed && genuineInitialReady\) \{[\s\S]*?finishStaleChunkRecovery\(true, window.sessionStorage\)/);
+ const fallback=src.slice(src.indexOf("} else if (!initialWorldComplete && readinessHeldSince !== null"),src.indexOf("const detailLabel = terrainDetailLabel"));assert(!fallback.includes("finishStaleChunkRecovery"));
 });

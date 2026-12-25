@@ -74,9 +74,9 @@ export type StaleChunkInput = Readonly<{
   isReady?: () => boolean; timeoutMs?: number;
 }>;
 
-/** One auto-reload maximum per tab session, even if deployment is changing
- * repeatedly. A marker must be durably readable before any navigation. A
- * manual Retry remains available and never clears the user's saves. */
+/** One auto-reload maximum between genuine world-ready completions, even if
+ * deployment is changing repeatedly. A marker must be durably readable before
+ * any navigation. A manual Retry never clears the user's saves. */
 export async function recoverStaleChunk(input: StaleChunkInput): Promise<StaleChunkOutcome> {
   if (!isDynamicImportFailure(input.raw) || input.isReady?.()) return { action: "ignore" };
   if (!input.online) return { action: "report", reason: "offline" };
@@ -112,4 +112,12 @@ export async function recoverStaleChunk(input: StaleChunkInput): Promise<StaleCh
     return { action: "reload", canonical: page.href };
   } catch { return input.isReady?.() ? { action: "ignore" } : { action: "report", reason: "network" }; }
   finally { if (timer !== undefined) clearTimeout(timer); abort.abort(); }
+}
+
+/** Called only by the existing genuine terrain/detail/resident readiness gate.
+ * The loading timeout, import completion and visibility events cannot reset
+ * the guard. A later independent stale deployment may then recover once. */
+export function finishStaleChunkRecovery(ready: boolean, store: Pick<Storage, "getItem" | "removeItem"> | undefined): void {
+  if (!ready || !store) return;
+  try { if (store.getItem(STALE_CHUNK_ATTEMPT_KEY) !== null) store.removeItem(STALE_CHUNK_ATTEMPT_KEY); } catch { /* keep conservative guard */ }
 }
