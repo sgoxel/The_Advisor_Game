@@ -4,7 +4,7 @@ import test from "node:test";
 import {featuresFor,WORLD_SEED,finalSurfaceAt,type Tile} from "../src/world.ts";
 import {inspectionTile,inspectionHalo} from "../src/inspection-view.ts";
 import {inspectionEntryPlanAt,beginDoorInspection} from "../src/inspection-entry-target.ts";
-import {buildResidenceTileShell} from "../src/residence-tile-shell.ts";
+import {buildResidenceTileShell,residenceRuntimeLayoutFactsNeeded} from "../src/residence-tile-shell.ts";
 import {roomDoorCoordinates,roomDoorPoint} from "../src/residence-door-frame.ts";
 import {startRoomHinge} from "../src/residence-door-hinge.ts";
 import {buildResidenceWalkContact} from "../src/residence-walk-contact.ts";
@@ -76,7 +76,7 @@ for(const site of witnesses)test("generic real native "+site.style+" "+site.name
  const home=source,sim=new LazySimulation(),identity=sim.residentIdentityByCode(home.ownerId!)!,access=sim.residenceCameraAccess(home.ownerId,home);
  assert(access.ok&&identity.role===site.role);assert.equal(home.layoutHints?.urban,site.urban);
  assert.equal(home.halfWidthM*2,site.width);assert.equal(home.halfDepthM*2,site.depth);
- const layoutFacts={identity,zone:climateSampleAt(sourceToLonLat(home.centreX,home.centreZ),home.centreY).zone};
+ assert(residenceRuntimeLayoutFactsNeeded(seed,home,tile),"runtime requests facts for actual ordinary one-floor profile");const layoutFacts=residenceRuntimeLayoutFactsNeeded(seed,home,tile)?{identity:sim.residenceCameraAccess(home.ownerId,home).ok?identity:undefined,zone:climateSampleAt(sourceToLonLat(home.centreX,home.centreZ),home.centreY).zone}:undefined;assert(layoutFacts?.identity);
  if(site.name==="Valebrook House")assert.equal(layoutFacts.zone,"Temperate");
  const frame=new LocalRenderFrame(plan.door.x,plan.door.z);
  const project=(p:{x:number;z:number;y:number})=>{const q=frame.sourceToRender(p.x,p.z,p.y);return {x:q.x*M,y:p.y,z:q.z*M};};

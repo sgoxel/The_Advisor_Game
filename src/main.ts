@@ -3,7 +3,7 @@ import {certifyOrchardWorkArea,ORCHARD_PILOT,type OrchardWorkArea} from "./orcha
 import {EMPTY_FUNGAL_GROUND,groundFungalForTile,applyFungalGround} from "./fungal-ground-light.ts";
 import {installFungalGroundTerrain} from "./surface-presentation.ts";
 import {FOREST_BIOME_RELEASE_SEED,marshReleaseOwner,fungalForestReleaseOwner} from "./forest-biome-release.ts";
-import {seededResidenceLayoutPilot,eligibleSeededResidenceLayout} from "./residence-seeded-layout.ts";
+
 import {roomDoorCoordinates,roomDoorPoint,roomDoorPlayer,selectReachableRoomDoor} from "./residence-door-frame.ts";
 import type {RoomPartition} from "./residence-room-plan.ts";
 import {ASH_DUNGEON_ID,ASH_DUNGEON_SECTION} from "./ash-dungeon-dressing.ts";
@@ -36,7 +36,7 @@ import { splitResidenceDetailLeaf,retainResidenceLeaf,prepareExteriorLeaf } from
 import { residenceDoorReach, residencePrewarmCandidate, residenceFacadeWallOwnership, type ResidenceInteriorSource } from "./residence-interior-source.ts";
 import { buildResidenceEntryPlan, type ResidenceEntryPlan } from "./residence-entry-plan.ts";
 import { residenceDoorPartitions,residenceDoorFloorYM,residenceDoorsOnFloor } from "./residence-shell.ts";
-import { buildResidenceTileShell,stockUpperPrivatePilot,planResidencePrewarmShell } from "./residence-tile-shell.ts";
+import { buildResidenceTileShell,residenceRuntimeLayoutFactsNeeded,planResidencePrewarmShell } from "./residence-tile-shell.ts";
 import { clipResidenceRoadGeometry } from "./residence-road-overlay-geometry.ts";
 import { buildResidenceWalkContact } from "./residence-walk-contact.ts";
 import {advanceRoomHinge,startRoomHinge,type RoomHinge} from "./residence-door-hinge.ts";
@@ -2830,7 +2830,7 @@ function syncResidenceDraw() {
   }
   // Draw the room floor clear of the equal-depth terrain. Do not lift
   // native support, the exterior threshold, the ceiling or upper floors.
-  const layoutFacts=(seededResidenceLayoutPilot(WORLD_SEED,source,owner.tile.key)||eligibleSeededResidenceLayout(WORLD_SEED,source,owner.tile)||stockUpperPrivatePilot(WORLD_SEED,source,owner.tile))?{
+  const layoutFacts=residenceRuntimeLayoutFactsNeeded(WORLD_SEED,source,owner.tile)?{
     identity:source.ownerId&&simulation.residenceCameraAccess(source.ownerId,source).ok?
       simulation.residentIdentityByCode(source.ownerId):undefined,
     zone:climateSampleAt(sourceToLonLat(source.centreX,source.centreZ),source.centreY).zone,

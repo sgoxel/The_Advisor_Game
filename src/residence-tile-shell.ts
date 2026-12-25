@@ -33,6 +33,21 @@ export function stockUpperPrivatePilot(seed:string,source:ResidenceInteriorSourc
    !source.hasUpperLeftWindowOpenings||!source.closedLeafDetailRange||source.closedLeafDetailRange[1]-source.closedLeafDetailRange[0]!==30)return;
  return upperPilotCases.find(c=>c.seed===seed&&c.home===source.interiorId&&c.tile===tile.key);
 }
+/** Native source preflight only, not a promise that the room geometry fits.
+ * Shared by both the runtime identity request and the exact shell admission. */
+export function eligibleTwoFloorResidenceLayout(seed:string,source:ResidenceInteriorSource,tile:Pick<Tile,"key"|"size"|"minX"|"minZ">){
+ const r=source.closedLeafDetailRange;
+ return !!seed&&!!source.ownerId&&source.interiorId.startsWith(seed+"/")&&
+  source.interiorId.endsWith("/"+source.ownerId.replace("/RESIDENT/","/RESIDENCE/"))&&
+  tile.key.startsWith(seed+"/PLANET/")&&tile.size===2&&source.centreX>=tile.minX&&source.centreX<tile.minX+tile.size&&source.centreZ>=tile.minZ&&source.centreZ<tile.minZ+tile.size&&
+  source.authoredStoreys===2&&source.authoredRoomCount===6&&source.layoutHints?.houseType==="large-house"&&source.hasUpperLeftWindowOpenings===true&&
+  source.halfWidthM===4&&source.halfDepthM===5&&source.authoredWallHeightM===5.6&&
+  !!r&&r.every(Number.isSafeInteger)&&r[0]>=0&&[30,36].includes(r[1]-r[0]);
+}
+export function residenceRuntimeLayoutFactsNeeded(seed:string,source:ResidenceInteriorSource,tile:Pick<Tile,"key"|"size"|"minX"|"minZ">){
+ return Boolean(seededResidenceLayoutPilot(seed,source,tile.key)||eligibleSeededResidenceLayout(seed,source,tile)||
+  eligibleResidenceLayoutRecovery(seed,source,tile)||stockUpperPrivatePilot(seed,source,tile)||eligibleTwoFloorResidenceLayout(seed,source,tile));
+}
 export type ResidenceTileShellPacket=Readonly<{
  portalKey:string;tileKey:string;
  shell:NonNullable<ReturnType<typeof planResidenceShell>>;
@@ -198,8 +213,7 @@ export function buildResidenceTileShell(
   }
   // General nonpilot stock two-storey residence only. The existing named
   // upper-private pilots retain exact IDs and geometry pending their own audit.
-  if(!upperPilot&&!livedIn&&!physicsProps?.length&&tile.size===2&&source.closedLeafDetailRange&&[30,36].includes(source.closedLeafDetailRange[1]-source.closedLeafDetailRange[0])&&identity&&options.layoutFacts&&
-    source.centreX>=tile.minX&&source.centreX<tile.minX+tile.size&&source.centreZ>=tile.minZ&&source.centreZ<tile.minZ+tile.size&&tile.key.startsWith(campaignSeed+"/PLANET/")){
+  if(!upperPilot&&!livedIn&&!physicsProps?.length&&eligibleTwoFloorResidenceLayout(campaignSeed,source,tile)&&identity&&options.layoutFacts){
     const plans=planTwoFloorResidenceRooms(campaignSeed,source,stock,options.layoutFacts);
     const feature=plans&&featuresFor(tile).find(f=>f.kind==="residence"&&f.code===source.interiorId&&!f.fpsSupplement&&!f.shop&&!f.service);
     if(plans&&feature){
