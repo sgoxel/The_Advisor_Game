@@ -21,7 +21,7 @@ export function buildResidenceShellMesh(
  livedIn?:ResidenceLivedInPlan,
  finish:Finish={floor:"plank",wall:"limewash"},
  frontFacadeCoverage?:readonly WallRect[],
-):{geometry:Geometry; supports:readonly StructureSurfaceRange[];roomLeaves:readonly RoomLeafRange[]}|undefined{
+):{geometry:Geometry; supports:readonly StructureSurfaceRange[];ceilingUndersides:readonly StructureSurfaceRange[];roomLeaves:readonly RoomLeafRange[]}|undefined{
  // The existing seeded plan already authored plank/flagstone and
  // timber/limewash choices, but the renderer previously ignored them.
  const plank=livedIn||finish.floor==="plank";
@@ -32,7 +32,7 @@ export function buildResidenceShellMesh(
  const orientation=(px.x-a0.x)*(pz.z-a0.z)-(px.z-a0.z)*(pz.x-a0.x);
  if(!Number.isFinite(orientation)||orientation===0)return;
  const reflected=orientation<0;
- const positions:number[]=[],normals:number[]=[],colors:number[]=[],indices:number[]=[],supports:StructureSurfaceRange[]=[],roomLeaves:RoomLeafRange[]=[];
+ const positions:number[]=[],normals:number[]=[],colors:number[]=[],indices:number[]=[],supports:StructureSurfaceRange[]=[],ceilingUndersides:StructureSurfaceRange[]=[],roomLeaves:RoomLeafRange[]=[];
  const quad=(points:readonly Point[],rgb:readonly number[],support=false)=>{
     const [a,b,c,d]=points.map(([x,y,z])=>project(x,z,y));
     const u=[b.x-a.x,b.y-a.y,b.z-a.z],v=[c.x-a.x,c.y-a.y,c.z-a.z];
@@ -49,12 +49,13 @@ export function buildResidenceShellMesh(
     indices.push(...(flip?[k,k+2,k+1,k,k+3,k+2]:[k,k+1,k+2,k,k+2,k+3]));
     if(support)supports.push([start,indices.length]);
  };
- const box=(x1:number,y1:number,z1:number,x2:number,y2:number,z2:number,rgb:readonly number[],support=false,slab=false)=>{
+ const box=(x1:number,y1:number,z1:number,x2:number,y2:number,z2:number,rgb:readonly number[],support=false,slab=false,ceiling=false)=>{
     if(!(x2>x1&&y2>y1&&z2>z1))return;
     const a:Point=[x1,y1,z1],b:Point=[x2,y1,z1],c:Point=[x2,y1,z2],d:Point=[x1,y1,z2],
           e:Point=[x1,y2,z1],f:Point=[x2,y2,z1],g:Point=[x2,y2,z2],h:Point=[x1,y2,z2];
     quad([e,h,g,f],rgb,support);
-    quad([a,b,c,d],rgb);
+    const underside=indices.length;quad([a,b,c,d],rgb);
+    if(ceiling)ceilingUndersides.push([underside,indices.length]);
     if(slab&&z1===0&&frontFacadeCoverage){
       for(const r of uncoveredResidenceFrontSkin({left:x1,right:x2,bottom:y1,top:y2},frontFacadeCoverage))
         quad([[r.left,r.bottom,z1],[r.left,r.top,z1],[r.right,r.top,z1],[r.right,r.bottom,z1]],rgb);
@@ -74,7 +75,7 @@ export function buildResidenceShellMesh(
      box(x1,step.yM-flight.riseM-.012,z1,x2,step.yM,z2,STAIR,true);
    }
    for(const [x1,z1,x2,z2] of shell.ceiling.panels)
-     box(x1,shell.ceiling.yM,z1,x2,shell.ceiling.yM+shell.slabThicknessM,z2,CEILING,false,true);
+     box(x1,shell.ceiling.yM,z1,x2,shell.ceiling.yM+shell.slabThicknessM,z2,CEILING,false,true,true);
    for(const [x1,z1,x2,z2] of outerWallsFromFacade===true?[]:shell.walls){
      if(outerWallsFromFacade==="left"&&x1===shell.floors[0].panels[0][0]&&x2===x1)continue;
      let x0=Math.min(x1,x2),x=Math.max(x1,x2),z0=Math.min(z1,z2),z=Math.max(z1,z2);
@@ -144,5 +145,5 @@ export function buildResidenceShellMesh(
    }
  } catch(error){if(error instanceof RangeError)return undefined;throw error;}
  return {geometry:{positions:Float32Array.from(positions),indices:Uint32Array.from(indices),
-   colors:Uint8Array.from(colors),normals:Float32Array.from(normals)},supports,roomLeaves};
+   colors:Uint8Array.from(colors),normals:Float32Array.from(normals)},supports,ceilingUndersides,roomLeaves};
 }

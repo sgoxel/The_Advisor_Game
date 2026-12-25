@@ -162,7 +162,8 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
  if((!shack&&(r-l<4.3||f-n<4.5))||!close(l,-r)||!close(n,0)||!close(shell.floors[0].yM,0))return [];
  const frame=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2),owner={...installed};
  const stage:Array<{rect:Rect;key:string;lift:number}>[]=[];
- let supportIndex=0;
+ let supportIndex=0,lastSupportEnd=0;
+ const validSupport=(range:readonly [number,number]|undefined)=>!!range&&range.every(Number.isSafeInteger)&&range[0]>=lastSupportEnd&&range[1]===range[0]+6&&range[1]<=p.mesh.geometry.indices.length;
  for(const [i,floor] of shell.floors.entries()){
   if(floor.level!==i||!finite(floor.yM)||!floor.panels.length||floor.panels.length>4||
     i>0&&(!floor.stairOpening||!goodRect(floor.stairOpening)||!close(floor.yM-shell.floors[i-1].yM,shell.clearHeightM+shell.slabThicknessM)))return [];
@@ -170,7 +171,8 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
   for(const [k,panel] of floor.panels.entries()){
    if(!goodRect(panel)||!contains(outer,panel))return [];
    const support=p.mesh.supports[supportIndex];
-   if(!support||support[0]!==supportIndex*36||support[1]!==support[0]+6)return [];
+   if(!support||!validSupport(support))return [];
+   lastSupportEnd=support[1];
    const lift=measureQuad(p,frame,panel,floor.yM,support[0],1,i===0?.04:EPS);
    if(lift===undefined)return [];
    indexed.push({rect:panel,key:"floor/"+i+"/panel/"+k,lift});supportIndex++;
@@ -183,14 +185,17 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
   for(const step of flight.steps){
    if(!goodRect(step.tread)||!contains(flight.opening,step.tread)||!Number.isFinite(step.yM))return [];
    const support=p.mesh.supports[supportIndex];
-   if(!support||support[0]!==supportIndex*36||support[1]!==support[0]+6)return [];
+   if(!support||!validSupport(support))return [];
+   lastSupportEnd=support[1];
+   if(measureQuad(p,frame,step.tread,step.yM,support[0],1,EPS)===undefined)return [];
    supportIndex++;
   }
  }
- const topLevel=shell.floors.at(-1)!.yM;
+ const topLevel=shell.floors.at(-1)!.yM,roof=p.mesh.ceilingUndersides[0];
  if(p.mesh.supports.length!==supportIndex||!close(shell.ceiling.yM,topLevel+shell.clearHeightM)||shell.ceiling.panels.length!==1||
    !contains(shell.ceiling.panels[0],outer)||
-   measureQuad(p,frame,shell.ceiling.panels[0],shell.ceiling.yM,supportIndex*36+6,-1,EPS)===undefined)return [];
+   p.mesh.ceilingUndersides.length!==1||!roof||!validSupport(roof)||
+   measureQuad(p,frame,shell.ceiling.panels[0],shell.ceiling.yM,roof[0],-1,EPS)===undefined)return [];
  if(shack){
   const roomKey=source.interiorId+"/FLOOR/0/OPEN-HALL";
   if(input.roomKeys&&!input.roomKeys.has(roomKey))return [];
