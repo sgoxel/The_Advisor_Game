@@ -111,6 +111,28 @@ export function buildResidenceShellMesh(
      doorBox(left,right,.04,floorYM,floorYM+height,LEAF);
      roomLeaves.push({doorKey:partition.doorKey,start,end:indices.length});
    }
+   if(shell.forgeFixtures?.length)for(const item of shell.forgeFixtures){
+     const [l,b,n,r,t,z]=item.box,wood=[129,91,56,WORLD_SURFACE.wood],iron=[75,77,76,64],charcoal=[50,47,43,WORLD_SURFACE.stone];
+     if(item.kind==="anvil"){
+       const mx=(l+r)*.5,mz=(n+z)*.5;
+       box(mx-.32,b,mz-.32,mx+.32,b+.49,mz+.32,wood);
+       box(mx-.35,b+.49,mz-.29,mx+.35,b+.57,mz+.29,iron);
+       box(mx-.19,b+.57,mz-.18,mx+.19,t-.13,mz+.18,iron);
+       box(l+.13,t-.13,n+.16,r-.12,t,z-.16,iron);
+       // Three stepped, narrow horn sections maintain a cheap nondegenerate silhouette.
+       box(l+.08,t-.115,mz-.11,l+.13,t-.015,mz+.11,iron);
+       box(l+.035,t-.095,mz-.075,l+.08,t-.035,mz+.075,iron);
+       box(l,t-.08,mz-.04,l+.035,t-.05,mz+.04,iron);
+     }else if(item.kind==="bench"){
+       box(l,t-.12,n,r,t,z,wood);
+       for(const x of [l+.055,r-.145])for(const zz of [n+.055,z-.145])box(x,b,zz,x+.09,t-.12,zz+.09,wood);
+     }else{
+       box(l,b,n,r,b+.12,z,wood);
+       for(const x of [l,r-.10])box(x,b+.12,n,x+.10,t,z,wood);
+       for(const zz of [n,z-.10])box(l+.10,b+.12,zz,r-.10,t,zz+.10,wood);
+       box(l+.10,b+.12,n+.10,r-.10,t-.16,z-.10,charcoal);
+     }
+   }
    if(shell.watchhouseFixtures?.length)for(const f of shell.watchhouseFixtures){
      const [l,b,n,r,t,z]=f.box,wood=[129,91,56,WORLD_SURFACE.wood],trim=[153,110,69,WORLD_SURFACE.wood];
      if(f.kind==="chest"){box(l,b,n,r,t-.08,z,wood);box(l-.025,t-.08,n-.025,r+.025,t,z+.025,trim);for(const x of [l+.17,r-.22])box(x,b,n-.012,x+.05,t-.08,n,trim);}

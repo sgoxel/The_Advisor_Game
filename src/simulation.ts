@@ -3171,9 +3171,21 @@ export class LazySimulation {
    * character, or grant a guest permission. Missing ownership fails closed. */
   residenceCameraAccess(actor:string|undefined, target:Readonly<{
     interiorId:string;ownerId?:string;entranceX:number;entranceZ:number;
-    farmsteadInteriorPilot?:true;watchhouseInteriorPilot?:true;centreX?:number;centreZ?:number;sinYaw?:number;cosYaw?:number;halfWidthM?:number;halfDepthM?:number;entranceAcrossM?:number;
+    farmsteadInteriorPilot?:true;watchhouseInteriorPilot?:true;forgeInteriorPilot?:true;centreX?:number;centreZ?:number;sinYaw?:number;cosYaw?:number;halfWidthM?:number;halfDepthM?:number;entranceAcrossM?:number;
   }>) {
     if(!actor||actor!==target.ownerId)return {ok:false,reason:"not-owner"} as const;
+    if(target.forgeInteriorPilot){
+      const identity=this.residentIdentityByCode(actor),place=identity&&places.find(p=>p.id===identity.settlement);
+      if(!identity||identity.role!=="blacksmith"||!place||identity.workplace!==place.code+"/SERVICE/BLACKSMITH")
+        return {ok:false,reason:"unknown-owner"} as const;
+      if(target.interiorId!==WORLD_SEED+"/"+GENERATOR_VERSION+"/F/"+place.id+"/"+place.code+"/PLOT/BLACKSMITH"||
+        ![target.centreX,target.centreZ,target.entranceX,target.entranceZ].every(Number.isFinite))return {ok:false,reason:"wrong-home"} as const;
+      const f=featuresFor(tileForPosition(target.centreX!,target.centreZ!,15)).find(f=>f.code===target.interiorId),native=f&&residenceInteriorSource(f,8);
+      if(!native?.forgeInteriorPilot||native.ownerId!==actor||native.entranceX!==target.entranceX||native.entranceZ!==target.entranceZ||
+        native.centreX!==target.centreX||native.centreZ!==target.centreZ||native.sinYaw!==target.sinYaw||native.cosYaw!==target.cosYaw||
+        native.halfWidthM!==target.halfWidthM||native.halfDepthM!==target.halfDepthM||native.entranceAcrossM!==target.entranceAcrossM)return {ok:false,reason:"wrong-portal"} as const;
+      return {ok:true,scope:"camera-only",actor,home:place.code+"/PLOT/BLACKSMITH",portal:place.code+"/PLOT/BLACKSMITH/ENTRANCE",service:"blacksmith"} as const;
+    }
     if(target.watchhouseInteriorPilot){
       const identity=this.residentIdentityByCode(actor),place=identity&&places.find(p=>p.id===identity.settlement);
       if(!identity||identity.role!=="guard-officer"||!place||identity.workplace!==place.code+"/SERVICE/GUARD_OFFICE")
