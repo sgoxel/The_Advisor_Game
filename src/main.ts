@@ -2665,7 +2665,7 @@ function tryResidenceOpen(){
     // The stock generic renderer emits floor, roof, partitions, windows
     // and stairs only; its known Millwell furnished pack uses its own audit.
     // A new furniture/fixture emitter must supply its real occupancy first.
-    const generate=(roomKeys?:ReadonlySet<string>)=>packet.livedIn?residenceDressingRuntime(packet,installed,opened):
+    const generate=(roomKeys?:ReadonlySet<string>)=>packet.livedIn?residenceDressingRuntime(packet,installed,opened,roomKeys):
       source.watchhouseInteriorPilot||source.forgeInteriorPilot||packet.physicsProps?.length||!access.ok||access.scope!=="camera-only"?[]:
         planGenericHomeDressing({tile:owner.tile,packet,source,installed,opened,access,roomKeys,
           layoutFacts:packet.shell.storeys===2&&source.ownerId?{identity:simulation.residentIdentityByCode(source.ownerId)}:undefined,

@@ -1,3 +1,5 @@
+import {millwellCirculation} from "./residence-millwell-circulation.ts";
+import type {ResidenceDressingRuntimeReceipt} from "./residence-dressing-runtime.ts";
 import {planTwoFloorResidenceRooms,fordhandSixRoomPlans,TWO_FLOOR_TRANSFERS} from "./residence-two-floor-layout.ts";
 import {verifyRetainedResidenceRoutes,verifyTwoFloorIndependentRoutes,retainedFixtureClearOfDoorSweep,type ResidenceExteriorProof} from "./residence-layout-admission.ts";
 import {chooseSeededResidenceLayout,seededResidenceLayoutPilot,eligibleSeededResidenceLayout,seededResidenceMigrationCandidates,eligibleResidenceLayoutRecovery,seededResidenceRecoveryCandidates,HEARTHBROOK_FURNISHED_HOME,type ResidenceLayoutFacts} from "./residence-seeded-layout.ts";
@@ -56,6 +58,7 @@ export type ResidenceTileShellPacket=Readonly<{
  floor:NonNullable<ReturnType<typeof buildResidenceEntryFloor>>;
  physicsProps:ReturnType<typeof planMillwellPhysicsProps>|undefined;
  livedIn:ReturnType<typeof planMillwellLivedIn>;
+ millwellRetainedDressing?:readonly ResidenceDressingRuntimeReceipt[];
  retainedDressing?:readonly RetainedResidenceFixture[];
  replannedDressing?:readonly GenericHomeDressingReceipt[];
 }>;
@@ -196,6 +199,7 @@ export function buildResidenceTileShell(
   // collision are not swapped here, and no module/asset is requested.
   const physicsProps=options.preparePhysicsProps?planMillwellPhysicsProps(campaignSeed,source.interiorId,livedIn):undefined;
   const baseline={portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor,physicsProps,livedIn};
+  if(livedIn){const migrated=millwellCirculation(baseline,exterior,s=>shellMesh(s,livedIn));if(migrated)return migrated;}
   // Generic admission is entirely separate from the five verified pilots.
   // Stock remains authoritative until every original fixture is re-certified.
   const identity=options.layoutFacts?.identity;

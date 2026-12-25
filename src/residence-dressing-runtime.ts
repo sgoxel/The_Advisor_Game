@@ -77,7 +77,7 @@ function furnitureBounds([x0,z0,x1,z1,y1]:FurnitureBox):DressingExclusion{
  * presentation receipts. Does not prepare/open any home or touch mesh,
  * collision, authorization, storage or the #1220 physics pilot. */
 export function residenceDressingRuntime(
- packet:Packet,installed:ResidenceDressingRuntimeOwner|undefined,opened:ResidenceDressingRuntimeOwner|undefined,
+ packet:Packet,installed:ResidenceDressingRuntimeOwner|undefined,opened:ResidenceDressingRuntimeOwner|undefined,roomKeys?:ReadonlySet<string>,
 ):readonly ResidenceDressingRuntimeReceipt[]{
  if(!installed||!opened||!valid(installed)||!valid(opened)||!owned(installed,opened)||packet.tileKey!==installed.tileKey)return [];
  const owner={...installed},portal=JSON.stringify([owner.seed,owner.interiorId,"residence-entry-1"]);
@@ -92,6 +92,10 @@ export function residenceDressingRuntime(
    !close(placement.toWorld(0,0,level).y,floor.floorY))return [];
  const basis=visibleGroundLift(packet);
  if(basis===undefined)return [];
+ if(packet.millwellRetainedDressing){
+  if(shell.roomPlan?.layout!=="circulation-rects"||packet.millwellRetainedDressing.length!==2||packet.millwellRetainedDressing.some(r=>!shell.roomPlan!.rooms.some(q=>q.id===r.roomKey)||!owned(r.owner,owner)||!close(r.sceneCenterM[1]-r.centerM[1],r.recipe.anchor==="ground-center"?basis:0)))return [];
+  return packet.millwellRetainedDressing.filter(r=>!roomKeys||roomKeys.has(r.roomKey)).map(r=>({...r,owner}));
+ }
  const prefix=owner.interiorId+"/FLOOR/0/ROOM/";
  const rooms=shell.roomPlan?.rooms,partitions=shell.roomPlan?.partitions;
  if(!rooms||!partitions||rooms.length!==3||partitions.length!==2||rooms.some((r,i)=>r.id!==prefix+i)||
