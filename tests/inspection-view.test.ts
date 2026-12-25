@@ -121,15 +121,23 @@ test("FPS animal focus follows walked eye and heading instead of the entry map p
 });
 
 
-test("portrait lens widens only the narrow phone, with a ceiling on projection", () => {
+test("portrait touch uses a true 60 degree horizontal lens at each aspect, without stretch", () => {
+  const frame=new LocalRenderFrame(0,0),buffer={entryBufferM:18,exitBufferM:24};
   const horizontal=(v:number,a:number)=>2*Math.atan(Math.tan(v*Math.PI/360)*a)*180/Math.PI;
-  for(const a of [360/800,412/839]){
-    assert(inspectionVerticalFov(true,a)>124 && inspectionVerticalFov(true,a)<=130);
-    assert(horizontal(inspectionVerticalFov(true,a),a)>horizontal(124,a));
+  for(const [width,height] of [[360,800],[412,839],[945,1575],[1,1]]){
+    const a=width/height,v=inspectionVerticalFov(true,a);
+    assert.ok(Math.abs(horizontal(v,a)-60)<1e-9);
+    assert.ok(v<124,"narrower vertical framing than the rejected wide view");
+    assert.ok(Math.abs(Math.tan(v*Math.PI/360)/height-Math.tan(Math.PI/6)/width)<1e-12,
+      "identical per-pixel horizontal and vertical ray slopes; no stretch");
+    const focus=inspectionGroundFocus(frame,base,a,buffer,true);
+    assert.ok(Math.abs(focus.shape.halfWidthM-60*Math.tan(Math.PI/6))<.01);
+    const coverage=inspectionTerrainCoverageView({x:0,z:0},a,height,true,1000);
+    const slope=Math.tan(v*Math.PI/360);
+    assert.ok(Math.abs(coverage.halfHeight*METRES-1000*Math.hypot(1,slope,slope*a))<1e-8);
   }
-  assert(Math.abs(horizontal(inspectionVerticalFov(true,412/839),412/839)-90)<1e-9);
-  assert.equal(inspectionVerticalFov(true,1),124);
-  assert.equal(inspectionVerticalFov(true,NaN),124);
+  assert.equal(inspectionVerticalFov(true,NaN),inspectionVerticalFov(true,1));
+  assert.equal(inspectionVerticalFov(true,0),inspectionVerticalFov(true,1));
   assert.equal(inspectionVerticalFov(false,360/800),inspectionVerticalFov(false,16/9));
 });
 
@@ -145,11 +153,12 @@ test("landscape phone has 90 degrees horizontal across supported aspects and rea
   assert.equal(inspectionVerticalFov(false,844/390),inspectionVerticalFov(false,16/9));
 });
 
-test("resizing a phone out of landscape restores the existing portrait lens", () => {
+test("rotating a phone restores 60 portrait and 90 landscape without changing desktop", () => {
   const aspectSequence=[844/390,390/844,16/9,390/844];
-  const legacyPortrait=(aspect:number)=>Math.max(124,Math.min(130,2*Math.atan(1/aspect)*180/Math.PI));
+  const horizontal=(v:number,a:number)=>2*Math.atan(Math.tan(v*Math.PI/360)*a)*180/Math.PI;
   const [wide,portrait,otherWide,portraitAgain]=aspectSequence.map(a=>inspectionVerticalFov(true,a));
   assert.ok(wide<otherWide&&otherWide<90);
-  assert.equal(portrait,legacyPortrait(390/844));
+  assert.ok(Math.abs(horizontal(portrait,390/844)-60)<1e-9);
   assert.equal(portraitAgain,portrait);
+  assert.ok(aspectSequence.every(a=>inspectionVerticalFov(false,a)===inspectionVerticalFov(false)));
 });

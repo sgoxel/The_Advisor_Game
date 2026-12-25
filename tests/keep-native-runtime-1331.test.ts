@@ -1,3 +1,5 @@
+import {assertHallDensity,hallRenderBudget} from "./fortification-hall-density-check.ts";
+import {residenceDressingRooms} from "../src/residence-dressing-stream.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {readFile} from "node:fs/promises";
@@ -55,14 +57,14 @@ test("actual fine Reedwell keeper portal is locked normally and Debug-only nativ
  assert.equal(stream.update({acrossM:0,inwardM:-.1,aboveFloorM:0},200,true).length,0);
  const identities=new Set<string>();let now=400;
  for(const floor of p.shell.floors){const pos={acrossM:0,inwardM:2,aboveFloorM:floor.yM},rows=stream.update(pos,now,true);now+=300;
-   const key=stream.activeRoom(pos);assert(key);assert.equal(rows.length,(floor.level+1)*7);const own=rows.filter(q=>q.id.startsWith(key));assert.equal(own.length,7);
+   const key=stream.activeRoom(pos);assert(key);assert.equal(rows.length,(floor.level+1)*19);const own=rows.filter(q=>q.id.startsWith(key));assert.equal(own.length,19,JSON.stringify(own));assertHallDensity(p,tile,residenceDressingRooms(p,source.interiorId)[floor.level],own,false);
    const lights=own.filter(q=>q.residenceLight);assert.equal(lights.length,4);for(const row of own){assert(themedArtGeometry(row.art));assert(!identities.has(row.id));identities.add(row.id);}
    const lamp=selectResidenceLight(rows,key,new Set(rows.map(q=>q.id)),q=>Math.abs(q.x-lights[3].x)+Math.abs(q.z-lights[3].z));assert.equal(lamp?.id,lights[3].id);
    const bounce=roomBounce({plan:p.shell,placement:p.placement},source.interiorId,lamp,frame);assert(bounce);
    const sample=(x:number,z:number,y:number)=>{const w=p.placement.toWorld(x,z,y),q=frame.sourceToRender(w.x,w.z,w.y);return [q.x,q.y,q.z] as const;};
    assert(roomBounceContains(bounce,sample(0,6,floor.yM)));assert(!roomBounceContains(bounce,sample(8,6,floor.yM)));assert(!roomBounceContains(bounce,sample(0,6,floor.yM-.25)));
  }
- assert.equal(stream.props.length,21);approved=false;assert.equal(stream.activeRoom({acrossM:0,inwardM:2,aboveFloorM:0}),undefined);
+ const hallBudget=hallRenderBudget(stream.props);t.diagnostic(JSON.stringify({hallBudget}));assert.equal(stream.props.length,57);approved=false;assert.equal(stream.activeRoom({acrossM:0,inwardM:2,aboveFloorM:0}),undefined);
  const point=(a:number,b:number,y=0)=>project(p.placement.toWorld(a,b,y)),local=()=>p.placement.fromWorld({...frame.renderToSource(pose.feet.x/M,pose.feet.z/M),y:pose.feet.y});
  const move=(a:number,b:number,max=900)=>{const end=point(a,b),distance=()=>Math.hypot(pose.feet.x-end.x,pose.feet.z-end.z);for(let i=0;i<max&&distance()>.075;i++){const {x,z}=pose.feet;pose=stepInspection({...pose,yaw:Math.atan2(end.x-x,z-end.z)},{forward:true,back:false,left:false,right:false},1/60,world);assert(pose.feet.y>=p.floor.floorY-.05,JSON.stringify({target:[a,b],actual:local()}));}for(let i=0;i<60&&!pose.grounded;i++)pose=stepInspection(pose,{forward:false,back:false,left:false,right:false},1/60,world);return distance();};
  assert(move(0,1.2,150)>.7,"closed actual native leaf blocks traversal");opened=true;
@@ -75,5 +77,5 @@ test("actual fine Reedwell keeper portal is locked normally and Debug-only nativ
  for(const stair of p.shell.stairs){const x=(stair.opening[0]+stair.opening[2])/2,y=p.shell.floors[stair.fromLevel].yM,next=p.shell.floors[stair.toLevel].yM;at(x,3.49,y+stair.riseM);at(x,stair.endZM+.6,next);at(0,stair.endZM+.6,next);if(stair.toLevel+1<p.shell.storeys)at(0,3.49,next);}
  for(const stair of [...p.shell.stairs].reverse()){const x=(stair.opening[0]+stair.opening[2])/2,y=p.shell.floors[stair.fromLevel].yM,next=p.shell.floors[stair.toLevel].yM;at(x,stair.endZM+.6,next);at(x,3.49,y+stair.riseM);at(0,3.49,y);if(stair.fromLevel>0)at(0,stair.endZM+.6,y);}
  at(0,1.6,0);at(0,-1.2,0);opened=false;active=undefined;assert(move(0,1.2,150)>.7);
- t.diagnostic(JSON.stringify({owner:source.interiorId,tile:tile.key,tiles:tiles.size,normal:"locked",debug:"entered 3 floors returned same doorway",floorContent:{props:9,lanterns:12,nearestDynamic:1},grassRoots,wideRoots,local:local()}));
+ t.diagnostic(JSON.stringify({owner:source.interiorId,tile:tile.key,tiles:tiles.size,normal:"locked",debug:"entered 3 floors returned same doorway",floorContent:{props:45,lanterns:12,nearestDynamic:1},grassRoots,wideRoots,local:local()}));
 });
