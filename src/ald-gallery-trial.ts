@@ -1,3 +1,4 @@
+import {ALD_ART_RECIPES} from "./ald-original-art-metadata.ts";
 import {KERRAN_ALD_PILOT} from "./chateau-native-plan.ts";
 import {seededResidenceDressing, type ResidenceDressingKind} from "./residence-dressing-art.ts";
 import {seededMarketPropRecipe,marketPropRecipe,type MarketPropKind} from "./market-prop-art.ts";
@@ -39,7 +40,8 @@ export function aldGalleryTrial(packet:ResidenceTileShellPacket,source:Residence
   // Tall objects stay out of real side-window aperture bands (near z=3.05,
   // rear z=9.95); other room boundaries/doors are excluded by the prior bands.
   if((b[0]<l+.8||b[2]>r-.8)&&model.size[1]+lift>.86&&b[1]<3.71&&b[3]>2.39)return false;
-  ret.push({id:room.key+"/hall-trial-v2/"+role,roomKey:room.key,storey:room.storey,art:model.art,...packet.placement.toWorld(x,z,floor.yM+lift+model.size[1]/2),yaw:baseYaw+yaw});occupied.push(b);return true;
+  const lute=ALD_ART_RECIPES["silent-lute-display"].sizeM,aldOriginal=room.storey===0&&role==="west/service-basket"&&lute[0]<=model.size[0]&&lute[2]<=model.size[2]&&lute[1]+lift<.86&&mounted(x,z,lute[0]/2+.015,lute[2]/2+.015)?"silent-lute-display" as const:undefined;
+  ret.push({id:room.key+"/hall-trial-v2/"+role,roomKey:room.key,storey:room.storey,art:model.art,...(aldOriginal?{aldOriginal}:{}),...packet.placement.toWorld(x,z,floor.yM+lift+model.size[1]/2),yaw:baseYaw+yaw});occupied.push(b);return true;
  };
  for(const side of [-1,1]){const key=side<0?"west":"east";
   if(!add(key+"/banquet-bench",side*6.35,4.49,Math.PI/2,market("street-bench"))||!add(key+"/provision-hutch",side*6.65,6.75,side<0?Math.PI/2:-Math.PI/2,res("food-hutch",1))||!add(key+"/service-basket",side*1.75,5.35,0,market("woven-basket")))return [];
@@ -50,7 +52,8 @@ export function aldGalleryTrial(packet:ResidenceTileShellPacket,source:Residence
  for(const side of ["west","east"]){const table=historic.find(q=>q.id===room.key+"/hall-density-v1/"+side+"/banquet-table");if(!table||table.art.family!=="residence"||table.art.kind!=="trestle-table"||Math.abs(table.yaw-baseYaw)>.001)return [];
   const q=packet.placement.fromWorld(table),size=res("trestle-table").size,placed:Rect[]=[];
   for(const [kind,dx] of [["oat-loaf",-.205],["cut-cheese",.205]] as const){const foot=CAFE_SERVING_LIMITS[kind].sizeM,b=box(q.acrossM+dx,q.inwardM,foot,0);if(!aldTabletopSupported(size,dx,0,foot)||placed.some(t=>overlaps(t,b,.04)))return [];
-   ret.push({id:room.key+"/hall-trial-v2/"+side+"/"+kind,roomKey:room.key,storey:room.storey,art:{family:"cafe",kind:kind as CafeServingKind,variant:0},...packet.placement.toWorld(q.acrossM+dx,q.inwardM,q.aboveFloorM+size[1]/2+foot[1]/2),yaw:table.yaw});placed.push(b);}
+   const seal=ALD_ART_RECIPES["blank-wax-seal-display"].sizeM,aldOriginal=room.storey===0&&side==="west"&&kind==="oat-loaf"&&seal[0]<=foot[0]&&seal[2]<=foot[2]&&aldTabletopSupported(size,dx,0,seal)?"blank-wax-seal-display" as const:undefined;
+   ret.push({id:room.key+"/hall-trial-v2/"+side+"/"+kind,roomKey:room.key,storey:room.storey,art:{family:"cafe",kind:kind as CafeServingKind,variant:0},...(aldOriginal?{aldOriginal}:{}),...packet.placement.toWorld(q.acrossM+dx,q.inwardM,q.aboveFloorM+size[1]/2+foot[1]/2),yaw:table.yaw});placed.push(b);}
  }
  return ret.length===15?ret:[];
 }

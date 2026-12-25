@@ -1,3 +1,4 @@
+import {ALD_ART_RECIPES,aldArtSlot,aldArtReplacement,ALD_ART_ROOM} from "../src/ald-original-art-metadata.ts";
 import assert from "node:assert/strict";
 import {aldGalleryTrial,aldTabletopSupported} from "../src/ald-gallery-trial.ts";
 import {themedArtGeometry} from "../src/themed-art-geometry.ts";
@@ -24,7 +25,13 @@ export function assertAldGalleryTrial(p:ResidenceTileShellPacket,tile:Tile,room:
   for(const dx of [-w,0,w])for(const dz of [-d,0,d])assert(residenceActualPlane(p,frame,x+dx,z+dz,room.floorYM,true));
   newBoxes.push(b);
  }
- assert.equal(newBoxes.length,11);assert(!aldTabletopSupported([.9,.72,.54],.42,0,[.28,.145,.28]));
+ assert.equal(newBoxes.length,11);
+ const marked=trial.filter(q=>q.aldOriginal);assert.equal(marked.length,room.storey===0?2:0);
+ for(const old of marked){const slot=aldArtSlot({id:"residence/"+source.interiorId,serial:7,residenceLightRoom:ALD_ART_ROOM},old);assert(slot);const recipe=ALD_ART_RECIPES[slot.kind],replacement=aldArtReplacement(old,slot),q=p.placement.fromWorld(replacement);assert.equal(replacement.id,old.id);assert.equal(replacement.x,old.x);assert.equal(replacement.z,old.z);
+  if(slot.kind==="silent-lute-display"){assert(Math.abs(q.aboveFloorM-recipe.sizeM[1]/2-.035)<.004);for(const dx of [-recipe.sizeM[0]/2,0,recipe.sizeM[0]/2])for(const dz of [-recipe.sizeM[2]/2,0,recipe.sizeM[2]/2])assert(residenceActualPlane(p,frame,q.acrossM+dx,q.inwardM+dz,0,true));}
+  else {const table=oldBoxes.length&&own.find(t=>t.id.endsWith("/hall-density-v1/west/banquet-table"));assert(table);const t=bounds(table);assert(aldTabletopSupported(t.art.sizeM,q.acrossM-t.x,q.inwardM-t.z,recipe.sizeM));assert(Math.abs(q.aboveFloorM-recipe.sizeM[1]/2-t.y-t.art.sizeM[1]/2)<.001);}
+ }
+ assert(!aldTabletopSupported([.9,.72,.54],.42,0,[.28,.145,.28]));
  const rows=old.map(q=>({...q,roomKey:room.key,storey:room.storey}));assert.deepEqual(aldGalleryTrial(p,source,room,doorX,rows,reserved,(x,z,w,d)=>[-w,0,w].every(dx=>[-d,0,d].every(dz=>residenceActualPlane(p,frame,x+dx,z+dz,room.floorYM,true)))),trial,"seeded exact rerender preserves all 15 IDs, poses and art");assert.deepEqual(aldGalleryTrial(p,source,room,doorX,rows,reserved,()=>false),[],"missing real support cannot partially fill a trial gallery");
  assert.deepEqual(aldGalleryTrial(p,{...source,interiorId:"foreign"},room,doorX,rows,reserved,()=>true),[],"no foreign owner trial");
 }
