@@ -34,7 +34,8 @@ import {
   shortReason,
 } from "./seed-recovery.ts";
 import { askForNewCampaign, mountNewCampaignEntry } from "./seed-dialog.ts";
-import { mountBuildBadge } from "./build-info.ts";
+import { mountBuildBadge, readBuildInfo } from "./build-info.ts";
+import { canonicalGamePage, isDynamicImportFailure, recoverStaleChunk, type StaleChunkOutcome } from "./stale-chunk-recovery.ts";
 
 /** Hydration must never delay startup noticeably; a slow disk simply regenerates. */
 const HYDRATION_TIMEOUT_MS = 1500;
@@ -91,8 +92,55 @@ function showStartupError(message: string): void {
   }
 }
 
+/** No URL parameters, no cache/storage clearing. A normal reload revalidates
+ * the canonical document; a manual retry is always offered if it still fails. */
+function reloadGame(canonical = canonicalGamePage(location.href)?.href): void {
+  if (!canonical || canonical === location.href) location.reload();
+  else location.replace(canonical);
+}
+
+function showChunkRetry(reason: Extract<StaleChunkOutcome, { action: "report" }>["reason"]): void {
+  if (worldIsReady()) return;
+  const error = document.getElementById("error");
+  if (!error) return;
+  document.getElementById("loading")?.setAttribute("hidden", "");
+  error.hidden = false;
+  const message = document.createElement("p");
+  message.textContent = reason === "offline" || reason === "network"
+    ? "Game files could not be loaded. Check your internet connection and retry. Your saved campaign is unchanged."
+    : reason === "retry-used"
+      ? "The game could not load its files after the automatic retry. Retry manually when the connection is available. Your saved campaign is unchanged."
+      : "A game file could not be loaded. Retry the current release. Your saved campaign is unchanged.";
+  const button = document.createElement("button");
+  button.id = "retry-game-startup";
+  button.type = "button";
+  button.textContent = "Retry game";
+  button.addEventListener("click", () => reloadGame());
+  error.replaceChildren(message, button);
+}
+
+async function handleChunkFailure(raw: unknown): Promise<void> {
+  // Serialize the catch and any error event while the same failed boot is
+  // checking. A healthy active world must never be restarted in this path.
+  recovering = true;
+  let store: Storage | undefined;
+  try { store = window.sessionStorage; } catch { /* report below, never reload */ }
+  const outcome = await recoverStaleChunk({ raw, pageUrl: location.href, runningEntry: import.meta.url,
+    entrySources: Array.from(document.querySelectorAll<HTMLScriptElement>('script[type="module"][src]'), script => script.src),
+    build: readBuildInfo().fullSha, online: navigator.onLine !== false, store,
+    request: (url, options) => fetch(url, options), isReady: worldIsReady });
+  if (outcome.action === "reload" && !worldIsReady()) {
+    console.info("[advisor] confirmed stale release; retrying canonical game once");
+    try { reloadGame(outcome.canonical); return; } catch { showChunkRetry("network"); }
+  } else if (outcome.action === "report") showChunkRetry(outcome.reason);
+  else if (outcome.action === "ignore") recovering = false;
+  // Keep the failed startup locked against duplicate error events until the
+  // player chooses Retry; an unrelated runtime event must not reset the SEED.
+}
+
 function handleStartupFailure(raw: unknown): void {
   if (recovering || worldIsReady()) return;
+  if (isDynamicImportFailure(raw)) { void handleChunkFailure(raw); return; }
   const message = shortReason(raw instanceof Error ? raw.message : raw);
   const plan = planSeedRecovery({
     seed: WORLD_SEED,

@@ -192,6 +192,7 @@ import { dailyPlan } from "./routines.ts";
 import { resolveCampaign, type CampaignRecord } from "./campaign.ts";
 import { WORLD_FOUNDATION_VERSION, workerNameForSeed } from "./config.ts";
 import { WORLD_FAILURE_EVENT } from "./seed-recovery.ts";
+import { finishStaleChunkRecovery } from "./stale-chunk-recovery.ts";
 import {
   LEGACY_SITE_VISITS_KEY,
   inventoryStorageKey,
@@ -407,6 +408,7 @@ let coarseTerrainLayer: pc.Layer, coverageTerrainLayer: pc.Layer;
 let coverageTiles: Tile[] = [], coverageComplete = false, coverageStartedAt = 0, coverageDurationMs = 0;
 let loadPercent = 0;
 let initialWorldComplete = false;
+let staleRecoveryReadyConfirmed = false;
 /** When terrain became coherent, i.e. when the loading overlay started waiting for
  * the first resident facts. Bounds that wait so a fault shows the real world state. */
 let readinessHeldSince: number | null = null;
@@ -3590,9 +3592,16 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
   const startupDetailSettled = inspectionStartupDetail
     ? !selectionDirty && inspectionStartupDetail.every(tile => activeKeys.includes(tile.key))
     : currentDetailSettled;
-  if (!initialWorldComplete && !startupInspectionPending && ready && initialWorldReady(
+  const genuineInitialReady = (!initialWorldComplete || !staleRecoveryReadyConfirmed) && !startupInspectionPending && ready && initialWorldReady(
     coverageComplete, startupDetailSettled, Boolean(residentRequest), !residentFactPending,
-  )) {
+  );
+  // Only the existing genuine readiness contract can rearm a future independent
+  // stale-release recovery. The loading honesty timeout below is not readiness.
+  if (!staleRecoveryReadyConfirmed && genuineInitialReady) {
+    staleRecoveryReadyConfirmed = true;
+    try { finishStaleChunkRecovery(true, window.sessionStorage); } catch { /* storage unavailable */ }
+  }
+  if (!initialWorldComplete && genuineInitialReady) {
     initialWorldComplete = true;
     setLoadingProgress(100);
     $("loading-text").textContent = "Entering the realm…";
