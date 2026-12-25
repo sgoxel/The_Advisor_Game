@@ -527,6 +527,8 @@ let lastResidencePrewarm: { id: string; distanceSquaredM: number; storeys:number
 let nextResidenceDrawAttempt=0, residenceDoorAction:HTMLButtonElement|undefined;
 type ResidenceDoorIntent={key:string;id:string;serial:number;frame:LocalRenderFrame};
 let pendingResidenceDoor:ResidenceDoorIntent|undefined;
+let failedResidenceDraw:{intent:ResidenceDoorIntent;reason:string}|undefined;
+let loggedResidenceFailure:{intent:ResidenceDoorIntent;reason:string}|undefined;
 type ResidencePacket = NonNullable<ReturnType<typeof buildResidenceTileShell>>;
 let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:number;
   mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];geometry:Geometry;openedRooms:Set<string>;
@@ -2311,6 +2313,13 @@ function reachableResidenceDoor(view:InspectionSession){
 function sameResidenceIntent(a:ResidenceDoorIntent|undefined,b:ResidenceDoorIntent|undefined){
   return Boolean(a&&b&&a.key===b.key&&a.id===b.id&&a.serial===b.serial&&a.frame===b.frame);
 }
+function residenceEntryFailure(target:ResidenceDoorIntent|undefined){
+  if(!target)return;
+  if(sameResidenceIntent(failedResidenceDraw?.intent,target))return failedResidenceDraw?.reason;
+  const source=tileCache.get(target.key)?.residenceInteriorSources?.find(s=>s.interiorId===target.id);
+  return source&&residencePrewarm.failedReason(source.interiorId,source.recipeVersion);
+}
+
 /** The interior leaf belongs to the active residence. A swept approach on
  * the same side of the leaf prevents offers through solid partitions. */
 function reachableInteriorDoor(view:InspectionSession,aimed=false){
@@ -2415,6 +2424,7 @@ function offerResidenceDoor(aimedInteriorOnly=false,expectedRoomDoorKey?:string)
   if(pendingResidenceDoor&&inspection?.frame===pendingResidenceDoor.frame)return true;
   const target=inspection&&reachableResidenceDoor(inspection);
   if(!target)return offerCaveDoor(false);
+  if(residenceEntryFailure(target))return false;
   pendingResidenceDoor=target;
   return true;
 }
@@ -2492,7 +2502,7 @@ let nextResidenceDoorActionCheck=0;
 function syncResidenceDoorAction(){
   const button=residenceDoorAction,view=inspection,now=performance.now();
   if(!button)return;
-  if(!view){syncResidenceLightControls();pendingResidenceDoor=undefined;visibleMobileInteriorOffer=pendingMobileInteriorOffer=failedMobileInteriorOffer=undefined;button.hidden=true;return;}
+  if(!view){syncResidenceLightControls();pendingResidenceDoor=undefined;failedResidenceDraw=loggedResidenceFailure=undefined;visibleMobileInteriorOffer=pendingMobileInteriorOffer=failedMobileInteriorOffer=undefined;button.hidden=true;return;}
   if(now<nextResidenceDoorActionCheck)return;
   nextResidenceDoorActionCheck=now+120;syncResidenceLightControls();
   const inside=reachableInteriorDoor(view);
@@ -2524,6 +2534,20 @@ function syncResidenceDoorAction(){
     return;
   }
   if(pendingResidenceDoor&&!sameResidenceIntent(pendingResidenceDoor,target))pendingResidenceDoor=undefined;
+  if(failedResidenceDraw&&!sameResidenceIntent(failedResidenceDraw.intent,target))failedResidenceDraw=undefined;
+  const failure=residenceEntryFailure(target);
+  if(failure&&target){
+    if(!sameResidenceIntent(loggedResidenceFailure?.intent,target)||loggedResidenceFailure?.reason!==failure){
+      const source=tileCache.get(target.key)?.residenceInteriorSources?.find(s=>s.interiorId===target.id);
+      if(source)debugLog.recordResidenceFailure(target.id,source.entranceX,source.entranceZ,failure);
+      loggedResidenceFailure={intent:target,reason:failure};
+    }
+    pendingResidenceDoor=undefined;button.hidden=false;button.disabled=true;
+    const label="Room unavailable: "+failure;
+    if(button.textContent!==label)button.textContent=label;button.title=failure;return;
+  }
+  loggedResidenceFailure=undefined;
+  button.title="";
   const shell=residenceDraw,owner=target&&tileCache.get(target.key);
   if(pendingResidenceDoor&&target&&shell&&owner&&
     shell.id===target.id&&shell.key===target.key&&shell.serial===target.serial&&owner.serial===shell.serial){
@@ -2568,16 +2592,20 @@ function tryResidenceOpen(){
     },
   },doorKey=>shell.hinges.get(doorKey)?.state.angle??0,source.hasWindowOpenings===true,
   shell.physicsProps?.length?bounds=>pilotPropSolids(view,shell.id,shell.serial,bounds):undefined):undefined;
-  if(needsWalk&&!walk)return false;
+  const fail=(reason:string)=>{const intent={key:shell.key,id:shell.id,serial:shell.serial,frame:view.frame};
+    if(sameResidenceIntent(pendingResidenceDoor,intent))failedResidenceDraw={intent,reason};
+    return false;};
+  if(needsWalk&&!walk)return fail("Residence floor or shell is incompatible with the native threshold");
   const leaves=sources.flatMap(s=>s.closedLeafDetailRange?[[...s.closedLeafDetailRange,s.interiorId] as const]:[])
     .sort((a,b)=>a[0]-b[0]);
   const split=splitResidenceDetailLeaf(original,leaves,source.interiorId);
-  if(!split?.leaf.length||!split.remainder.length)return false;
+  if(!split?.leaf.length||!split.remainder.length)return fail("Residence entry leaf is incompatible");
   const road=shell.road??undefined;
   if(road&&road.instance.mesh!==road.original)return false;
   if(!shell.exteriorHinge){
     const leaf=owner.residenceDoorLeaves?.get(source.interiorId), material=detail?.render?.meshInstances[0]?.material;
-    if(!leaf||!(material instanceof pc.StandardMaterial))return false;
+    if(!leaf)return fail("Residence entry leaf is incompatible");
+    if(!(material instanceof pc.StandardMaterial))return false;
     const frame=new LocalRenderFrame(owner.tile.minX+owner.tile.size/2,owner.tile.minZ+owner.tile.size/2);
     // The facade emits the recessed leaf at depth .34; its real width includes
     // the .04 reveal overlap. Match the authored bottom-left edge as pivot.
@@ -2776,6 +2804,9 @@ function syncResidenceDraw() {
     return;
   }
   const {key,owner,source}=use;
+  const intent={key,id:source.interiorId,serial:owner.serial,frame:current.frame};
+  if(sameResidenceIntent(failedResidenceDraw?.intent,intent))return;
+  const fail=(reason:string)=>{if(sameResidenceIntent(pendingResidenceDoor,intent))failedResidenceDraw={intent,reason};};
   if(residenceDraw?.key===key&&residenceDraw.serial===owner.serial&&residenceDraw.id===source.interiorId)return;
   clearResidenceDraw();
   if(!roomForResidencePrewarmProbe()||uploadsThisFrame>=streamingBudget.maxUploadsPerFrame)return;
@@ -2790,7 +2821,10 @@ function syncResidenceDraw() {
     return native?.walkable?native.heightM:undefined;
   };
   const outsideY=ground(-.20),insideY=ground(.20);
-  if(outsideY===undefined||insideY===undefined)return;
+  if(outsideY===undefined||insideY===undefined){
+    if(inspectionFocusKeys.length>=9&&inspectionFocusKeys.every(k=>{const t=tileCache.get(k);return !!t&&Boolean(inspectionDetail?.get(k,t.serial));}))fail("No supported residence threshold");
+    return;
+  }
   // Draw the room floor clear of the equal-depth terrain. Do not lift
   // native support, the exterior threshold, the ceiling or upper floors.
   const layoutFacts=(seededResidenceLayoutPilot(WORLD_SEED,source,owner.tile.key)||eligibleSeededResidenceLayout(WORLD_SEED,source,owner.tile)||stockUpperPrivatePilot(WORLD_SEED,source,owner.tile))?{
@@ -2799,7 +2833,7 @@ function syncResidenceDraw() {
     zone:climateSampleAt(sourceToLonLat(source.centreX,source.centreZ),source.centreY).zone,
   }:undefined;
   const packet=buildResidenceTileShell(owner.tile,WORLD_SEED,source,{outsideY,insideY},{groundFloorRenderLiftM:.035,preparePhysicsProps:true,layoutFacts});
-  if(!packet)return;
+  if(!packet){fail("Residence floor or shell is incompatible with the native threshold");return;}
   const bytes=estimateGeometryBytes({mesh:packet.mesh.geometry});
   const memory=terrainAdmissionEstimate();
   if(!streamingMemoryReservationFits(memory.cpuBytes,memory.gpuBytes,bytes,streamingBudget))return;

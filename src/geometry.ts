@@ -13,7 +13,7 @@ import {nativeStreetDressingForTile} from "./street-dressing-native.ts";
 import {closeCivicScope,closedSquareVergeForTile,closedHomeFrontageForTile} from "./city-dressing-source.ts";
 import {nativeTownSquareDressing,type TownSquareProp} from "./town-square-dressing.ts";
 import {SQUARE_WEST_BAND,SQUARE_WEST_FINISH,SQUARE_WEST_TOE_Y,westSquareEntryPlan,westSquareOutside,type WestSquareEntry} from "./town-square-west-entry.ts";
-import {RESIDENCE_OUTER_THICKNESS_M} from "./residence-dimensions.ts";
+import {RESIDENCE_OUTER_THICKNESS_M,residenceEntranceWidthM} from "./residence-dimensions.ts";
 import { buildFpsLeafyRoadside, roadsideTreeDimensions } from "./fps-forest-scene.ts";
 import type { StreetlampPoolAnchor } from "./streetlamp-local.ts";
 import { attachedServiceShell } from "./settlement-service-entrance.ts";
@@ -1573,7 +1573,7 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
     const storeys=feature.house?.storeys??(feature.kind==='keep'?3:feature.kind==='guard-post'?1:1),
       height=feature.house?.wallHeightM??(feature.kind==='keep'?10:feature.kind==='guard-post'?3.8:feature.kind==='residence'?2.8:4);
     const entrance = feature.serviceEntrance ?? (feature.kind === "residence"
-      ? { x: 0, z: depth / 2, wallYaw: 0, width: Math.min(1.35, width * .3), height: Math.min(2.2, height - .3) }
+      ? { x: 0, z: depth / 2, wallYaw: 0, width: residenceEntranceWidthM(width,depth,feature.house), height: Math.min(2.2, height - .3) }
       : undefined);
     for(const [index,window] of facadeWindows(width,depth,height,storeys).entries()){
       if (entrance && window.y < entrance.height + .14 &&
@@ -1638,7 +1638,7 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       // A solid facade with a dark decal hid the ORIGINAL resident at the
       // final door station. Cut a real, human-sized opening at close LOD;
       // preserve the wall/roof silhouette, owned position and Simulation.
-      const gap = Math.min(1.35, width * .3), height = Math.min(2.2, bodyHeight - .3),
+      const gap = residenceEntranceWidthM(width,depth,feature.house), height = Math.min(2.2, bodyHeight - .3),
         thickness = RESIDENCE_OUTER_THICKNESS_M, sideWidth = (width - gap) / 2;
       const shell = (lx: number, lz: number, w: number, h: number, d: number, bottom = y - .05) => {
         const p = offsetLocal(x, z, yaw, lx, lz);

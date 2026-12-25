@@ -154,7 +154,10 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
  const [outer]=shell.floors[0].panels;
  if(!outer||!goodRect(outer)||shell.floors[0].panels.length!==1)return [];
  const [l,n,r,f]=outer;
- if(r-l<4.3||f-n<4.5||!close(l,-r)||!close(n,0)||!close(shell.floors[0].yM,0))return [];
+ const shack=source.layoutHints?.houseType==="shack"&&source.authoredStoreys===1&&source.authoredRoomCount===1&&
+   source.authoredWallHeightM===2.4&&source.halfWidthM===1.2&&source.halfDepthM===1.7&&source.openingWidthM===.95&&
+   shell.storeys===1&&!shell.roomPlan&&!shell.stairs.length&&close(r-l,1.8)&&close(f-n,3.1);
+ if((!shack&&(r-l<4.3||f-n<4.5))||!close(l,-r)||!close(n,0)||!close(shell.floors[0].yM,0))return [];
  const frame=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2),owner={...installed};
  const stage:Array<{rect:Rect;key:string;lift:number}>[]=[];
  let supportIndex=0;
@@ -186,6 +189,22 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
  if(p.mesh.supports.length!==supportIndex||!close(shell.ceiling.yM,topLevel+shell.clearHeightM)||shell.ceiling.panels.length!==1||
    !contains(shell.ceiling.panels[0],outer)||
    measureQuad(p,frame,shell.ceiling.panels[0],shell.ceiling.yM,supportIndex*36+6,-1,EPS)===undefined)return [];
+ if(shack){
+  const roomKey=source.interiorId+"/FLOOR/0/OPEN-HALL";
+  if(input.roomKeys&&!input.roomKeys.has(roomKey))return [];
+  const panel=stage[0][0],tokens={roomKey,storey:0};
+  const room:DressingRoom={key:roomKey,storey:0,bounds:physicalVolume(outer,0,shell.clearHeightM),
+   zones:["living"],condition:residenceCondition(source.interiorId)};
+  const supports:DressingSupport[]=[{...tokens,key:panel.key,kind:"floor",y:0,contact:{x0:l,x1:r,z0:n,z1:f}}];
+  const anchors:DressingSlot[]=[{...tokens,key:"rear-storage",supportKey:panel.key,x:0,y:0,z:2.5,direction:2,priority:1,zone:"living",allowed:["travel-trunk"]}];
+  const exclusions:DressingExclusion[]=[{kind:"passage",bounds:physicalVolume([l,-.2,r,1.8],0,shell.clearHeightM)},
+   ...inventory.fixtures.map(bounds=>({kind:"fixture" as const,bounds}))];
+  return planResidenceThemedDressing({seed:owner.seed,interiorId:owner.interiorId,room,supports,anchors,limit:1,exclusions}).flatMap(row=>{
+   const [x,y,z]=row.centerM,sceneCenterM=[x,y+panel.lift,z] as const;
+   const worldCenter=p.placement.toWorld(x,z,sceneCenterM[1]),worldFront=p.placement.toWorld(x+Math.sin(row.yawRad),z+Math.cos(row.yawRad),sceneCenterM[1]);
+   return [worldCenter,worldFront].every(v=>finite(v.x,v.y,v.z))?[{...row,owner,sceneCenterM,worldCenter,worldFront}]:[];
+  });
+ }
  const programme=shell.roomPlan;
  if(programme?.layout==="ironley-compact"){
   if(owner.seed!==IRONLEY_COMPACT_SEED||owner.interiorId!==IRONLEY_COMPACT_HOME||owner.tileKey!==IRONLEY_COMPACT_TILE||

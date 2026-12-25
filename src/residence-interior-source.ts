@@ -1,3 +1,4 @@
+import {residenceEntranceWidthM} from "./residence-dimensions.ts";
 import {buildWindowWallFaces,residenceWindowPlan,stockUpperLeftResidenceWindowPlan} from "./residence-window-plan.ts";
 import { INTERIOR_PREWARM_RADIUS_M, rectangularInteriorDistanceSquaredM, type InteriorPrewarmSource } from "./interior-prewarm.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
@@ -86,7 +87,7 @@ export function residenceInteriorSource(feature: ResidenceFeature, tileSize: num
     entranceX, entranceZ, authoredStoreys:feature.house?.storeys??1, authoredWallHeightM:wallHeightM,
     ...(roomCount !== undefined && Number.isSafeInteger(roomCount) && roomCount > 0 ? {authoredRoomCount:roomCount} : {}),
     // Match geometry.ts' existing close facade. Do not widen an authored opening here.
-    openingWidthM: Math.min(1.35, widthM * .3),
+    openingWidthM: residenceEntranceWidthM(widthM,depthM,feature.house),
     openingHeightM: Math.min(2.2, wallHeightM - .3),
   };
   const [lx, lz] = localOffset(source, entranceX, entranceZ);
