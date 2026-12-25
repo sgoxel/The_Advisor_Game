@@ -4,7 +4,7 @@ import {readFile} from "node:fs/promises";
 import {featuresFor,finalSurfaceAt,WORLD_SEED,type Tile,tileForPosition} from "../src/world.ts";
 import {inspectionTile,inspectionHalo} from "../src/inspection-view.ts";
 import {inspectionEntryPlanAt,beginDoorInspection} from "../src/inspection-entry-target.ts";
-import {buildResidenceTileShell} from "../src/residence-tile-shell.ts";
+import {buildResidenceTileShell,planResidencePrewarmShell} from "../src/residence-tile-shell.ts";
 import {buildResidenceWalkContact} from "../src/residence-walk-contact.ts";
 import {captureInspectionTileSource} from "../src/inspection-detail-cache.ts";
 import {buildInspectionNativeIndex} from "../src/inspection-native-index.ts";
@@ -15,7 +15,8 @@ import {INSPECTION_BODY,stepInspection,type InspectionPose} from "../src/inspect
 import {LocalRenderFrame} from "../src/render-frame.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M} from "../src/planet.ts";
 import {CHATEAU_PILOT,planNativeChateau,chateauDoorProjection} from "../src/chateau-native-plan.ts";
-import {residenceDoorPartitions} from "../src/residence-shell.ts";
+import {buildResidenceEntryPlan} from "../src/residence-entry-plan.ts";
+import {planResidenceShell,residenceDoorPartitions} from "../src/residence-shell.ts";
 import {roomDoorPoint} from "../src/residence-door-frame.ts";
 import {buildTile} from "../src/geometry.ts";
 import type {TileGeometry} from "../src/geometry-core.ts";
@@ -53,7 +54,15 @@ test("actual native Lakewell fine owner locked normally, shared Debug hinge and 
  const world=createInspectionNativeWorld({frame,index:q=>indices.get(q.key),tileAtSource:p=>inspectionTile(p.x,p.z),neighbourhood:inspectionHalo,isDryWalkable(p){const q=finalSurfaceAt(p.x,p.z);return q.walkable&&q.water.kind==="none"&&q.deckHeight===null;},openResidenceLeaf:(q,id)=>opened&&q.key===tile.key&&id===source.interiorId,activeResidence:()=>active});
  const first=beginDoorInspection(plan,frame,world);assert(first?.grounded);let pose:InspectionPose=first;
  const seam=(a:number)=>{const p=project(c.toWorld(c.doorX,a,0));return world.portalSurfacePoint(p.x,p.z)?.heightM;};const outsideY=seam(-.2),insideY=seam(.2);assert(outsideY!==undefined&&insideY!==undefined);
- const p=buildResidenceTileShell(tile,WORLD_SEED,source,{outsideY,insideY},{groundFloorRenderLiftM:.035});assert(p&&p.shell.storeys===5&&p.mesh.roomLeaves.length===10);
+ // The ordinary runtime prewarm must accept precisely the certified five-floor
+ // owner, not run the capped stock planner and silently strand Debug intent.
+ const entry=buildResidenceEntryPlan(WORLD_SEED,source);assert(entry);
+ assert.equal(planResidenceShell(entry,5,15.5),undefined);
+ const warm=planResidencePrewarmShell(tile,WORLD_SEED,source,entry);assert(warm?.storeys===5&&warm.stairs.length===4);
+ assert.equal(planResidencePrewarmShell(tile,WORLD_SEED,{...source,authoredStoreys:6},entry),undefined);
+ assert.equal(planResidencePrewarmShell(tile,WORLD_SEED,{...source,entranceX:source.entranceX+.01},entry),undefined);
+ assert.equal(planResidencePrewarmShell(tile,WORLD_SEED,{...source,chateauInteriorPilot:undefined},entry),undefined);
+ const p=buildResidenceTileShell(tile,WORLD_SEED,source,{outsideY,insideY},{groundFloorRenderLiftM:.035});assert(p&&p.shell.storeys===5&&p.mesh.roomLeaves.length===10);assert.deepEqual(p.shell,warm);
  assert.equal(buildResidenceTileShell(tile,WORLD_SEED,{...source,authoredStoreys:6},{outsideY,insideY}),undefined);
  const rooms=residenceDressingRooms(p,source.interiorId);assert.equal(rooms.length,15);
  let approved=false;const stream=createKeepFloorDressing(p,tile,source,()=>approved)!;assert(stream);assert.equal(stream.update({acrossM:0,inwardM:2,aboveFloorM:0},0,true).length,0);approved=true;
