@@ -77,10 +77,10 @@ export function planIronleyCompact(homeId:string,storeys:number,count:number|und
  return {rooms,partitions,layout:"ironley-compact",divider:[division-half,z+.06,division+half,d]};
 }
 
-/** One bounded upper room for the two native owner envelopes whose existing
+/** One bounded upper room for the certified native owner envelopes whose existing
  * stock furnishing slots have been independently certified. Never claim a
  * third storey or the authored six-room programme. */
-export function planUpperPrivateRoom(home:string,w:number,d:number,h:number,role:"artisan"|"innkeeper"):ResidenceRoomPlan|undefined{
+export function planUpperPrivateRoom(home:string,w:number,d:number,h:number,role:"artisan"|"innkeeper"|"farmer"):ResidenceRoomPlan|undefined{
  if(!home||Math.abs(w-3.7)>1e-8||Math.abs(d-9)>1e-8||Math.abs(h-2.63)>1e-8)return;
  const key=home+"/FLOOR/1",plane=-.9,mid=role==="artisan"?6.65:7.15;
  const hall={id:key+"/OPEN-HALL",near:0,far:d,lateral:[plane+.06,w] as const,purpose:"shared-living" as const};
