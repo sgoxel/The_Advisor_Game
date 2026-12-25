@@ -1,3 +1,4 @@
+import {assertAldGalleryTrial} from "./ald-gallery-trial-check.ts";
 import {assertHallDensity,hallRenderBudget} from "./fortification-hall-density-check.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -26,7 +27,8 @@ import {residenceDressingRooms} from "../src/residence-dressing-stream.ts";
 import {roomBounce,roomBounceContains} from "../src/residence-room-bounce.ts";
 import {selectResidenceLight} from "../src/residence-room-light.ts";
 import {seededResidenceDressing} from "../src/residence-dressing-art.ts";
-import {themedArtGeometry} from "../src/themed-art-geometry.ts";
+import {selectThemedRenderProps} from "../src/themed-render-budget.ts";
+import {themedArtGeometry,themedArtId} from "../src/themed-art-geometry.ts";
 import {makeBillboardPlacementGuard} from "../src/billboard-placement-guard.ts";
 import {heroGroundCoverForTile,billboardFitsGround} from "../src/hero-ground-cover.ts";
 import {billboardGuardRadius,wideGrassGuardRadius} from "../src/ground-billboard-data.ts";
@@ -89,21 +91,26 @@ for(const site of witnesses)test("actual native "+site.name+" locked normally, s
    const rows=stream.update(pos,now,true);now+=300;
    const active=stream.activeRoom(pos);assert.equal(active,room.key);assert.equal(stream.evidence().generated.length,roomIndex+1,"only current admitted room generated");
    const own=rows.filter(q=>q.id.startsWith(room.key+"/")),lamps=own.filter(q=>q.residenceLight);
-   assert.equal(own.filter(q=>!q.residenceLight).length,room.key.endsWith("/GALLERY")?10:1,JSON.stringify({room:room.key,own}));assert(lamps.length>=1);if(room.key.endsWith("/GALLERY"))assertHallDensity(p,tile,room,own,true);
+   const trial=profile===KERRAN_ALD_PILOT&&room.storey<2&&room.key.endsWith("/GALLERY");
+   assert.equal(own.filter(q=>!q.residenceLight).length,room.key.endsWith("/GALLERY")?(trial?25:10):1,JSON.stringify({room:room.key,own}));assert(lamps.length>=1);if(room.key.endsWith("/GALLERY"))assertHallDensity(p,tile,room,own.filter(q=>!q.id.includes("/hall-trial-v2/")),true);
+   if(trial)assertAldGalleryTrial(p,tile,room,own,c.doorX,source);else assert(own.every(q=>!q.id.includes("/hall-trial-v2/")));
    for(const row of own){assert(themedArtGeometry(row.art));assert(!identities.has(row.id));identities.add(row.id);
-     if(row.art.family==="residence")assert.equal(row.art.variant,seededResidenceDressing(row.art.kind,profile.seed,source.interiorId,room.storey).condition==="maintained"?0:1);
+     if(row.art.family==="residence")assert.equal(row.art.variant,seededResidenceDressing(row.art.kind,profile.seed,source.interiorId,row.id.includes("/hall-trial-v2/")&&row.art.kind==="food-hutch"?1:room.storey).condition==="maintained"?0:1);
    }
    const lamp=selectResidenceLight(rows,active,new Set(rows.map(q=>q.id)));assert(lamp);
    const bounce=roomBounce({plan:p.shell,placement:p.placement},source.interiorId,lamp,frame);assert(bounce);
    const sample=(x:number,z:number,y:number)=>{const w=p.placement.toWorld(x,z,y),q=frame.sourceToRender(w.x,w.z,w.y);return [q.x,q.y,q.z] as const;};
    assert(roomBounceContains(bounce,sample(pos.acrossM,pos.inwardM,room.floorYM)));assert(!roomBounceContains(bounce,sample(pos.acrossM,pos.inwardM,room.floorYM-.25)));
  }
- const hallBudget=hallRenderBudget(stream.props);t.diagnostic(JSON.stringify({hallBudget}));assert.equal(stream.lightSwitches().length,storeys*3);assert.equal(stream.props.filter(q=>!q.residenceLight).length,storeys*12);assert.equal(stream.props.filter(q=>q.residenceLight).length,storeys*6);approved=false;assert.equal(stream.activeRoom({acrossM:0,inwardM:2,aboveFloorM:0}),undefined);
+ const hallBudget=hallRenderBudget(stream.props);if(profile===KERRAN_ALD_PILOT){const selected=selectThemedRenderProps(stream.props.map(q=>({id:q.id,group:themedArtId(q.art),distanceM:Math.hypot(q.x-f.x,q.z-f.z)*M,triangles:themedArtGeometry(q.art)!.triangles,...(q.art.family==="cafe"?{supplemental:true as const}:{})})),"low");assert.equal(selected.selected.length,120);assert.equal(selected.submittedTriangles,hallBudget.triangles);assert.equal(selected.groups,hallBudget.groups);}t.diagnostic(JSON.stringify({hallBudget}));assert.equal(stream.lightSwitches().length,storeys*3);assert.equal(stream.props.filter(q=>!q.residenceLight).length,storeys*12+(profile===KERRAN_ALD_PILOT?30:0));assert.equal(stream.props.filter(q=>q.residenceLight).length,storeys*6);approved=false;assert.equal(stream.activeRoom({acrossM:0,inwardM:2,aboveFloorM:0}),undefined);
  const point=(a:number,b:number,y=0)=>project(p.placement.toWorld(a,b,y)),local=()=>p.placement.fromWorld({...frame.renderToSource(pose.feet.x/M,pose.feet.z/M),y:pose.feet.y});
  const move=(a:number,b:number,max=900)=>{const end=point(a,b),distance=()=>Math.hypot(pose.feet.x-end.x,pose.feet.z-end.z);for(let i=0;i<max&&distance()>.075;i++){const {x,z}=pose.feet;pose=stepInspection({...pose,yaw:Math.atan2(end.x-x,z-end.z)},{forward:true,back:false,left:false,right:false},1/60,world);assert(pose.feet.y>=p.floor.floorY-.05,JSON.stringify({target:[a,b],actual:local()}));}for(let i=0;i<60&&!pose.grounded;i++)pose=stepInspection(pose,{forward:false,back:false,left:false,right:false},1/60,world);return distance();};
  assert(move(0,1.2,150)>.7,"closed actual native leaf blocks traversal");opened=true;
  const angles=new Map<string,number>();
- active=buildResidenceWalkContact(p.shell,p.floor.floorY,{project:point,local(x,z){return p.placement.fromWorld({...frame.renderToSource(x/M,z/M),y:0});}},key=>angles.get(key)??0,true);assert(active);
+ // Conservative test-only solid envelopes: the new art is static by design,
+ // but the normal route should remain clear even if its visible footprints block.
+ const trialBoxes=stream.props.filter(q=>q.id.includes("/hall-trial-v2/")&&q.art.family!=="cafe").map(q=>{const r=themedArtGeometry(q.art)!,loc=p.placement.fromWorld(q),angle=q.yaw-Math.atan2(-source.sinYaw,-source.cosYaw),a=(Math.abs(Math.cos(angle))*r.sizeM[0]+Math.abs(Math.sin(angle))*r.sizeM[2])/2,b=(Math.abs(Math.sin(angle))*r.sizeM[0]+Math.abs(Math.cos(angle))*r.sizeM[2])/2;const v=[point(loc.acrossM-a,loc.inwardM-b,loc.aboveFloorM-r.sizeM[1]/2),point(loc.acrossM-a,loc.inwardM+b,loc.aboveFloorM+r.sizeM[1]/2),point(loc.acrossM+a,loc.inwardM-b,loc.aboveFloorM-r.sizeM[1]/2),point(loc.acrossM+a,loc.inwardM+b,loc.aboveFloorM+r.sizeM[1]/2)];return {minX:Math.min(...v.map(t=>t.x)),maxX:Math.max(...v.map(t=>t.x)),minY:Math.min(...v.map(t=>t.y)),maxY:Math.max(...v.map(t=>t.y)),minZ:Math.min(...v.map(t=>t.z)),maxZ:Math.max(...v.map(t=>t.z))};});
+ active=buildResidenceWalkContact(p.shell,p.floor.floorY,{project:point,local(x,z){return p.placement.fromWorld({...frame.renderToSource(x/M,z/M),y:0});}},key=>angles.get(key)??0,true,()=>trialBoxes);assert(active);
  const at=(a:number,b:number,h:number)=>{const gap=move(a,b);assert(gap<.095,JSON.stringify({target:[a,b,h],gap,actual:local()}));assert(pose.grounded&&Math.abs(local().aboveFloorM-h)<.08,JSON.stringify({target:[a,b,h],actual:local()}));};
  at(0,1.3,0);const shift=c.doorX;
  assert.equal(world.clear(point(3.3-shift,.8,1.3),point(3.3-shift,-.4,1.3),{...INSPECTION_BODY,radiusM:.06,heightM:.1}),false,"native transparent pane blocks real aperture");
