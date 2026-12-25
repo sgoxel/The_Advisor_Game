@@ -202,6 +202,9 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-003-025 — Make portrait phone FPS left and right camera swipes equally smooth](https://github.com/sgoxel/The_Advisor_Game/issues/1350)
 
+#### [WP-S010-003-026 — Keep settlement walls visible continuously through FPS distance transitions](https://github.com/sgoxel/The_Advisor_Game/issues/1352)
+- Preserve the actual native enclosure owner through a bounded FPS distance handoff.
+
 ## STAGE S009 — Performance, Stability & Release Verification
 
 ### Device performance & runtime reliability
