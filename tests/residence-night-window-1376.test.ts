@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {readFile} from "node:fs/promises";
+import {FantasyClock,tickAtLocalTime} from "../src/clock.ts";
+import {WORLD_SEED} from "../src/config.ts";
+import {featuresFor,finalSurfaceAt,type Tile} from "../src/world.ts";
+import {inspectionHalo,inspectionTile} from "../src/inspection-view.ts";
+import {inspectionEntryPlanAt,beginDoorInspection} from "../src/inspection-entry-target.ts";
+import {captureInspectionTileSource} from "../src/inspection-detail-cache.ts";
+import {buildInspectionNativeIndex} from "../src/inspection-native-index.ts";
+import {createInspectionNativeWorld} from "../src/inspection-native-world.ts";
+import {INSPECTION_BODY} from "../src/inspection-locomotion.ts";
+import {LocalRenderFrame} from "../src/render-frame.ts";
+import {CANONICAL_METRES_PER_SOURCE_UNIT as M,lonLatToSource,sourceToLonLat} from "../src/planet.ts";
+import {LazySimulation} from "../src/simulation.ts";
+import {climateSampleAt} from "../src/climate.ts";
+import {retainResidenceLeaf} from "../src/residence-detail-leaf.ts";
+import {buildResidenceTileShell} from "../src/residence-tile-shell.ts";
+import {createResidenceDressingStream,residenceDressingRooms,residenceCirculationLightRooms} from "../src/residence-dressing-stream.ts";
+import {residenceRoomPendant,selectResidenceLight} from "../src/residence-room-light.ts";
+import {roomBounce,roomBounceContains} from "../src/residence-room-bounce.ts";
+import {isNightSecond,litBuildingCodes,occupiedWindowCircuitGate,occupiedWindowGeometry} from "../src/night-lighting.ts";
+import type {TileGeometry} from "../src/geometry-core.ts";
+
+test("reported Alderwick night stance: real circulation light and occupied facade obey their owning circuits",async t=>{
+ assert.equal(WORLD_SEED,"ADVISOR-0126-ALDERWICK");
+ const hud=lonLatToSource(-67.225342*Math.PI/180,-15.943433*Math.PI/180),centre={x:-48952.17709455094,z:11609.851539971281};
+ const tile=inspectionTile(centre.x,centre.z)!,f=featuresFor(tile).find(f=>f.kind==="residence"&&f.code.endsWith("/RESIDENCE/67"));
+ assert(f?.name==="Pineley House"&&f.ownerId);
+ const entry=inspectionEntryPlanAt(centre);assert(entry.kind==="door"&&entry.code===f.code);
+ const tiles=new Map<string,Tile>();
+ for(const p of [...entry.candidates,centre,hud])for(const q of inspectionHalo(inspectionTile(p.x,p.z)!)!)tiles.set(q.key,q);
+ type Reply={data?:TileGeometry;natural?:{surfaceVertices:number};error?:string};
+ let r:Reply|undefined,data:TileGeometry|undefined;
+ const desc=Object.getOwnPropertyDescriptor(globalThis,"self"),fetchBefore=globalThis.fetch,indices=new Map<string,NonNullable<ReturnType<typeof buildInspectionNativeIndex>>>();
+ Object.defineProperty(globalThis,"self",{configurable:true,value:{postMessage(p:Reply){r=p;}}});
+ globalThis.fetch=async input=>{
+  const url=typeof input==="string"?new URL(input):input instanceof URL?input:new URL(input.url);
+  if(url.protocol!=="file:")throw Error("offline native proof");
+  return new Response(await readFile(url));
+ };
+ try{
+  const {renderTileJob}=await import("../src/tile-render-worker.ts");
+  for(const [k,q] of tiles){r=undefined;await renderTileJob({tile:q,kind:"detail",includeResidenceInteriorSources:true},performance.now());
+   const p=r as Reply|undefined;assert(p?.data&&p.natural,p?.error);
+   const c=captureInspectionTileSource(p.natural.surfaceVertices,p.data);assert(c);
+   const index=buildInspectionNativeIndex(...c.layerArgs);assert(index);indices.set(k,index);
+   if(k===tile.key)data=p.data;
+  }
+ }finally{globalThis.fetch=fetchBefore;if(desc)Object.defineProperty(globalThis,"self",desc);else Reflect.deleteProperty(globalThis,"self");}
+ const home=data?.residenceInteriorSources?.find(r=>r.interiorId===f.code),building=data?.nightGlowByBuilding?.find(r=>r.code===f.code);
+ assert(home?.closedLeafDetailRange&&home.ownerId&&data&&building?.interiorGeometry);
+ const sim=new LazySimulation(),identity=sim.residentIdentityByCode(home.ownerId);
+ assert(sim.residenceCameraAccess(home.ownerId,home).ok&&identity);
+ const frame=new LocalRenderFrame(entry.door.x,entry.door.z);
+ const world=createInspectionNativeWorld({frame,index:q=>indices.get(q.key),tileAtSource:p=>inspectionTile(p.x,p.z),neighbourhood:inspectionHalo,
+  isDryWalkable(q){const h=finalSurfaceAt(q.x,q.z);return h.walkable&&h.water.kind==="none"&&h.deckHeight===null;}});
+ const start=beginDoorInspection(entry,frame,world);assert(start?.grounded);
+ const at=(d:number)=>{const r=frame.sourceToRender(home.entranceX-d*home.sinYaw*home.unitsPerMetreX,home.entranceZ-d*home.cosYaw*home.unitsPerMetreZ);return {x:r.x*M,z:r.z*M,y:start.feet.y};};
+ assert(world.clear(start.feet,at(-.52),INSPECTION_BODY));
+ const a=at(-.2),b=at(.2),outsideY=world.portalSurfacePoint(a.x,a.z)?.heightM,insideY=world.portalSurfacePoint(b.x,b.z)?.heightM;
+ assert(outsideY!==undefined&&insideY!==undefined);
+ const leaf=retainResidenceLeaf(data.detail,home.closedLeafDetailRange);assert(leaf);
+ const p=buildResidenceTileShell(tile,WORLD_SEED,home,{outsideY,insideY},{groundFloorRenderLiftM:.035,preparePhysicsProps:true,
+  nativeExterior:{tile,sourceId:f.code,serial:1,geometry:leaf},requireNativeExterior:true,
+  layoutFacts:{identity,zone:climateSampleAt(sourceToLonLat(home.centreX,home.centreZ),home.centreY).zone}});
+ assert(p);
+ const local=p.placement.fromWorld({...hud,y:insideY}),room=(r:ReturnType<typeof residenceDressingRooms>[number])=>residenceRoomPendant(p,tile,r,f.code);
+ const make=(enabled:boolean)=>createResidenceDressingStream(p,f.code,()=>[],()=>{throw Error("no extra furniture");},room,false,enabled);
+ const prior=make(false);
+ for(let i=0;i<4;i++)prior.update(local,250*i,true,true);
+ const old=selectResidenceLight(prior.props,prior.activeRoom(local,true),new Set(prior.props.map(q=>q.id)));
+ const toRender=(x:number,z:number,y:number)=>{const w=p.placement.toWorld(x,z,y),q=frame.sourceToRender(w.x,w.z,w.y);return [q.x,q.y,q.z] as const;};
+ const before=roomBounce({plan:p.shell,placement:p.placement},f.code,old,frame);
+ assert(!before||!roomBounceContains(before,toRender(local.acrossM,local.inwardM,0)),"stock lamp cannot light this hall");
+ const stream=make(true);
+ for(let i=0;i<6;i++)stream.update(local,250*i,true,true);
+ const key=stream.activeRoom(local,true);assert(key?.includes("/CIRCULATION-LIGHT/"),JSON.stringify({local,plan:p.shell.roomPlan,halls:residenceCirculationLightRooms(p,f.code),key}));
+ const ids=new Set(stream.props.map(p=>p.id)),lamp=selectResidenceLight(stream.props,key,ids);assert(lamp);
+ const fill=roomBounce({plan:p.shell,placement:p.placement},f.code,lamp,frame);
+ assert(fill&&roomBounceContains(fill,toRender(local.acrossM,local.inwardM,0)));
+ assert(!roomBounceContains(fill,toRender(-2.5,local.inwardM,0)));
+ assert.equal(selectResidenceLight(stream.props,key,new Set()),undefined,"no unrendered model emits");
+ assert(!stream.update(local,1500,true,false).some(p=>p.id===lamp.id),"day hides added hall fixture");
+ const second=22*3600+54*60,night=isNightSecond(second),lon=sourceToLonLat(hud.x,hud.z).lon;
+ const clock=new FantasyClock(),day=Math.floor(Date.parse("0129-09-16T00:00:00Z")/86400000)-Math.floor(clock.origin/86400000);
+ const tick=tickAtLocalTime(day,second,lon);
+ assert.equal(clock.labelForLocalTick(tick,lon).replace(" "+String.fromCodePoint(0xB7)+" "," "),"16.09.0129 22:54");
+ const occupant=sim.projectedResidentByCode(identity.code,tick);
+ const lit=litBuildingCodes(occupant?[occupant]:[],[building],true,()=>occupant);assert(lit.has(f.code)&&night,JSON.stringify({occupant:occupant&&{indoors:occupant.indoors,route:occupant.route},tick}));
+ const facade=(home:string|undefined,enabled:boolean|null,night:boolean)=>occupiedWindowGeometry(building,occupiedWindowCircuitGate(lit,home,enabled,night),home);
+ assert.equal(facade(undefined,false,night),building.geometry,"ungenerated occupied yellow fallback stays");
+ assert.equal(facade(f.code,stream.hasEnabledLight(),night),building.interiorGeometry);
+ for(const s of stream.lightSwitches())assert(stream.setRoomLight(s.roomKey,false));
+ assert.equal(selectResidenceLight(stream.props,key,ids),undefined);
+ assert.equal(facade(f.code,stream.hasEnabledLight(),night),undefined);
+ const other=f.code+"/different-owner";
+ assert.deepEqual([...occupiedWindowCircuitGate(new Set([f.code,other]),f.code,false,night)],[other]);
+ assert.equal(facade(f.code,false,false),building.interiorGeometry,"day behavior remains unchanged");
+ assert(stream.setRoomLight(key,true));
+ assert.equal(selectResidenceLight(stream.props,key,ids)?.id,lamp.id);
+ assert.equal(facade(f.code,stream.hasEnabledLight(),night),building.interiorGeometry);
+ t.diagnostic(JSON.stringify({owner:f.code,actor:identity.name,packets:indices.size,style:p.shell.roomPlan?.style,entry:entry.door,stance:entry.candidates[0],local,old:old?.id,new:lamp.id}));
+});

@@ -148,3 +148,10 @@ export function mergeGlowGeometry(parts: readonly Geometry[]): Geometry | undefi
   }
   return { positions, normals, colors, indices };
 }
+
+/** Merged facade spill is house-wide. An ungenerated neighbour keeps its
+ * occupied fallback; only the exact generated home follows its real circuits. */
+export function occupiedWindowCircuitGate(lit:ReadonlySet<string>,generatedHome:string|undefined,enabled:boolean|null,night:boolean):ReadonlySet<string>{
+ if(!night||!generatedHome||enabled!==false||!lit.has(generatedHome))return lit;
+ const safe=new Set(lit);safe.delete(generatedHome);return safe;
+}
