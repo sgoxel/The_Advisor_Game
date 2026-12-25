@@ -24,7 +24,13 @@ export const GREYFIELD_FOUR_PILOT=Object.freeze({
  owner:"ADVISOR-0126-ALDERWICK/v5/F/0/0/2/0/ADVISOR-0126-ALDERWICK/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/2/VILLAGE/0/PLOT/KEEP",
  tile:"ADVISOR-0126-ALDERWICK/PLANET/v5/F1/L21/1531263/763160/PATCH",widthM:15,depthM:13,storeys:4,
 });
-const certifiedChateauOwners=[CHATEAU_PILOT,GREYFIELD_FOUR_PILOT] as const;
+/** Independently surveyed Kerran existing native lowland keep. No new plot. */
+export const KERRAN_ALD_PILOT=Object.freeze({
+ seed:"ADVISOR-0126-KERRAN",
+ owner:"ADVISOR-0126-KERRAN/v5/F/0/0/4/0/ADVISOR-0126-KERRAN/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/4/VILLAGE/0/PLOT/KEEP",
+ tile:"ADVISOR-0126-KERRAN/PLANET/v5/F1/L21/1744314/551863/PATCH",widthM:15,depthM:13,storeys:5,
+});
+const certifiedChateauOwners=[CHATEAU_PILOT,GREYFIELD_FOUR_PILOT,KERRAN_ALD_PILOT] as const;
 export const certifiedChateauOwner=(owner:string)=>certifiedChateauOwners.find(q=>q.owner===owner);
 const WIDTH=15,DEPTH=13,THICK=.42,HEIGHT_PER_LEVEL=3.1,SLAB=.20,
  HALF_LANE=.65,STAIR_START=2.8,TREAD=.26,ROOM_Z=8.85;

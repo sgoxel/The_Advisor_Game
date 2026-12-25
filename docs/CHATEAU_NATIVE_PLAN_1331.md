@@ -118,3 +118,39 @@ Independent survey on exact b3d22d9c: Greyfield Tower is the existing 15 × 13 m
 One explicit additional registered owner reuses the already implemented four/five-storey hall profile. Body 12.4 m, ridge 14.55 m, floors 0/3.1/6.2/9.3 m, three 16-tread flights, 12 independent rooms and 32 glass panes, same native owner/name and exact all-LOD footprint. The 4-floor recipe is selected by the existing SEED, not a randomly inserted new building. Actual native nine-tile worker route: normal leaf locked, explicit Debug temporary entry, all three flights ascending/descending, highest private leaf blocked until opened, transparent pane is native solid glass, same exterior return and relock. Per-room lazy admission generated 16 furniture and 24 ceiling lanterns total only as rooms were visited; one current visible light, bounded local shell reflection. All 2260 normal roots and 2193 accepted wide grass roots in real native halo excluded the footprint. Lakewell five-floor witness retains existing 20 furniture +30 lanterns; other uncertified keep variants denied by owner/SEED/shape gate, six floors denied. No new global gate, access law, seed, landscape, tower or certificate changes.
 
 This is native CPU evidence; actual WebGPU/mobile visual and public deployment must still be verified separately. Other nearby keeps with invalid canonical frontage (Fordhand, Millwell, Aldercombe) intentionally remain unmodified; future admission requires a separate measured front and owner receipt, not a blind broadening.
+
+
+## Cross-seed native Ald Keep rollout (WP-S010-005-060)
+
+Exact canonical af514d20 Kerran source survey found an independently owned
+existing 15 x 13 m Ald Keep in Willowcombe, at (-41095.43418933238,
+15684.01326951478), elevation 1.2 m. Its owner is
+`ADVISOR-0126-KERRAN/v5/F/0/0/4/0/ADVISOR-0126-KERRAN/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/4/VILLAGE/0/PLOT/KEEP`,
+fine tile `ADVISOR-0126-KERRAN/PLANET/v5/F1/L21/1744314/551863/PATCH`.
+Actual variant 791433981 selects the same bounded five-level recipe.
+The canonical radial frontage is -0.200898 m across and 0.003425 m inward,
+inside the existing projection contract. Exact projected door
+(-41095.42270044749, 15683.587537451693), dry 2 m stance
+(-41095.42351727393, 15683.456566453808). All 420 footprint/entrance
+samples and 45 additional approach-lane samples are dry, walkable and level.
+Before admission, 12 actual worker tiles indexed the stock opaque facade:
+ordinary exterior stance accepted grounded, but the native wall blocked
+and no actual interior receipt existed.
+
+One additional certified owner/seed registry row reuses the existing 5F
+chateau recipe and the same native runtime; no new plot, model package,
+terrain, role, global access or height policy. Actual seed now also selects
+furnishing material condition (prior Alderwick cases retain the same seed).
+The native runtime test verifies both ordinary coarse roof LODs, exact fine
+30-index owner leaf, normal locked/Debug temporary admission, four ascending
+16-tread flights and reverse, same highest closed/open chamber, native glass
+contact and same original exterior/relock. Existing per-room lazy scope:
+15 rooms, 20 shared furnishings and 30 ceiling-lantern receipts after visiting
+all rooms, one active dynamic light, not eager generation. Same bounded
+5F recipe has 40 glazed windows and approximately 2970 combined structural
+triangles. Exact lowland sampled halo had zero grass roots, so this is a
+footprint guard check, not a new grass-count performance claim.
+
+These are native source/CPU checks; actual EVPC and public visual route
+and phone performance remain separate. The remaining native owners stay
+unchanged unless separately certified.
