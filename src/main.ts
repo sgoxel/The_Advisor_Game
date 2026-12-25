@@ -1,3 +1,4 @@
+import {wolfSpareViewAllowed} from "./wolf-spare-admission.ts";
 import {createWildlifePlayerProximity} from "./wildlife-player-proximity.ts";
 import {wildlifeNativeProximity} from "./wildlife-native-proximity.ts";
 import {fpsVillageWallPriority} from "./settlement-wall-fringe.ts";
@@ -3533,10 +3534,24 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
       if(job)request(job.tile,job.kind);
       else {
         if (ready && !lodTransition &&
-          canPrefetchStreamingJob(inFlight+residentRunningWorkers(),uploads.length,idleWorkers.length,streamingBudget) &&
-          !residentViewQuery(view.halfHeight, residentInspectorIsOpen(), ready).inspect) {
-          const wolfTaken=!residentQueries.busy&&residentBatches.size===0&&tryWolfNative();
-          if(!wolfTaken&&measuredStreamingFps>=30)prefetchNext(root);
+          canPrefetchStreamingJob(inFlight+residentRunningWorkers(),uploads.length,idleWorkers.length,streamingBudget)) {
+          const panelOpen=residentInspectorIsOpen(),mode=residentViewQuery(view.halfHeight,panelOpen,ready);
+          // Current foreground and resident queries retain all priority. Only
+          // once the outdoor FPS scene has complete current detail/physical
+          // coverage, the same reserved optional slot can service native
+          // wolf authority without requiring the player to zoom out first.
+          const pendingWolf=mode.inspect&&!!wolfGame&&!wolfWork&&!wolfAuthorityWorker&&
+            (wolfGame.authorityPending()||wolfGame.controller.diagnostic().transport.queued>0);
+          const settledFps=Boolean(pendingWolf&&inspection?.pose.grounded&&!document.hidden&&!deepSurfacePaused&&!panelOpen&&
+            coverageComplete&&!selectionDirty&&pending.size===0&&uploads.length===0&&inFlight===0&&
+            activeKeys.length===wanted.length&&wanted.every(t=>enabledFine.has(t.key))&&
+            inspectionFocusKeys.length>0&&inspectionFocusKeys.every(k=>{const t=tileCache.get(k);return t?.entity.enabled&&inspectionDetail?.get(k,t.serial);}));
+          const residentRequest=settledFps&&mode.inspect?residentRequestForView(simulation.tick,residentQueryLimitForView(mode.actors),mode.actors):undefined;
+          const residentReady=!residentRequest||residentQueries.readyFor(residentRequest.key,residentRequest.tick);
+          const wolfTaken=wolfSpareViewAllowed(mode.inspect,settledFps,residentReady)&&!residentQueries.busy&&residentBatches.size===0&&tryWolfNative();
+          // Ordinary terrain prefetch stays map-only; the FPS exception is just
+          // the existing wolf authority lease, not a new background workload.
+          if(!wolfTaken&&!mode.inspect&&measuredStreamingFps>=30)prefetchNext(root);
         }
       }
       if(inFlight===before)break;

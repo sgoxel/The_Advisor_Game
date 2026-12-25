@@ -2,18 +2,33 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {readFileSync} from "node:fs";
 import {canPrefetchStreamingJob,streamingBudgetForPool} from "../src/streaming.ts";
+import {wolfSpareViewAllowed} from "../src/wolf-spare-admission.ts";
 const text=(name:string)=>readFileSync(new URL("../"+name,import.meta.url),"utf8");
 const main=text("src/main.ts");
 
 test("native wolf admission never outranks an outstanding mandatory terrain or resident request",()=>{
-  const budget=streamingBudgetForPool(3);
+  const budget=streamingBudgetForPool(915,412,3);
   assert.equal(canPrefetchStreamingJob(0,0,1,budget),false);
   assert.equal(canPrefetchStreamingJob(budget.generationReady-1,0,3,budget),false);
   const loop=main.slice(main.indexOf("while(!captureStreamingQuiesced && idleWorkers.length"),main.indexOf("if(inFlight===before)break;"));
   assert.match(loop,/if\(job\)request\(job\.tile,job\.kind\)/);
-  assert.match(loop,/else if \(ready && !lodTransition &&/);
+  assert.match(loop,/else \{\s*if \(ready && !lodTransition &&/);
   assert.match(loop,/canPrefetchStreamingJob\(/);
   assert.match(loop,/!residentQueries\.busy&&residentBatches\.size===0&&tryWolfNative\(\)/);
+  // A settled normal FPS camera may use that same slot only after the actual
+  // current scene and mandatory resident request are ready. Map behavior stays.
+  for(const settled of [false,true])for(const ready of [false,true]){
+    assert.equal(wolfSpareViewAllowed(false,settled,ready),true);
+    assert.equal(wolfSpareViewAllowed(true,settled,ready),settled&&ready);
+  }
+  assert.match(loop,/const settledFps=Boolean\(pendingWolf&&inspection\?\.pose\.grounded&&!document\.hidden&&!deepSurfacePaused&&!panelOpen&&/);
+  assert.match(loop,/coverageComplete&&!selectionDirty&&pending\.size===0&&uploads\.length===0&&inFlight===0&&/);
+  assert.match(loop,/activeKeys\.length===wanted\.length&&wanted\.every\(t=>enabledFine\.has\(t\.key\)\)/);
+  assert.match(loop,/inspectionFocusKeys\.every\(k=>\{const t=tileCache\.get\(k\);return t\?\.entity\.enabled&&inspectionDetail\?\.get\(k,t\.serial\)/);
+  assert.match(loop,/residentQueries\.readyFor\(residentRequest\.key,residentRequest\.tick\)/);
+  assert.match(loop,/wolfSpareViewAllowed\(mode\.inspect,settledFps,residentReady\)/);
+  assert.match(loop,/!wolfTaken&&!mode\.inspect&&measuredStreamingFps>=30\)prefetchNext\(root\)/);
+  assert.match(main,/combinedResourcePressureBytes\(\)\+NATURAL_WORKER_SCRATCH_RESERVE_BYTES\+game\.copyLimit\+WOLF_READY_NATIVE_LIMIT>\s*streamingBudget\.cacheTrimStartBytes\*\.85/);
   assert.match(main,/if\(now-wolfIdleSince<900\)return false/);
   assert.match(main,/!game\|\|wolfWork\|\|wolfAuthorityWorker\|\|\(!game\.authorityPending\(\)&&!game\.controller\.diagnostic\(\)\.transport\.queued\)/);
 });
