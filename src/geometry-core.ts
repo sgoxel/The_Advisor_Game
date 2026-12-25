@@ -104,6 +104,7 @@ export type TileGeometry = {
   streetDressing?:readonly import("./street-themed-dressing.ts").StreetDressingReceipt[];
   civicDressing?:readonly import("./town-square-dressing.ts").TownSquareProp[];
   cafeDressing?:readonly import("./cafe-table-dressing.ts").CafeServingReceipt[];
+  orchardWorkArea?:import("./orchard-work-dressing.ts").OrchardWorkArea;
   frontageDressing?:readonly import("./residence-frontage-dressing.ts").NativeResidenceFrontage[];
 };
 /** One rendered building's own window glow plus the facts needed to decide occupancy. */
