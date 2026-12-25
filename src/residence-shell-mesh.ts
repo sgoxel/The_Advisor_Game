@@ -111,6 +111,11 @@ export function buildResidenceShellMesh(
      doorBox(left,right,.04,floorYM,floorYM+height,LEAF);
      roomLeaves.push({doorKey:partition.doorKey,start,end:indices.length});
    }
+   if(shell.watchhouseFixtures?.length)for(const f of shell.watchhouseFixtures){
+     const [l,b,n,r,t,z]=f.box,wood=[129,91,56,WORLD_SURFACE.wood],trim=[153,110,69,WORLD_SURFACE.wood];
+     if(f.kind==="chest"){box(l,b,n,r,t-.08,z,wood);box(l-.025,t-.08,n-.025,r+.025,t,z+.025,trim);for(const x of [l+.17,r-.22])box(x,b,n-.012,x+.05,t-.08,n,trim);}
+     else{box(l,t-.09,n,r,t,z,trim);for(const x of [l+.055,r-.145])for(const zz of [n+.055,z-.145])box(x,b,zz,x+.09,t-.09,zz+.09,wood);}
+   }
    if(shell.farmsteadFixtures?.length){
      for(const f of shell.farmsteadFixtures){
        const [l,b,n,r,t,z]=f.box,wood=[129,91,56,WORLD_SURFACE.wood],hay=[183,148,72,WORLD_SURFACE.cloth];

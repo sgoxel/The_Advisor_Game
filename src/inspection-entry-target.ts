@@ -1,3 +1,4 @@
+import {watchhousePortalEligible} from "./watchhouse-portal.ts";
 import {farmsteadPortalEligible} from "./farmstead-portal.ts";
 import type {ServiceEntrance} from "./settlement-service-entrance.ts";
 import {beginInspection,INSPECTION_BODY,type InspectionCollision} from "./inspection-locomotion.ts";
@@ -51,7 +52,7 @@ export function planInspectionEntry(focus:SourcePoint, features:readonly Shape[]
   if(inside.length===0)return {kind:"open",outside};
   if(inside.length!==1)return {kind:"unavailable"};
   const site=inside[0], f=site.feature;
-  if((f.kind!=="residence"&&!farmsteadPortalEligible(f)&&!(f.kind==="keep"&&(f.code===KEEP_PILOT.id||certifiedChateauOwner(f.code)!==undefined)))||f.entranceX===undefined||f.entranceZ===undefined||
+  if((f.kind!=="residence"&&!farmsteadPortalEligible(f)&&!watchhousePortalEligible(f)&&!(f.kind==="keep"&&(f.code===KEEP_PILOT.id||certifiedChateauOwner(f.code)!==undefined)))||f.entranceX===undefined||f.entranceZ===undefined||
     !Number.isFinite(f.entranceX)||!Number.isFinite(f.entranceZ))return {kind:"unavailable"};
 
   // Only residence features currently own a canonical +Z front-wall door.

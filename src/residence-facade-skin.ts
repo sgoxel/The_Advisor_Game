@@ -1,3 +1,4 @@
+import {watchhouseFront} from "./watchhouse-portal.ts";
 import {buildWindowWallFaces,residenceWindowPlan,type WallRect} from "./residence-window-plan.ts";
 import {wrapSourceX} from "./planet.ts";
 import type {ResidenceInteriorSource} from "./residence-interior-source.ts";
@@ -17,6 +18,11 @@ export function residenceFrontFacadeCoverage(source:ResidenceInteriorSource,floo
    south=(source.entranceZ-source.centreZ)/source.unitsPerMetreZ,
    lx=east*source.cosYaw-south*source.sinYaw,lz=east*source.sinYaw+south*source.cosYaw;
  if(![lx,lz].every(Number.isFinite)||Math.abs(lz-d)>1e-5)return;
+ if(source.watchhouseInteriorPilot){
+   const door=source.entranceAcrossM;
+   if(door===undefined||Math.abs(lx-door)>1e-5||w!==4.5||d!==5||h!==4.7||a!==.65||b!==2.2)return;
+   return watchhouseFront(door)?.bands.map(r=>({left:r.left-door,right:r.right-door,bottom:r.bottom+dy,top:r.top+dy}));
+ }
  if(source.farmsteadInteriorPilot){
    const door=source.entranceAcrossM;
    if(door===undefined||!Number.isFinite(door)||Math.abs(door)>.9||Math.abs(lx-door)>1e-5||w!==9||d!==7.5||h!==4.8||a!==.65||b!==2.2)return;

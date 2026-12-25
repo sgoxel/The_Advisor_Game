@@ -95,7 +95,7 @@ export function buildResidenceTileShell(
   const placement=placeResidenceEntry(campaignSeed,source,plan,floor.floorY);
   if(!placement)return;
   const storeys=source.authoredStoreys??1, height=source.authoredWallHeightM??2.8,
-    roomProgram={homeId:source.interiorId,roomCount:source.authoredRoomCount};
+    roomProgram={homeId:source.interiorId,roomCount:source.authoredRoomCount,watchhouse:source.watchhouseInteriorPilot};
   const shellMesh=(shell:NonNullable<ReturnType<typeof planResidenceShell>>,livedIn?:ReturnType<typeof planMillwellLivedIn>)=>
     buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,residenceFacadeWallOwnership(source),livedIn,{floor:plan.floor.material,wall:plan.wallFinish},residenceFrontFacadeCoverage(source,floor.floorY));
   if(source.chateauInteriorPilot){
@@ -129,6 +129,14 @@ export function buildResidenceTileShell(
   }
   const stock=planResidenceShell(plan,storeys,height,roomProgram);
   if(!stock)return;
+  if(source.watchhouseInteriorPilot){
+    const f=featuresFor(tile).find(f=>f.code===source.interiorId),canonical=f&&residenceInteriorSource(f,tile.size);
+    if(!canonical?.watchhouseInteriorPilot||canonical.ownerId!==source.ownerId||canonical.entranceX!==source.entranceX||canonical.entranceZ!==source.entranceZ||
+      canonical.centreX!==source.centreX||canonical.centreZ!==source.centreZ||canonical.entranceAcrossM!==source.entranceAcrossM||
+      !source.closedLeafDetailRange||source.closedLeafDetailRange[1]-source.closedLeafDetailRange[0]!==30)return;
+    const mesh=shellMesh(stock);if(!mesh||stock.roomPlan?.rooms.length!==1||stock.watchhouseFixtures?.length!==4)return;
+    return {portalKey:plan.portalKey,tileKey:tile.key,shell:stock,mesh,placement,floor,physicsProps:undefined,livedIn:undefined};
+  }
   if(source.farmsteadInteriorPilot){
     const f=featuresFor(tile).find(f=>f.code===source.interiorId),canonical=f&&residenceInteriorSource(f,tile.size);
     if(!canonical?.farmsteadInteriorPilot||canonical.ownerId!==source.ownerId||canonical.entranceX!==source.entranceX||
