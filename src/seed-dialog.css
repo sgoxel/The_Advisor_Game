@@ -1,3 +1,4 @@
+:root { --advisor-entry-css: 1; }
 /* New-campaign seed dialog and its entry point in the Seed tab. Colours follow the
    game's panel (#162521) and gold (--gold) so the dialog reads as part of the same UI. */
 

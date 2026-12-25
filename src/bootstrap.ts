@@ -141,6 +141,13 @@ async function handleChunkFailure(raw: unknown): Promise<void> {
 function handleStartupFailure(raw: unknown): void {
   if (recovering || worldIsReady()) return;
   if (isDynamicImportFailure(raw)) { void handleChunkFailure(raw); return; }
+  // Asset failure is not a failed campaign SEED. Inline recovery is present
+  // even if the application stylesheet cannot load; never clear a save here.
+  if (/Unable to preload CSS for\s+/i.test(raw instanceof Error ? raw.message : String(raw ?? ""))) {
+    recovering = true;
+    window.dispatchEvent(new CustomEvent("advisor:critical-css-error",{detail:raw instanceof Error?raw.message:String(raw)}));
+    return;
+  }
   const message = shortReason(raw instanceof Error ? raw.message : raw);
   const plan = planSeedRecovery({
     seed: WORLD_SEED,
@@ -217,6 +224,8 @@ function requestOptionalGameFonts(): void {
 }
 
 async function start(): Promise<void> {
+  document.documentElement.dataset.advisorBootstrap="started";
+  window.dispatchEvent(new Event("advisor:bootstrap-started"));
   mountBuildBadge();
   debugLog.record("loading-started");
   mountDebugLog(document);

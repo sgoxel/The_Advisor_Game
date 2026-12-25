@@ -409,6 +409,8 @@ let coverageTiles: Tile[] = [], coverageComplete = false, coverageStartedAt = 0,
 let loadPercent = 0;
 let initialWorldComplete = false;
 let staleRecoveryReadyConfirmed = false;
+document.documentElement.dataset.advisorMain="started";
+window.dispatchEvent(new Event("advisor:main-started"));
 /** When terrain became coherent, i.e. when the loading overlay started waiting for
  * the first resident facts. Bounds that wait so a fault shows the real world state. */
 let readinessHeldSince: number | null = null;
@@ -3599,7 +3601,12 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
   // stale-release recovery. The loading honesty timeout below is not readiness.
   if (!staleRecoveryReadyConfirmed && genuineInitialReady) {
     staleRecoveryReadyConfirmed = true;
-    try { finishStaleChunkRecovery(true, window.sessionStorage); } catch { /* storage unavailable */ }
+    document.documentElement.dataset.advisorWorldReady="true";
+    // A genuine world with missing presentation must not rearm the one-shot.
+    const shellStyle=getComputedStyle(document.documentElement);
+    if(shellStyle.getPropertyValue("--advisor-entry-css").trim()==="1"&&shellStyle.getPropertyValue("--advisor-main-css").trim()==="1")
+      try { finishStaleChunkRecovery(true, window.sessionStorage); } catch { /* storage unavailable */ }
+    window.dispatchEvent(new Event("advisor:world-ready"));
   }
   if (!initialWorldComplete && genuineInitialReady) {
     initialWorldComplete = true;
