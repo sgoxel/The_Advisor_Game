@@ -213,6 +213,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-003-027 — Display FPS coordinates, SEED and heading ruler](https://github.com/sgoxel/The_Advisor_Game/issues/1358)
 
+#### [WP-S010-003-028 — Compact the FPS compass and unify the top HUD row](https://github.com/sgoxel/The_Advisor_Game/issues/1361)
+
 ## STAGE S009 — Performance, Stability & Release Verification
 
 ### Device performance & runtime reliability
