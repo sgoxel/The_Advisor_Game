@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chatterHash, type ChatterContext, chatterPlanFor, createAmbientChatter, chatterReadMs, CHATTER_REPLY_BEAT_MS, CHATTER_QUIET_MS } from "../src/ambient-chatter.ts";
+import { chatterHash, type ChatterContext, chatterPlanFor, createAmbientChatter, chatterReadMs, CHATTER_REPLY_BEAT_MS, CHATTER_QUIET_MS, chatterPairNear, chatterAnchor } from "../src/ambient-chatter.ts";
 
 const a = { code: "B/RESIDENT/1", name: "Mira", role: "baker" };
 const b = { code: "B/RESIDENT/2", name: "Oda", role: "guard" };
@@ -136,7 +136,7 @@ class FakeElement {
   children: FakeElement[] = [];
   ownerDocument = { createElement: () => new FakeElement() };
   dataset: Record<string, string> = {};
-  style = { transform: "", setProperty() {} };
+  style = { transform: "", properties: new Map<string,string>(), setProperty(key:string,value:string){this.properties.set(key,value);} };
   clientWidth = 800;
   offsetWidth = 100;
   offsetHeight = 30;
@@ -208,4 +208,46 @@ test("a slow visibility scan cannot eat the first line's reading time", () => {
   wall = deadline;
   chatter.update(wall, 2400, pair);
   assert.equal(chatter.mounted, 0);
+});
+
+test("projected neighbours must be distinct and physically within five metres on the same level",()=>{
+ const actor={...a,x:0,y:10,z:0,screenX:120,screenY:165};
+ const friend={...b,x:3,y:10,z:4,screenX:180,screenY:165};
+ assert(chatterPairNear(actor,friend));
+ for(const other of [{...friend,z:4.01},{...friend,x:0,z:0,y:11.26},{...friend,x:NaN},{...friend,code:actor.code}]){
+  assert(!chatterPairNear(actor,other));
+  const root=new FakeElement(),chatter=createAmbientChatter(root as unknown as HTMLElement);
+  chatter.update(0,0,[actor,other]);assert.equal(chatter.mounted,0);
+ }
+});
+test("active pair refresh rejects a recycled/removed/hidden or newly separated actor, including during beat",()=>{
+ const p={...a,x:0,y:0,z:0,screenX:120,screenY:165,visible:()=>true};
+ const q={...b,x:2,y:0,z:0,screenX:180,screenY:165,visible:()=>true};
+ const removed=[p],recycled=[p,{...q,code:"new/resident"}],hidden=[p,{...q,visible:()=>false}],separated=[p,{...q,x:5.01}],overlap=[p,{...q,screenX:121}],duplicates=[p,q,{...q}];
+ for(const changed of [removed,recycled,hidden,separated,overlap,duplicates]){
+  for(const beat of [false,true]){
+   const root=new FakeElement(),chatter=createAmbientChatter(root as unknown as HTMLElement);
+   chatter.update(0,0,[p,q]);assert.equal(chatter.mounted,1);assert.deepEqual(chatter.activeCodes,[p.code,q.code]);
+   const next=chatterReadMs(root.children[0].children[1].textContent);
+   if(beat)chatter.update(next,1,[p,q]);
+   chatter.update(beat?next+CHATTER_REPLY_BEAT_MS:1,128,changed);
+   assert.equal(chatter.mounted,0);assert.deepEqual(chatter.activeCodes,[]);assert.equal(root.children.length,0);
+  }
+ }
+});
+test("occluded native pair cancels coherently and a subsequent legitimate pair can speak",()=>{
+ let clear=true;const root=new FakeElement(),pair=[{...a,x:0,y:0,z:0,screenX:120,screenY:165},{...b,x:2,y:0,z:0,screenX:180,screenY:165}];
+ const chatter=createAmbientChatter(root as unknown as HTMLElement,{pairVisible:()=>clear});
+ chatter.update(0,0,pair);assert.equal(chatter.mounted,1);
+ clear=false;chatter.update(12,1,pair);assert.equal(chatter.mounted,0);
+ clear=true;chatter.update(12+CHATTER_QUIET_MS-1,128,pair);assert.equal(chatter.mounted,0);
+ chatter.update(12+CHATTER_QUIET_MS,128,pair);assert.equal(chatter.mounted,1);
+});
+test("current speaker anchor and tail track moving projected head and narrow mobile edge clamping",()=>{
+ for(const x of [12,30,160,370,378]){const a=chatterAnchor(203,52,390,x,150);assert.equal(a.x+a.tail+5,x);assert(a.x>=8&&a.x+203<=382);}
+ const root=new FakeElement();root.clientWidth=390;const p={...a,x:0,y:0,z:0,screenX:225,screenY:170},q={...b,x:2,y:0,z:0,screenX:378,screenY:165};
+ const chatter=createAmbientChatter(root as unknown as HTMLElement);chatter.update(0,0,[p,q]);const el=root.children[0],opening=el.dataset.speakerCode;
+ const moved=[{...p,screenX:200},{...q,screenX:365}],head=moved.find(v=>v.code===opening)!;
+ chatter.update(1,1,moved);const anchor=chatterAnchor(el.offsetWidth,el.offsetHeight,root.clientWidth,head.screenX,head.screenY);
+ assert.equal(el.style.transform,`translate3d(${anchor.x}px, ${anchor.y}px, 0)`);assert.equal(el.style.properties.get("--chat-tail-x"),`${anchor.tail}px`);
 });

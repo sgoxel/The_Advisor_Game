@@ -17,6 +17,7 @@ export type ChatterActor = {
   /** Canonical render coordinates (metres from the focus), for closeness. */
   readonly x: number;
   readonly z: number;
+  readonly y?: number;
   /** Current screen position of the painted feet, in CSS pixels. */
   readonly screenX: number;
   readonly screenY: number;
@@ -226,8 +227,25 @@ export type AmbientChatterOptions = {
   readonly minScreenGapPx?: number;
   /** Sample after a DOM change so a slow frame cannot consume reading time. */
   readonly readClock?: () => number;
+  /** Optional current shared line of sight; evaluated for chosen pair only. */
+  readonly pairVisible?: (a: ChatterActor,b: ChatterActor)=>boolean;
 };
 
+export const CHATTER_MAX_PAIR_DISTANCE_M = 5;
+export const CHATTER_MAX_PAIR_HEIGHT_DELTA_M = 1.25;
+/** Physical metres, not screen pixels or unscaled world render units. */
+export function chatterPairNear(a:ChatterActor,b:ChatterActor):boolean {
+  const ay=a.y??0,by=b.y??0;
+  return a.code!==b.code&&[a.x,a.z,ay,b.x,b.z,by].every(Number.isFinite)&&
+    Math.abs(ay-by)<=CHATTER_MAX_PAIR_HEIGHT_DELTA_M&&Math.hypot(a.x-b.x,ay-by,a.z-b.z)<=CHATTER_MAX_PAIR_DISTANCE_M;
+}
+/** The CSS tail is a ten-pixel rotated square. Keep its centre on the actual
+ * head even when the bubble is constrained to either edge of the viewport. */
+export function chatterAnchor(width:number,height:number,rootWidth:number,headX:number,headY:number){
+ const x=Math.round(Math.min(Math.max(8,headX-14),Math.max(8,rootWidth-width-8)));
+ const y=Math.round(Math.max(48,headY-height-12));
+ return {x,y,tail:Math.round(headX-x-5)};
+}
 export const CHATTER_REPLY_BEAT_MS = 800;
 export const CHATTER_QUIET_MS = 4400;
 export function chatterReadMs(text: string): number {
@@ -250,6 +268,8 @@ export type AmbientChatter = {
   update(nowMs: number, tick: number, actors: readonly ChatterActor[]): void;
   /** Number of bubbles currently mounted (diagnostics/tests). */
   readonly mounted: number;
+  /** Only these two actors need fresh per-frame admission/projection. */
+  readonly activeCodes: readonly string[];
   destroy(): void;
 };
 
@@ -268,6 +288,11 @@ export function createAmbientChatter(
     lastAttemptWindow: number | undefined,
     nextAttemptAt = 0;
   const byCode = new Map<string, ChatterActor>();
+  const duplicateCodes = new Set<string>();
+  const eligible=(a:ChatterActor,b:ChatterActor)=>{
+    const gap=Math.hypot(a.screenX-b.screenX,a.screenY-b.screenY);
+    return chatterPairNear(a,b)&&Number.isFinite(gap)&&gap>=minGap&&gap<=maxGap;
+  };
   const afterPaintWork = (now: number) => options.readClock?.() ?? now;
 
   const mount = (pair: [ChatterActor, ChatterActor], tick: number, now: number) => {
@@ -290,13 +315,11 @@ export function createAmbientChatter(
   const place = (bubble: LiveBubble) => {
     const first = byCode.get(bubble.actors[0]),
       second = byCode.get(bubble.actors[1]);
-    if (!first || !second || first.visible?.() === false || second.visible?.() === false) return false;
+    if (!first || !second || !eligible(first,second) || first.visible?.() === false || second.visible?.() === false || options.pairVisible?.(first,second) === false) return false;
     if (bubble.phase === "beat") return true;
     const speech = bubble.phase === "opening" ? bubble.plan.line : bubble.plan.reply;
     const actor = byCode.get(speech.speakerCode)!;
-    const x = Math.min(Math.max(8, actor.screenX - 14), Math.max(8, root.clientWidth - bubble.element.offsetWidth - 8));
-    const y = Math.max(48, actor.screenY - bubble.element.offsetHeight - 12);
-    const tail = Math.max(6, Math.min(bubble.element.offsetWidth - 16, actor.screenX - x - 5));
+    const {x,y,tail}=chatterAnchor(bubble.element.offsetWidth,bubble.element.offsetHeight,root.clientWidth,actor.screenX,actor.screenY);
     bubble.element.style.setProperty("--chat-tail-x", `${Math.round(tail)}px`);
     bubble.element.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
     return true;
@@ -304,9 +327,14 @@ export function createAmbientChatter(
 
   return {
     get mounted() { return live && !live.element.hidden ? 1 : 0; },
+    get activeCodes() { return live?.actors??[]; },
     update(now, tick, actors) {
-      byCode.clear();
-      for (const actor of actors) byCode.set(actor.code, actor);
+      byCode.clear();duplicateCodes.clear();
+      for (const actor of actors) {
+        if(byCode.has(actor.code)){duplicateCodes.add(actor.code);continue;}
+        byCode.set(actor.code,actor);
+      }
+      for(const code of duplicateCodes)byCode.delete(code);
       if (live) {
         if (!place(live) || (live.phase === "reply" && now >= live.deadline)) {
           live.element.remove();
@@ -325,7 +353,7 @@ export function createAmbientChatter(
             live.body.textContent = live.plan.reply.text;
             live.element.dataset.speakerCode = live.plan.reply.speakerCode;
             live.element.hidden = false;
-            place(live);
+            if(!place(live)){live.element.remove();live=undefined;nextAttemptAt=afterPaintWork(now)+CHATTER_QUIET_MS;return;}
             live.deadline = afterPaintWork(now) + chatterReadMs(live.plan.reply.text);
           }
         }
@@ -338,20 +366,19 @@ export function createAmbientChatter(
       // currently rendered actors. A finished or interrupted exchange never
       // resumes on a different pair.
       let best: { pair: [ChatterActor, ChatterActor]; score: number } | undefined;
-      const sorted = [...actors].sort((a, b) => a.code.localeCompare(b.code));
+      const sorted = [...byCode.values()].sort((a, b) => a.code.localeCompare(b.code));
       for (let i = 0; i < sorted.length; i++) for (let j = i + 1; j < sorted.length; j++) {
-        const a = sorted[i], b = sorted[j],
-          gap = Math.hypot(a.screenX - b.screenX, a.screenY - b.screenY);
-        if (gap < minGap || gap > maxGap) continue;
+        const a = sorted[i], b = sorted[j];
+        if (!eligible(a,b)) continue;
         const score = chatterHash(`${a.code}|${b.code}|${window}`);
         if ((!best || score < best.score) && a.visible?.() !== false && b.visible?.() !== false) {
           best = { pair: [a, b], score };
         }
       }
-      if (!best) { nextAttemptAt = afterPaintWork(now) + 800; return; }
+      if (!best || options.pairVisible?.(...best.pair) === false) { nextAttemptAt = afterPaintWork(now) + 800; return; }
       lastAttemptWindow = window;
       live = mount(best.pair, tick, now);
-      place(live);
+      if(!place(live)){live.element.remove();live=undefined;nextAttemptAt=afterPaintWork(now)+CHATTER_QUIET_MS;return;}
       live.deadline = afterPaintWork(now) + chatterReadMs(live.plan.line.text);
     },
     destroy() {
