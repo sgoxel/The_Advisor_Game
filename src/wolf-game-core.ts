@@ -1,9 +1,11 @@
+import type {WildlifeReactionResolver,WildlifeReactionState} from "./wildlife-player-proximity.ts";
+import type {WolfVisualState} from "./wild-wolf-model.ts";
 import {PRIMITIVE_TRIANGLES,SEMANTIC_POSITION,type AppBase,type Entity,type Mesh} from "playcanvas";
 import {readBuildInfo} from "./build-info.ts";
 import {WORLD_FOUNDATION_VERSION,WORLD_SEED} from "./config.ts";
 import type {CampaignRecord} from "./campaign.ts";
 import type {Geometry,TileGeometry} from "./geometry-core.ts";
-import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE,lonLatToSource,sourceToLonLat} from "./planet.ts";
+import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE,lonLatToSource,sourceToLonLat,greatCircleDistance} from "./planet.ts";
 import type {LocalRenderFrame} from "./render-frame.ts";
 import {tileForPosition,type Tile} from "./world.ts";
 import type {WolfFocusCamera} from "./wild-wolf-focus.ts";
@@ -55,7 +57,8 @@ export function createWolfGameCore(input:WolfBootInput,controller:WolfController
   const {app,parent,frame,campaign}=input;
   const revision={...wolfNativeRevision(campaign),seed:WORLD_SEED,foundation:WORLD_FOUNDATION_VERSION};
   let scene:ReturnType<typeof createWildWolfPreview>|undefined;
-  let last={tick:0,tier:"close",draws:0, animals:[] as ReturnType<WolfController["view"]>["animals"]};
+  let last={tick:0,tier:"close",draws:0, animals:[] as (WolfVisualState&{reaction?:WildlifeReactionState["reaction"]})[]};
+  let visualRows:ReturnType<ReturnType<typeof createWildWolfPreview>["update"]>=[];
   const transport={dispatched:0,pendingReused:0,bufferedReused:0,warmReused:0,received:0,maxNativeReducerMs:0};
   return {
     controller,transport,copyLimit:WOLF_NATIVE_COPY_LIMIT,readWarm:readWarmWolfNative,
@@ -65,19 +68,25 @@ export function createWolfGameCore(input:WolfBootInput,controller:WolfController
       try{return controller.acceptNative(ticket,{...data,workerRevision:{...revision,seed:workerSeed??""}},now)}
       finally{transport.maxNativeReducerMs=Math.max(transport.maxNativeReducerMs,performance.now()-started)}
     },
-    paint(enabled:boolean,x:number,z:number,halfHeightM:number,tick:number,terrainReady:(tile:Tile)=>boolean,focus?:WolfFocusCamera){
+    paint(enabled:boolean,x:number,z:number,halfHeightM:number,tick:number,terrainReady:(tile:Tile)=>boolean,focus?:WolfFocusCamera,react?:WildlifeReactionResolver){
       controller.stepFocus(tick,focus);
       if(!scene&&!controller.diagnostic().registered)return;
       const draw=controller.view(tick,{focus:sourceToLonLat(x,z),halfHeightM,enabled});
-      const animals=draw.animals.filter(p=>{
-        const at=lonLatToSource(p.position.lon,p.position.lat);return terrainReady(tileForPosition(at.x,at.z));
+      // Evaluate registered identities even when the nature layer is hidden.
+      const point=sourceToLonLat(x,z),reacted=controller.factsAt(tick).flatMap(pack=>pack.animals).map(p=>{
+        const r=react?.("wolf",p.code,p.position);if(!r)return p;
+        const action:WolfVisualState["action"]=r.reaction==="attack"?"attack":r.moving?(r.reaction==="chase"?"pursue":"recover"):"watch";
+        return {...p,position:r.position,bearing:r.bearing,walkDistanceM:r.travelledM,action,reaction:r.reaction,attackStartedTick:r.reaction==="attack"?r.attackStartedTick:undefined};
+      });
+      const animals=(enabled&&halfHeightM>0&&halfHeightM<38?reacted:[]).filter(p=>{
+        const at=lonLatToSource(p.position.lon,p.position.lat);return greatCircleDistance(p.position,point)<=54&&terrainReady(tileForPosition(at.x,at.z));
       });
       if(animals.length&&!scene)scene=createWildWolfPreview(app,parent,p=>{
         const s=lonLatToSource(p.lon,p.lat);return frame.sourceToRender(s.x,s.z,p.elevation);
       },1/SCALE);
       const rendered=scene?.update(animals,tick,draw.tier,enabled)??[];
-      last={tick,tier:draw.tier,draws:rendered.length,animals};
+      last={tick,tier:draw.tier,draws:rendered.length,animals};visualRows=rendered;
     },
-    evidence:()=>({mode,admission:status,...last,transport:{...transport},controller:controller.diagnostic()}),
+    evidence:()=>({mode,admission:status,...last,animals:last.animals.map((animal,i)=>({...animal,visualPose:visualRows[i]?.pose})),transport:{...transport},controller:controller.diagnostic()}),
   };
 }

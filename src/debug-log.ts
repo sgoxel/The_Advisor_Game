@@ -12,6 +12,7 @@ const LABELS = {
   "promise-error": ["ERROR", "Unhandled operation failed"],
   "startup-error": ["ERROR", "Startup failed"],
   "residence-entry-unavailable": ["WARN", "Residence entry unavailable"],
+  "wildlife-wolf-contact": ["WARN", "Wild wolf contact attack (no health system)"],
   "physics-room-ready": ["INFO", "Millwell object physics ready to try"],
   "physics-push": ["INFO", "Object push applied"],
   "physics-toss": ["INFO", "Object toss applied"],
