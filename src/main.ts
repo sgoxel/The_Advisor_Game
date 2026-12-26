@@ -370,6 +370,7 @@ let residenceInteriorMaterial:pc.StandardMaterial|undefined;
 let homeInteriorSurfaceMaterial:pc.StandardMaterial|undefined;
 let mossCaveMaterial:pc.StandardMaterial|undefined;
 let kerranCaveTorchMaterial:pc.StandardMaterial|undefined;
+let crystalCaveMaterial:pc.StandardMaterial|undefined;
 let shallowMineLanternMaterial:pc.StandardMaterial|undefined,dungeonStoneMaterial:pc.StandardMaterial|undefined;
 const mossStoneOrigin=new Float32Array(3),mineStoneOrigin=new Float32Array(3),dungeonStoneOrigin=new Float32Array(3);
 let worldMaterial: pc.StandardMaterial | undefined;
@@ -3214,6 +3215,13 @@ function syncCaveDoor(){
         shallowMineLanternMaterial=baked;
       }
       caveMaterial=shallowMineLanternMaterial;
+    }else if(d.packet.first.hasCrystalMaterial){
+      if(!crystalCaveMaterial){
+        const baked=material.clone();baked.name="Native crystal cavern emission";
+        baked.emissive.set(.44,.48,.65);baked.emissiveVertexColor=true;
+        baked.emissiveVertexColorChannel="aaa";baked.update();crystalCaveMaterial=baked;
+      }
+      caveMaterial=crystalCaveMaterial;
     }else if(d.packet.first.hasBakedTorchMaterial){
       // This stock template is created only for the exact admitted pilot.
       // Vertex alpha drives local emission without shader overrides or lamps.
@@ -7269,7 +7277,7 @@ async function start() {
         const frame=inspection?.frame,d=currentCaveDraw(frame);
         return {opened:d?.open??false,section:d?.currentSection??null,side:d?.motion?.currentSide()??"surface",
           mouth:d?.target.receipt.interiorId??pendingCaveDoor?.receipt.interiorId??null,
-          geometryPrepared:Boolean(d?.terrainCut&&d?.shell),extensionId:d?.themedSection.extensionId??null,dungeonArchetype:d?.plan.dungeonArchetype??null,dungeonLights:d?.themedSection.dungeonLights.length??0,dungeonLightMaxRouteGapM:d?.themedSection.dungeonLightMaxRouteGapM??null,serial:d?.target.serial??null,surfacePaused:deepSurfacePaused,sunShadows:sun.light!.castShadows,
+          geometryPrepared:Boolean(d?.terrainCut&&d?.shell),extensionId:d?.themedSection.extensionId??null,dungeonArchetype:d?.plan.dungeonArchetype??null,dungeonLights:d?.themedSection.dungeonLights.length??0,crystalFixtures:d?.themedSection.crystalFixtures??[],dungeonLightMaxRouteGapM:d?.themedSection.dungeonLightMaxRouteGapM??null,serial:d?.target.serial??null,surfacePaused:deepSurfacePaused,sunShadows:sun.light!.castShadows,
           pending:Boolean(pendingCaveDoor),failure:caveFailure?.receipt.interiorId??null,
           lookout:currentMineLookout()?.mouth.interiorId??null,lookoutCoverageReady:Boolean(currentMineLookoutUniforms()),
           lookoutCoarseBackfaceCull:coarseTerrainMaterial?.cull===pc.CULLFACE_BACK,
