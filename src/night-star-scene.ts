@@ -125,6 +125,8 @@ export function createNightStarScene(app:pc.AppBase,worldSeed:string){
  const mat=new pc.ShaderMaterial({uniqueName:"FpsNightStarMap",vertexGLSL:vs,fragmentGLSL:fs,vertexWGSL:vw,fragmentWGSL:fw,attributes:{vertex_position:pc.SEMANTIC_POSITION}});
  mat.cull=pc.CULLFACE_NONE;mat.depthTest=false;mat.depthWrite=false;mat.update();
  const draw=new pc.MeshInstance(mesh,mat);draw.cull=false;
+ // Screen-space color-only backdrop, never a physical pick/depth surface.
+ draw.pick=false;
  entity.addComponent("render",{meshInstances:[draw],layers:[layer.id],castShadows:false,receiveShadows:false});app.root.addChild(entity);
  const forward=new Float32Array(3),right=new Float32Array(3),up=new Float32Array(3),base=new Float32Array(3),state=new Float32Array(4);
  const caster=new Float32Array([0,1,0,0]), twinkle=new Float32Array(2);
