@@ -1,4 +1,4 @@
-import {HARBOR_ART_SIZE,HARBOR_ART_TRIANGLES,type HarborArtKey,type HarborArtEmitter} from "./harbor-art-metadata.ts";
+import {HARBOR_ART_SIZE,HARBOR_ART_TRIANGLES,HARBOR_NET_SIZE,HARBOR_NET_TRIANGLES,type HarborArtKey,type HarborArtEmitter} from "./harbor-art-metadata.ts";
 import {ALD_ART_RECIPES,type AldArtKey,type AldArtEmitter} from "./ald-original-art-metadata.ts";
 import {ORCHARD_ART_RECIPES,type OrchardArtKey,type OrchardArtEmitter} from "./orchard-art-metadata.ts";
 import {GLAZED_BASIN_ART_SIZE_M} from "./themed-art-metadata.ts";
@@ -80,8 +80,11 @@ export function themedArtGeometry(art:ThemedArtKey,orchardEmitter?:OrchardArtEmi
   sizeM=r.sizeM;maxTriangles=r.maxTriangles;emit=b=>buildHouseholdFrontageArt(b,art.kind,art.variant);break;
  }
  case "harbor":{
-  if(!harborEmitter||variant!==0||art.kind!=="fish-sorting-table")return undefined;
-  sizeM=HARBOR_ART_SIZE;maxTriangles=HARBOR_ART_TRIANGLES;emit=harborEmitter;break;
+  if(!harborEmitter||variant!==0)return undefined;
+  if(art.kind==="fish-sorting-table"){sizeM=HARBOR_ART_SIZE;maxTriangles=HARBOR_ART_TRIANGLES;}
+  else if(art.kind==="net-mending-stand"){sizeM=HARBOR_NET_SIZE;maxTriangles=HARBOR_NET_TRIANGLES;}
+  else return undefined;
+  emit=harborEmitter;break;
  }
  case "ald-gallery":{
   if(!aldEmitter||variant!==0||!Object.hasOwn(ALD_ART_RECIPES,art.kind))return undefined;

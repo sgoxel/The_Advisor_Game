@@ -45,7 +45,7 @@ test("native current fine terrain packet admits one grounded static bench, stock
  assert.equal(samples,18);assert.deepEqual(rows.map(r=>r.id),[HARBOR_SHORE_ID,HARBOR_RACK_ID]);assert.deepEqual(rows[0],prop);
  const rack=rows[1];assert.deepEqual([rack.x,rack.z,rack.yaw],[HARBOR_RACK_SLOT.x,HARBOR_RACK_SLOT.z,HARBOR_RACK_SLOT.yaw]);
  assert(Math.abs(rack.y-HARBOR_RACK_SIZE[1]/2-.08021919991319262)<1e-7);
- const rackMesh=themedArtGeometry(rack.art)!;assert.equal(rackMesh.triangles,144);assert.deepEqual(rackMesh.sizeM,[.94,1.12,.4]);assert.equal(rack.harborOriginal,undefined);
+ const rackMesh=themedArtGeometry(rack.art)!;assert.equal(rackMesh.triangles,144);assert.deepEqual(rackMesh.sizeM,[.94,1.12,.4]);assert.equal(rack.harborOriginal,undefined);assert.equal(rack.harborNetOriginal,true);const {harborNetSlot}=await import("../src/harbor-art-metadata.ts");assert.equal(harborNetSlot({id:"exterior/"+tile.key,serial:3},rack),3);assert.equal(harborNetSlot({id:"foreign",serial:3},rack),undefined);
  assert.deepEqual(certifyHarborShoreRows(WORLD_SEED,tile,4,native),rows);
  assert.deepEqual(certifyHarborShoreRows("foreign",tile,3,native),[]);
  let calls=0;assert.deepEqual(certifyHarborShoreRows(WORLD_SEED,tile,3,{support:(x,z)=>++calls<=9?index.support(x,z):undefined,obstacles:index.obstacles}),[prop],"second invalid support keeps only original");
@@ -119,4 +119,33 @@ test("same eligible current singleton keeps stock during load/refusal and swaps 
  assert.equal(loads,0);assert.equal(choose([stock]).rows[0],stock);await loader.ensure();assert.equal(loads,1);assert.equal(ready,1);
  assert.equal(choose([stock],()=>false).rows[0],stock);assert.equal(choose([stock]).rows[0].group,HARBOR_ART_GROUP);assert.equal(choose([stock]).rows[0].triangles,168);
  loader.dispose();assert.equal(choose([stock]).rows[0],stock);
+});
+
+test("open net replacement has six genuine closed strands, real open diamonds, same singleton stock fallback",async()=>{
+ const {HARBOR_NET_ART,HARBOR_NET_GROUP,HARBOR_NET_SIZE,HARBOR_NET_TRIANGLES,harborNetSlot}=await import("../src/harbor-art-metadata.ts");
+ const {buildHarborArt,validateHarborNetArt}=await import("../src/harbor-net-art-body.ts");
+ const {createDeferredHarborArt,selectHarborCandidates}=await import("../src/harbor-art-loader.ts");
+ const {createHash}=await import("node:crypto");
+ const bytes=await readFile(new URL("../src/generated/harbor/harbor-grounded-net-mending-stand-open-144.json",import.meta.url));
+ assert.equal(createHash("sha256").update(bytes).digest("hex"),"5378aa015d48b1cf38ce7980be44c8a63eb1d57d439bc23fc764ff2663e5d957");
+ const comps=validateHarborNetArt(JSON.parse(bytes.toString())),strands=comps.filter(c=>c.id.startsWith("net-crossed-strand-"));
+ assert.equal(comps.length,15);assert.equal(strands.length,6);assert(strands.every(c=>c.calls.length===5&&c.calls.every(q=>q.kind==="quad")));
+ assert(comps.some(c=>c.id==="pointed-wooden-shuttle"));assert(!comps.some(c=>c.id.startsWith("folded-net")));
+ assert.equal(themedArtGeometry(HARBOR_NET_ART),undefined);
+ const mesh=themedArtGeometry(HARBOR_NET_ART,undefined,undefined,buildHarborArt)!;
+ assert.equal(mesh.triangles,144);assert.deepEqual(mesh.sizeM,HARBOR_NET_SIZE);assert(mesh.positions.every(v=>Math.abs(v)<=.500001));
+ for(const c of comps.filter(p=>p.id.startsWith("grounded-"))){const q=c.calls[0];assert(q.kind==="box");assert(Math.abs(q.center[1]-q.size[1]/2+.5)<1e-8);}
+ const owner={id:"exterior/"+HARBOR_SHORE_TILE,serial:9};
+ const rack={id:HARBOR_RACK_ID,x:HARBOR_RACK_SLOT.x,z:HARBOR_RACK_SLOT.z,y:.6402192,yaw:HARBOR_RACK_SLOT.yaw,art:{family:"market",kind:"fish-drying-rack",variant:0},harborNetOriginal:true} as const;
+ assert.equal(harborNetSlot(owner,rack),9);assert.equal(harborNetSlot({...owner,id:"foreign"},rack),undefined);assert.equal(harborNetSlot(owner,{...rack,harborNetOriginal:undefined}),undefined);
+ let fetches=0;
+ const loader=createDeferredHarborArt(()=>{},()=>assert.fail("body"),e=>themedArtGeometry(HARBOR_NET_ART,undefined,undefined,e)?.triangles===144,async()=>{fetches++;return {buildHarborArt};});
+ type Candidate={id:string;group:string;distanceM:number;triangles:number;harbor?:number;harborNet?:number};
+ const old:Candidate={id:rack.id,group:"market/fish-drying-rack/0",distanceM:5,triangles:144,harborNet:9},table:Candidate={id:HARBOR_SHORE_ID,group:"harbor/fish-sorting-table/0",distanceM:5,triangles:168,harbor:9};
+ const choose=(rows:readonly Candidate[],admit=()=>true)=>selectHarborCandidates(rows,"high",new Set(),loader,p=>({...p,group:HARBOR_NET_GROUP,triangles:HARBOR_NET_TRIANGLES}),admit,p=>p.harborNet!==undefined);
+ assert.equal(choose([{...old,distanceM:13},table]).rows[0].group,old.group);assert.equal(choose([old,{...old,id:"peer",harborNet:undefined},table]).rows[0].group,old.group);assert.equal(fetches,0);
+ assert.equal(choose([old,table]).rows[0],old);await loader.ensure();assert.equal(fetches,1);
+ assert.equal(choose([old,table],()=>false).rows[0],old);
+ const chosen=choose([old,table]).rows;assert.equal(chosen.length,2);assert.equal(chosen[0].group,HARBOR_NET_GROUP);assert.equal(chosen[0].triangles,144);assert.equal(chosen[1],table);
+ loader.dispose();assert.equal(choose([old,table]).rows[0],old);
 });

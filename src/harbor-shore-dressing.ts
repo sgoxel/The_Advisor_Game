@@ -1,5 +1,5 @@
-import {HARBOR_SHORE_SEED,HARBOR_SHORE_OWNER,HARBOR_SHORE_TILE,HARBOR_SHORE_ID,HARBOR_SHORE_SLOT} from "./harbor-art-metadata.ts";
-export {HARBOR_SHORE_SEED,HARBOR_SHORE_OWNER,HARBOR_SHORE_TILE,HARBOR_SHORE_ID,HARBOR_SHORE_SLOT} from "./harbor-art-metadata.ts";
+import {HARBOR_SHORE_SEED,HARBOR_SHORE_OWNER,HARBOR_SHORE_TILE,HARBOR_SHORE_ID,HARBOR_SHORE_SLOT,HARBOR_RACK_ID,HARBOR_RACK_SLOT} from "./harbor-art-metadata.ts";
+export {HARBOR_SHORE_SEED,HARBOR_SHORE_OWNER,HARBOR_SHORE_TILE,HARBOR_SHORE_ID,HARBOR_SHORE_SLOT,HARBOR_RACK_ID,HARBOR_RACK_SLOT} from "./harbor-art-metadata.ts";
 import {countryAt,roads} from "./geography.ts";
 import {transportNetwork} from "./transport-network.ts";
 import {finalSurfaceAt,featuresFor,tileForPosition,WORLD_SEED,type Tile} from "./world.ts";
@@ -21,8 +21,6 @@ export const HARBOR_SHORE_NODE={x:-68160.11253087899,z:32740.88749824409} as con
 const OCEAN_CONTACT={x:-68224.66875651732,z:32754.534395442053};
 const RECIPE=marketPropRecipe("street-bench",1);
 const RACK=marketPropRecipe("fish-drying-rack",0);
-export const HARBOR_RACK_SLOT={x:-68223.83551704999,z:32754.3379356395,yaw:HARBOR_SHORE_SLOT.yaw} as const;
-export const HARBOR_RACK_ID=JSON.stringify([HARBOR_SHORE_OWNER,"harbor-foreshore-dressing-v1","shore-side/fish-drying-rack"]);
 export const HARBOR_RACK_SIZE=RACK.sizeM;
 const NEAR_M=12,PAD=.10;
 export const HARBOR_SHORE_SIZE=RECIPE.sizeM;
@@ -63,7 +61,7 @@ function certifyShoreSlot(seed:string,tile:Tile,serial:number,native:Native,slot
  const blockers=native.obstacles({minX:Math.min(...xs),maxX:Math.max(...xs),minY:y+.01,maxY:y+height,minZ:Math.min(...zs),maxZ:Math.max(...zs)});
  if(!blockers||blockers.length)return;
  return recipe===RECIPE?{id:HARBOR_SHORE_ID,art:{family:"market",kind:"street-bench",variant:1},x,z,y:y+height/2,yaw,harborOriginal:true}:
-  {id:HARBOR_RACK_ID,art:{family:"market",kind:"fish-drying-rack",variant:0},x,z,y:y+height/2,yaw};
+  {id:HARBOR_RACK_ID,art:{family:"market",kind:"fish-drying-rack",variant:0},x,z,y:y+height/2,yaw,harborNetOriginal:true};
 }
 export function certifyHarborShore(seed:string,tile:Tile,serial:number,native:Native){
  return certifyShoreSlot(seed,tile,serial,native,HARBOR_SHORE_SLOT,RECIPE,PAD);
