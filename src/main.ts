@@ -65,7 +65,7 @@ import {createTouchInspectionInput,mountTouchInspection,touchInspectionPhone} fr
 import { movementReleaseSettings } from "./movement-release-settings.ts";
 import { applyEvidencePin, evidenceAllowsPin, evidenceAllowsSave, runEvidenceSafeSave, type EvidenceClockState } from "./evidence-clock.ts";
 import {createInspectionInput} from "./inspection-input.ts";
-import {createTvRemoteInput,detectTvRemote,mountTvRemote} from "./tv-remote.ts";
+import {createTvRemoteInput,detectTvRemote,mountTvRemote,offerTvPrompt} from "./tv-remote.ts";
 import {mountInspectionHud} from "./inspection-hud.ts";
 import { DEFAULT_GRAPHICS, FPS_DISTANCES, GRAPHICS_PREFERENCES_KEY, GRAPHICS_QUALITIES,
   fixedGraphicsRatio, readGraphicsPreferences, storeGraphicsPreferences, validGraphicsPreferences,
@@ -4208,7 +4208,7 @@ function setupControls() {
     enabled:()=>tvEnabled,
     inFps:()=>!!inspection,
     enter:()=>{if(inspectionAtLimit()){touchInspectionRequested=true;inspectionEntryRetryAt=0;selectionDirty=true;}else $("zoom-in").click();},
-    interact:()=>{if(residenceDoorAction&&!residenceDoorAction.hidden){offerVisibleResidenceDoor();return true;}return false;},
+    interact:()=>offerTvPrompt(residenceDoorAction,offerVisibleResidenceDoor),
     pan:(key,down)=>{if(down)pressed.add(key);else pressed.delete(key);},
     clear:()=>pressed.clear(),
     setEnabled(enabled){
