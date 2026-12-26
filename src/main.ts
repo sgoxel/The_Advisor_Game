@@ -6010,12 +6010,13 @@ async function start() {
     const stamp={interiorId:receipt.interiorId,outsideSurfaceKey:key,
       ownerSerial:serial,displaySerial:serial,collisionSerial:serial,nativeSerial,sectionId:id,
       loadedSectionKey:draw.sectionSignature,open:true,side:"underground" as const,fixtures:{complete:true,nativeSerial,rects:[]}};
-    const props:ThemedWorldSource["props"]=isAsh?draw.packet.ashDressing(WORLD_SEED,section,stamp):
+    const ordinary:ThemedWorldSource["props"]=isAsh?draw.packet.ashDressing(WORLD_SEED,section,stamp):
       draw.packet.dressing(WORLD_SEED,section,stamp).map(row=>({
         id:row.id,art:{family:"natural" as const,kind:row.model,variant:row.variant},x:row.x,z:row.z,
         y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[row.model].heightM*.5,yaw:row.yaw,mineLightTier:row.mineLightTier,
       }));
-    const source:ThemedWorldSource|undefined=props.length?{id:draw.target.kind+"/"+receipt.interiorId,serial:nativeSerial,props}:undefined;
+    const fungal=draw.packet.fungalDressing(WORLD_SEED,section,stamp),props=[...ordinary,...fungal.props];
+    const source:ThemedWorldSource|undefined=props.length?{id:draw.target.kind+"/"+receipt.interiorId,serial:nativeSerial,props,fungalLights:fungal.lights}:undefined;
     cachedCaveThemed={draw,section,id,source};return source;
   }
 
