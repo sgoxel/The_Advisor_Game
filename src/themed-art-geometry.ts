@@ -1,4 +1,5 @@
 import {HARBOR_ART_SIZE,HARBOR_ART_TRIANGLES,HARBOR_NET_SIZE,HARBOR_NET_TRIANGLES,type HarborArtKey,type HarborArtEmitter} from "./harbor-art-metadata.ts";
+import {ROSEFEN_SIZE,ROSEFEN_TRIANGLES,type RosefenArtKey,type RosefenEmitter} from "./rosefen-original-art.ts";
 import {ALD_ART_RECIPES,type AldArtKey,type AldArtEmitter} from "./ald-original-art-metadata.ts";
 import {ORCHARD_ART_RECIPES,type OrchardArtKey,type OrchardArtEmitter} from "./orchard-art-metadata.ts";
 import {GLAZED_BASIN_ART_SIZE_M} from "./themed-art-metadata.ts";
@@ -17,7 +18,7 @@ import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
 type XYZ=readonly [number,number,number];
 type Band=0|1|2;
 type Builder={quad(a:XYZ,b:XYZ,c:XYZ,d:XYZ,rgb:XYZ,band?:Band):void;box(x:number,y:number,z:number,w:number,h:number,d:number,rgb:XYZ,band?:Band):void};
-export type ThemedArtKey= HarborArtKey|AldArtKey|OrchardArtKey|FungalArtKey|HouseholdFrontageArt|
+export type ThemedArtKey= HarborArtKey|RosefenArtKey|AldArtKey|OrchardArtKey|FungalArtKey|HouseholdFrontageArt|
  {family:"cafe";kind:CafeServingKind;variant:0}|
  {family:"market";kind:MarketPropKind;variant:0|1}|
  {family:"medieval";kind:"barrel"|"wash-basin";variant:0|1}|
@@ -30,7 +31,7 @@ export type ThemedArtKey= HarborArtKey|AldArtKey|OrchardArtKey|FungalArtKey|Hous
 const WORLD_MAX_TRIANGLES=384;
 export {GLAZED_BASIN_ART_SIZE_M} from "./themed-art-metadata.ts";
 export const themedArtId=(art:ThemedArtKey)=>art.family+"/"+art.kind+"/"+art.variant+(art.family==="residence"&&art.visual?"/"+art.visual:"");
-export function themedArtGeometry(art:ThemedArtKey,orchardEmitter?:OrchardArtEmitter,aldEmitter?:AldArtEmitter,harborEmitter?:HarborArtEmitter){
+export function themedArtGeometry(art:ThemedArtKey,orchardEmitter?:OrchardArtEmitter,aldEmitter?:AldArtEmitter,harborEmitter?:HarborArtEmitter,rosefenEmitter?:RosefenEmitter){
  const {variant}=art;
  if(!Number.isInteger(variant)||variant<0)return undefined;
  let sizeM:XYZ,maxTriangles:number,emit:(b:Builder)=>void;
@@ -85,6 +86,10 @@ export function themedArtGeometry(art:ThemedArtKey,orchardEmitter?:OrchardArtEmi
   else if(art.kind==="net-mending-stand"){sizeM=HARBOR_NET_SIZE;maxTriangles=HARBOR_NET_TRIANGLES;}
   else return undefined;
   emit=harborEmitter;break;
+ }
+ case "rosefen-shrine":{
+  if(!rosefenEmitter||variant!==0||art.kind!=="glazed-bronze-collar-incense-dish")return undefined;
+  sizeM=ROSEFEN_SIZE;maxTriangles=ROSEFEN_TRIANGLES;emit=rosefenEmitter;break;
  }
  case "ald-gallery":{
   if(!aldEmitter||variant!==0||!Object.hasOwn(ALD_ART_RECIPES,art.kind))return undefined;
@@ -150,7 +155,7 @@ export function themedArtGeometry(art:ThemedArtKey,orchardEmitter?:OrchardArtEmi
  };
  emit({quad,box});
  const triangles=positions.length/9;
- if((art.family==="orchard"||art.family==="ald-gallery"||art.family==="harbor")&&triangles!==maxTriangles)throw new RangeError(themedArtId(art)+": mismatched exact deferred geometry count");
+ if((art.family==="orchard"||art.family==="ald-gallery"||art.family==="harbor"||art.family==="rosefen-shrine")&&triangles!==maxTriangles)throw new RangeError(themedArtId(art)+": mismatched exact deferred geometry count");
  if(!triangles||triangles>maxTriangles)throw new RangeError(themedArtId(art)+": "+triangles+" triangles exceeds "+maxTriangles);
  return {positions,normals,colors,uvs,triangles,sizeM};
 }
