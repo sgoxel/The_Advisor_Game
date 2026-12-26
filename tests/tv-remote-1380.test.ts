@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createTvRemoteInput,detectTvRemote,remoteKey,commitRemoteOk} from "../src/tv-remote.ts";
+import {createTvRemoteInput,detectTvRemote,remoteKey,commitRemoteOk,offerTvPrompt} from "../src/tv-remote.ts";
 test("reliable television platform hints only",()=>{
   assert(detectTvRemote("Android 12; Android TV"));assert(detectTvRemote("Linux; Android; AFTMM"));assert(!detectTvRemote("Linux; Android 13; Pixel 7"));assert(!detectTvRemote("Windows NT 10.0"));
 });
@@ -24,4 +24,14 @@ test("native OK activation consumes default Enter before exactly one click and i
   const control={click(){calls.push("click");}};
   commitRemoteOk(event,control);commitRemoteOk({...event,repeat:true},control);
   assert.deepEqual(calls,["prevent","stop","click","prevent","stop"]);
+});
+
+test("FPS OK reserves enabled prompts only and never triggers a disabled native door",()=>{
+  let calls=0;const offer=()=>{calls++;return false;};
+  for(const prompt of [undefined,{hidden:true,disabled:false},{hidden:true,disabled:true},{hidden:false,disabled:true}]){
+    assert.equal(offerTvPrompt(prompt,offer),false,"OK remains available to switch Move/Look");
+    assert.equal(calls,0,"no hidden, locked, preparing or unavailable native offer");
+  }
+  assert.equal(offerTvPrompt({hidden:false,disabled:false},offer),true,"one actual enabled interaction takes precedence");
+  assert.equal(calls,1,"do not call native owner authority twice or switch modes on deferred/stale offer");
 });
