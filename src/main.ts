@@ -55,6 +55,7 @@ import {createTouchInspectionInput,mountTouchInspection,touchInspectionPhone} fr
 import { movementReleaseSettings } from "./movement-release-settings.ts";
 import { applyEvidencePin, evidenceAllowsPin, evidenceAllowsSave, runEvidenceSafeSave, type EvidenceClockState } from "./evidence-clock.ts";
 import {createInspectionInput} from "./inspection-input.ts";
+import {createTvRemoteInput,detectTvRemote,mountTvRemote} from "./tv-remote.ts";
 import {mountInspectionHud} from "./inspection-hud.ts";
 import { DEFAULT_GRAPHICS, FPS_DISTANCES, GRAPHICS_PREFERENCES_KEY, GRAPHICS_QUALITIES,
   fixedGraphicsRatio, readGraphicsPreferences, storeGraphicsPreferences, validGraphicsPreferences,
@@ -879,7 +880,11 @@ const inspectionInputSupported = typeof canvas.requestPointerLock === "function"
   matchMedia("(pointer:fine) and (hover:hover)").matches;
 const phoneInspectionSupported=touchInspectionPhone(matchMedia("(pointer:coarse)").matches,
   navigator.maxTouchPoints,screen.width,screen.height,"ontouchstart" in window);
-const inspectionDetail = inspectionInputSupported||phoneInspectionSupported ? createInspectionDetailCache() : undefined;
+let tvEnabled=detectTvRemote(navigator.userAgent);
+try{const saved=localStorage.getItem("advisor-tv-remote");if(saved==="on"||saved==="off")tvEnabled=saved==="on";}catch{}
+const tvRemote=createTvRemoteInput();
+let tvControls:ReturnType<typeof mountTvRemote>|undefined;
+let inspectionDetail = inspectionInputSupported||phoneInspectionSupported||tvEnabled ? createInspectionDetailCache() : undefined;
 const touchInspectionInput=createTouchInspectionInput();
 let touchInspectionHud:ReturnType<typeof mountTouchInspection>|undefined;
 let touchInspectionRequested=false, inspectionEntryRetryAt=0, touchInspectionFov:number|undefined;
@@ -890,7 +895,7 @@ function touchInspectionBlocked(){
   return document.hidden||!!document.querySelector('dialog[open],[aria-modal="true"]:not([hidden])');
 }
 function touchInspectionPermitted(){
-  return phoneInspectionSupported&&touchInspectionRequested&&!touchInspectionBlocked()&&
+  return (phoneInspectionSupported||tvEnabled)&&touchInspectionRequested&&!touchInspectionBlocked()&&
     rendererState.phase!=="lost";
 }
 let inspectionCachedSourceBytes=0;
@@ -917,7 +922,8 @@ function clearInspectionEntry(){
   showInspectionHint("");
 }
 function offerInspection(touch=false, startup=false){
-  if(!inspectionDetail||inspection||!inspectionAtLimit()||
+  const detail=inspectionDetail;
+  if(!detail||inspection||!inspectionAtLimit()||
     (touch?!touchInspectionPermitted():!inspectionLock||inspectionLock.phase!=="map"))return;
   if(!touch)inspectionArmed=true;
   if(inspectionEntryProbe?.x!==view.x||inspectionEntryProbe?.z!==view.z)
@@ -929,7 +935,7 @@ function offerInspection(touch=false, startup=false){
   }
   const required=plan.kind==="door"?plan.tiles.map(tile=>tile.key):inspectionFocusKeys;
   if(!ready||!required.length||
-      required.some(key=>{const row=tileCache.get(key);return !row?.entity.enabled||!inspectionDetail.get(key,row.serial);})) {
+      required.some(key=>{const row=tileCache.get(key);return !row?.entity.enabled||!detail.get(key,row.serial);})) {
     if(plan.kind==="door"&&required.some(key=>!inspectionProtectedTiles.has(key)))selectionDirty=true;
     showInspectionHint(touch
       ?(plan.kind==="door"?"Preparing ground outside the entrance…":"Preparing nearby ground…")
@@ -945,7 +951,7 @@ function offerInspection(touch=false, startup=false){
     if(!open||!draw||!hinge?.entity.enabled||hinge.frame!==frame||open.frame!==frame||open.id!==draw.id||
        open.key!==draw.key||open.serial!==draw.serial||owner?.serial!==open.serial||!draw.entity.enabled||
        !owner.entity.enabled||owner.workerSeed!==WORLD_SEED||!owner.entity.findByName("detail")?.enabled||
-       !inspectionDetail?.get(open.key,open.serial))return;
+       !detail.get(open.key,open.serial))return;
     return {open,hinge};
   };
   const native=createInspectionNativeWorld({
@@ -956,7 +962,7 @@ function offerInspection(touch=false, startup=false){
       if(caveDraw?.open&&caveDraw.target.key===tile.key&&currentCaveDraw(frame)===caveDraw)
         return caveDraw.packet.collision;
       return r?.entity.enabled&&r.kind==="detail"&&r.tile.size===2&&r.workerSeed===WORLD_SEED
-        ? inspectionDetail.get(tile.key,r.serial):undefined;
+        ? detail.get(tile.key,r.serial):undefined;
     },
     presentedNatureSolids(tile,transform,bounds){
       // Only the live native close replacement receives physical contacts.
@@ -983,13 +989,13 @@ function offerInspection(touch=false, startup=false){
         open.key!==draw.key||open.id!==draw.id||open.serial!==draw.serial||!draw.entity.enabled)return;
       const owner=tileCache.get(open.key);
       if(owner?.serial!==open.serial||!owner.entity.enabled||owner.workerSeed!==WORLD_SEED||
-        !owner.entity.findByName("detail")?.enabled||!inspectionDetail?.get(open.key,open.serial))return;
+        !owner.entity.findByName("detail")?.enabled||!detail.get(open.key,open.serial))return;
       return open.walk;
     },
     stackedStructure(p){
       const tile=inspectionTile(p.x,p.z),row=tile&&tileCache.get(tile.key),r=row?.inspectionBorderTower;
       if(!tile||!r||r.nativeOwner!==tile.key||!row?.entity.enabled||row.kind!=="detail"||row.tile.size!==2||
-        row.workerSeed!==WORLD_SEED||!row.entity.findByName("structures")?.enabled||!inspectionDetail.get(tile.key,row.serial)||
+        row.workerSeed!==WORLD_SEED||!row.entity.findByName("structures")?.enabled||!detail.get(tile.key,row.serial)||
         !borderTowerOwnsPoint(r,p.x,p.z)&&!borderTowerDoorApproach(r,p.x,p.z))return;
       return {owner:r.id,tileKey:r.nativeOwner,foundationYM:r.foundationYM,inside:borderTowerOwnsPoint(r,p.x,p.z)};
     },
@@ -1032,7 +1038,8 @@ function offerInspection(touch=false, startup=false){
     residentPickGeneration++;pressed.clear();inspectionInput.clear();
     document.body.classList.add("inspection-mode");
     if(touch)document.body.classList.add("inspection-touch-mode");
-    touchInspectionHud?.show(touch);showInspectionHint(touch?"":inspectionCaptureHint);
+    touchInspectionHud?.show(touch&&!tvEnabled);showInspectionHint(touch?"":inspectionCaptureHint);
+    tvControls?.sync();
     updateCamera();return;
   }
   if(!inspectionLock)return;
@@ -1044,7 +1051,7 @@ function offerInspection(touch=false, startup=false){
 }
 function endTouchInspection(keepPosition:boolean){
   const previous=inspection?.touch?inspection:undefined;
-  touchInspectionHud?.show(false);
+  touchInspectionHud?.show(false);tvRemote.clear();
   if(!previous)return;
   inspection=undefined;inspectionPlanAnchor=undefined;
   if(touchInspectionFov!==undefined){camera.camera!.fov=touchInspectionFov;touchInspectionFov=undefined;}
@@ -1090,16 +1097,17 @@ function prepareInspectionFrame(dt:number){
   if(!inspection&&performance.now()>=inspectionEntryRetryAt&&
       (startupInspectionPending&&inspectionInputSupported&&!document.hidden||touchInspectionPermitted())){
     inspectionEntryRetryAt=performance.now()+250;
-    const result=offerInspection(phoneInspectionSupported,startupInspectionPending);
+    const result=offerInspection(phoneInspectionSupported||tvEnabled,startupInspectionPending);
     if(result==="unavailable"){startupInspectionPending=false;touchInspectionRequested=false;}
   }
   if(!inspection)return;
   activePropsPilot?.pilot.advance(dt);
-  if(inspection.touch&&touchInspectionBlocked()){touchInspectionHud?.clear();return;}
+  if(inspection.touch&&touchInspectionBlocked()){touchInspectionHud?.clear();tvRemote.clear();return;}
   if(inspection.touch||(document.activeElement===canvas&&document.pointerLockElement===canvas)){
-    const input=inspection.touch?touchInspectionInput:inspectionInput;
-    const p=inspection.pose;
+    const input=tvEnabled?tvRemote:inspection.touch?touchInspectionInput:inspectionInput;
     const seconds=inspectionStepDuration(dt);
+    if(tvEnabled&&seconds>0){const look=tvRemote.look();if(look.x||look.y)inspection.pose=lookTouchInspection(inspection.pose,look.x*seconds*320,look.y*seconds*220);}
+    const p=inspection.pose;
     if(seconds>0&&(input.active||!p.grounded||p.crouched)){
       const keys=input.sample();
       updateResidenceRoomHinges(inspection,seconds,keys);
@@ -4154,7 +4162,7 @@ function setupGraphicsControls() {
 
 function setupControls() {
   setupGraphicsControls();
-  if(inspectionDetail){
+  {
     const status=document.createElement("div");
     status.id="inspection-hint";
     status.setAttribute("role","status");
@@ -4172,6 +4180,24 @@ function setupControls() {
     });
     document.body.append(action);residenceDoorAction=action;
   }
+  tvControls=mountTvRemote(canvas,tvRemote,{
+    enabled:()=>tvEnabled,
+    inFps:()=>!!inspection,
+    enter:()=>{if(inspectionAtLimit()){touchInspectionRequested=true;inspectionEntryRetryAt=0;selectionDirty=true;}else $("zoom-in").click();},
+    interact:()=>{if(residenceDoorAction&&!residenceDoorAction.hidden){offerVisibleResidenceDoor();return true;}return false;},
+    pan:(key,down)=>{if(down)pressed.add(key);else pressed.delete(key);},
+    clear:()=>pressed.clear(),
+    setEnabled(enabled){
+      if(enabled===tvEnabled)return;
+      if(inspection?.touch)endTouchInspection(true);
+      else if(inspection)leaveDesktopInspection("inspect-location");
+      clearInspectionEntry();startupInspectionPending=false;tvEnabled=enabled;
+      try{localStorage.setItem("advisor-tv-remote",enabled?"on":"off");}catch{}
+      if(enabled){inspectionDetail??=createInspectionDetailCache();touchInspectionRequested=true;inspectionEntryRetryAt=0;selectionDirty=true;}
+      else touchInspectionRequested=false;
+      tvRemote.clear();
+    }
+  });
   if(inspectionInputSupported){
     inspectionLock=createInspectionLock({
       owns:()=>document.pointerLockElement===canvas,
@@ -4216,7 +4242,7 @@ function setupControls() {
   }
   if(phoneInspectionSupported){
     touchInspectionHud=mountTouchInspection(canvas,touchInspectionInput,
-      ()=>!!inspection?.touch&&!touchInspectionBlocked(),
+      ()=>!!inspection?.touch&&!tvEnabled&&!touchInspectionBlocked(),
       (dx,dy)=>{if(inspection?.touch)inspection.pose=lookTouchInspection(inspection.pose,dx,dy);},
       {
         scope:()=>activePropsPilot?.pilot,
@@ -4269,7 +4295,7 @@ function setupControls() {
     }
   };
   canvas.addEventListener("pointerdown", measureInput<PointerEvent>((event) => {
-    if(inspection&&!inspection.touch&&inspectionLock?.phase==="map"&&event.pointerType==="mouse"){
+    if(!tvEnabled&&inspection&&!inspection.touch&&inspectionLock?.phase==="map"&&event.pointerType==="mouse"){
       event.preventDefault();canvas.focus({preventScroll:true});
       inspectionPending=inspection;
       if(!inspectionLock.attempt())inspectionPending=undefined;
@@ -4432,7 +4458,7 @@ function setupControls() {
   };
   $("zoom-in").onclick = () => {
     if(!inspection&&inspectionAtLimit()){
-      if(phoneInspectionSupported){touchInspectionRequested=true;inspectionEntryRetryAt=0;selectionDirty=true;return;}
+      if(phoneInspectionSupported||tvEnabled){touchInspectionRequested=true;inspectionEntryRetryAt=0;selectionDirty=true;return;}
       if(inspectionInputSupported){offerInspection();return;}
     }
     navigate(view.x, view.z, view.halfHeight / 1.4);
@@ -4464,6 +4490,7 @@ function setupControls() {
       setLayers();
     };
   window.addEventListener("keydown", measureInput<KeyboardEvent>((event) => {
+    if(event.defaultPrevented)return;
     if ($<HTMLDialogElement>("graphics-settings").open) return;
     if((event.code==="KeyF"||event.code==="KeyG")&&!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&
       document.activeElement===canvas&&document.pointerLockElement===canvas&&interactNearbyPilotProp(event.code==="KeyG"?"toss":"push")){event.preventDefault();return;}
@@ -5136,7 +5163,7 @@ async function start() {
   startupInspectionPending=!!inspectionDetail;
   if(startupInspectionPending){
     view.halfHeight=MIN_HALF_HEIGHT;
-    touchInspectionRequested=phoneInspectionSupported;
+    touchInspectionRequested=phoneInspectionSupported||tvEnabled;
   }
   updateCamera();
   simulation.setFocus(villages[0]);
@@ -7255,7 +7282,7 @@ async function start() {
         ratio:app.graphicsDevice.maxPixelRatio, nativeRatio:devicePixelRatio||1,
         coverage:coverageTiles.map(t=>({key:t.key,minX:t.minX,minZ:t.minZ,size:t.size})), coverageComplete}),
       inspectionEvidence:()=>({
-        enabled:inspectionInputSupported||phoneInspectionSupported,
+        enabled:inspectionInputSupported||phoneInspectionSupported||tvEnabled,
         mode:inspection&&(inspection.touch||inspectionLock?.phase==="map")?"immersive":inspectionLock?.phase??"map", armed:inspectionArmed,
         projection:camera.camera!.projection===pc.PROJECTION_PERSPECTIVE?"perspective":"orthographic",
         fovDeg:camera.camera!.fov,
