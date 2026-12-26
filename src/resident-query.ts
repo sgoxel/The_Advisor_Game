@@ -47,7 +47,39 @@ export function residentWalkingHeadingDelta(
   };
 }
 
-export type ResidentQuery = { key: string; placeCode: string; x: number; z: number; radius: number; limit: number; tick: number; actors?: boolean; actorBudget?: number };
+/** Margin-free orthographic ground footprint. A priority hint, never a visibility
+ * or occlusion certificate; the native renderer and picking still own those. */
+export type ResidentViewport = { x: number; z: number; halfWidth: number; halfDepth: number; yaw: number };
+export function residentViewportDistance(view: ResidentViewport, x: number, z: number): number {
+  const lonScale = Math.max(.02, Math.abs(Math.cos(sourceToLonLat(view.x, view.z).lat))),
+    dx = wrapSourceX(x - view.x) * lonScale, dz = z - view.z,
+    c = Math.cos(view.yaw), s = Math.sin(view.yaw);
+  return Math.max(Math.abs(dx * c - dz * s) / view.halfWidth, Math.abs(dx * s + dz * c) / view.halfDepth);
+}
+/** Reuse small pans within the priority margin only; a broad prefetch window is no longer proof
+ * that this very different close-up viewport has received its priority scan. */
+export function residentViewportCanReuse(previous: ResidentViewport | undefined, next: ResidentViewport | undefined): boolean {
+  if (!previous || !next) return previous === next;
+  return previous.halfWidth === next.halfWidth && previous.halfDepth === next.halfDepth &&
+    previous.yaw === next.yaw && residentViewportDistance(previous, next.x, next.z) <= .1;
+}
+/** Existing numeric budget or a typed priority context carrying that SAME cap.
+ * Workers forward actorBudget unchanged; the Simulation interprets the context. */
+export type ResidentActorBudget = number | { evaluations: number; viewport: ResidentViewport };
+export type ResidentQuery = { key: string; placeCode: string; x: number; z: number; radius: number; limit: number; tick: number; actors?: boolean; actorBudget?: ResidentActorBudget; viewport?: ResidentViewport };
+export function residentViewSearchWindow(
+  previous: Omit<ResidentQuery, "tick"> | undefined,
+  next: Omit<ResidentQuery, "tick" | "key">, viewportRadius: number,
+): Omit<ResidentQuery, "tick"> {
+  const displacement = previous ? Math.hypot(wrapSourceX(next.x - previous.x), next.z - previous.z) : Infinity,
+    covered = previous && previous.placeCode === next.placeCode && previous.actors === next.actors &&
+      previous.limit === next.limit && displacement + viewportRadius <= previous.radius;
+  if (covered && residentViewportCanReuse(previous.viewport, next.viewport)) return previous;
+  const { x, z, radius } = covered ? previous : next,
+    viewport = next.viewport;
+  return { ...next, x, z, radius,
+    key: `${next.placeCode}|${x}|${z}|${radius}|${next.limit}|${next.actors}${viewport ? `|${viewport.x}|${viewport.z}|${viewport.halfWidth}|${viewport.halfDepth}|${viewport.yaw}` : ""}` };
+}
 export type ResidentQueryJob = ResidentQuery & { kind: "residents"; id: number; shard?: { index: number; count: number }; mainSentEpochMs?: number; routeProbes?: boolean };
 export type ResidentQueryResult = { residents: Resident[]; query: QueryStats };
 /** The initially coherent world may supply resident facts during later zoom

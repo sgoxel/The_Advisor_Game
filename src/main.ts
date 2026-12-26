@@ -116,7 +116,7 @@ import { debugMode, inspectDoorMode, holdTemporaryDoor } from "./debug-mode.ts";
 import { emptyInventory, itemsHeldBy, parseInventory, seededItems, serializeInventory, type InventoryState } from "./inventory.ts";
 import { performItemTransfer } from "./item-transfer.ts";
 import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, occupiedWindowGeometry, occupiedWindowCircuitGate, occupiedWindowTileKey } from "./night-lighting.ts";
-import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentMayTakeIdleWorker, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentStationaryPartialCarryover, selectedResidentVisibleInView, selectedResidentCurrentCarryover, inspectedResidentSource, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentGateWatchFocus, residentSnapshotDisplayTick, RESIDENT_SNAPSHOT_MAX_LAG_TICKS, RESIDENT_ACTOR_SCAN_BUDGET, RESIDENT_ACTOR_FIRST_LOOK_BUDGET, activeResidentWorkers, type ResidentQuery, type ResidentQueryJob, type ResidentQueryResult } from "./resident-query.ts";
+import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentMayTakeIdleWorker, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentStationaryPartialCarryover, selectedResidentVisibleInView, selectedResidentCurrentCarryover, inspectedResidentSource, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentViewSearchWindow, residentGateWatchFocus, residentSnapshotDisplayTick, RESIDENT_SNAPSHOT_MAX_LAG_TICKS, RESIDENT_ACTOR_SCAN_BUDGET, RESIDENT_ACTOR_FIRST_LOOK_BUDGET, activeResidentWorkers, type ResidentQuery, type ResidentQueryJob, type ResidentQueryResult } from "./resident-query.ts";
 import { TIME_SCALE } from "./clock.ts";
 import { createWildernessOverlay } from "./wilderness-overlay.ts";
 import type { createWildDuckScene } from "./wild-duck-scene.ts";
@@ -777,21 +777,20 @@ function residentRequestForView(tick: number, limit: number, actors: boolean): R
   const place = nearestPlace(view.x, view.z);
   if (!place) return;
   const bounds = viewBounds(view), lonScale = Math.max(.02, Math.abs(Math.cos(flatToLonLat(view.x, view.z).lat))),
+    // This is the normal close-up orthographic ground footprint, without the
+    // broad prefetch margin. Preserve the existing perspective/FPS policy.
+    viewport = actors && !inspection ? { x: view.x, z: view.z,
+      halfWidth: view.halfHeight * view.aspect,
+      halfDepth: view.halfHeight / Math.sin(view.elevationAngle ?? cameraElevationForHalfHeight(view.halfHeight)),
+      yaw: view.yaw } : undefined,
     viewportRadius = Math.hypot(view.halfHeight * view.aspect,
       view.halfHeight / Math.sin(view.elevationAngle ?? cameraElevationForHalfHeight(view.halfHeight))) / lonScale * 1.1,
-    previous = residentSearchWindow,
-    displacement = previous ? Math.hypot(wrapSourceX(view.x - previous.x), view.z - previous.z) : Infinity;
-  if (!previous || previous.placeCode !== place.code || previous.actors !== actors ||
-      previous.limit !== limit || displacement + viewportRadius > previous.radius) {
-    // Reuse the existing viewBounds prefetch margin without enlarging cold
-    // population work; camera-only drags cannot invalidate visible actors.
-    const radius = Math.hypot(bounds.rx / lonScale, bounds.rz) * 1.1;
-    residentSearchWindow = {
-      key: `${place.code}|${view.x}|${view.z}|${radius}|${limit}|${actors}`,
-      placeCode: place.code, x: view.x, z: view.z, radius, limit, actors,
-    };
-  }
-  return { ...residentSearchWindow!, tick };
+    radius = Math.hypot(bounds.rx / lonScale, bounds.rz) * 1.1;
+  // Keep the existing broad prefetch window and its margins; a distinct
+  // narrower footprint changes the actor admission key even at a frozen tick.
+  residentSearchWindow = residentViewSearchWindow(residentSearchWindow,
+    { placeCode: place.code, x: view.x, z: view.z, radius, limit, actors, viewport }, viewportRadius);
+  return { ...residentSearchWindow, tick };
 }
 function offerResidentQuery(query: ResidentQuery) {
   const now = performance.now();
@@ -801,15 +800,12 @@ function offerResidentQuery(query: ResidentQuery) {
   // A first look at a view asks for a small crowd (fast), because every later query
   // of the same view is warm and can fill the street in within a frame or two. A view
   // that already has a settled answer asks for the full budget directly.
+  const evaluations = residentQueries.current?.key === query.key
+    ? RESIDENT_ACTOR_SCAN_BUDGET : RESIDENT_ACTOR_FIRST_LOOK_BUDGET;
   residentQueries.offer({
     ...query,
-    ...(query.actors
-      ? {
-        actorBudget: residentQueries.current?.key === query.key
-          ? RESIDENT_ACTOR_SCAN_BUDGET
-          : RESIDENT_ACTOR_FIRST_LOOK_BUDGET,
-      }
-      : {}),
+    ...(query.actors ? { actorBudget: query.viewport
+      ? { evaluations, viewport: query.viewport } : evaluations } : {}),
   });
 }
 type ResidentBatch = {
@@ -6562,7 +6558,11 @@ async function start() {
         residentPhaseTimings.clearPending();
         residentQueries.clear();
       }
-      const recentSnapshot = currentResidentSnapshot(residentQueries.current, previousSnapshot, query?.placeCode, simulation.tick, TIME_SCALE * 2, query);
+      const retainedSnapshot = currentResidentSnapshot(residentQueries.current, previousSnapshot, query?.placeCode, simulation.tick, TIME_SCALE * 2, query);
+      // Broad overlap permits real retained residents to keep rendering, but
+      // cannot certify the newly requested close-up priority footprint.
+      const recentSnapshot = retainedSnapshot && query?.viewport && retainedSnapshot.key !== query.key
+        ? { ...retainedSnapshot, partial: true } : retainedSnapshot;
       // A camera shift of more than one quarter of the query radius does
       // not make still-visible, previously verified stationary people vanish.
       // Reuse only actual overlapping locations, same local day/routine and
