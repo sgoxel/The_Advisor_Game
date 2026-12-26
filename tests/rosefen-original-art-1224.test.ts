@@ -38,7 +38,7 @@ test("#1224 actual Rosefen singleton tagged plinth and unchanged foot/size/stock
  const input={seed:s.code.split("/")[0],tile:t,site:s,accessRoad:road,structures:{mesh:owner.structures,start:0,count:owner.structures.indices.length},detail:{mesh:owner.detail,start:0,count:owner.detail.indices.length},readSurface:(x:number,z:number)=>({...finalSurfaceAt(x,z),slope:finalSurfaceLocalSlopeAt(x,z)})};
  assert(!planNativePoiDressing(input).some(p=>p.id===row.id));
  assert.deepEqual(planNativePoiDressing({...input,offeringSurfaceStart:topIndex}),owner.poiDressing);
- const stock=themedArtGeometry(row.art),next=themedArtGeometry(ROSEFEN_ART,undefined,undefined,buildRosefenOriginalArt);
+ const stock=themedArtGeometry(row.art),next=themedArtGeometry(ROSEFEN_ART,undefined,undefined,undefined,buildRosefenOriginalArt);
  assert(stock&&next);assert.equal(stock.triangles,276);assert.equal(next.triangles,144);assert.deepEqual(stock.sizeM,next.sizeM);
  assert(next.positions.every(v=>Math.abs(v)<=.500001));assert.equal(Math.min(...next.positions.filter((_,i)=>i%3===1)),-.5);
  assert(next.normals.every(Number.isFinite)&&next.uvs.every(Number.isFinite));

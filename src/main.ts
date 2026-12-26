@@ -8,6 +8,7 @@ import {createDogBarkAudio} from "./dog-bark-audio.ts";
 import {greatCircleDistance,type CanonicalPosition} from "./planet.ts";
 import {createWildlifePlayerProximity} from "./wildlife-player-proximity.ts";
 import {wildlifeNativeProximity} from "./wildlife-native-proximity.ts";
+import {HARBOR_SHORE_TILE,harborShoreNear,certifyHarborShoreRows,nearHarborShoreRows,harborShoreRowMask} from "./harbor-shore-dressing.ts";
 import {fpsVillageWallPriority} from "./settlement-wall-fringe.ts";
 import {certifyOrchardWorkArea,ORCHARD_PILOT,type OrchardWorkArea} from "./orchard-work-dressing.ts";
 import {EMPTY_FUNGAL_GROUND,groundFungalForTile,applyFungalGround} from "./fungal-ground-light.ts";
@@ -6131,7 +6132,19 @@ async function start() {
       orchardProof={area:a,signature:stamp,rows:certifyOrchardWorkArea(a,v.frame,v.native)};
     return orchardProof.rows;
   }
+  // An owner-scoped two-station dry-shore decorative pilot reuses the current
+  // terrain index and themed art admission. No worker/geometry certificate edits.
+  let harborProof:{serial:number;index:object;rows:ReturnType<typeof certifyHarborShoreRows>}|undefined;
+  function harborFor(t:CachedTile){
+    const v=inspection;
+    if(t.tile.key!==HARBOR_SHORE_TILE||!v?.pose.grounded||t.kind!=="detail"||t.workerSeed!==WORLD_SEED||!t.entity.enabled||!t.entity.findByName("terrain")?.enabled)return;
+    if(!harborShoreNear(WORLD_SEED,t.tile,inspectionViewPoint(v.frame,v.pose)))return;
+    const index=inspectionDetail?.get(t.tile.key,t.serial);if(!index)return;
+    if(harborProof?.serial!==t.serial||harborProof.index!==index)harborProof={serial:t.serial,index,rows:certifyHarborShoreRows(WORLD_SEED,t.tile,t.serial,index)};
+    return nearHarborShoreRows(harborProof.rows,inspectionViewPoint(v.frame,v.pose));
+  }
   function updateThemedExterior(enabled:boolean){
+    if(harborProof&&(!enabled||!activeKeys.includes(HARBOR_SHORE_TILE)||!tileCache.get(HARBOR_SHORE_TILE)?.entity.enabled))harborProof=undefined;
     if(orchardProof&&(!enabled||!activeKeys.includes(ORCHARD_PILOT.tile)||!tileCache.get(ORCHARD_PILOT.tile)?.entity.enabled))orchardProof=undefined;
     const cafeFor=(t:CachedTile)=>allowCityDressing&&t.kind==="detail"&&t.cafeDressing?.length===2&&
       t.entity.findByName("closeDetail")?.enabled?t.cafeDressing:undefined;
@@ -6158,9 +6171,9 @@ async function start() {
         if(verge)variants+=i+":"+verge.model+":"+verge.variant+"|";
       }
       const mask=allowCityDressing?t.frontageDressing?.reduce((n,row,i)=>frontageReady(t,row)?n|(1<<i):n,0)??0:0;
-      const cafe=Boolean(cafeFor(t)), orchard=orchardFor(t)?.length??0;
+      const cafe=Boolean(cafeFor(t)), orchard=orchardFor(t)?.length??0, harbor=harborShoreRowMask(harborFor(t)??[]);
       return (allowMarketDressing&&t.marketDressing?.length)||t.poiDressing?.length||t.streetDressing?.length||
-        forestCount||fungal?.props.length||mask||cafe||orchard||(allowCityDressing&&t.civicDressing?.length)?t.serial+":"+forestCount+":"+mask+":"+variants+":"+Number(cafe)+":"+orchard:"";
+        forestCount||fungal?.props.length||mask||cafe||orchard||harbor||(allowCityDressing&&t.civicDressing?.length)?t.serial+":"+forestCount+":"+mask+":"+variants+":"+Number(cafe)+":"+orchard+":"+harbor:"";
     }).filter(Boolean).join(","):"";
     if(themedExteriorKey===key)return exteriorThemedSources;
     themedExteriorKey=key;
@@ -6183,6 +6196,7 @@ async function start() {
         }),
         ...(allowCityDressing?t.civicDressing??[]:[]).map(row=>({id:row.id,art:row.model,x:row.x,y:row.y,z:row.z,yaw:row.yaw})),
         ...(cafeFor(t)??[]),
+        ...(harborFor(t)??[]),
         ...(orchardFor(t)??[]).map(({id,art,x,y,z,yaw})=>({id,art,x,y,z,yaw})),
         ...(allowCityDressing?t.frontageDressing??[]:[]).filter(row=>frontageReady(t,row))
           .map(row=>({id:row.id,art:row.art,x:row.x,y:row.y,z:row.z,yaw:row.yaw})),
