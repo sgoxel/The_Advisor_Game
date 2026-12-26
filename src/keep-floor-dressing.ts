@@ -1,3 +1,4 @@
+import {aldGalleryTrial} from "./ald-gallery-trial.ts";
 import {hallDressingSlots,HALL_PROP_TARGET} from "./fortification-hall-dressing.ts";
 import {KEEP_PILOT} from "./keep-native-plan.ts";
 import {certifiedChateauOwner} from "./chateau-native-plan.ts";
@@ -57,6 +58,7 @@ export function createKeepFloorDressing(packet:Packet,tile:Pick<Tile,"key"|"minX
        content.push({id:room.key+"/hall-density-v1/"+role,roomKey:room.key,storey:room.storey,art:{family:"residence",kind,variant:recipe.condition==="maintained"?0:1},...q,yaw:Math.atan2(-source.sinYaw,-source.cosYaw)+yaw});
        occupied.push(box);
      }
+     content.push(...aldGalleryTrial(packet,source,room,doorX,content,reserved,mounted));
    }
    const positions:readonly (readonly [number,number])[]=chateau?gallery?[[-3.4-doorX,1.4],[3.4-doorX,1.4],[-2-doorX,5.7],[2-doorX,5.7]]:[[side*3.6-doorX,10.8]]:[[-3,3.5],[3,3.5],[-3,9.4],[3,9.4]];
    for(const [i,[x,z]] of positions.entries()){

@@ -1,3 +1,5 @@
+import {createDeferredAldOriginalArt,selectAldOriginalCandidates} from "./ald-original-art-loader.ts";
+import {ALD_ART_RECIPES,aldArtSlot,aldStockGroup,aldArtGroup,aldArtReplacement,type AldSlot,type AldArtKind} from "./ald-original-art-metadata.ts";
 import {orchardArtTriangles} from "./orchard-art-metadata.ts";
 import {createDeferredOrchardArt,orchardReadyCandidates} from "./orchard-art-loader.ts";
 import {isLuminousFungalCap,FUNGAL_CAP_EMISSION_GLSL,FUNGAL_CAP_EMISSION_WGSL,FUNGAL_OMNI_GAIN} from "./fungal-light-tone.ts";
@@ -16,11 +18,12 @@ export type ThemedWorldProp=Readonly<{
  id:string;art:ThemedArtKey;x:number;z:number;
  /** Absolute elevation of the mesh centre, not of its support. */ y:number; yaw:number;mineLightTier?:number;residenceLight?:ResidenceLight;scale?:number;heightScale?:number;
  /** Certified alternate art; same owner/id/position, stock remains fallback. */
+ aldOriginal?:AldArtKind;
  marshReplacement?:Readonly<{y:number;owner:string;serial:number;wetness:number}>;
 }>;
 export type ThemedWorldSource=Readonly<{id:string;serial:number;props:readonly ThemedWorldProp[];residenceLightRoom?:string;fungalLights?:readonly ForestFungalWorldLight[]}>;
 type Location=Readonly<{x:number;z:number}>;
-type VisibleProp={row:ThemedWorldProp;point:RenderPoint;group:string;triangles:number};
+type VisibleProp={row:ThemedWorldProp;point:RenderPoint;group:string;triangles:number;ald?:AldSlot};
 type Batch={entity:pc.Entity;mesh:pc.Mesh;instance:pc.MeshInstance;capacity:number;data:Float32Array;buffer:pc.VertexBuffer;rows:readonly VisibleProp[]};
 const CELL=elevationToRenderY(16),UNIT=elevationToRenderY(1),ATLAS_BASE_BYTES=24576;
 const order=(a:string,b:string)=>a<b?-1:a>b?1:0;
@@ -36,6 +39,7 @@ function fungalScale(row:ThemedWorldProp):readonly[number,number]{
 }
 function sameRow(a:VisibleProp,b:VisibleProp){
  const x=a.row,y=b.row;
+ if(a.ald?.serial!==b.ald?.serial)return false;
  return x===y||(x.id===y.id&&x.x===y.x&&x.y===y.y&&x.z===y.z&&x.yaw===y.yaw&&x.scale===y.scale&&x.heightScale===y.heightScale&&themedMineLightTier(x)===themedMineLightTier(y)&&x.residenceLight?.enabled===y.residenceLight?.enabled);
 }
 /** The caller passes only the active game's authoritative, current sources.
@@ -60,6 +64,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  // stationary scene through the existing fair GPU admission scheduling.
  const orchardArt=createDeferredOrchardArt(()=>{if(!disposed)deferred=true;},
   error=>{console.warn("Orchard detail art unavailable",error);});
+ const aldArt=createDeferredAldOriginalArt(()=>{if(!disposed)deferred=true;},error=>{console.warn("Ald gallery original art unavailable",error);},undefined,emitter=>(Object.keys(ALD_ART_RECIPES) as AldArtKind[]).every(kind=>themedArtGeometry({family:"ald-gallery",kind,variant:0},undefined,emitter)?.triangles===ALD_ART_RECIPES[kind].triangles));
 
  function index(){
   const ids=new Set<string>();buckets.clear();duplicates=0;
@@ -67,7 +72,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    for(const row of source.props){
     if(!row.id||![row.x,row.y,row.z,row.yaw].every(Number.isFinite))continue;
     if(ids.has(row.id)){duplicates++;continue;}
-    const artId=themedArtId(row.art),tier=themedMineLightTier(row),group=artId+(tier?"/mine-lit-"+tier:"")+(row.art.family==="residence-light"&&row.residenceLight?.enabled===false?"/unlit":"");
+    const ald=aldArtSlot(source,row),artId=themedArtId(row.art),tier=themedMineLightTier(row),group=ald?aldStockGroup(ald):artId+(tier?"/mine-lit-"+tier:"")+(row.art.family==="residence-light"&&row.residenceLight?.enabled===false?"/unlit":"");
     if(!stats.has(artId))stats.set(artId,row.art.family==="orchard"?orchardArtTriangles(row.art):themedArtGeometry(row.art)?.triangles);
     const triangles=stats.get(artId);if(!triangles)continue;
     const point=frame.sourceToRender(row.x,row.z,row.y);
@@ -76,7 +81,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
     const x=Math.floor(point.x/CELL),z=Math.floor(point.z/CELL);
     let byX=buckets.get(z);if(!byX){byX=new Map();buckets.set(z,byX);}
     let rows=byX.get(x);if(!rows){rows=[];byX.set(x,rows);}
-    rows.push({point,row,group,triangles});
+    rows.push({point,row,group,triangles,ald});
    }
   }
   nextOwned=ids.size;
@@ -90,7 +95,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   batch.instance.setInstancing(batch.buffer,false);previous.destroy();
  }
  function make(first:VisibleProp){
-  const geometry=themedArtGeometry(first.row.art,orchardArt.emitter);
+  const geometry=themedArtGeometry(first.row.art,orchardArt.emitter,aldArt.emitter);
   if(!geometry)throw new Error("Missing admitted themed mesh "+first.group);
   const mesh=new pc.Mesh(device);
   mesh.setPositions(geometry.positions);mesh.setNormals(geometry.normals);
@@ -173,7 +178,16 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   // An alternate is admitted only as a complete shared instance batch.
   // If this frame cannot upload it, keep selecting the actual stock branch,
   // rather than remove its ID while waiting for a new group.
-  const available=orchardReadyCandidates(candidates,quality,active,orchardArt,p=>p.row.art.family==="orchard");
+  const orchardAvailable=orchardReadyCandidates(candidates,quality,active,orchardArt,p=>p.row.art.family==="orchard");
+  const aldReserved=new Set<string>();
+  const ald=selectAldOriginalCandidates(orchardAvailable,quality,active,aldArt,p=>{
+   const slot=p.ald!,row=aldArtReplacement(p.row,slot),point=frame.sourceToRender(row.x,row.z,row.y);return {...p,row,point,group:aldArtGroup(slot),triangles:ALD_ART_RECIPES[slot.kind].triangles};
+  },p=>{const old=p.ald&&groups.get(aldArtGroup(p.ald));return !!old&&old.rows.some(q=>q.row.id===p.id&&q.ald?.serial===p.ald?.serial);},p=>{
+   const old=groups.get(p.group);if(old&&!moved&&old.rows.length===1&&sameRow(p,old.rows[0]))return true;
+   const request=(old?0:p.triangles*3*36+(surface?0:ATLAS_BASE_BYTES*2))+128;
+   if(!uploadAvailable||!admit(request))return false;aldReserved.add(p.group);return true;
+  });
+  const available=ald.rows;
   const alternate=available.map(p=>{
    if(!p.row.marshReplacement||p.row.art.family!=="natural"||p.row.art.kind!=="fallen-branch"||!Number.isFinite(p.row.marshReplacement.y))return p;
    const art={family:"marsh" as const,kind:"marsh-driftwood-102" as const,variant:0 as const};
@@ -191,7 +205,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    return false;
   });
   const wanted=new Map<string,VisibleProp[]>();
-  deferred=marshRetry;
+  deferred=marshRetry||ald.retry;
   for(const p of selected){
    let list=wanted.get(p.group);if(!list){list=[];wanted.set(p.group,list);}
    list.push(p);
@@ -203,7 +217,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    rows.sort((a,b)=>order(a.row.id,b.row.id));
    if(old&&!moved&&old.rows.length===rows.length&&rows.every((p,i)=>sameRow(p,old!.rows[i])))continue;
    const request=(old?0:rows[0].triangles*3*36+(surface?0:ATLAS_BASE_BYTES*2))+rows.length*128;
-   if(!(key===marshKey&&marshReserved)&&!admit(request)){
+   if(!(key===marshKey&&marshReserved)&&!aldReserved.has(key)&&!admit(request)){
     deferred=true;
     // A moved root cannot display old transforms, and withdrawn IDs must
     // disappear even when this frame has no upload slot.
@@ -256,7 +270,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   }
  }
  function dispose(){
-  if(disposed)return;disposed=true;orchardArt.dispose();app.off("destroy",dispose);
+  if(disposed)return;disposed=true;orchardArt.dispose();aldArt.dispose();app.off("destroy",dispose);
   for(const [key,b] of groups)release(key,b);
   root.destroy();luminousCapMaterial?.destroy();pendantMaterial?.destroy();for(const m of mineMaterials.values())m.destroy();mineMaterials.clear();surface?.dispose();surface=undefined;
   dimensions.clear();sources.clear();active.clear();stats.clear();buckets.clear();nextOwned=0;
