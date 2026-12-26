@@ -1,3 +1,4 @@
+import {WESTWATCH_CAPITAL_SIZE,WESTWATCH_CAPITAL_TRIANGLES,type WestwatchEmitter,type WestwatchArtKey} from "./westwatch-capital-metadata.ts";
 import {ALD_ART_RECIPES,type AldArtKey,type AldArtEmitter} from "./ald-original-art-metadata.ts";
 import {ORCHARD_ART_RECIPES,type OrchardArtKey,type OrchardArtEmitter} from "./orchard-art-metadata.ts";
 import {GLAZED_BASIN_ART_SIZE_M} from "./themed-art-metadata.ts";
@@ -16,7 +17,7 @@ import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
 type XYZ=readonly [number,number,number];
 type Band=0|1|2;
 type Builder={quad(a:XYZ,b:XYZ,c:XYZ,d:XYZ,rgb:XYZ,band?:Band):void;box(x:number,y:number,z:number,w:number,h:number,d:number,rgb:XYZ,band?:Band):void};
-export type ThemedArtKey= AldArtKey|OrchardArtKey|FungalArtKey|HouseholdFrontageArt|
+export type ThemedArtKey= WestwatchArtKey|AldArtKey|OrchardArtKey|FungalArtKey|HouseholdFrontageArt|
  {family:"cafe";kind:CafeServingKind;variant:0}|
  {family:"market";kind:MarketPropKind;variant:0|1}|
  {family:"medieval";kind:"barrel"|"wash-basin";variant:0|1}|
@@ -29,7 +30,7 @@ export type ThemedArtKey= AldArtKey|OrchardArtKey|FungalArtKey|HouseholdFrontage
 const WORLD_MAX_TRIANGLES=384;
 export {GLAZED_BASIN_ART_SIZE_M} from "./themed-art-metadata.ts";
 export const themedArtId=(art:ThemedArtKey)=>art.family+"/"+art.kind+"/"+art.variant+(art.family==="residence"&&art.visual?"/"+art.visual:"");
-export function themedArtGeometry(art:ThemedArtKey,orchardEmitter?:OrchardArtEmitter,aldEmitter?:AldArtEmitter){
+export function themedArtGeometry(art:ThemedArtKey,orchardEmitter?:OrchardArtEmitter,aldEmitter?:AldArtEmitter,westwatchEmitter?:WestwatchEmitter){
  const {variant}=art;
  if(!Number.isInteger(variant)||variant<0)return undefined;
  let sizeM:XYZ,maxTriangles:number,emit:(b:Builder)=>void;
@@ -101,6 +102,10 @@ export function themedArtGeometry(art:ThemedArtKey,orchardEmitter?:OrchardArtEmi
  case "marsh":{
   if(art.kind!=="marsh-driftwood-102"||variant!==0)return undefined;
   sizeM=MARSH_DRIFTWOOD_SIZE_M;maxTriangles=MARSH_DRIFTWOOD_TRIANGLES;emit=b=>{if(!buildMarshDriftwoodArt(b))throw new Error("Invalid native marsh art");};break;
+ }
+ case "ruin-capital":{
+  if(art.kind!=="westwatch"||variant!==0||!westwatchEmitter)return undefined;
+  sizeM=WESTWATCH_CAPITAL_SIZE;maxTriangles=WESTWATCH_CAPITAL_TRIANGLES;emit=westwatchEmitter;break;
  }
  case "poi":{
   if(!Object.hasOwn(MEDIEVAL_POI_DRESSING_ART,art.kind))return undefined;
