@@ -1,8 +1,13 @@
 /** Original grey wolf in metres: +Z forward, +Y up, paws at y=0. */
+import type { CanonicalPosition } from "./planet.ts";
 import type { wildWolfPackAt } from "./wild-wolf-pack.ts";
+import {wolfIdleFrame,wolfIdleAngles,wolfIdleVertex,type WildlifeIdleFrame} from "./wildlife-idle-pose.ts";
 
 export type WolfTier = "hero" | "close";
-export type WolfPose = "stand" | "watch" | "walk-a" | "walk-b" | "run-a" | "run-b" | "attack";
+export type WolfGazeBin = "n45" | "n30" | "n15" | "p15" | "p30" | "p45";
+/** Signed clockwise heading delta from the actual animal, supplied by native attention. */
+export type WolfGazeResolver = (code:string,position:CanonicalPosition,bearingRad:number)=>number|undefined;
+export type WolfPose = "stand" | "watch" | "walk-a" | "walk-b" | "run-a" | "run-b" | "attack" | `${"stand"|"watch"}-idle-${WildlifeIdleFrame}` | `${"stand"|"watch"}-gaze-${WolfGazeBin}`;
 type PatrolState = ReturnType<typeof wildWolfPackAt>[number];
 export type WolfVisualState = Omit<PatrolState,"action"> & Readonly<{action:PatrolState["action"]|"pursue"|"recover"|"attack";walkDistanceM?:number;attackStartedTick?:number}>;
 type V = readonly [number, number, number];
@@ -12,10 +17,21 @@ const saddle: RGB = [82, 83, 82], gray: RGB = [140, 132, 119], silver: RGB = [16
   cream: RGB = [191, 181, 158], leg: RGB = [120, 105, 89], coal: RGB = [53, 51, 47],
   shadow: RGB = [102, 100, 94], iris: RGB = [190, 137, 61];
 
-export function wolfPoseForState(state: Pick<WolfVisualState, "action" | "code" | "walkDistanceM">, tick: number): WolfPose {
+export function wolfPoseForState(state: Pick<WolfVisualState, "action" | "code" | "walkDistanceM">, tick: number,tier:WolfTier="close",headYawRad?:number): WolfPose {
   if (state.action === "attack") return "attack";
-  if (state.action === "rest") return "stand";
-  if (state.action === "watch") return "watch";
+  if (state.action === "rest" || state.action === "watch") {
+    const base=state.action==="rest"?"stand":"watch";
+    // A valid centered target faces straight ahead; absent target retains idle.
+    if(tier==="hero"&&headYawRad!==undefined&&Number.isFinite(headYawRad)){
+      const step=Math.min(3,Math.round(Math.abs(headYawRad)/(Math.PI/12)));
+      if(step===0)return base;
+      const amount=step===1?"15":step===2?"30":"45";
+      return `${base}-gaze-${headYawRad<0?"n":"p"}${amount}`;
+    }
+    // Existing close tier and all actual locomotion states are unchanged.
+    const frame=tier==="hero"?wolfIdleFrame(state.code,tick):undefined;
+    return frame===undefined?base:`${base}-idle-${frame}`;
+  }
   const stridePhase=state.walkDistanceM===undefined?tick:Math.floor(state.walkDistanceM/.6);
   const phase = (stridePhase + state.code.charCodeAt(state.code.length - 1)) % 2 ? "a" : "b";
   return state.action === "pursue" ? `run-${phase}` : `walk-${phase}`;
@@ -23,7 +39,7 @@ export function wolfPoseForState(state: Pick<WolfVisualState, "action" | "code" 
 
 export function wildWolfModel(tier: WolfTier, pose: WolfPose) {
   const high = tier === "hero", sides = high ? 10 : 6;
-  const attack=pose==="attack", run = pose.startsWith("run")||attack, move = run || pose.startsWith("walk"), watch = pose === "watch";
+  const attack=pose==="attack", run = pose.startsWith("run")||attack, move = run || pose.startsWith("walk"), watch = pose.startsWith("watch");
   const middle = run ? -.027 : 0, hy = .651 + (watch ? .035 : attack ? -.112 : run ? -.080 : 0), hz = .298 + (attack ? .055 : run ? .039 : 0);
   const positions: number[] = [], colors: number[] = [], paws: V[] = [];
   const tri = (a: V, b: V, c: V, color: RGB) => {
@@ -93,6 +109,26 @@ export function wildWolfModel(tier: WolfTier, pose: WolfPose) {
       }
       const [i,j,k,l] = bands[0], [m,n,o,p] = bands.at(-1)!;
       quad(i,j,k,l,coal); quad(p,o,n,m,gray);
+    }
+  }
+  // Idle shapes are a finite hero-only extension of the exact original mesh.
+  // No new triangles, material, root translation or per-frame vertex work.
+  const idle=pose.match(/^(stand|watch)-idle-([0-7])$/);
+  if(high&&idle){
+    const {headYaw,tailYaw,torsoSway,torsoBreath}=wolfIdleAngles(Number(idle[2]) as WildlifeIdleFrame,watch);
+    for(let i=0;i<positions.length;i+=3){
+      const [x,y,z]=wolfIdleVertex(positions[i],positions[i+1],positions[i+2],headYaw,tailYaw,torsoSway,torsoBreath);
+      positions[i]=x;positions[i+1]=y;positions[i+2]=z;
+    }
+  }
+  const gaze=pose.match(/^(stand|watch)-gaze-([np])(15|30|45)$/);
+  if(high&&gaze){
+    // Native compass yaw is clockwise from north; renderer maps local +Z
+    // to bearing, thus positive world-relative yaw turns toward local -X.
+    const localHead=(gaze[2]==="p"?-1:1)*Number(gaze[3])*Math.PI/180;
+    for(let i=0;i<positions.length;i+=3){
+      const [x,y,z]=wolfIdleVertex(positions[i],positions[i+1],positions[i+2],localHead,0);
+      positions[i]=x;positions[i+1]=y;positions[i+2]=z;
     }
   }
   return { positions: new Float32Array(positions), colors: new Uint8Array(colors), triangles: positions.length / 9, paws };

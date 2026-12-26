@@ -20,7 +20,22 @@ export function dogPoseForAction(action: Action, travelM: number): DogPose {
   return DOG_GAIT_PHASES[bin%DOG_GAIT_PHASES.length]??0;
 }
 
-export function domesticDogModel(tier: DogTier, pose: DogPose) {
+/** Visual-only stationary channels from the original alert curve. Positive
+ * yaw turns +Z towards +X; positive pitch raises the muzzle. */
+export type DogVisualAngles=Readonly<{headYaw:number;headPitchUp:number;earLift:number;tailLift:number;/** Independent original neutral idle channels. */bodySwayM?:number;tailWagDeg?:number}>;
+const rad=(v:number)=>v*Math.PI/180;
+const bounded=(v:number,a:number,b:number)=>Number.isFinite(v)?Math.max(a,Math.min(b,v)):0;
+function liftAt([x,y,z]:V,p:V,a:number):V{if(!a)return [x,y,z];const v=y-p[1],w=z-p[2],c=Math.cos(a),s=Math.sin(a);return [x,p[1]+v*c+w*s,p[2]-v*s+w*c];}
+function turnAt([x,y,z]:V,p:V,a:number):V{if(!a)return [x,y,z];const v=x-p[0],w=z-p[2],c=Math.cos(a),s=Math.sin(a);return [p[0]+v*c+w*s,y,p[2]-v*s+w*c];}
+export function domesticDogModel(tier: DogTier, pose: DogPose, visual?:DogVisualAngles) {
+  const idle=tier==="hero"&&pose==="stand"&&visual?{headYaw:bounded(visual.headYaw,-28,28),headPitchUp:bounded(visual.headPitchUp,-16,12),earLift:bounded(visual.earLift,0,6),tailLift:bounded(visual.tailLift,0,5),bodySwayM:bounded(visual.bodySwayM??0,-.005,.005),tailWagDeg:bounded(visual.tailWagDeg??0,-6,6)}:undefined;
+  const headPivot:V=[0,.482,.166];
+  const headTransform=(p:V):V=>{if(!idle||!idle.headYaw&&!idle.headPitchUp)return p;
+    // Keep the rear skull embedded in the existing neck/collar. The whole
+    // muzzle and both eyes share the same full rotation beyond the shoulder.
+    const v=Math.max(0,Math.min(1,(p[2]-.145)/.065)),w=v*v*(3-2*v);
+    return turnAt(liftAt(p,headPivot,rad(idle.headPitchUp*w)),headPivot,rad(idle.headYaw*w));
+  };
   const hero = tier === "hero", positions: number[] = [], colors: number[] = [];
   const paws: V[] = [], sniff = pose === "sniff";
   const headY = sniff ? .232 : .502, headZ = sniff ? .239 : .201;
@@ -31,10 +46,10 @@ export function domesticDogModel(tier: DogTier, pose: DogPose) {
   const quad = (a: V, b: V, c: V, d: V, rgb: RGB) => { tri(a, b, c, rgb); tri(a, c, d, rgb); };
   type Profile = { z: number; y: number; w: number; h: number };
   /** Lengthwise profiles, with z increasing. Shared topology at each material band. */
-  function loft(rings: readonly Profile[], paint: (band: number, height: number) => RGB, x = 0, steps = sides) {
+  function loft(rings: readonly Profile[], paint: (band: number, height: number) => RGB, x = 0, steps = sides, transform:(p:V)=>V=p=>p) {
     const point = (r: Profile, i: number): V => {
       const a = i * Math.PI * 2 / steps;
-      return [x + r.w * Math.cos(a), r.y + r.h * Math.sin(a), r.z];
+      return transform([x + r.w * Math.cos(a), r.y + r.h * Math.sin(a), r.z]);
     };
     for (let r = 0; r < rings.length - 1; r++) for (let i = 0; i < steps; i++) {
       const a = point(rings[r], i), b = point(rings[r], i + 1), c = point(rings[r + 1], i + 1), d = point(rings[r + 1], i);
@@ -42,8 +57,8 @@ export function domesticDogModel(tier: DogTier, pose: DogPose) {
     }
     for (let i = 0; i < steps; i++) {
       const a = rings[0], b = rings.at(-1)!;
-      tri([x, a.y, a.z], point(a, i + 1), point(a, i), paint(0, 0));
-      tri([x, b.y, b.z], point(b, i), point(b, i + 1), paint(rings.length - 2, 0));
+      tri(transform([x, a.y, a.z]), point(a, i + 1), point(a, i), paint(0, 0));
+      tri(transform([x, b.y, b.z]), point(b, i), point(b, i + 1), paint(rings.length - 2, 0));
     }
   }
   loft([
@@ -60,7 +75,7 @@ export function domesticDogModel(tier: DogTier, pose: DogPose) {
     { z: headZ + .075, y: headY - (sniff ? .065 : .022), w: .066, h: .051 },
     { z: headZ + (sniff ? .119 : .126), y: headY - (sniff ? .159 : .052), w: .040, h: .032 },
     { z: headZ + (sniff ? .135 : .145), y: headY - (sniff ? .167 : .052), w: .032, h: .023 },
-  ], (i, y) => i === 3 ? eye : y < .12 && i >= 1 ? cream : tan);
+  ], (i, y) => i === 3 ? eye : y < .12 && i >= 1 ? cream : tan,0,sides,headTransform);
   // A short dark red leather band makes the silhouette read as a household dog.
   const collar = sniff ? .175 : .170, cy = sniff ? .337 : .416;
   loft([{ z: collar - .012, y: cy, w: .092, h: .124 },
@@ -73,13 +88,19 @@ export function domesticDogModel(tier: DogTier, pose: DogPose) {
       edge: V = [sign * .095, headY + .059, headZ + .018],
       fold: V = [sign * .131, headY + (sniff ? .059 : .051), headZ - .006],
       tip: V = [sign * .130, headY - .039, headZ + .024];
-    tri(earRoot, earBack, fold, shadow); tri(earRoot, fold, edge, inner);
-    tri(edge, fold, tip, shadow); tri(earRoot, edge, tip, tan);
-    tri(earBack, tip, fold, leather); tri(earBack, earRoot, tip, shadow);
+    const earTransform=(p:V):V=>{
+      if(!idle?.earLift)return headTransform(p);
+      const a=(p[0]-earRoot[0]),b=p[1]-earRoot[1],w=Math.max(0,Math.min(1,(Math.abs(a)-.026)/.045)),r=rad(idle.earLift*sign*w),c=Math.cos(r),s=Math.sin(r);
+      return headTransform([earRoot[0]+a*c-b*s,earRoot[1]+a*s+b*c,p[2]]);
+    };
+    const ear=(a:V,b:V,c:V,color:RGB)=>tri(earTransform(a),earTransform(b),earTransform(c),color);
+    ear(earRoot, earBack, fold, shadow); ear(earRoot, fold, edge, inner);
+    ear(edge, fold, tip, shadow); ear(earRoot, edge, tip, tan);
+    ear(earBack, tip, fold, leather); ear(earBack, earRoot, tip, shadow);
     const x = sign * .073, y = headY + .031, z = headZ + .044;
-    loft([{ z: z - .010, y, w: .006, h: .006 }, { z: z + .009, y, w: .009, h: .008 }], () => eye, x, 5);
-    if (hero) tri([x + sign * .008, y + .003, z - .002], [x + sign * .009, y + .005, z + .004],
-      [x + sign * .009, y, z + .003], cream);
+    loft([{ z: z - .010, y, w: .006, h: .006 }, { z: z + .009, y, w: .009, h: .008 }], () => eye, x, 5,headTransform);
+    if (hero) tri(headTransform([x + sign * .008, y + .003, z - .002]), headTransform([x + sign * .009, y + .005, z + .004]),
+      headTransform([x + sign * .009, y, z + .003]), cream);
     for (const fore of [false, true]) {
       // Four-beat walk: each paw starts a quarter-cycle after the
       // previous paw. During stance it moves back by travelled distance.
@@ -110,16 +131,26 @@ export function domesticDogModel(tier: DogTier, pose: DogPose) {
   }
   // Upward taper, left/right tilt by stance, never extended outside the certified footprint.
   const wag=typeof pose==="number" ? .035*Math.sin(pose*Math.PI/4) : .016;
+  const tailPivot:V=[0,.405,-.289];
+  const tailTransform=(p:V,t:number)=>idle?turnAt(liftAt(p,tailPivot,-rad(idle.tailLift*t*t)),tailPivot,rad(idle.tailWagDeg*t*t)):p;
   const tail = (t: number, i: number): V => {
     const a = Math.PI * 2 * i / 6, r = .031 * (1 - t * .88);
-    return [wag * t + r * Math.cos(a), .405 + .184 * t + r * Math.sin(a),
-      -.289 - .131 * Math.sin(t * 1.5) + r * Math.sin(a) * .26];
+    return tailTransform([wag * t + r * Math.cos(a), .405 + .184 * t + r * Math.sin(a),
+      -.289 - .131 * Math.sin(t * 1.5) + r * Math.sin(a) * .26],t);
   };
   const links = hero ? 6 : 3;
   for (let j = 0; j < links; j++) for (let i = 0; i < 6; i++)
     quad(tail(j / links, i), tail((j + 1) / links, i), tail((j + 1) / links, i + 1), tail(j / links, i + 1),
       j >= links - 2 ? cream : saddle);
-  for (let i = 0; i < 6; i++) tri([wag, .589, -.289 - .131 * Math.sin(1.5)], tail(1, i + 1), tail(1, i), cream);
+  for (let i = 0; i < 6; i++) tri(tailTransform([wag, .589, -.289 - .131 * Math.sin(1.5)],1), tail(1, i + 1), tail(1, i), cream);
+  // Tiny lateral standing weight shift, continuously blended through the
+  // upper legs/body. The lower legs, paws and world root are unchanged; no
+  // collision authority or geometry topology is altered. Alert/gait legacy
+  // shapes have zero sway unless the neutral-idle preview supplies it.
+  if(idle?.bodySwayM)for(let i=0;i<positions.length;i+=3){
+    const v=Math.max(0,Math.min(1,(positions[i+1]-.14)/.28));
+    positions[i]+=idle.bodySwayM*v*v*(3-2*v);
+  }
   const model = new Float32Array(positions);
   let radiusM = 0, minY = Infinity, maxY = -Infinity;
   for (let i = 0; i < model.length; i += 3) {
@@ -127,5 +158,5 @@ export function domesticDogModel(tier: DogTier, pose: DogPose) {
     minY = Math.min(minY, model[i + 1]); maxY = Math.max(maxY, model[i + 1]);
   }
   return { positions: model, colors: new Uint8Array(colors), triangles: positions.length / 9, radiusM, minY, maxY, paws,
-    noseY: headY - (sniff ? .167 : .052) };
+    noseY: idle?headTransform([0,headY-.052,headZ+.145])[1]:headY - (sniff ? .167 : .052) };
 }

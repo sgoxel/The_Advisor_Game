@@ -1,10 +1,11 @@
 /** Original stylised mallard. Metres, +Z forward, origin on the waterline. */
 export type DuckTier = "hero" | "close";
 export type DuckPose = "swim" | "dabble" | "preen";
+export type DuckVisualKey="dabble-dip"|"dabble-lift"|"preen-nuzzle"|"preen-release";
 type P = readonly [number, number, number];
 const palette = [[137,129,112],[53,71,66],[28,92,63],[228,175,59],[31,27,24],[224,216,188],[54,48,40],[55,66,109]] as const;
 
-export function wildDuckModel(tier: DuckTier, pose: DuckPose) {
+export function wildDuckModel(tier: DuckTier, pose: DuckPose,visual?:DuckVisualKey) {
   const positions: number[] = [], colors: number[] = [];
   const triangle = (a: P, b: P, c: P, color: number) => {
     for (const p of [a,b,c]) {
@@ -33,11 +34,15 @@ export function wildDuckModel(tier: DuckTier, pose: DuckPose) {
     shape([side*.091,.101,-.058],[.063,.088,.194],1,-.08);
     if (tier==="hero") shape([side*.132,.109,-.11],[.023,.040,.105],7,.01);
   }
-  const head: P = pose==="dabble" ? [0,.060,.261] : pose==="preen" ? [.043,.220,.023] : [0,.244,.16];
-  const neck: P = pose==="dabble" ? [0,.085,.206] : pose==="preen" ? [.021,.184,.105] : [0,.173,.137];
+  // Only the matching near stationary action can change head and neck art.
+  // Do not modify the waterline/body/wing/tail or any swimming/close mesh.
+  const dabbleDip=tier==="hero"&&pose==="dabble"?(visual==="dabble-dip"?.022:visual==="dabble-lift"?-.010:0):0;
+  const preenDip=tier==="hero"&&pose==="preen"?(visual==="preen-nuzzle"?.016:visual==="preen-release"?-.007:0):0;
+  const head: P = pose==="dabble" ? [0,.060-dabbleDip,.261] : pose==="preen" ? [.043,.220-preenDip,.023-preenDip*.35] : [0,.244,.16];
+  const neck: P = pose==="dabble" ? [0,.085-dabbleDip*.4,.206] : pose==="preen" ? [.021,.184-preenDip*.35,.105] : [0,.173,.137];
   shape(neck,[.056,.083,.067],5, pose==="dabble" ? .5 : 0);
   shape(head,[.073,.073,.087],2);
-  const bill: P = pose==="preen" ? [.068,.176,-.049] : [0,head[1]-.033,head[2]+.084];
+  const bill: P = pose==="preen" ? [.068,.176-preenDip,-.049-preenDip*.35] : [0,head[1]-.033,head[2]+.084];
   shape(bill,[.049,.023,.070],3,pose==="dabble"? .32 : -.04);
   if (tier==="hero") for (const side of [-1,1]) {
     shape([head[0]+side*.064,head[1]+.014,head[2]+.018],[.014,.013,.016],4);
