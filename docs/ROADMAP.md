@@ -437,6 +437,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 ### SEED habitats, animals & behavior
 
+#### [WP-S010-009-007 — Animate wolf repeated leap and bite attacks](https://github.com/sgoxel/The_Advisor_Game/issues/1379)
+
 - WP-S010-009-001 — Research SEED-faithful fauna identity, habitats, legal behavior & 3D mobile LOD ([#547](https://github.com/sgoxel/The_Advisor_Game/issues/547))
 - WP-S010-009-002 — Show the required animals in plausible habitats ([#548](https://github.com/sgoxel/The_Advisor_Game/issues/548))
 - WP-S010-009-003 — Add living dogs and wolves to the shared animal system ([#860](https://github.com/sgoxel/The_Advisor_Game/issues/860))
