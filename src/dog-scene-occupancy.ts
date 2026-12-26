@@ -82,7 +82,7 @@ const capturedBounds:Bounds={loX:-MAX_PADS_M,hiX:MAX_PADS_M,loZ:-MAX_PADS_M,hiZ:
  * obstructions, or where the dog should go. Use the independent route
  * certificate as well. Ground skirts have zero projected area; walls do not
  * need nonzero projected area to block the dog. */
-export function dogEmittedSceneGuard(home: DogHousehold, supplied: readonly DogSceneTile[]) {
+export function dogEmittedSceneGuard(home: Pick<DogHousehold,"home">, supplied: readonly DogSceneTile[]) {
   const required=requiredDogSceneTiles(home.home);
   if(required.length!==MAX_TILES||supplied.length!==required.length)return null;
   const byKey=new Map(supplied.map(x=>[x.tile.key,x]));

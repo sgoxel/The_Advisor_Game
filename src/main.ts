@@ -1,5 +1,7 @@
 import {wolfSpareViewAllowed} from "./wolf-spare-admission.ts";
 import {requiredDogSceneTiles} from "./dog-scene-occupancy.ts";
+import {createInstalledRaisedDogSupport,raisedDogClearanceTiles,installedDogPatrolClear} from "./dog-installed-support.ts";
+import {surveyWarmDogTile} from "./dog-warm-survey.ts";
 import type {DogPresentationLane} from "./dog-owned-lane.ts";
 import {createSceneAnimalAttention,type SceneAttentionTarget} from "./animal-scene-attention.ts";
 import {createDogBarkAudio} from "./dog-bark-audio.ts";
@@ -4806,6 +4808,7 @@ async function start() {
   });
   const animalSceneAttention=createSceneAnimalAttention(),dogBarkAudio=createDogBarkAudio();
   let attentionRosterAt=-Infinity,attentionRosterOwner:InspectionSession|undefined;
+  const raisedDogSupport=createInstalledRaisedDogSupport();
   const patrolSupport=new WeakMap<DogPresentationLane,{session:InspectionSession;serials:string;at:number;clear:boolean}>();
   const unlockDogBark=(event:Event)=>{void dogBarkAudio.unlock(event);};
   window.addEventListener("pointerdown",unlockDogBark,true);
@@ -6441,18 +6444,22 @@ async function start() {
           const rows=tiles.map(t=>tileCache.get(t.key));
           if(rows.some((row,i)=>!row||row.tile.key!==tiles[i].key||row.kind!=="detail"||row.workerSeed!==WORLD_SEED||
             !row.entity.enabled||!inspectionDetail?.get(row.tile.key,row.serial)))return false;
-          const serials=rows.map(row=>row!.serial).join("/"),prior=patrolSupport.get(receipt);
+          const raised=receipt.supportOffsetM>0;
+          if(raised&&(!layers.structures||rows.some(row=>{const structure=row!.entity.findByName("structures");return structure&&!structure.enabled;})))return false;
+          const clearanceTiles=raised?raisedDogClearanceTiles(receipt):tiles;
+          if(clearanceTiles.length<9||clearanceTiles.length>16)return false;
+          const clearanceRows=raised?clearanceTiles.map(t=>tileCache.get(t.key)):rows;
+          if(raised&&clearanceRows.some((row,i)=>!row||row.tile.key!==clearanceTiles[i].key||row.kind!=="detail"||row.workerSeed!==WORLD_SEED||
+            !row.entity.enabled||!inspectionDetail?.get(row.tile.key,row.serial)))return false;
+          const serials=clearanceRows.map(row=>`${row!.tile.key}/${row!.serial}`).join("/"),prior=patrolSupport.get(receipt);
           if(prior?.session===session&&prior.serials===serials&&attentionNow-prior.at<200)return prior.clear;
+          if(raised&&!raisedDogSupport(receipt,session,attentionNow,rows.map(row=>row!),row=>{
+            const live=tileCache.get(row.tile.key);
+            return live?.serial===row.serial&&live.entity.enabled?surveyWarmDogTile(live,[receipt.dog.lane[0]]):null;
+          }))return false;
           // No new terrain or path generation: confirm the same native, installed
           // floor and swept clearance for every already-certified lane segment.
-          const joints=receipt.dog.lane.map(q=>{
-            const v=session.frame.sourceToRender(q.x,q.z),x=v.x*CANONICAL_METRES_PER_SOURCE_UNIT,z=v.z*CANONICAL_METRES_PER_SOURCE_UNIT,
-              support=session.native.ground(x,z,.45);
-            return support?.walkable&&Math.abs(support.heightM-(q.elevation+receipt.supportOffsetM))<=.075?
-              {x,z,y:support.heightM}:null;
-          });
-          const clear=joints.every(Boolean)&&joints.slice(1).every((b,i)=>
-            session.native.clear(joints[i]!,b!,{radiusM:.45,heightM:.64})===true);
+          const clear=installedDogPatrolClear(receipt,session.frame,session.native,raised);
           patrolSupport.set(receipt,{session,serials,at:attentionNow,clear});return clear;
         },
         onBark:event=>{if(proximity){
