@@ -217,6 +217,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-003-029 — Allow safe FPS entry on native coastal ground beside ocean tiles](https://github.com/sgoxel/The_Advisor_Game/issues/1368)
 
+#### [WP-S010-003-030 - Play the ordinary browser game with an Android TV remote](https://github.com/sgoxel/The_Advisor_Game/issues/1380)
+
 ## STAGE S009 — Performance, Stability & Release Verification
 
 ### Device performance & runtime reliability
