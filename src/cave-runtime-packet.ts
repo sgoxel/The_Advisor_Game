@@ -1,3 +1,4 @@
+import {crystalCaveAdmitted,crystalCaveFixtures,bakeCrystalCave} from "./crystal-cave-pilot.ts";
 import {ASH_DUNGEON_ID,planAshDungeonDressing} from "./ash-dungeon-dressing.ts";
 import {planDungeonLighting,installedDungeonLamp,bakeDungeonLighting} from "./dungeon-lighting.ts";
 import {makeSunkenShaftCoping,appendSunkenShaftCoping} from "./sunken-shaft-coping.ts";
@@ -90,6 +91,7 @@ export function prepareCaveMouthPacket(
   const stockAshSections=new WeakSet<object>();
   const canPilot=kind==="cave"&&createSection===buildCaveShell&&mouth.interiorId===KERRAN_CAVE_TORCH_ID&&
     nativeKeepouts?.length===1&&nativeKeepouts[0].kind==="portal";
+  const canCrystal=kind==="cave"&&createSection===buildCaveShell&&crystalCaveAdmitted(mouth,plan);
   let torchPlan:ReturnType<typeof planKerranCaveTorches>|null=null;
   let dungeonLighting:ReturnType<typeof planDungeonLighting>|null=null;
   const canMineLantern=kind==="mine"&&Boolean(shallowMineLanternRoute(plan));
@@ -107,10 +109,13 @@ export function prepareCaveMouthPacket(
       rim.geometry=rim.contact?coat:undefined;
     }
     const shell=stairShell&&rim.geometry?appendSunkenShaftCoping(stairShell,rim.geometry):rawShell;
-    const contact=shell&&buildCaveContact(shell,movement);
-    if(!shell||!contact)return;
+    if(!shell)return;
     const loadedSectionIds=Object.freeze([...new Set(ids)].sort());
     const authenticIds=loadedSectionIds.length===ids.length&&loadedSectionIds.every(id=>plan.rooms.some(r=>r.id===id));
+    const crystalFixtures=canCrystal&&authenticIds?crystalCaveFixtures(shell):[];
+    const crystalGeometry=canCrystal&&authenticIds?bakeCrystalCave(shell,crystalFixtures):undefined;
+    const contact=buildCaveContact(crystalGeometry?{...shell,geometry:crystalGeometry}:shell,movement);
+    if(!contact)return;
     const torchGround=isMossVisualPilot(plan.interiorId,kind==="sunken-stair")?
       shell.ground(MOSS_TORCH.x,MOSS_TORCH.z,plan.interiorId):undefined;
     if(canPilot&&authenticIds&&torchPlan===null){
@@ -151,12 +156,12 @@ export function prepareCaveMouthPacket(
       dungeonLighting=full?planDungeonLighting(plan,full):undefined;
     }
     const dungeonLights=dungeon&&dungeonLighting?dungeonLighting.lamps.filter(l=>installedDungeonLamp(dungeon,l)):[];
-    const source=dungeon&&dungeonLights.length?bakeDungeonLighting(shell.geometry,dungeonLights,dungeon):torchGround?mossTorchDecoration(shell.geometry,torchGround.heightM+MOSS_TORCH.aboveFloor):
+    const source=crystalGeometry??(dungeon&&dungeonLights.length?bakeDungeonLighting(shell.geometry,dungeonLights,dungeon):torchGround?mossTorchDecoration(shell.geometry,torchGround.heightM+MOSS_TORCH.aboveFloor):
       mineBake?bakeShallowMineLanterns(shell.geometry,actualMineLanterns??[],(x,z)=>Boolean(shell.ground(x,z,plan.interiorId)),timber??[],shell.supports):
       lighting?bakeKerranCaveTorches(shell.geometry,pilotTorches,(x,z)=>{
         const owner=shell.ground(x,z,plan.interiorId)?.owner;
         return owner&&lighting.owners.has(owner)?owner:undefined;
-      }):shell.geometry;
+      }):shell.geometry);
     const pos=new Float32Array(source.positions.length),norm=new Float32Array(source.normals.length);
     for(let i=0;i<pos.length;i+=3){
       const p=tileFrame.project(source.positions[i],source.positions[i+2],source.positions[i+1]);
@@ -171,10 +176,10 @@ export function prepareCaveMouthPacket(
     // Dungeon high wall fixtures are separately admitted above.
     const shellKind=kind==="cave"&&createSection===buildCaveShell?"stock-cave":timber?"stock-mine":undefined;
     const nativeFixtures=shellKind&&nativeKeepouts&&!torchGround&&authenticIds&&(!canMineLantern||mineLanterns!==undefined)?
-      certifyCaveDressingNativeFixtures(shellKind,loadedSectionIds,[...nativeKeepouts,...pilotTorches.map(kerranTorchKeepout),...(mineLanterns??[]).map(l=>l.keepout)],
+      certifyCaveDressingNativeFixtures(shellKind,loadedSectionIds,[...nativeKeepouts,...crystalFixtures.map(f=>({kind:"structure" as const,x0:Math.min(f.wall[0],f.head[0])-.08,x1:Math.max(f.wall[0],f.head[0])+.08,z0:f.wall[2]-.24,z1:f.wall[2]+.24})),...pilotTorches.map(kerranTorchKeepout),...(mineLanterns??[]).map(l=>l.keepout)],
         timber??[],pilotTorches.length?"kerran-baked":mineLanterns?.length?"mine-baked":"none",Boolean(mineLanterns?.some(l=>l.wallCell))):undefined;
     const result={contact,geometry:{...source,positions:pos,normals:norm},localGround:shell.ground,
-      loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|"),nativeFixtures,pilotTorches,mineLanterns:actualMineLanterns??[],extensionId:expansion?.chunkId,dungeonLights,dungeonLightMaxRouteGapM:dungeonLighting?.maxRouteGapM??null,hasBakedTorchMaterial:!!lighting,hasMineLanternMaterial:mineBake};
+      loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|"),nativeFixtures,pilotTorches,mineLanterns:actualMineLanterns??[],extensionId:expansion?.chunkId,dungeonLights,dungeonLightMaxRouteGapM:dungeonLighting?.maxRouteGapM??null,hasCrystalMaterial:!!crystalGeometry,crystalFixtures,hasBakedTorchMaterial:!!lighting,hasMineLanternMaterial:mineBake};
     if(nativeFixtures)authoredSections.set(result,nativeFixtures);
     if(kind==="sunken-stair"&&createSection===buildSunkenStairShell&&
        plan.recipeVersion===SUNKEN_STAIR_VERSION&&mouth.interiorId===ASH_DUNGEON_ID&&!torchGround&&
