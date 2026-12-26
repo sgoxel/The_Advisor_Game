@@ -1,7 +1,7 @@
 import { setText } from "./idle-write-guard.ts";
 import { isHeroScale } from "./handoff.ts";
 import { compareText } from "./compare-text.ts";
-import { residentActorSearchContinues, residentActorScanContinues, residentFirstPreviewVisible, RESIDENT_ACTOR_SCAN_BUDGET } from "./resident-query.ts";
+import { residentActorSearchContinues, residentActorScanContinues, residentFirstPreviewVisible, residentViewportDistance, type ResidentViewport, type ResidentActorBudget, RESIDENT_ACTOR_SCAN_BUDGET } from "./resident-query.ts";
 import { climateSampleAt } from "./climate.ts";
 import { countries, places, type Place } from "./geography.ts";
 import { characterForRole, type CharacterAge, type CharacterSex } from "./characters.ts";
@@ -991,6 +991,39 @@ export function residentStandingRankSlot(
 // identical outdoor stop, even after the settlement's bounded anchor cache
 // has been evicted. Reuse only its exact (identity, anchor, base) result.
 const outdoorStandingSpotCache = new Map<string, Offset>();
+/** Existing seeded standing-ground index, used only to prioritize bounded route
+ * evaluations. Planned slots are NOT current resident positions: blocked or
+ * incomplete routes still go through residentAt, and renderer occlusion is unchanged.
+ * The very first outdoor resident already builds this same standing roster. */
+function viewportStandingCandidates(place: Place, tick: number, viewport: ResidentViewport): number[] {
+  const anchors = settlementAnchors(place), focus = offsetForSource(place, viewport.x, viewport.z),
+    reachM = 1.1 * Math.hypot(viewport.halfWidth, viewport.halfDepth) * CANONICAL_METRES_PER_SOURCE_UNIT,
+    areas = anchors.areaList.filter(area => Math.hypot(area.eastM - focus.eastM, area.northM - focus.northM) <= reachM + area.radiusM * 4);
+  if (!areas.length) return [];
+  const table = standTableFor(place), candidates = new Map<number, number>(), rank = residentOrderFor(place),
+    day = localDayIndex(tick, place.canonicalPosition.lon), weekday = localWeekday(tick, place.canonicalPosition.lon),
+    second = daySecond(tick, place), exteriorPlan = settlementExteriorFor(place);
+  for (const area of areas) {
+    const members = table.users.get(area.key);
+    if (!members) continue;
+    for (let i = 1; i < members.length; i += 2) {
+      const index = members[i], spatial = residentSpatialFactsAt(place, index, exteriorPlan),
+        subject = { code: spatial.code, role: spatial.role, ageGroup: spatial.character.age,
+          guardShift: spatial.assignment?.shift },
+        traits = residentFoundationCache.get(spatial.code)?.traits ?? { personality: personalityFor(spatial.code, spatial.role) },
+        { activity } = activityAt(dailyPlan(subject, traits, day, weekday, false, eveningAdviceFor(spatial.code)), second);
+      if (activity.indoors || activity.anchor === "home" ||
+          anchors.areas.get(coordKey(anchorOffset(place, spatial, activity.anchor))) !== area) continue;
+      const { slot, total } = residentStandingRankSlot(table, area.key, index),
+        spot = slotOffset(place, anchors, area, slot ?? total + digest(`${spatial.code}/VISIT/${area.key}`) % 509),
+        source = relativeSourceForOffset(place, spot),
+        distance = residentViewportDistance(viewport, place.x + source.x, place.z + source.z);
+      if (distance <= 1.1) candidates.set(index, Math.min(distance, candidates.get(index) ?? Infinity));
+    }
+  }
+  return [...candidates.keys()].sort((a, b) => candidates.get(a)! - candidates.get(b)! || rank(a) - rank(b));
+}
+
 function standingSpot(place: Place, foundation: ResidentFoundation, anchor: RoutineAnchor, base: Offset, outdoors: boolean): Offset {
   if (!outdoors || anchor === "home" || (foundation.role === "guard" && anchor === "work")) return base;
   const key = `${foundation.code}|${anchor}|${base.eastM},${base.northM}`,
@@ -2939,8 +2972,10 @@ export class LazySimulation {
      * caller that already has a settled answer for the view may grant the full
      * budget, while a first look passes a smaller one so the player sees people
      * sooner and the view fills in afterwards. */
-    actorBudget: number = RESIDENT_ACTOR_SCAN_BUDGET,
+    actorScan: ResidentActorBudget = RESIDENT_ACTOR_SCAN_BUDGET,
   ) {
+    const actorBudget = typeof actorScan === "number" ? actorScan : actorScan.evaluations,
+      viewport = typeof actorScan === "number" ? undefined : actorScan.viewport;
     this.lastResidentIndexBuildMs = 0;
     if (!(radius >= 0) || !(limit >= 0)) return [] as Resident[];
     // A zero actor budget must be a zero-work, zero-actor query (never one
@@ -3011,6 +3046,39 @@ export class LazySimulation {
     for (const place of settlements) {
       const candidateStarted = phases ? performance.now() : 0;
       const key = shard ? `${place.code}|SHARD/${shard.index}/${shard.count}` : place.code;
+      const priorityEvaluated = new Set<number>();
+      if (fullOutdoorView && viewport && residentActorScanContinues(query.evaluatedResidents, actorBudget)) {
+        // Spend the SAME actor budget on near scheduled slots first. The
+        // existing SEED spatial scan fills remaining slots for commuters,
+        // offscreen prefetch or people whose actual route differs from intent.
+        for (const index of viewportStandingCandidates(place, this.tick, viewport)) {
+          if (!residentActorScanContinues(query.evaluatedResidents, actorBudget)) break;
+          if (shard && index % shard.count !== shard.index) continue;
+          if (earlyGuards.has(`${place.code}/${index}`)) continue;
+          priorityEvaluated.add(index);
+          query.candidateResidents++;
+          const resident = residentAt(place, index, this.tick, phases);
+          query.evaluatedResidents++;
+          this.residentEvaluationsSinceAdvance++;
+          if (sourceDistance(resident.x, resident.z, x, z) > radius) continue;
+          if (!firstValidated && onFirstValidated && residentFirstPreviewVisible(resident, true)) {
+            firstValidated = true;
+            onFirstValidated(resident);
+          }
+          if (!resident.grounded || resident.indoors) {
+            if (indoorOrUnresolved.length < limit) indoorOrUnresolved.push(resident);
+          } else if (!seenOutdoor.has(resident.code)) {
+            seenOutdoor.add(resident.code);
+            visible.push(resident);
+            publishOutdoor(resident);
+          }
+        }
+        if (!residentActorScanContinues(query.evaluatedResidents, actorBudget)) {
+          bounded = true;
+          exhausted = true;
+          break;
+        }
+      }
       if (prioritizeActors && !this.residentIndexes.has(key)) {
         // The first visible street actors must not wait for an entire 2,400-
         // resident cold index. Visit the SAME rotated SEED ranking in-place,
@@ -3026,7 +3094,7 @@ export class LazySimulation {
           };
         const started = performance.now();
         const scanned = residentIndexFor(place, shard, undefined, (index, bounds) => {
-          if (!residentBucketBoundsOverlap(bounds, search)) return false;
+          if (!residentBucketBoundsOverlap(bounds, search) || priorityEvaluated.has(index)) return false;
           query.candidateResidents++;
           // A progressive scan fills a crowd, so it may exceed the single-actor
           // quota, but never the evaluation budget: an unbounded scan meant
@@ -3098,8 +3166,10 @@ export class LazySimulation {
           return true;
         } : undefined).filter(index => !shard || index % shard.count === shard.index);
       if (phases) phases.candidateLookupMs += performance.now() - candidateStarted;
-      query.candidateResidents += candidates.length;
+      query.candidateResidents += priorityEvaluated.size
+        ? candidates.filter(index => !priorityEvaluated.has(index)).length : candidates.length;
       for (const index of candidates) {
+        if (priorityEvaluated.has(index)) continue;
         // The progressive actor budget applies in both modes and is the tightest
         // bound that can stop a crowded view from evaluating a whole settlement.
         if (prioritizeActors && !residentActorScanContinues(query.evaluatedResidents, actorBudget)) {

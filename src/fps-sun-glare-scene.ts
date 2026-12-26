@@ -89,6 +89,8 @@ export function createFpsSunGlareScene(app: pc.AppBase, camera: pc.Entity) {
   material.update();
   const q = new Float32Array(4), draw = new pc.MeshInstance(mesh, material);
   draw.cull = false;
+ // Additive screen-space glow writes no physical depth and is not pickable.
+ draw.pick=false;
   entity.addComponent("render",{meshInstances:[draw],layers:[layer.id],castShadows:false,receiveShadows:false});
   entity.enabled = false;
   app.root.addChild(entity);
