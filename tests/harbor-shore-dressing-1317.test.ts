@@ -7,7 +7,7 @@ import {finalSurfaceAt,finalSurfaceLocalSlopeAt,WORLD_SEED} from "../src/world.t
 import {countryAt} from "../src/geography.ts";
 import {sourceUnitsPerMetreAt} from "../src/physical-scale.ts";
 import {themedArtGeometry} from "../src/themed-art-geometry.ts";
-import {HARBOR_SHORE_COUNTRY,HARBOR_SHORE_ID,HARBOR_SHORE_SEED,HARBOR_SHORE_TILE,HARBOR_SHORE_SIZE,HARBOR_SHORE_NODE,HARBOR_SHORE_SLOT,HARBOR_SHORE_WITNESS,harborShoreNear,certifyHarborShore} from "../src/harbor-shore-dressing.ts";
+import {HARBOR_SHORE_COUNTRY,HARBOR_SHORE_ID,HARBOR_SHORE_SEED,HARBOR_SHORE_TILE,HARBOR_SHORE_SIZE,HARBOR_SHORE_NODE,HARBOR_SHORE_SLOT,HARBOR_SHORE_WITNESS,harborShoreNear,certifyHarborShore,HARBOR_RACK_ID,HARBOR_RACK_SLOT,HARBOR_RACK_SIZE,certifyHarborShoreRows,nearHarborShoreRows,harborShoreRowMask} from "../src/harbor-shore-dressing.ts";
 import type {TileGeometry} from "../src/geometry-core.ts";
 
 test("actual Harbor0 road end to existing coast witness is a dry same-country sampled corridor, not a new pier",()=>{
@@ -41,6 +41,22 @@ test("native current fine terrain packet admits one grounded static bench, stock
  assert.equal(certifyHarborShore(WORLD_SEED,{...tile,key:"foreign"},1,native),undefined);
  assert.equal(certifyHarborShore(WORLD_SEED,tile,0,native),undefined);
  assert.deepEqual(certifyHarborShore(WORLD_SEED,tile,2,native),prop,"same seed/native owner stable id");
+ samples=0;const rows=certifyHarborShoreRows(WORLD_SEED,tile,3,native);
+ assert.equal(samples,18);assert.deepEqual(rows.map(r=>r.id),[HARBOR_SHORE_ID,HARBOR_RACK_ID]);assert.deepEqual(rows[0],prop);
+ const rack=rows[1];assert.deepEqual([rack.x,rack.z,rack.yaw],[HARBOR_RACK_SLOT.x,HARBOR_RACK_SLOT.z,HARBOR_RACK_SLOT.yaw]);
+ assert(Math.abs(rack.y-HARBOR_RACK_SIZE[1]/2-.08021919991319262)<1e-7);
+ const rackMesh=themedArtGeometry(rack.art)!;assert.equal(rackMesh.triangles,144);assert.deepEqual(rackMesh.sizeM,[.94,1.12,.4]);assert.equal(rack.harborOriginal,undefined);
+ assert.deepEqual(certifyHarborShoreRows(WORLD_SEED,tile,4,native),rows);
+ assert.deepEqual(certifyHarborShoreRows("foreign",tile,3,native),[]);
+ let calls=0;assert.deepEqual(certifyHarborShoreRows(WORLD_SEED,tile,3,{support:(x,z)=>++calls<=9?index.support(x,z):undefined,obstacles:index.obstacles}),[prop],"second invalid support keeps only original");
+ calls=0;assert.deepEqual(certifyHarborShoreRows(WORLD_SEED,tile,3,{support:index.support,obstacles:q=>++calls===1?index.obstacles(q):undefined}),[prop],"second invalid obstacles keeps original");
+ const m=sourceUnitsPerMetreAt(a.z),north={x:a.x,z:a.z+10*m.z},south={x:rack.x,z:rack.z-10*m.z},far={x:a.x,z:a.z+20*m.z};
+ assert.equal(harborShoreRowMask(nearHarborShoreRows(rows,a)),3);
+ assert.equal(harborShoreRowMask(nearHarborShoreRows(rows,north)),1);
+ assert.equal(harborShoreRowMask(nearHarborShoreRows(rows,south)),2);
+ assert.equal(harborShoreRowMask(nearHarborShoreRows(rows,far)),0);
+ assert(harborShoreNear(WORLD_SEED,tile,south));assert(!harborShoreNear(WORLD_SEED,tile,far));
+
 });
 
 test("revised original body remains deferred, exact closed meshes and real open bays",async()=>{
