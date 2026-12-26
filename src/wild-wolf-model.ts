@@ -4,7 +4,7 @@ import type { wildWolfPackAt } from "./wild-wolf-pack.ts";
 export type WolfTier = "hero" | "close";
 export type WolfPose = "stand" | "watch" | "walk-a" | "walk-b" | "run-a" | "run-b" | "attack";
 type PatrolState = ReturnType<typeof wildWolfPackAt>[number];
-export type WolfVisualState = Omit<PatrolState,"action"> & Readonly<{action:PatrolState["action"]|"pursue"|"recover"|"attack";walkDistanceM?:number}>;
+export type WolfVisualState = Omit<PatrolState,"action"> & Readonly<{action:PatrolState["action"]|"pursue"|"recover"|"attack";walkDistanceM?:number;attackStartedTick?:number}>;
 type V = readonly [number, number, number];
 type RGB = readonly [number, number, number];
 type Ring = readonly [z: number, y: number, width: number, height: number];

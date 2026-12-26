@@ -3,14 +3,17 @@
  * Caller must provide an actual hostile attack opportunity, not camera proximity.
  */
 import {wildWolfModel,type WolfTier} from "./wild-wolf-model.ts";
+import {WOLF_ATTACK_WINDOW_TICKS} from "./wildlife-player-proximity.ts";
 export const WOLF_ATTACK_POSES=["attack-crouch","attack-open","attack-leap","attack-bite","attack-land","attack-reset"] as const;
 export type WolfAttackPose=typeof WOLF_ATTACK_POSES[number];
-export const WOLF_ATTACK_CYCLE_TICKS=32;
+export const WOLF_ATTACK_CYCLE_TICKS=WOLF_ATTACK_WINDOW_TICKS;
 export function wolfAttackPoseForState(tier:WolfTier,action:string,attackActive:boolean,elapsedAttackTicks:number):WolfAttackPose|undefined{
-  if(tier!=="hero"||!attackActive||(action!=="attack"&&action!=="pursue")||
-    !Number.isSafeInteger(elapsedAttackTicks)||elapsedAttackTicks<0)return;
-  const t=elapsedAttackTicks%WOLF_ATTACK_CYCLE_TICKS;
-  return t<5?"attack-crouch":t<10?"attack-open":t<15?"attack-leap":t<19?"attack-bite":t<25?"attack-land":"attack-reset";
+  if(tier!=="hero"||!attackActive||action!=="attack"||
+    !Number.isSafeInteger(elapsedAttackTicks)||elapsedAttackTicks<0||elapsedAttackTicks>=WOLF_ATTACK_CYCLE_TICKS)return;
+  // Six finite samples within one actual admitted native attack. Never wrap
+  // a stale event: the next contact gets a new authoritative start tick.
+  const t=elapsedAttackTicks;
+  return t<1?"attack-crouch":t<3?"attack-open":t<5?"attack-leap":t<7?"attack-bite":t<9?"attack-land":"attack-reset";
 }
 type V=readonly [number,number,number];
 type RGB=readonly [number,number,number];

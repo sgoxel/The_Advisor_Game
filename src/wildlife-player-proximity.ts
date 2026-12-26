@@ -11,9 +11,10 @@ export type WildlifeProfile=typeof WILDLIFE_REACTION_PROFILES[WildlifeSpecies];
 export type WildlifeReactionContext=Readonly<{player:CanonicalPosition;
   step:(species:WildlifeSpecies,from:CanonicalPosition,to:CanonicalPosition)=>CanonicalPosition|undefined;
   contact:(species:WildlifeSpecies,from:CanonicalPosition,to:CanonicalPosition)=>boolean}>;
-export type WildlifeReactionState=Readonly<{code:string;species:WildlifeSpecies;position:CanonicalPosition;bearing:number;reaction:WildlifeReaction;travelledM:number;moving:boolean}>;
+export type WildlifeReactionState=Readonly<{code:string;species:WildlifeSpecies;position:CanonicalPosition;bearing:number;reaction:WildlifeReaction;travelledM:number;moving:boolean;attackStartedTick?:number}>;
 type Track={state:WildlifeReactionState;anchor:CanonicalPosition;tick:number;attackUntil:number;cooldownUntil:number;flankSide:number;flankM:number};
-const MAX_TRACKS=64, MAX_STEP_M=.20, ATTACK_TICKS=Math.ceil(.45*TIME_SCALE), COOLDOWN_TICKS=Math.ceil(2.4*TIME_SCALE);
+export const WOLF_ATTACK_WINDOW_TICKS=Math.ceil(.45*TIME_SCALE), WOLF_ATTACK_COOLDOWN_TICKS=Math.ceil(2.4*TIME_SCALE);
+const MAX_TRACKS=64, MAX_STEP_M=.20, ATTACK_TICKS=WOLF_ATTACK_WINDOW_TICKS, COOLDOWN_TICKS=WOLF_ATTACK_COOLDOWN_TICKS;
 const finite=(p:CanonicalPosition)=>[p.lon,p.lat,p.elevation].every(Number.isFinite)&&Math.abs(p.lat)<=Math.PI/2;
 function bearing(a:CanonicalPosition,b:CanonicalPosition){const lon=normalizeLongitude(b.lon-a.lon);return Math.atan2(Math.sin(lon)*Math.cos(b.lat),Math.cos(a.lat)*Math.sin(b.lat)-Math.sin(a.lat)*Math.cos(b.lat)*Math.cos(lon));}
 const towards=(p:CanonicalPosition,yaw:number,d:number)=>enuToPosition({east:Math.sin(yaw)*d,north:Math.cos(yaw)*d,up:0},p);
@@ -42,10 +43,10 @@ export function createWildlifePlayerProximity(onAttack:(event:Readonly<{code:str
    if(!possible&&!(predator&&initialRange<=cfg.reachM&&context.contact(species,base,target!)))return;
    t={state:{code,species,position:base,bearing:yaw,reaction:predator?"chase":"flee",travelledM:0,moving:false},anchor:base,tick,attackUntil:0,cooldownUntil:0,flankSide:0,flankM:0};tracks.set(code,t);return t.state;
   }
-  if(tick<t.tick){t.tick=tick;t.attackUntil=0;t.cooldownUntil=0;t.flankSide=0;t.flankM=0;t.state={...t.state,reaction:"recover",moving:false};return t.state;}
+  if(tick<t.tick){t.tick=tick;t.attackUntil=0;t.cooldownUntil=0;t.flankSide=0;t.flankM=0;t.state={...t.state,reaction:"recover",moving:false,attackStartedTick:undefined};return t.state;}
   const ticks=Math.min(4,tick-t.tick);if(!ticks)return t.state;t.tick=tick;
   let {position,bearing:yaw,reaction,travelledM}=t.state;let moving=false;
-  if(!context){t.state={...t.state,reaction:"recover",moving:false};return t.state;}
+  if(!context){t.state={...t.state,reaction:"recover",moving:false,attackStartedTick:undefined};return t.state;}
   const d=range(position), toAnchor=greatCircleDistance(position,t.anchor);
   if(reaction==="attack"&&tick<t.attackUntil){t.state={...t.state,moving:false};return t.state;}
   if(reaction==="attack"||reaction==="cooldown")reaction=tick<t.cooldownUntil?"cooldown":d<cfg.exitM?"chase":"recover";
@@ -62,9 +63,9 @@ export function createWildlifePlayerProximity(onAttack:(event:Readonly<{code:str
    if(lunge>.002){const candidate=towards(position,yaw,lunge),hit=groupClear(code,species,candidate)?context.step(species,position,candidate):undefined;
     if(hit&&finite(hit)&&greatCircleDistance(position,hit)<=lunge+.002){travelledM+=greatCircleDistance(position,hit);position=hit;}}
    t.flankSide=0;t.flankM=0;t.attackUntil=tick+ATTACK_TICKS;t.cooldownUntil=t.attackUntil+COOLDOWN_TICKS;reaction="attack";
-   t.state={...t.state,position,bearing:yaw,travelledM,reaction,moving:false};attacks++;onAttack({code,tick,position});return t.state;
+   t.state={...t.state,position,bearing:yaw,travelledM,reaction,moving:false,attackStartedTick:tick};attacks++;onAttack({code,tick,position});return t.state;
   }
-  if(reaction==="cooldown"){t.state={...t.state,reaction,moving:false};return t.state;}
+  if(reaction==="cooldown"){t.state={...t.state,reaction,moving:false,attackStartedTick:undefined};return t.state;}
   const recovering=reaction==="recover",goal=recovering?base:target;
   if(!goal||!finite(goal))return t.state;
   let remaining=(recovering?cfg.returnMps:cfg.speedMps)*ticks/TIME_SCALE;

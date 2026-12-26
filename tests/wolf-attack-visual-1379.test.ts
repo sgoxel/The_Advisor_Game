@@ -3,6 +3,8 @@ import test from "node:test";
 import {createHash} from "node:crypto";
 import {wolfAttackModel,wolfAttackCacheSize,wolfAttackPoseForState,WOLF_ATTACK_POSES,WOLF_ATTACK_CYCLE_TICKS} from "../src/wolf-attack-visual.ts";
 import {wildWolfModel} from "../src/wild-wolf-model.ts";
+import {createWildlifePlayerProximity,WOLF_ATTACK_WINDOW_TICKS,WOLF_ATTACK_COOLDOWN_TICKS,type WildlifeReactionContext} from "../src/wildlife-player-proximity.ts";
+import {enuToPosition,greatCircleDistance,type CanonicalPosition} from "../src/planet.ts";
 const digest=(m:ReturnType<typeof wildWolfModel>)=>createHash("sha256").update(Buffer.from(m.positions.buffer)).update(Buffer.from(m.colors.buffer)).digest("hex");
 const old={
  hero:["0acd1a3ca3d69379af87180dd25305c0e73e26563980258a55f33dcfc59b1987","78e7e0b3c5c60bf73525c04b11195c526c06f14d9122f7d078291160473441ca","86435dd781aa4076ee5563bb429eb39f69b70eb281186645575ea11b956829e5","42ff123bf87dc37b7d600c10b49cf24ba35f9aa531e7a72343ab1bd154a8794a","31f627330078f04afdaac5fb32bba450f233f2fb6a3d776221cb11f3995271d0","5605dde775f9de58a20a9ee02e3f50bb48755c400c69c6f14a0415cbd9c9cc86"],
@@ -14,8 +16,8 @@ test("explicit actual attack gate, repeats only while authorized and preserves l
   const seq=Array.from({length:WOLF_ATTACK_CYCLE_TICKS},(_,t)=>wolfAttackPoseForState("hero","attack",true,t));
   assert.deepEqual([...new Set(seq)],WOLF_ATTACK_POSES);
   for(let t=0;t<100;t++){
-    assert.equal(wolfAttackPoseForState("hero","attack",true,t),seq[t%seq.length]);
-    assert.equal(wolfAttackPoseForState("hero","pursue",true,t),seq[t%seq.length]);
+    assert.equal(wolfAttackPoseForState("hero","attack",true,t),seq[t]);
+    assert.equal(wolfAttackPoseForState("hero","pursue",true,t),undefined);
     for(const a of ["rest","watch","roam","return","recover"])assert.equal(wolfAttackPoseForState("hero",a,true,t),undefined);
     assert.equal(wolfAttackPoseForState("hero","pursue",false,t),undefined);
     assert.equal(wolfAttackPoseForState("close","attack",true,t),undefined);
@@ -75,4 +77,30 @@ test("actual jaw hinge and all four canine roots remain inside their parent geom
    }
   }
  }
+});
+
+test("native accepted attack timestamps drive exactly one animation per contact; cooldown and hit events unchanged",()=>{
+ const anchor:CanonicalPosition={lon:0,lat:0,elevation:10},target=enuToPosition({east:1,north:0,up:0},anchor);
+ const events:number[]=[],controller=createWildlifePlayerProximity(e=>events.push(e.tick));
+ const ctx:WildlifeReactionContext={player:target,step:(_,from,to)=>({...to,elevation:from.elevation}),contact:()=>true};
+ assert.equal(WOLF_ATTACK_WINDOW_TICKS,11);assert.equal(WOLF_ATTACK_COOLDOWN_TICKS,58);
+ const poses=new Set<string>();let first:CanonicalPosition|undefined;
+ for(let tick=0;tick<1+2*(WOLF_ATTACK_WINDOW_TICKS+WOLF_ATTACK_COOLDOWN_TICKS);tick++){
+  const r=controller.resolve("wolf","native-wolf/1",anchor,tick,ctx)!;
+  if(r.reaction==="attack"){
+   assert.equal(r.attackStartedTick,events.at(-1));assert.equal(r.moving,false);
+   const pose=wolfAttackPoseForState("hero",r.reaction,true,tick-r.attackStartedTick!);assert(pose);
+   if(events.length===1){poses.add(pose);first??=r.position;assert.deepEqual(r.position,first);}
+  }else{
+   assert.equal(r.attackStartedTick,undefined);
+   assert.equal(wolfAttackPoseForState("hero",r.reaction,true,tick),undefined);
+   if(events.length===1&&first)assert.deepEqual(r.position,first);
+  }
+ }
+ assert.deepEqual([...poses],WOLF_ATTACK_POSES);
+ assert.deepEqual(events,[1,1+WOLF_ATTACK_WINDOW_TICKS+WOLF_ATTACK_COOLDOWN_TICKS]);
+ assert.equal(controller.evidence().attacks,2);assert(greatCircleDistance(anchor,first!)<=.162);
+ const cleared=controller.resolve("wolf","native-wolf/1",anchor,200);assert(cleared?.reaction==="recover");assert.equal(cleared.attackStartedTick,undefined);
+ const blocked=createWildlifePlayerProximity(()=>{throw Error("blocked contact must not attack");});
+ assert.equal(blocked.resolve("wolf","blocked",anchor,0,{...ctx,step:()=>undefined,contact:()=>false}),undefined);
 });
