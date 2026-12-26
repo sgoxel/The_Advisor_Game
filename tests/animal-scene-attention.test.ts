@@ -1,0 +1,23 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createSceneAnimalAttention} from "../src/animal-scene-attention.ts";
+import {enuToPosition} from "../src/planet.ts";
+test("actual roster causes gaze only within native admitted LOS and owner epoch",()=>{
+ const manager=createSceneAnimalAttention(),owner={},base={lon:.1,lat:.2,elevation:30};
+ const target={id:"actual-npc",kind:"npc" as const,position:enuToPosition({east:3,north:4,up:0},base)};
+ const behind={id:"behind-player",kind:"player" as const,position:enuToPosition({east:0,north:-2,up:0},base)};
+ let reads=0;
+ const visible=()=>{reads++;return true;};
+ manager.update(owner,0,[target,behind],visible);
+ manager.resolve(owner,0,"wolf","wolf-1",base,0,.68,17);
+ manager.update(owner,200,[target,behind],visible);
+ const yaw=manager.resolve(owner,200,"wolf","wolf-1",base,0,.68,17);
+ assert(yaw!==undefined&&yaw>0&&yaw<1.1);
+ const sampled=reads;
+ assert.equal(manager.resolve(owner,210,"wolf","wolf-1",base,0,.68,17),yaw);
+ assert.equal(reads,sampled);
+ manager.update(owner,400,[target,behind],()=>false);
+ assert.equal(manager.resolve(owner,400,"wolf","wolf-1",base,0,.68,17),undefined);
+ manager.update({},600,[target],visible);
+ assert.equal(manager.resolve(owner,600,"wolf","wolf-1",base,0,.68,17),undefined);
+});

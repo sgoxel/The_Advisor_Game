@@ -1,6 +1,6 @@
 import * as pc from "playcanvas";
 import { enuToPosition, type CanonicalPosition } from "./planet.ts";
-import { wildWolfModel, wolfPoseForState, type WolfPose, type WolfTier, type WolfVisualState } from "./wild-wolf-model.ts";
+import { wildWolfModel, wolfPoseForState, type WolfPose, type WolfTier, type WolfVisualState, type WolfGazeResolver } from "./wild-wolf-model.ts";
 
 import {wolfAttackModel,wolfAttackPoseForState,type WolfAttackPose} from "./wolf-attack-visual.ts";
 
@@ -52,7 +52,7 @@ export function createWildWolfPreview(app: pc.AppBase, parent: pc.Entity, projec
   }
   app.once("destroy", dispose);
   return {
-    update(states: readonly WolfState[], tick: number, tier: WolfTier, focused: boolean) {
+    update(states: readonly WolfState[], tick: number, tier: WolfTier, focused: boolean, gaze?:WolfGazeResolver) {
       if (disposed) return [];
       if (!focused) { clear(); return []; }
       const current = new Set(states.map(w => w.code));
@@ -62,7 +62,11 @@ export function createWildWolfPreview(app: pc.AppBase, parent: pc.Entity, projec
         const ahead = project(enuToPosition({ east: Math.sin(state.bearing), north: Math.cos(state.bearing), up: 0 }, state.position));
         const yaw = Math.atan2(ahead.x - pos.x, ahead.z - pos.z) * 180 / Math.PI;
         const attack=state.attackStartedTick===undefined?undefined:wolfAttackPoseForState(tier,state.action,true,tick-state.attackStartedTick);
-        const pose = attack??wolfPoseForState(state, tick), key = `${tier}/${pose}`;
+        // Only the authorized native contact key takes precedence; neither
+        // asynchronous idle nor a gaze callback can create an attack.
+        const targetYaw=!attack&&tier==="hero"&&(state.action==="rest"||state.action==="watch")
+          ?gaze?.(state.code,state.position,state.bearing):undefined;
+        const pose = attack??(targetYaw===undefined?wolfPoseForState(state, tick,tier):wolfPoseForState(state,tick,tier,targetYaw)), key = `${tier}/${pose}`;
         let item = entities.get(state.code);
         if (!item) {
           const entity = new pc.Entity(state.code),mesh=meshFor(tier,pose),instance=new pc.MeshInstance(mesh,material);

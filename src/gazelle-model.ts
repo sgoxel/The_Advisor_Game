@@ -12,7 +12,22 @@ export function gazelleWalkPose(distanceM: number): GazelleWalkPose {
 export type GazelleTier = "hero" | "close";
 type Point = readonly [number, number, number];
 
-export function gazelleModel(tier: GazelleTier, pose: GazellePose) {
+/** Optional visual-only rigid/weighted part transforms for standing idle.
+ * Degrees are exact curve channels; positive yaw rotates +Z towards +X. */
+export type GazelleVisualAngles=Readonly<{headYaw:number;headPitch:number;earLeft:number;earRight:number;tailYaw:number;forageDipM?:number}>;
+const deg=(n:number)=>n*Math.PI/180;
+const limit=(n:number,max:number)=>Number.isFinite(n)?Math.max(-max,Math.min(max,n)):0;
+function yawAt([x,y,z]:Point,pivot:Point,radians:number):Point{
+ if(radians===0)return [x,y,z];const a=x-pivot[0],b=z-pivot[2],c=Math.cos(radians),s=Math.sin(radians);return [pivot[0]+a*c+b*s,y,pivot[2]-a*s+b*c];
+}
+function pitchAt([x,y,z]:Point,pivot:Point,radians:number):Point{
+ if(radians===0)return [x,y,z];const a=y-pivot[1],b=z-pivot[2],c=Math.cos(radians),s=Math.sin(radians);return [x,pivot[1]+a*c+b*s,pivot[2]-a*s+b*c];
+}
+export function gazelleModel(tier: GazelleTier, pose: GazellePose, visual?:GazelleVisualAngles) {
+  // Only explicitly supplied forage motion can alter the existing grazing mesh.
+  // A generic rest/gaze visual must never lower a walking or resting animal.
+  const forage=pose==="graze"&&tier==="hero"&&visual&&Number.isFinite(visual.forageDipM)?Math.max(0,Math.min(.055,visual.forageDipM!)):undefined;
+  const idle=(pose==="upright"||forage!==undefined)&&tier==="hero"&&visual?{headYaw:limit(visual.headYaw,forage===undefined?45:5),headPitch:limit(visual.headPitch,2.1),earLeft:limit(visual.earLeft,4),earRight:limit(visual.earRight,3.7),tailYaw:limit(visual.tailYaw,19.8)}:undefined;
   const positions: number[] = [], colors: number[] = [], sides = tier === "hero" ? 8 : 5;
   const tri = (a: Point, b: Point, c: Point, color: number) => {
     for (const p of [a,b,c]) {
@@ -52,7 +67,9 @@ export function gazelleModel(tier: GazelleTier, pose: GazellePose) {
   };
   tube([[[0,.665,-.51],.075,.085],[[0,.68,-.40],.135,.128],[[0,.69,-.20],.118,.141],
     [[0,.70,.12],.124,.154],[[0,.704,.35],.126,.137],[[0,.716,.43],.071,.077]],sides,0,bodyProfile);
-  tube([[[0,.70,-.46],.035,.026],[[0,.63,-.56],.022,.022],[[0,.58,-.61],.008,.008]],5,2);
+  const tailPivot:Point=[0,.70,-.46];
+  const tailTransform=idle&&idle.tailYaw!==0?(p:Point)=>yawAt(p,tailPivot,deg(idle.tailYaw*Math.max(0,Math.min(1,(-.495-p[2])/.075)))):undefined;
+  tube([[[0,.70,-.46],.035,.026],[[0,.63,-.56],.022,.022],[[0,.58,-.61],.008,.008]],5,2,undefined,tailTransform);
   const walkFrame = pose === "upright" || pose === "graze" ? -1 : gazelleWalkPoses.indexOf(pose);
   for (const side of [-1,1]) {
     const x=side*.104;
@@ -74,7 +91,13 @@ export function gazelleModel(tier: GazelleTier, pose: GazellePose) {
   const neckBase=.38, neckHeight=.737, angle=pose==="graze" ? -1.95 : 0;
   const headTransform = ([x,y,z]: Point): Point => {
     const dy=y-neckHeight, dz=z-neckBase;
-    return [x,neckHeight+dy*Math.cos(angle)+dz*Math.sin(angle)-(pose==="graze" ? .21*Math.max(0,Math.min(1,(y-.76)/.22)) : 0),neckBase-dy*Math.sin(angle)+dz*Math.cos(angle)];
+    const base:Point=[x,neckHeight+dy*Math.cos(angle)+dz*Math.sin(angle)-(pose==="graze" ? .21*Math.max(0,Math.min(1,(y-.76)/.22)) : 0),neckBase-dy*Math.sin(angle)+dz*Math.cos(angle)];
+    if(!idle||(!idle.headYaw&&!idle.headPitch&&!forage))return base;
+    // Keep the overlapping neck base anchored in the torso. All upper neck,
+    // muzzle, horn and ear parts share a smooth continuous visual transform.
+    const k=Math.max(0,Math.min(1,(y-.82)/.10)),weight=k*k*(3-2*k),pivot:Point=[0,neckHeight,neckBase];
+    const moved=yawAt(pitchAt(base,pivot,deg(idle.headPitch*weight)),pivot,deg(idle.headYaw*weight));
+    return forage===undefined?moved:[moved[0],moved[1]-forage*weight,moved[2]];
   };
   tube([[[0,.73,.36],.091,.087],[[0,.834,.425],.066,.061],[[0,.968,.49],.049,.053],
     [[0,1.015,.556],.049,.050]],sides,0,undefined,headTransform);
@@ -82,8 +105,10 @@ export function gazelleModel(tier: GazelleTier, pose: GazellePose) {
     [[0,.971,.711],.031,.034]],sides,1,i=>i===Math.floor(sides/2)?0:1,headTransform);
   tube([[[0,.970,.703],.028,.032],[[0,.969,.725],.022,.026]],6,3,undefined,headTransform);
   for(const side of [-1,1]){
+    const earPivot:Point=[side*.035,1.056,.527],earYaw=idle?(side<0?idle.earLeft:idle.earRight):0;
+    const earTransform=earYaw?(p:Point)=>headTransform(yawAt(p,earPivot,deg(earYaw*Math.max(0,Math.min(1,(Math.abs(p[0])-.06)/.045))))):headTransform;
     tube([[[side*.035,1.056,.527],.024,.025],[[side*.096,1.077,.461],.026,.019],
-      [[side*.147,1.091,.404],.004,.005]],5,4,undefined,headTransform);
+      [[side*.147,1.091,.404],.004,.005]],5,4,undefined,earTransform);
     tube([[[side*.04,1.073,.533],.020,.020],[[side*.055,1.163,.485],.015,.014],
       [[side*.068,1.260,.475],.010,.009],[[side*.077,1.31,.510],.002,.002]],5,3,undefined,headTransform);
     tube([[[side*.046,1.033,.582],.019,.021],[[side*.061,1.019,.606],.017,.012],

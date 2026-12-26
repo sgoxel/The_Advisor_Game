@@ -82,6 +82,6 @@ export function createWildDuckScene(app:pc.AppBase,parent:pc.Entity,frame:LocalR
       const carried = raft && movement.get(raft.code);
       preview.update(raft,detail&&raft!==null,tick,tier,carried ? carried.actual??carried.walk.read() : undefined);
     },
-    evidence:()=>({tier,animals:preview.evidence().map(({code,position,action,bearing})=>({code,position,action,bearing}))}),
+    evidence:()=>({tier,visual:preview.visualEvidence(),animals:preview.evidence().map(({code,position,action,bearing,visualKey,entitySerial})=>({code,position,action,bearing,visualKey,entitySerial}))}),
   };
 }

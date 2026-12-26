@@ -1,0 +1,130 @@
+{
+  "schema": "advisor-corrected-original-dog-alert-curves-v1",
+  "issue": 1375,
+  "sourceRevision": "f5aff96be3fb719639fd4078abd12a752384456d",
+  "sourceBlob": "4bbbc8a334811105136826de911b69cf6bf84865",
+  "kind": "stationary-dog-visual-alert-head-orient-only",
+  "units": "degrees, seconds",
+  "rootTranslationM": [
+    0,
+    0,
+    0
+  ],
+  "legDeltasDeg": [
+    0,
+    0,
+    0,
+    0
+  ],
+  "gaitAuthority": false,
+  "worldPositionAuthority": false,
+  "locomotionPhaseReset": false,
+  "audio": false,
+  "nativePlacement": false,
+  "attentionTarget": {
+    "externalAlreadyClampedOnly": true,
+    "yawBoundsDeg": [
+      -28,
+      28
+    ],
+    "pitchUpBoundsDeg": [
+      -16,
+      12
+    ],
+    "blendSeconds": 0.22,
+    "returnSeconds": 0.3,
+    "blendInterpolation": "smoothstep01"
+  },
+  "alertPose": {
+    "durationSeconds": 1.1,
+    "timeUnits": "seconds (not normalized)",
+    "keys": [
+      {
+        "t": 0.0,
+        "headYawDegDelta": 0,
+        "headPitchUpDegDelta": 0,
+        "earLiftDeg": 0,
+        "tailLiftDeg": 0
+      },
+      {
+        "t": 0.18,
+        "headYawDegDelta": 0,
+        "headPitchUpDegDelta": 5.0,
+        "earLiftDeg": 4.0,
+        "tailLiftDeg": 3.0
+      },
+      {
+        "t": 0.34,
+        "headYawDegDelta": 0,
+        "headPitchUpDegDelta": 7.0,
+        "earLiftDeg": 6.0,
+        "tailLiftDeg": 5.0
+      },
+      {
+        "t": 0.5,
+        "headYawDegDelta": 0,
+        "headPitchUpDegDelta": 7.0,
+        "earLiftDeg": 5.0,
+        "tailLiftDeg": 4.0
+      },
+      {
+        "t": 0.68,
+        "headYawDegDelta": 0,
+        "headPitchUpDegDelta": 5.0,
+        "earLiftDeg": 4.0,
+        "tailLiftDeg": 3.0
+      },
+      {
+        "t": 0.9,
+        "headYawDegDelta": 0,
+        "headPitchUpDegDelta": 2.0,
+        "earLiftDeg": 1.5,
+        "tailLiftDeg": 1.0
+      },
+      {
+        "t": 1.1,
+        "headYawDegDelta": 0,
+        "headPitchUpDegDelta": 0,
+        "earLiftDeg": 0,
+        "tailLiftDeg": 0
+      }
+    ],
+    "interpolation": "each segment a+(b-a)*smoothstep01((t-ta)/(tb-ta)), clamp outside [0,1.10] to zero; derivative zero at each key, C1; pose does not trigger sound or decide events",
+    "neutralEndpoints": true,
+    "optionalChannels": [
+      "earLiftDeg",
+      "tailLiftDeg"
+    ],
+    "jaw": "omitted: public exact mesh does not expose jaw component/pivot"
+  },
+  "idleHeadOrient": {
+    "durationSeconds": 4.8,
+    "yawAmplitudeDeg": 3.0,
+    "pitchAmplitudeDeg": 1.5,
+    "phase01": "stable explicit local identity offset [0,1), no global gameplay randomness",
+    "yawRule": "3*sin(2*pi*frac(t/4.8+phase01))",
+    "pitchRule": "1.5*sin(2*pi*frac(t/4.8+phase01)+pi/2)",
+    "weight": 0.35,
+    "seam": "periodic C1; neutral only at zero visual weight, not necessarily loop seam"
+  },
+  "movingSuppression": "all alert and idle visual weights suppressed when locomotion/nonstationary state active; smooth fade to neutral over .20s, do not override existing gait. Optional speed weight = 1-smoothstep01((speedMps-.05)/.30); \u2265.35 m/s zero. Paws unchanged always.",
+  "composition": "externally supplied clamped attention yaw/pitch plus weighted idle head deltas (1-alertWeight)*0.35 and alert pose deltas, clamp combined yaw [-28,28] and pitch [-16,12], multiply stationary and externally controlled visual weight. Do not make gameplay/AI decisions; avoid abrupt target updates by supplied attention smoothstep.",
+  "integrationCaution": "Exact public domestic dog model has baked head geometry, ears and tail generation, no articulated jaw or named head/ear/tail pivots asserted. Only apply channels to explicit supported local visual transforms; omit optional if unsupported. Separate original bark audio not included. Numeric synthetic validation only.",
+  "validation": {
+    "alertSamples": 4404,
+    "alertMaxDeg": {
+      "headYawDegDelta": 0,
+      "headPitchUpDegDelta": 7.0,
+      "earLiftDeg": 6.0,
+      "tailLiftDeg": 5.0
+    },
+    "maxFiniteDifferenceDerivativeMismatchDegPerS": 0.00462945816186557,
+    "idleLoopValueSeamDeg": 2.220446049250313e-15,
+    "combinedSamples": 38480,
+    "combinedYawPitchAbsMaxDeg": [
+      28,
+      16
+    ],
+    "movingNeutralAboveMps": 0.35
+  }
+}

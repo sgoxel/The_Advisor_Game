@@ -1,0 +1,142 @@
+{
+  "schema": "advisor-corrected-original-idle-curves-v1",
+  "issue": 1374,
+  "sourceRevision": "f5aff96be3fb719639fd4078abd12a752384456d",
+  "sourceBlob": "9022e1331397db967205982c0b8c4549770be1d2",
+  "species": "gazelle",
+  "durationS": 7.5,
+  "units": "degrees",
+  "phaseUnits": "radians for term phase, dimensionless [0,1) for seed offset",
+  "phaseRule": "q = frac(timeSeconds / durationS + deterministicPerAnimalPhase01); phase belongs to visual idle only",
+  "harmonicRule": "sum ampDeg * sin(2*pi*harmonic*q + phaseRadians); periodic C1, derivative generally not zero at cycle seam",
+  "tailFlickRule": "u=(q-startNormalized)*durationS/durationS_flick; within 0<u<1, ampDeg*smoothstep01(2*u)*smoothstep01(2*(1-u))*sin(pi*u), zero outside; smoothstep01 clamps input to [0,1] before x*x*(3-2*x)",
+  "tailCombinedAbsoluteBoundDeg": 19.8,
+  "blendRule": "idleWeight = 1 - smoothstep01((speedMps-0.05)/0.30); multiply by visual idle state weight; suppress during graze, moving or other non-idle state; full neutral at zero; do not change existing locomotion phase",
+  "channels": {
+    "headYaw": {
+      "terms": [
+        {
+          "harmonic": 1,
+          "ampDeg": 4.0,
+          "phaseRadians": 0.0
+        },
+        {
+          "harmonic": 2,
+          "ampDeg": 1.2,
+          "phaseRadians": 0.35
+        },
+        {
+          "harmonic": 3,
+          "ampDeg": 0.3,
+          "phaseRadians": 1.1
+        }
+      ],
+      "absoluteBoundDeg": 5.5,
+      "requiresLocalVisualPivot": true
+    },
+    "headPitch": {
+      "terms": [
+        {
+          "harmonic": 1,
+          "ampDeg": 1.6,
+          "phaseRadians": 0.7
+        },
+        {
+          "harmonic": 3,
+          "ampDeg": 0.5,
+          "phaseRadians": 2.0
+        }
+      ],
+      "absoluteBoundDeg": 2.1,
+      "requiresLocalVisualPivot": true
+    },
+    "earLeft": {
+      "terms": [
+        {
+          "harmonic": 5,
+          "ampDeg": 2.8,
+          "phaseRadians": 0.2
+        },
+        {
+          "harmonic": 9,
+          "ampDeg": 1.2,
+          "phaseRadians": 1.4
+        }
+      ],
+      "absoluteBoundDeg": 4.0,
+      "requiresLocalVisualPivot": true
+    },
+    "earRight": {
+      "terms": [
+        {
+          "harmonic": 6,
+          "ampDeg": 2.6,
+          "phaseRadians": 0.9
+        },
+        {
+          "harmonic": 11,
+          "ampDeg": 1.1,
+          "phaseRadians": 2.2
+        }
+      ],
+      "absoluteBoundDeg": 3.7,
+      "requiresLocalVisualPivot": true
+    },
+    "tailSway": {
+      "terms": [
+        {
+          "harmonic": 2,
+          "ampDeg": 3.0,
+          "phaseRadians": 0.4
+        },
+        {
+          "harmonic": 3,
+          "ampDeg": 0.8,
+          "phaseRadians": 1.5
+        }
+      ],
+      "absoluteBoundDeg": 3.8,
+      "requiresLocalVisualPivot": true
+    },
+    "tailFlick": {
+      "amplitudeDeg": 16.0,
+      "durationS": 0.55,
+      "startNormalized": 0.62,
+      "absoluteBoundDeg": 16.0,
+      "requiresLocalVisualPivot": true
+    }
+  },
+  "rootDisplacementM": [
+    0,
+    0,
+    0
+  ],
+  "legDeltasDeg": [
+    0,
+    0,
+    0,
+    0
+  ],
+  "gaitAuthority": false,
+  "worldPositionAuthority": false,
+  "nativePlacement": false,
+  "noAudio": true,
+  "integrationCaution": "Exact public gazelleModel(tier, pose) has upright/graze/walk poses and baked head transform; no existing articulated named pivots asserted. Tail tube and ears exist as baked mesh, only enable corresponding visual channels when explicit local part transform support is added, or omit. Keep all four hoof soles fixed, no root translation. Numeric synthetic test only, no runtime or native claim.",
+  "validation": {
+    "sampledOffsets": 5,
+    "samplesPerChannelPerOffset": 1501,
+    "worstLoopValueDifferenceDeg": 2.531308496145357e-14,
+    "worstLoopDerivativeDifferenceDegPerS": 5.773159728050814e-10,
+    "sampledMaxAbsoluteDeg": {
+      "headYaw": 4.979887797845699,
+      "headPitch": 1.5221215216096131,
+      "earLeft": 3.988211974772075,
+      "earRight": 3.6873728811919415,
+      "tailSway": 3.796712995101587,
+      "tailFlick": 16.0
+    },
+    "sampledTailCombinedMaxDeg": 18.86991717310703,
+    "flickBoundaryZeroAndSmooth": true,
+    "movingBlendNeutralAtAndAboveMps": 0.35
+  }
+}

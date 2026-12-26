@@ -1,6 +1,22 @@
 /** Original compact grey pigeon. Dimensions are metres, +Z is forward, y=0 is foot contact. */
 export type PigeonTier="hero"|"close";
 export type PigeonPose="perch"|"up"|"level"|"down"|"brake";
+export const PIGEON_PERCH_KEYS=["perch-look-left","perch-centre","perch-look-right","perch-settle-left","perch-settle-right"] as const;
+export type PigeonPerchKey=typeof PIGEON_PERCH_KEYS[number];
+export type PigeonVisualPose=PigeonPose|PigeonPerchKey;
+const perchCycle=["perch-centre","perch-look-left","perch-centre","perch-settle-right","perch-look-right","perch-centre","perch-settle-left","perch-centre"] as const;
+export function pigeonPerchVisual(tier:PigeonTier,code:string,tick:number,near:boolean,clockwiseGazeRad?:number):PigeonVisualPose{
+  if(tier!=="hero"||!near||!code||!Number.isSafeInteger(tick)||tick<0)return "perch";
+  // Native +Z model yaw = pi - compass heading: positive local yaw
+  // therefore turns to anatomical/world left, opposite clockwise bearing.
+  if(clockwiseGazeRad!==undefined&&Number.isFinite(clockwiseGazeRad)){
+    return clockwiseGazeRad>.12?"perch-look-right":clockwiseGazeRad<-.12?"perch-look-left":"perch-centre";
+  }
+  let h=2166136261;for(let i=0;i<code.length;i++)h=Math.imul(h^code.charCodeAt(i),16777619);
+  return perchCycle[(Math.floor(tick/(8+((h>>>8)%5)))+((h>>>16)&7))%perchCycle.length];
+}
+function smooth(v:number){const t=Math.max(0,Math.min(1,v));return t*t*(3-2*t);}
+
 type P=readonly [number,number,number];
 type RGB=readonly [number,number,number];
 const gray:RGB=[122,137,150],slate:RGB=[90,103,120],light:RGB=[158,169,176],dark:RGB=[57,64,75],
@@ -8,7 +24,8 @@ const gray:RGB=[122,137,150],slate:RGB=[90,103,120],light:RGB=[158,169,176],dark
   red:RGB=[151,73,80],iris:RGB=[224,140,68],pupil:RGB=[29,26,28];
 const mix=(a:P,b:P,t:number):P=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
 
-export function pigeonModel(tier:PigeonTier,pose:PigeonPose){
+export function pigeonModel(tier:PigeonTier,visualPose:PigeonVisualPose){
+  const isIdle=visualPose.startsWith("perch-"),pose=isIdle?"perch":visualPose;
   const p:number[]=[],colors:number[]=[],hero=tier==="hero",standing=pose==="perch",
     legs=standing||pose==="brake",segments=hero?8:6,rows=hero?4:3;
   function face(a:P,b:P,c:P,col:RGB) {
@@ -84,6 +101,23 @@ export function pigeonModel(tier:PigeonTier,pose:PigeonPose){
       oval([side*.027,.009,.035],[.012,.009,.024],red,0,side*.15,5,3);
       if(hero)for(let i=-1;i<=1;i++)
         oval([side*.027+i*.007,.005,.051],[.0035,.005,.014],red,0,i*.35,4,3);
+    }
+  }
+  if(hero&&isIdle){
+    const look=visualPose==="perch-look-left"?1:visualPose==="perch-look-right"?-1:0;
+    const wing=visualPose==="perch-settle-left"?1:visualPose==="perch-settle-right"?-1:0;
+    for(let i=0;i<p.length;i+=3){
+      const x=p[i],y=p[i+1],z=p[i+2];
+      if(y<=.08)continue; // exact stock leg/contact plane
+      const neck=smooth((y-.135)/.067)*smooth((z-.025)/.055);
+      const chest=smooth((y-.08)/.055)*smooth((.195-y)/.045)*smooth((z+.13)/.08)*smooth((.085-z)/.055);
+      const shoulder=smooth((Math.abs(x)-.035)/.025)*smooth((y-.082)/.045)*smooth((.19-y)/.04)*
+        smooth((z+.16)/.065)*smooth((.025-z)/.06);
+      const settle=(wing*x>0?shoulder:0);
+      const a=look*.24*neck,c=Math.cos(a),s=Math.sin(a),d=z-.067;
+      p[i]=c*x+s*d-settle*wing*.002;
+      p[i+1]=y+chest*(wing ? .0015 : look ? .001 : .003)+settle*.0045;
+      p[i+2]=.067-s*x+c*d-settle*.002;
     }
   }
   return {positions:new Float32Array(p),colors:new Uint8Array(colors),triangles:p.length/9};

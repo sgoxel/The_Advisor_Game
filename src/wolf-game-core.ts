@@ -1,5 +1,5 @@
 import type {WildlifeReactionResolver,WildlifeReactionState} from "./wildlife-player-proximity.ts";
-import type {WolfVisualState} from "./wild-wolf-model.ts";
+import type {WolfVisualState,WolfGazeResolver} from "./wild-wolf-model.ts";
 import {PRIMITIVE_TRIANGLES,SEMANTIC_POSITION,type AppBase,type Entity,type Mesh} from "playcanvas";
 import {readBuildInfo} from "./build-info.ts";
 import {WORLD_FOUNDATION_VERSION,WORLD_SEED} from "./config.ts";
@@ -68,7 +68,7 @@ export function createWolfGameCore(input:WolfBootInput,controller:WolfController
       try{return controller.acceptNative(ticket,{...data,workerRevision:{...revision,seed:workerSeed??""}},now)}
       finally{transport.maxNativeReducerMs=Math.max(transport.maxNativeReducerMs,performance.now()-started)}
     },
-    paint(enabled:boolean,x:number,z:number,halfHeightM:number,tick:number,terrainReady:(tile:Tile)=>boolean,focus?:WolfFocusCamera,react?:WildlifeReactionResolver){
+    paint(enabled:boolean,x:number,z:number,halfHeightM:number,tick:number,terrainReady:(tile:Tile)=>boolean,focus?:WolfFocusCamera,react?:WildlifeReactionResolver,gaze?:WolfGazeResolver){
       controller.stepFocus(tick,focus);
       if(!scene&&!controller.diagnostic().registered)return;
       const draw=controller.view(tick,{focus:sourceToLonLat(x,z),halfHeightM,enabled});
@@ -84,9 +84,9 @@ export function createWolfGameCore(input:WolfBootInput,controller:WolfController
       if(animals.length&&!scene)scene=createWildWolfPreview(app,parent,p=>{
         const s=lonLatToSource(p.lon,p.lat);return frame.sourceToRender(s.x,s.z,p.elevation);
       },1/SCALE);
-      const rendered=scene?.update(animals,tick,draw.tier,enabled)??[];
+      const rendered=scene?.update(animals,tick,draw.tier,enabled,gaze)??[];
       last={tick,tier:draw.tier,draws:rendered.length,animals};visualRows=rendered;
     },
-    evidence:()=>({mode,admission:status,...last,animals:last.animals.map((animal,i)=>({...animal,visualPose:visualRows[i]?.pose})),transport:{...transport},controller:controller.diagnostic()}),
+    evidence:()=>({mode,admission:status,...last,animals:last.animals.map((animal,i)=>({...animal,visualPose:visualRows[i]?.pose})),renderedPoses:visualRows,transport:{...transport},controller:controller.diagnostic()}),
   };
 }

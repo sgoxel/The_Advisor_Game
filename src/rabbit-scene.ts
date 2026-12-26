@@ -2,7 +2,8 @@ import type {WildlifeReactionResolver,WildlifeReactionState} from "./wildlife-pl
 import * as pc from "playcanvas";
 import { parseGlb, type AssetMesh } from "./asset-meshes.ts";
 import { CANONICAL_METRES_PER_SOURCE_UNIT, greatCircleDistance, lonLatToSource, sourceToLonLat, wrapSourceX, type LonLat } from "./planet.ts";
-import { RABBIT_POSES, rabbitPoseMesh, type RabbitPose } from "./rabbit-pose.ts";
+import { RABBIT_POSES } from "./rabbit-pose.ts";
+import { RABBIT_HERO_VISUAL_POSES, rabbitVisualMesh, rabbitVisualPoseForState, rabbitVisualBase, type RabbitVisualPose } from "./rabbit-idle-visual.ts";
 import {certifiedKerranRabbitFocusRoute,hasKerranRabbitFocusRoute,rabbitForageStateAt,rabbitStateOnCertifiedRoute,type RabbitForageState} from "./rabbit-forage-state.ts";
 import type {Rabbit} from "./rabbit-warren.ts";
 import { createRabbitSceneQuery, RABBIT_VISIBLE_LIMIT } from "./rabbit-scene-query.ts";
@@ -12,6 +13,8 @@ import {inFocusAdmissionArea,type FocusFootprint} from "./focus-locomotion.ts";
 import {trackRabbitForage} from "./rabbit-forage-focus.ts";
 
 type Observation=Readonly<{x:number;z:number;shape:Omit<FocusFootprint,"origin">}>;
+/** Caller provides a current, authoritative real-player/NPC LOS target, relative to native heading. */
+export type RabbitGazeResolver=(rabbit:Readonly<RabbitForageState>)=>number|undefined;
 type Carry=Readonly<{origin:{x:number;z:number};walk:ReturnType<typeof trackRabbitForage>}>;
 const metre=CANONICAL_METRES_PER_SOURCE_UNIT;
 const project=(p:{x:number;z:number},origin:{x:number;z:number})=>({
@@ -74,34 +77,42 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
   material.specular = new pc.Color(.02, .02, .02);
   material.cull = pc.CULLFACE_BACK;
   material.update();
-  const format = pc.VertexFormat.getDefaultInstancingFormat(device),
-    poses = Object.fromEntries(RABBIT_POSES.map(pose => {
-      const matrices = new Float32Array(RABBIT_VISIBLE_LIMIT * 16),
-        buffer = new pc.VertexBuffer(device, format, RABBIT_VISIBLE_LIMIT, { usage: pc.BUFFER_DYNAMIC, data: matrices }),
-        meshFor = (level: Tier, model: AssetMesh) => {
-          const mesh = geometryFromAsset(device, rabbitPoseMesh(model, pose)),
-            entity = new pc.Entity(`Rabbits · ${level} · ${pose}`),
-            instance = new pc.MeshInstance(mesh, material);
-          instance.setInstancing(buffer, false);
-          entity.addComponent("render", { meshInstances: [instance], layers: [pc.LAYERID_WORLD],
-            castShadows: false, receiveShadows: true });
-          entity.enabled = false;
-          root.addChild(entity);
-          return { mesh, instance, entity, triangles: model.triangles };
-        };
-      return [pose, { matrices, buffer, count: 0, tiers: { hero: meshFor("hero", cpu[0]), close: meshFor("close", cpu[1]) } }] as const;
-    })) as Record<RabbitPose, {
-      matrices: Float32Array; buffer: pc.VertexBuffer; count: number;
-      tiers: Record<Tier, { mesh: pc.Mesh; instance: pc.MeshInstance; entity: pc.Entity; triangles: number }>;
-    }>,
-    query = createRabbitSceneQuery(seededRabbitWarrenAt, schedule);
+  const format = pc.VertexFormat.getDefaultInstancingFormat(device);
+  type MeshTier = { mesh: pc.Mesh; instance: pc.MeshInstance; entity: pc.Entity; triangles: number };
+  type PoseBatch = { matrices: Float32Array; buffer: pc.VertexBuffer; count: number;
+    tiers: {hero:MeshTier;close?:MeshTier} };
+  const poses: Partial<Record<RabbitVisualPose,PoseBatch>> = {};
+  function batchFor(pose:RabbitVisualPose) {
+    const existing=poses[pose];
+    if(existing)return existing;
+    const matrices = new Float32Array(RABBIT_VISIBLE_LIMIT * 16),
+      buffer = new pc.VertexBuffer(device, format, RABBIT_VISIBLE_LIMIT, { usage: pc.BUFFER_DYNAMIC, data: matrices });
+    function meshFor(level:Tier,model:AssetMesh):MeshTier {
+      const mesh = geometryFromAsset(device, rabbitVisualMesh(model, pose)),
+        entity = new pc.Entity(`Rabbits · ${level} · ${pose}`),
+        instance = new pc.MeshInstance(mesh, material);
+      instance.setInstancing(buffer, false);
+      entity.addComponent("render", { meshInstances: [instance], layers: [pc.LAYERID_WORLD],
+        castShadows: false, receiveShadows: true });
+      entity.enabled = false;
+      root.addChild(entity);
+      return { mesh, instance, entity, triangles:model.triangles };
+    }
+    // The two legacy batches retain both tiers. The five additional keys
+    // are created only on first actual hero admission; no close variants.
+    const hero=meshFor("hero",cpu[0]);
+    const close=pose==="rest"||pose==="forage"?meshFor("close",cpu[1]):undefined;
+    return poses[pose]={matrices,buffer,count:0,tiers:{hero,close}};
+  }
+  for(const pose of RABBIT_POSES)batchFor(pose);
+  const query = createRabbitSceneQuery(seededRabbitWarrenAt, schedule);
   root.enabled = false;
   parent.addChild(root);
   const matrix = new pc.Mat4(), position = new pc.Vec3(), rotation = new pc.Quat(),
     scale = new pc.Vec3(elevationToRenderY(1), elevationToRenderY(1), elevationToRenderY(1));
   let focus: LonLat | null = null, visible: readonly RabbitForageState[] = [], previousRevision = -1,
     rebase = -1, tier: Tier = "close", tick = -1, disposed = false,
-    actions: readonly RabbitPose[] = [], extraSignature="";
+    actions: readonly RabbitVisualPose[] = [], extraSignature="";
   const kFocus=animalFocusPreview&&hasKerranRabbitFocusRoute;
   let previousCamera:Observation|undefined,movementTick=0;
   const movement=new Map<string,Carry>();
@@ -118,8 +129,9 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
     disposed = true;
     query.request(null);
     root.destroy();
-    for (const batch of Object.values(poses)) {
-      for (const { mesh } of Object.values(batch.tiers)) mesh.destroy();
+    for (const pose of RABBIT_HERO_VISUAL_POSES) {
+      const batch=poses[pose];if(!batch)continue;
+      batch.tiers.hero.mesh.destroy();batch.tiers.close?.mesh.destroy();
       batch.buffer.destroy();
     }
     material.destroy();
@@ -127,7 +139,7 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
   return {
     clearFocus(tick:number){advance(tick);},
     update(enabled: boolean, sourceX: number, sourceZ: number, halfHeightM: number, fantasyTick: number,
-      supplemental:readonly Rabbit[]=[],observed?:Observation,react?:WildlifeReactionResolver) {
+      supplemental:readonly Rabbit[]=[],observed?:Observation,react?:WildlifeReactionResolver,gaze?:RabbitGazeResolver) {
       if (disposed) return;
       const camera=kFocus?observed:undefined;
       advance(fantasyTick,camera);
@@ -169,7 +181,11 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
           .map(r=>({r,d:greatCircleDistance(r.position,point)})).filter(q=>q.d<=90)
           .sort((a,b)=>a.d-b.d||a.r.code.localeCompare(b.r.code)).slice(0,RABBIT_VISIBLE_LIMIT).map(q=>q.r);
       if(!enabled){visible=[];actions=[];root.enabled=false;tick=-1;return;}
-      const next = current.map(rabbit=>rabbit.phase==="outbound"||rabbit.phase==="inbound"?"rest" as const:rabbit.action);
+      const next = current.map(rabbit=>{
+        const canAnimate=wanted==="hero"&&!reactions.has(rabbit.code)&&greatCircleDistance(point,rabbit.position)<20;
+        const relative=canAnimate&&rabbit.phase==="home"&&rabbit.action==="rest"?gaze?.(rabbit):undefined;
+        return rabbitVisualPoseForState(rabbit,tick,wanted,canAnimate,relative);
+      });
       const reactionVisual=current.map(r=>{const a=reactions.get(r.code);return a?`${r.code}/${a.reaction}/${a.moving}`:"";}).join("|");
       const sameVisual=!changed&&reactionVisual===previousReactionVisual&&current.length===visible.length&&current.every((r,i)=>{
         const p=visible[i];return p.code===r.code&&p.yaw===r.yaw&&p.position.lon===r.position.lon&&
@@ -181,32 +197,40 @@ export async function createRabbitScene(app: pc.AppBase, parent: pc.Entity, fram
       tier = wanted;
       previousRevision = query.revision;
       rebase = frame.stats.rebases;
-      for (const pose of RABBIT_POSES) poses[pose].count = 0;
+      for (const pose of RABBIT_HERO_VISUAL_POSES) {const batch=poses[pose];if(batch)batch.count=0;}
       for (const [i, rabbit] of visible.entries()) {
         const p = lonLatToSource(rabbit.position.lon, rabbit.position.lat),
           ground = frame.sourceToRender(p.x, p.z, rabbit.position.elevation);
         const r=reactions.get(rabbit.code),hop=r?.moving?Math.abs(Math.sin(r.travelledM*Math.PI/.48))*.10:0;
         position.set(ground.x, ground.y+elevationToRenderY(hop), ground.z);
         rotation.setFromEulerAngles(0,rabbit.yaw,0);
-        const batch = poses[actions[i]];
+        const batch = batchFor(actions[i]);
         batch.matrices.set(matrix.setTRS(position, rotation, scale).data, batch.count++ * 16);
       }
       root.enabled = visible.length > 0;
-      for (const batch of Object.values(poses)) {
+      for (const pose of RABBIT_HERO_VISUAL_POSES) {
+        const batch=poses[pose];if(!batch)continue;
         if (batch.count) batch.buffer.setData(batch.matrices);
-        for (const level of ["hero", "close"] as const) {
-          batch.tiers[level].entity.enabled = level === tier && batch.count > 0;
-          batch.tiers[level].instance.instancingCount = level === tier ? batch.count : 0;
+        const hero=tier==="hero"?batch.count:0,close=tier==="close"?batch.count:0;
+        batch.tiers.hero.entity.enabled=hero>0;
+        batch.tiers.hero.instance.instancingCount=hero;
+        if(batch.tiers.close){
+          batch.tiers.close.entity.enabled=close>0;
+          batch.tiers.close.instance.instancingCount=close;
         }
       }
     },
     evidence() {
-      return { tier, triangles: poses.rest.tiers[tier].triangles,
+      let rest=0,forage=0;
+      if(root.enabled)for(const pose of RABBIT_HERO_VISUAL_POSES){
+        const count=poses[pose]?.tiers[tier]?.instance.instancingCount??0;
+        if(rabbitVisualBase(pose)==="rest")rest+=count;else forage+=count;
+      }
+      return { tier, triangles: poses.rest!.tiers[tier]!.triangles,
         instances: root.enabled ? visible.length : 0,
-        renderedPoses: { rest: root.enabled ? poses.rest.tiers[tier].instance.instancingCount : 0,
-          forage: root.enabled ? poses.forage.tiers[tier].instance.instancingCount : 0 },
+        renderedPoses: {rest,forage},
         layer: pc.LAYERID_WORLD,
-        forageCertified:query.routesCertified, kFocusCertified:kFocus, rabbits:visible.map(r=>({...r,...reactions.get(r.code)?{reaction:reactions.get(r.code)!.reaction}:{}})) };
+        forageCertified:query.routesCertified, kFocusCertified:kFocus, rabbits:visible.map((r,i)=>({...r,visualPose:actions[i],...reactions.get(r.code)?{reaction:reactions.get(r.code)!.reaction}:{}})) };
     },
   };
 }

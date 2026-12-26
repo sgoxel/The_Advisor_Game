@@ -439,6 +439,10 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 ### SEED habitats, animals & behavior
 
+#### [WP-S010-009-005 - Add lightweight species-specific wildlife idle animation and short roaming](https://github.com/sgoxel/The_Advisor_Game/issues/1374)
+
+#### [WP-S010-009-006 - Give house dogs alert patrols and animals field-of-view attention](https://github.com/sgoxel/The_Advisor_Game/issues/1375)
+
 #### [WP-S010-009-007 - Animate wolf repeated leap and bite attacks](https://github.com/sgoxel/The_Advisor_Game/issues/1379)
 
 - WP-S010-009-001 — Research SEED-faithful fauna identity, habitats, legal behavior & 3D mobile LOD ([#547](https://github.com/sgoxel/The_Advisor_Game/issues/547))

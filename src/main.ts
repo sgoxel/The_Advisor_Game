@@ -1,4 +1,11 @@
 import {wolfSpareViewAllowed} from "./wolf-spare-admission.ts";
+import {requiredDogSceneTiles} from "./dog-scene-occupancy.ts";
+import {createInstalledRaisedDogSupport,raisedDogClearanceTiles,installedDogPatrolClear} from "./dog-installed-support.ts";
+import {surveyWarmDogTile} from "./dog-warm-survey.ts";
+import type {DogPresentationLane} from "./dog-owned-lane.ts";
+import {createSceneAnimalAttention,type SceneAttentionTarget} from "./animal-scene-attention.ts";
+import {createDogBarkAudio} from "./dog-bark-audio.ts";
+import {greatCircleDistance,type CanonicalPosition} from "./planet.ts";
 import {createWildlifePlayerProximity} from "./wildlife-player-proximity.ts";
 import {wildlifeNativeProximity} from "./wildlife-native-proximity.ts";
 import {fpsVillageWallPriority} from "./settlement-wall-fringe.ts";
@@ -4799,6 +4806,14 @@ async function start() {
     showInspectionHint(text);
     setTimeout(()=>{if(inspection===session&&inspectionHint?.textContent===text)showInspectionHint(previous===text?"":previous);},1200);
   });
+  const animalSceneAttention=createSceneAnimalAttention(),dogBarkAudio=createDogBarkAudio();
+  let attentionRosterAt=-Infinity,attentionRosterOwner:InspectionSession|undefined;
+  const raisedDogSupport=createInstalledRaisedDogSupport();
+  const patrolSupport=new WeakMap<DogPresentationLane,{session:InspectionSession;serials:string;at:number;clear:boolean}>();
+  const unlockDogBark=(event:Event)=>{void dogBarkAudio.unlock(event);};
+  window.addEventListener("pointerdown",unlockDogBark,true);
+  window.addEventListener("keydown",unlockDogBark,true);
+  app.once("destroy",()=>{window.removeEventListener("pointerdown",unlockDogBark,true);window.removeEventListener("keydown",unlockDogBark,true);dogBarkAudio.dispose();});
   let rabbitScene: Awaited<ReturnType<typeof createRabbitScene>> | undefined;
   let rabbitSceneRequested = false;
   let duckScene: ReturnType<typeof createWildDuckScene> | undefined;
@@ -6349,8 +6364,11 @@ async function start() {
     const proximity=inspection&&inspection.pose.grounded&&!deepSurfacePaused&&!document.hidden&&ready&&!residenceOpenDraw&&!currentCaveDraw(inspection.frame)?.open
       ? wildlifeNativeProximity(inspection.frame,inspection.native,inspection.pose):undefined;
     const react:import("./wildlife-player-proximity.ts").WildlifeReactionResolver=(species,code,base)=>wildlifeReaction.resolve(species,code,base,simulationTick,proximity);
+    const attentionSession=proximity?inspection:undefined,attentionNow=performance.now();
+    const actualGaze=(species:"gazelle"|"wolf"|"rabbit"|"bird",code:string,position:CanonicalPosition,bearingRad:number,ms=attentionNow)=>
+      animalSceneAttention.resolve(attentionSession,ms,species,code,position,bearingRad,species==="wolf"?.68:species==="rabbit"?.25:species==="bird"?.16:1.15,species==="wolf"?17:species==="rabbit"?9:species==="bird"?11:15);
     wolfGame?.paint(rabbitDetail,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,
-      tile=>tileCache.get(tile.key)?.entity.enabled===true,animalFocus,react);
+      tile=>tileCache.get(tile.key)?.entity.enabled===true,animalFocus,react,(code,position,bearing)=>actualGaze("wolf",code,position,bearing));
     if(ready&&!eagleRequested&&eagleAtlasProof){
       eagleRequested=true;
       void import("./highland-eagle-scene.ts").then(({createHighlandEagleScene,resolveFixedNativeAtlasEagle})=>{
@@ -6396,8 +6414,8 @@ async function start() {
         gazelleScene = createGazelleScene(app,flatRoot,renderFrame);
       }).catch(error => console.warn("Wild gazelles could not be displayed",error));
     }
-    gazelleScene?.update(gazelleDetail,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,gazelleFocus,react);
-    rabbitScene?.update(rabbitDetail,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,gazelleScene?.supplementalRabbits(),animalFocus,react);
+    gazelleScene?.update(gazelleDetail,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,gazelleFocus,react,actualGaze);
+    rabbitScene?.update(rabbitDetail,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,gazelleScene?.supplementalRabbits(),animalFocus,react,rabbit=>actualGaze("rabbit",rabbit.code,rabbit.position,(180-rabbit.yaw)*Math.PI/180));
     // Feed may observe a close view while it is being prepared, but scene
     // publication waits for normal terrain readiness and its presentation gate.
     dogGameFeed?.focus(animalView.x,animalView.z,!deepSurfacePaused&&projectionTransition<=.001?rabbitHalfHeightM:Infinity,simulationTick);
@@ -6415,7 +6433,41 @@ async function start() {
     if(dogScene){
       const scaled=Math.max(0,((now-clock.epoch)/1000)*TIME_SCALE);
       const fraction=evidenceTickPinned===undefined&&!animalFocusPreview?scaled-Math.floor(scaled):0;
-      dogScene.update(dogRoutes??emptyDogRoutes,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,fraction,dogFocus,rabbitDetail);
+      dogScene.update(dogRoutes??emptyDogRoutes,animalView.x,animalView.z,rabbitHalfHeightM,simulationTick,fraction,dogFocus,rabbitDetail,attentionSession?{
+        nowMs:attentionNow,resolve:q=>animalSceneAttention.prepare(attentionSession,attentionNow,
+          {...sourceToLonLat(q.source.x,q.source.z),elevation:q.feetElevationM},q.eyeElevationM-q.feetElevationM,q.rangeM),
+        patrolInstalled:receipt=>{
+          const session=attentionSession;
+          if(!session||inspection!==session||!dogGameFeed?.routes.includes(receipt)||!receipt.dog.lane.length)return false;
+          const tiles=requiredDogSceneTiles(receipt.dog.lane[0]);
+          if(tiles.length!==9)return false;
+          const rows=tiles.map(t=>tileCache.get(t.key));
+          if(rows.some((row,i)=>!row||row.tile.key!==tiles[i].key||row.kind!=="detail"||row.workerSeed!==WORLD_SEED||
+            !row.entity.enabled||!inspectionDetail?.get(row.tile.key,row.serial)))return false;
+          const raised=receipt.supportOffsetM>0;
+          if(raised&&(!layers.structures||rows.some(row=>{const structure=row!.entity.findByName("structures");return structure&&!structure.enabled;})))return false;
+          const clearanceTiles=raised?raisedDogClearanceTiles(receipt):tiles;
+          if(clearanceTiles.length<9||clearanceTiles.length>16)return false;
+          const clearanceRows=raised?clearanceTiles.map(t=>tileCache.get(t.key)):rows;
+          if(raised&&clearanceRows.some((row,i)=>!row||row.tile.key!==clearanceTiles[i].key||row.kind!=="detail"||row.workerSeed!==WORLD_SEED||
+            !row.entity.enabled||!inspectionDetail?.get(row.tile.key,row.serial)))return false;
+          const serials=clearanceRows.map(row=>`${row!.tile.key}/${row!.serial}`).join("/"),prior=patrolSupport.get(receipt);
+          if(prior?.session===session&&prior.serials===serials&&attentionNow-prior.at<200)return prior.clear;
+          if(raised&&!raisedDogSupport(receipt,session,attentionNow,rows.map(row=>row!),row=>{
+            const live=tileCache.get(row.tile.key);
+            return live?.serial===row.serial&&live.entity.enabled?surveyWarmDogTile(live,[receipt.dog.lane[0]]):null;
+          }))return false;
+          // No new terrain or path generation: confirm the same native, installed
+          // floor and swept clearance for every already-certified lane segment.
+          const clear=installedDogPatrolClear(receipt,session.frame,session.native,raised);
+          patrolSupport.set(receipt,{session,serials,at:attentionNow,clear});return clear;
+        },
+        onBark:event=>{if(proximity){
+          const dog={...sourceToLonLat(event.dog.source.x,event.dog.source.z),elevation:event.dog.feetElevationM};
+          dogBarkAudio.play(attentionNow,greatCircleDistance(proximity.player,dog),true);
+          debugLog.record("owned-dog-bark");
+        }}
+      }:undefined);
     }
     const duckHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       duckDetail = !deepSurfacePaused && ready && layers.nature && projectionTransition <= 0.001 && duckHalfHeightM < 80;
@@ -6435,7 +6487,7 @@ async function start() {
         pigeonScene = createPigeonScene(app, flatRoot, renderFrame);
       }).catch(error => console.warn("Settlement pigeons could not be displayed", error));
     }
-    pigeonScene?.update(pigeonDetail, animalView.x, animalView.z, pigeonHalfHeightM, simulationTick, pigeonFocus);
+    pigeonScene?.update(pigeonDetail, animalView.x, animalView.z, pigeonHalfHeightM, simulationTick, pigeonFocus,bird=>actualGaze("bird",bird.code,bird.position,bird.bearing));
     const frogHalfHeightM = view.halfHeight * CANONICAL_METRES_PER_SOURCE_UNIT,
       frogDetail = !deepSurfacePaused && ready && layers.nature && projectionTransition <= 0.001 && frogHalfHeightM < FROG_DETAIL_LIMIT_M;
     const frogFocus = frogHalfHeightM < FROG_DETAIL_LIMIT_M ? animalFocus : undefined;
@@ -6731,6 +6783,33 @@ async function start() {
     // doorway or handover spot, but the cut-outs must never draw as one figure.
     // Only the drawn position is nudged; Simulation coordinates are untouched.
     const visibleActors = deepSurfacePaused?[]:[...actorSources].filter(([actor]) => actor.enabled && actorResidents.has(actor));
+    // Actual exterior actors after native reconciliation and walking, before the
+    // presentation-only crowd separation. This bounded roster is used on the
+    // next frame, and never comes from a camera ray or screen visibility.
+    if(attentionSession!==attentionRosterOwner||attentionNow-attentionRosterAt>=200){
+      attentionRosterAt=attentionNow;attentionRosterOwner=attentionSession;
+      const targets:SceneAttentionTarget[]=[];
+      if(attentionSession&&proximity){
+        const player=proximity.player,playerId=getProtagonistCode()??"fps-player";
+        targets.push({id:playerId,kind:"player",position:player});
+        const nearby=visibleActors.flatMap(([actor,source])=>{
+          const resident=actorResidents.get(actor);
+          if(!resident||!resident.grounded||resident.indoors||resident.code===playerId)return [];
+          const position={...sourceToLonLat(source.x,source.z),elevation:actor.getPosition().y*CANONICAL_METRES_PER_SOURCE_UNIT};
+          const distance=greatCircleDistance(player,position);
+          return distance<=40?[{id:resident.code,kind:"npc" as const,position,distance}]:[];
+        }).sort((a,b)=>a.distance-b.distance||a.id.localeCompare(b.id)).slice(0,31);
+        targets.push(...nearby);
+      }
+      animalSceneAttention.update(attentionSession,attentionNow,targets,attentionSession?(from,to,eyeM)=>{
+        if(inspection!==attentionSession)return false;
+        const local=(p:CanonicalPosition,height:number)=>{
+          const s=lonLatToSource(p.lon,p.lat),v=attentionSession.frame.sourceToRender(s.x,s.z);
+          return {x:v.x*CANONICAL_METRES_PER_SOURCE_UNIT,z:v.z*CANONICAL_METRES_PER_SOURCE_UNIT,y:p.elevation+height};
+        };
+        return attentionSession.native.clear(local(from,eyeM),local(to,1.2),{radiusM:.035,heightM:.08})===true;
+      }:undefined);
+    }
     if (visibleActors.length > 1) {
       const separated = separateVisibleActors(visibleActors.map(([actor, source]) => ({
         code: actorResidents.get(actor)!.code, x: source.x, z: source.z,

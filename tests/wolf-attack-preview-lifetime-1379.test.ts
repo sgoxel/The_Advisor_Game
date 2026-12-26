@@ -23,7 +23,7 @@ test("null-device attack mesh exchange follows native event/cooldown and preserv
  for(let tick=0;tick<=1+WOLF_ATTACK_WINDOW_TICKS+WOLF_ATTACK_COOLDOWN_TICKS;tick++){
   const r=controller.resolve("wolf",code,anchor,tick,ctx)!;
   const state:WolfVisualState={code,territoryId:"controlled",position:r.position,bearing:r.bearing,action:r.reaction==="attack"?"attack":r.moving?"pursue":"watch",walkDistanceM:r.travelledM,attackStartedTick:r.attackStartedTick};
-  const row=preview.update([state],tick,"hero",true)[0],actual=root.findByName(code) as pc.Entity;
+  const row=preview.update([state],tick,"hero",true,()=>{if(state.action==="attack")throw Error("native attack must not consult gaze");return undefined;})[0],actual=root.findByName(code) as pc.Entity;
   entity??=actual;draw??=entity.render!.meshInstances[0];
   assert.equal(actual,entity);assert.equal(entity.render!.meshInstances[0],draw);
   const expected=project(r.position);assert(entity.getLocalPosition().equals(new pc.Vec3(expected.x,expected.y,expected.z)));

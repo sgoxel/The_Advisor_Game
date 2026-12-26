@@ -1,7 +1,7 @@
 import type * as pc from "playcanvas";
 import {WORLD_SEED,workerNameForSeed} from "./config.ts";
 import {pigeonFlockInView,pigeonSettlementNear} from "./pigeon-focus.ts";
-import {createPigeonPreview} from "./pigeon-preview.ts";
+import {createPigeonPreview,type PigeonGazeResolver} from "./pigeon-preview.ts";
 import type {PigeonLookup,PigeonLookupResult} from "./pigeon-worker.ts";
 import type {LocalRenderFrame} from "./render-frame.ts";
 import type {PigeonFlock} from "./settlement-pigeons.ts";
@@ -64,7 +64,7 @@ export function createPigeonScene(app:pc.AppBase,parent:pc.Entity,frame:LocalRen
   app.once("destroy",()=>{disposed=true;stop();cache.clear();});
   return {
     clearFocus(tick:number){advance(tick);},
-    update(detail:boolean,x:number,z:number,halfHeightM:number,tick:number,focus?:Observation){
+    update(detail:boolean,x:number,z:number,halfHeightM:number,tick:number,focus?:Observation,gaze?:PigeonGazeResolver){
       if(disposed)return;
       advance(tick,focus);
       if(!detail&&!focus){
@@ -97,11 +97,11 @@ export function createPigeonScene(app:pc.AppBase,parent:pc.Entity,frame:LocalRen
       }
       if(moved||zoomed||dirty||time!==tick||reveal){
         const actual=current?movement.get(current.code)?.flight.read():undefined;
-        preview.update(current,current!==null,tick,tier,actual);
+        preview.update(current,current!==null,tick,tier,actual,sourceToLonLat(x,z),gaze);
       }
       dirty=false;time=tick;
     },
     evidence:()=>({tier,seed,village:settlement,pending,registryKnown:settlement!==null&&cache.has(settlement),
-      animals:preview.evidence().map(({code,action,position,bearing,pose})=>({code,action,position,bearing,pose}))}),
+      animals:preview.evidence().map(({code,action,position,bearing,pose,visualPose})=>({code,action,position,bearing,pose,visualPose}))}),
   };
 }
