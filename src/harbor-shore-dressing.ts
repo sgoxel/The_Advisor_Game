@@ -1,3 +1,5 @@
+import {HARBOR_SHORE_SEED,HARBOR_SHORE_OWNER,HARBOR_SHORE_TILE,HARBOR_SHORE_ID,HARBOR_SHORE_SLOT} from "./harbor-art-metadata.ts";
+export {HARBOR_SHORE_SEED,HARBOR_SHORE_OWNER,HARBOR_SHORE_TILE,HARBOR_SHORE_ID,HARBOR_SHORE_SLOT} from "./harbor-art-metadata.ts";
 import {countryAt,roads} from "./geography.ts";
 import {transportNetwork} from "./transport-network.ts";
 import {finalSurfaceAt,featuresFor,tileForPosition,WORLD_SEED,type Tile} from "./world.ts";
@@ -8,19 +10,14 @@ import {marketPropRecipe} from "./market-prop-art.ts";
 import type {buildInspectionNativeIndex} from "./inspection-native-index.ts";
 import type {ThemedWorldProp} from "./themed-world-scene.ts";
 
-export const HARBOR_SHORE_SEED="ADVISOR-0126-ALDERWICK";
-export const HARBOR_SHORE_OWNER=HARBOR_SHORE_SEED+"/v5/TRANSPORT/HARBOR/0";
 export const HARBOR_SHORE_ROAD=HARBOR_SHORE_SEED+"/v5/TRANSPORT/ROAD/MAIN/HARBOR/0";
 export const HARBOR_SHORE_COUNTRY=HARBOR_SHORE_SEED+"/v4/CONT/0/COUNTRY/9";
-export const HARBOR_SHORE_TILE=HARBOR_SHORE_SEED+"/PLANET/v5/F3/L21/1521/981048/PATCH";
-export const HARBOR_SHORE_ID=JSON.stringify([HARBOR_SHORE_OWNER,"harbor-foreshore-dressing-v1","shore-side/workbench"]);
 /** This is the existing public #1368 dry coastal test anchor, not a claimed
  * pier or transport-node shore road. The node is 723m inland. */
 export const HARBOR_SHORE_WITNESS={x:-68224.08007142543,z:32754.86197685511} as const;
 export const HARBOR_SHORE_NODE={x:-68160.11253087899,z:32740.88749824409} as const;
 /** Authored four metres to the side and four metres inland from that anchor.
  * Same seed, route endpoint and actual current native fine tile only. */
-export const HARBOR_SHORE_SLOT={x:-68223.83551704999,z:32754.534395442053,yaw:-2.8420321899603405} as const;
 const OCEAN_CONTACT={x:-68224.66875651732,z:32754.534395442053};
 const RECIPE=marketPropRecipe("street-bench",1);
 const NEAR_M=12,PAD=.10;
@@ -52,5 +49,5 @@ export function certifyHarborShore(seed:string,tile:Tile,serial:number,native:Na
  const y=Math.min(...ys);if(Math.max(...ys)-y>.02)return;
  const blockers=native.obstacles({minX:Math.min(...xs),maxX:Math.max(...xs),minY:y+.01,maxY:y+height,minZ:Math.min(...zs),maxZ:Math.max(...zs)});
  if(!blockers||blockers.length)return;
- return {id:HARBOR_SHORE_ID,art:{family:"market",kind:"street-bench",variant:1},x,z,y:y+height/2,yaw};
+ return {id:HARBOR_SHORE_ID,art:{family:"market",kind:"street-bench",variant:1},x,z,y:y+height/2,yaw,harborOriginal:true};
 }

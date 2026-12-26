@@ -32,7 +32,7 @@ test("native current fine terrain packet admits one grounded static bench, stock
  const index=cache.get(tile.key,1)!;assert(index);assert(!index.hasDecks&&!index.hasTreads);
  let samples=0;const native={support:(x:number,z:number)=>{samples++;return index.support(x,z)},obstacles:index.obstacles};
  const prop=certifyHarborShore(WORLD_SEED,tile,1,native)!;assert(prop);assert.equal(samples,9);
- assert.equal(prop.id,HARBOR_SHORE_ID);assert.deepEqual([prop.x,prop.z,prop.yaw],[a.x,a.z,a.yaw]);assert(Math.abs(prop.y-HARBOR_SHORE_SIZE[1]/2-.0802)<.001);
+ assert.equal(prop.id,HARBOR_SHORE_ID);assert.equal(prop.harborOriginal,true);const {harborArtSlot}=await import("../src/harbor-art-metadata.ts");assert.equal(harborArtSlot({id:"exterior/"+tile.key,serial:1},prop),1);assert.deepEqual([prop.x,prop.z,prop.yaw],[a.x,a.z,a.yaw]);assert(Math.abs(prop.y-HARBOR_SHORE_SIZE[1]/2-.0802)<.001);
  const mesh=themedArtGeometry(prop.art)!;assert.equal(mesh.triangles,180);assert.deepEqual(mesh.sizeM,[1.5,.86,.53]);
  assert.equal(certifyHarborShore(WORLD_SEED,tile,1,{...native,support:()=>undefined}),undefined);
  assert.equal(certifyHarborShore(WORLD_SEED,tile,1,{...native,obstacles:()=>undefined}),undefined);
@@ -41,4 +41,66 @@ test("native current fine terrain packet admits one grounded static bench, stock
  assert.equal(certifyHarborShore(WORLD_SEED,{...tile,key:"foreign"},1,native),undefined);
  assert.equal(certifyHarborShore(WORLD_SEED,tile,0,native),undefined);
  assert.deepEqual(certifyHarborShore(WORLD_SEED,tile,2,native),prop,"same seed/native owner stable id");
+});
+
+test("revised original body remains deferred, exact closed meshes and real open bays",async()=>{
+ const {HARBOR_ART,HARBOR_ART_SIZE,HARBOR_ART_TRIANGLES}=await import("../src/harbor-art-metadata.ts");
+ const {buildHarborArt,validateHarborArt}=await import("../src/harbor-art-body.ts");
+ const raw=JSON.parse(await readFile(new URL("../src/generated/harbor/coastal-fish-sorting-table-168.json",import.meta.url),"utf8"));
+ assert.equal(themedArtGeometry(HARBOR_ART),undefined);
+ const mesh=themedArtGeometry(HARBOR_ART,undefined,undefined,buildHarborArt)!;
+ assert.equal(mesh.triangles,HARBOR_ART_TRIANGLES);assert.deepEqual(mesh.sizeM,HARBOR_ART_SIZE);
+ assert.equal(raw.components.length,12);assert(!raw.components.some((c:{id:string})=>c.id==="fishBody1"||c.id==="finiteTail1"));
+ const all=validateHarborArt(raw);
+ type V=readonly[number,number,number];
+ const sub=(a:V,b:V):V=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
+ const cross=(a:V,b:V):V=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+ const dot=(a:V,b:V)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+ const key=(v:V)=>v.map(x=>x.toFixed(8)).join(",");
+ const bounds=new Map<string,readonly [number[],number[]]>();
+ for(const component of all){
+  const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity],edges=new Map<string,number>(),winding=new Map<string,number>();
+  let vol=0;
+  function vert(p:V){p.forEach((x,i)=>{assert(Math.abs(x)<.500001);lo[i]=Math.min(lo[i],x);hi[i]=Math.max(hi[i],x);});}
+  function tri(a:V,b:V,c:V){if(Math.hypot(...cross(sub(b,a),sub(c,a)))<1e-10)return;
+   [a,b,c].forEach(vert);vol+=dot(a,cross(b,c))/6;
+   for(const [u,v] of [[a,b],[b,c],[c,a]]){const A=key(u),B=key(v),E=[A,B].sort().join("|");edges.set(E,(edges.get(E)??0)+1);winding.set(E,(winding.get(E)??0)+(A<B?1:-1));}
+  }
+  for(const q of component.calls)if(q.kind==="box"){const a=q.center.map((v,i)=>v-q.size[i]/2) as unknown as V,b=q.center.map((v,i)=>v+q.size[i]/2) as unknown as V;vert(a);vert(b);vol+=q.size.reduce((n,x)=>n*x,1);}
+  else{const [a,b,c,d]=q.vertices;tri(a,b,c);tri(a,c,d);}
+  assert(vol>0,component.id+" positive solid");assert([...edges.values()].every(n=>n===2),component.id+" manifold");assert([...winding.values()].every(n=>n===0));
+  bounds.set(component.id,[lo,hi]);if(component.id.startsWith("leg"))assert(Math.abs(lo[1]+.5)<1e-8);
+ }
+ const overlap=(a:string,b:string)=>{const [lo,hi]=bounds.get(a)!,[l,h]=bounds.get(b)!;assert(lo.every((v,i)=>Math.min(hi[i],h[i])-Math.max(v,l[i])>1e-6),a+"/"+b+" positive overlap");};
+ for(const c of all.filter(p=>p.id.startsWith("leg")))overlap(c.id,"tableTop");
+ overlap("sortingBay-1","tableTop");overlap("sortingBay1","tableTop");overlap("fishBody0","finiteTail0");
+ // The two tray centres have a lower horizontal floor and no horizontal lid.
+ for(const c of all.filter(p=>p.id.startsWith("sortingBay"))){
+  const center=c.id.endsWith("-1")?-.237:.237;
+  function contains(p:V,a:V,b:V,d:V){const side=(u:V,v:V)=>(v[0]-u[0])*(p[2]-u[2])-(v[2]-u[2])*(p[0]-u[0]);const n=[side(a,b),side(b,d),side(d,a)];return n.every(x=>x>=-1e-8)||n.every(x=>x<=1e-8);}
+  const hits:number[]=[];
+  for(const q of c.calls)if(q.kind==="quad"){
+   const [a,b,d,e]=q.vertices;
+   for(const [u,v,w] of [[a,b,d],[a,d,e]])if(Math.abs(u[1]-v[1])<1e-8&&Math.abs(u[1]-w[1])<1e-8&&Math.hypot(...cross(sub(v,u),sub(w,u)))>1e-10&&contains([center,0,0],u,v,w))hits.push(u[1]);
+  }
+  assert(hits.length>=2&&Math.max(...hits)<.45,c.id+" no lid over cavity");
+ }
+});
+
+test("same eligible current singleton keeps stock during load/refusal and swaps only complete selected batch",async()=>{
+ const {HARBOR_ART,HARBOR_ART_GROUP,HARBOR_ART_TRIANGLES,harborArtSlot}=await import("../src/harbor-art-metadata.ts");
+ const {createDeferredHarborArt,selectHarborCandidates}=await import("../src/harbor-art-loader.ts");
+ const {buildHarborArt}=await import("../src/harbor-art-body.ts");
+ const row={id:HARBOR_SHORE_ID,x:HARBOR_SHORE_SLOT.x,z:HARBOR_SHORE_SLOT.z,y:.5102,yaw:HARBOR_SHORE_SLOT.yaw,art:{family:"market",kind:"street-bench",variant:1},harborOriginal:true} as const;
+ const owner={id:"exterior/"+HARBOR_SHORE_TILE,serial:12};
+ assert.equal(harborArtSlot(owner,row),12);assert.equal(harborArtSlot({...owner,id:"foreign"},row),undefined);assert.equal(harborArtSlot(owner,{...row,harborOriginal:undefined}),undefined);assert.equal(harborArtSlot({...owner,serial:0},row),undefined);
+ let loads=0,ready=0;
+ const loader=createDeferredHarborArt(()=>ready++,()=>assert.fail("body"),e=>themedArtGeometry(HARBOR_ART,undefined,undefined,e)?.triangles===168,async()=>{loads++;return {buildHarborArt};});
+ const stock={id:row.id,group:"market/street-bench/1",distanceM:5,triangles:180,harbor:12},alternate=(p:typeof stock)=>({...p,group:HARBOR_ART_GROUP,triangles:HARBOR_ART_TRIANGLES});
+ const choose=(rows:readonly(typeof stock)[],admit=()=>true)=>selectHarborCandidates(rows,"high",new Set(),loader,alternate,admit);
+ assert.equal(choose([{...stock,distanceM:13}]).rows[0].group,stock.group);
+ assert.equal(choose([stock,{...stock,id:"peer",harbor:12}]).rows[0].group,stock.group);
+ assert.equal(loads,0);assert.equal(choose([stock]).rows[0],stock);await loader.ensure();assert.equal(loads,1);assert.equal(ready,1);
+ assert.equal(choose([stock],()=>false).rows[0],stock);assert.equal(choose([stock]).rows[0].group,HARBOR_ART_GROUP);assert.equal(choose([stock]).rows[0].triangles,168);
+ loader.dispose();assert.equal(choose([stock]).rows[0],stock);
 });
