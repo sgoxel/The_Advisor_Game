@@ -2337,3 +2337,13 @@ body:has(dialog[open],[aria-modal="true"]:not([hidden])) #inspection-touch { vis
 #region-panel .panel-tabs .panel-tab { min-inline-size: 44px; }
 #region-tab-debug-log { flex: 1 0 100%; }
 #debug-log-copy { min-inline-size: 44px; min-block-size: 44px; }
+
+/* TV mode is explicit and isolated from ordinary phone/desktop focus style. */
+#tv-remote-bar { position:fixed; bottom:12px; left:50%; transform:translateX(-50%);
+  display:flex; gap:12px; align-items:center; padding:10px; background:#191914ed;
+  border:1px solid #c4a873; border-radius:8px; color:#fff; z-index:35; max-width:calc(100vw - 32px); }
+#tv-remote-bar[hidden] { display:none; }
+#tv-remote-bar button { min-height:44px; white-space:nowrap; padding:8px; }
+body.tv-remote-mode :focus-visible { outline:3px solid #ffe596; outline-offset:3px; }
+body.tv-remote-mode #world:focus-visible { outline-offset:-4px; }
+body.tv-remote-mode [data-tv-edit="true"] { outline:4px solid #8ce5a8; outline-offset:3px; }
