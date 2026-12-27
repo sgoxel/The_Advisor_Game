@@ -227,6 +227,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-003-031 — Add immersive WebXR VR gameplay with translucent controller hands](https://github.com/sgoxel/The_Advisor_Game/issues/1398)
 
+#### [WP-S010-003-032 — Hide gameplay and VR controls until real startup readiness](https://github.com/sgoxel/The_Advisor_Game/issues/1406)
+
 ## STAGE S009 — Performance, Stability & Release Verification
 
 ### Device performance & runtime reliability

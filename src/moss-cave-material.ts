@@ -11,14 +11,14 @@ export function installMossCaveMaterial(m:pc.StandardMaterial){installCaveRockMa
 /** Plain native cave shell only. The existing Moss relief algorithm is reused
  * without the Moss bounce/flame encoding or any emissive channel. Fixtures
  * in separate meshes and packed-alpha cave/mine/dungeon paths are untouched. */
-export function installNaturalCaveSurfaceMaterial(m:pc.StandardMaterial,owner:string){
-  installCaveRockMaterial(m,true);
+export function installNaturalCaveSurfaceMaterial(m:pc.StandardMaterial,owner:string,routeFixtures=false){
+  installCaveRockMaterial(m,true,routeFixtures);
   m.setParameter("naturalCavePhase",new Float32Array(mineSurfaceSeedPhase(owner)));
 }
 export function plainNaturalCaveSurface(kind:string,section:{hasBakedTorchMaterial:boolean;hasMineLanternMaterial:boolean}){
   return kind==="cave"&&!section.hasBakedTorchMaterial&&!section.hasMineLanternMaterial;
 }
-function installCaveRockMaterial(m:pc.StandardMaterial,plain:boolean){
+function installCaveRockMaterial(m:pc.StandardMaterial,plain:boolean,routeFixtures=false){
   const scale=CANONICAL_METRES_PER_SOURCE_UNIT.toFixed(6);
   m.name=plain?"Native natural cave rock":"Moss Sunken Stair stone";
   if(!plain)m.emissive.set(1,1,1);
@@ -55,7 +55,7 @@ function installCaveRockMaterial(m:pc.StandardMaterial,plain:boolean){
         ${VDecl} rx = ${dx}(rp);
         ${VDecl} ry = ${dy}(rp);
         ${D} footprint = max(length(rx), length(ry));
-        ${D} fade = (1.0-smoothstep(0.035,0.21,footprint))${plain?"":"*step(0.498,vVertexColor.a)"};
+        ${D} fade = (1.0-smoothstep(0.035,0.21,footprint))${plain?(routeFixtures?"*step(0.998,vVertexColor.a)":""):"*step(0.498,vVertexColor.a)"};
         ${plain?`${VDecl} pattern = rp + ${w?"uniform.naturalCavePhase":"naturalCavePhase"};\n        `:""}${D} mottled = mossNoise(${pattern}*${V}(2.0,3.5,2.0));
         ${D} coarse = mossNoise(${pattern}*${V}(0.92,1.42,0.83));
         ${D} strata = sin(${pattern}.y*8.2+coarse*5.1+mottled*1.1);
@@ -68,7 +68,7 @@ function installCaveRockMaterial(m:pc.StandardMaterial,plain:boolean){
         ${VDecl} uy = cross(geomN,rx);
         ${D} det = dot(rx,ux);
         sdGrad = sign(det)*(${dx}(h)*ux+${dy}(h)*uy)/max(abs(det),1e-9);
-        mossBounceShade = 0.58+min(0.73,0.42*abs(geomN.x)+0.30*abs(geomN.y)+0.21*coarse);
+${routeFixtures?"        sdGrad=sdGrad*step(0.998,vVertexColor.a);\n":""}        mossBounceShade = 0.58+min(0.73,0.42*abs(geomN.x)+0.30*abs(geomN.y)+0.21*coarse);
       }
       #endif
     `);

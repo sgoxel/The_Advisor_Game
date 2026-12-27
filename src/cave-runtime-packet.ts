@@ -12,6 +12,7 @@ import {captureInspectionTileSource} from "./inspection-detail-cache.ts";
 import {buildInspectionNativeIndex} from "./inspection-native-index.ts";
 import {buildCaveTerrainVariant} from "./cave-terrain-variant.ts";
 import {withoutCaveLeaf,type UndergroundMouthKind} from "./cave-open-packet.ts";
+import {planOrdinaryNativeRouteLights,installedOrdinaryCaveRouteLights,routeLightVisible,CAVE_ROUTE_LIGHTS} from "./ordinary-cave-route-lights.ts";
 import {buildCaveShell,CAVE_CELL_M} from "./cave-shell-mesh.ts";
 import {caveFungalWorld,ordinaryCaveFungalAdmitted} from "./cave-fungal-runtime.ts";
 import {KERRAN_CAVE_TORCH_ID,bakeKerranCaveTorches,kerranTorchKeepout,planKerranCaveTorches} from "./kerran-cave-torch-pilot.ts";
@@ -70,14 +71,14 @@ export function caveMouthFootprint(receipt:CaveMouthReceipt):CaveMouthFootprint 
 export function prepareCaveMouthPacket(
   tile:Tile,data:TileGeometry,originalTopVertices:number,mouth:CaveMouthReceipt,
   plan:CaveInteriorPlan,sessionFrame:LocalRenderFrame,
-  kind:UndergroundMouthKind="cave",createSection=buildCaveShell,
+  kind:UndergroundMouthKind="cave",createSection=buildCaveShell,routeLightSeed?:string,
 ){
   if(tile.size!==2||tile.key!==mouth.tileKey||plan.interiorId!==mouth.interiorId)return;
   if(kind==="sunken-stair"&&(!mouth.dungeonArchetype||plan.dungeonArchetype!==mouth.dungeonArchetype))return;
   const tileFrame=cavePortalFrame(mouth,new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2)),
     movement=cavePortalFrame(mouth,sessionFrame);
   if(!tileFrame||!movement)return;
-  const portalMovement=movement,toDressingSource=portalMovement.toSource;
+  const portalMovement=movement,tileProjection=tileFrame,toDressingSource=portalMovement.toSource;
   // Only the dedicated stepped shaft extends the local aperture until the
   // load-bearing tunnel ceiling is below the outside ground.
   const opening={halfWidth:Math.min(mouth.widthM*.5-.10,1.55),depth:kind==="sunken-stair"?SUNKEN_STAIR_APERTURE_DEPTH_M:3.6,
@@ -109,6 +110,23 @@ export function prepareCaveMouthPacket(
   const canPilot=kind==="cave"&&createSection===buildCaveShell&&mouth.interiorId===KERRAN_CAVE_TORCH_ID&&
     nativeKeepouts?.length===1&&nativeKeepouts[0].kind==="portal";
   let torchPlan:ReturnType<typeof planKerranCaveTorches>|null=null;
+  const ordinaryEligible=kind==="cave"&&createSection===buildCaveShell&&!canPilot&&!mouth.dungeonArchetype&&
+    !plan.dungeonArchetype&&nativeKeepouts?.length===1&&nativeKeepouts[0].kind==="portal"&&routeLightSeed;
+  let ordinaryPlan:ReturnType<typeof planOrdinaryNativeRouteLights>|null=null;
+  const ordinaryArt=new WeakMap<object,{art:Geometry;lamps:ReturnType<typeof installedOrdinaryCaveRouteLights>}>();
+  function projectGeometry(source:Geometry):Geometry|undefined{
+    const pos=new Float32Array(source.positions.length),norm=new Float32Array(source.normals.length);
+    for(let i=0;i<pos.length;i+=3){
+      const p=tileProjection.project(source.positions[i],source.positions[i+2],source.positions[i+1]);
+      const q=tileProjection.project(source.positions[i]+source.normals[i],source.positions[i+2]+source.normals[i+2],
+        source.positions[i+1]+source.normals[i+1]);
+      const d=[q.x-p.x,q.y-p.y,q.z-p.z],len=Math.hypot(...d);
+      if(!len)return;
+      pos.set([p.x/SCALE,p.y/SCALE,p.z/SCALE],i);
+      norm.set(d.map(q=>q/len),i);
+    }
+    return {...source,positions:pos,normals:norm};
+  }
   let dungeonLighting:ReturnType<typeof planDungeonLighting>|null=null;
   const canMineLantern=kind==="mine"&&Boolean(shallowMineLanternRoute(plan));
   const rim:{geometry:ReturnType<typeof makeSunkenShaftCoping>|null;contact?:ReturnType<typeof buildCaveContact>}={geometry:null};
@@ -175,28 +193,35 @@ export function prepareCaveMouthPacket(
         const owner=shell.ground(x,z,plan.interiorId)?.owner;
         return owner&&lighting.owners.has(owner)?owner:undefined;
       }):shell.geometry;
-    const pos=new Float32Array(source.positions.length),norm=new Float32Array(source.normals.length);
-    for(let i=0;i<pos.length;i+=3){
-      const p=tileFrame.project(source.positions[i],source.positions[i+2],source.positions[i+1]);
-      const q=tileFrame.project(source.positions[i]+source.normals[i],source.positions[i+2]+source.normals[i+2],
-        source.positions[i+1]+source.normals[i+1]);
-      const d=[q.x-p.x,q.y-p.y,q.z-p.z],len=Math.hypot(...d);
-      if(!len)return;
-      pos.set([p.x/SCALE,p.y/SCALE,p.z/SCALE],i);
-      norm.set(d.map(q=>q/len),i);
-    }
+    const geometry=projectGeometry(source);if(!geometry)return;
     // Only supported stock shell producers can certify cave/mine fixtures.
     // Dungeon high wall fixtures are separately admitted above.
     const shellKind=kind==="cave"&&createSection===buildCaveShell?"stock-cave":timber?"stock-mine":undefined;
     const nativeFixtures=shellKind&&nativeKeepouts&&!torchGround&&authenticIds&&(!canMineLantern||mineLanterns!==undefined)?
       certifyCaveDressingNativeFixtures(shellKind,loadedSectionIds,[...nativeKeepouts,...pilotTorches.map(kerranTorchKeepout),...(mineLanterns??[]).map(l=>l.keepout)],
         timber??[],pilotTorches.length?"kerran-baked":mineLanterns?.length?"mine-baked":"none",Boolean(mineLanterns?.some(l=>l.wallCell))):undefined;
-    const result={contact,geometry:{...source,positions:pos,normals:norm},localGround:shell.ground,localWall:shell.loadedNativeWall,
+    const result={contact,geometry,localGround:shell.ground,localWall:shell.loadedNativeWall,
       loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|"),nativeFixtures,pilotTorches,mineLanterns:actualMineLanterns??[],extensionId:expansion?.chunkId,extensionIds:expansion?.chunkIds??[],dungeonLights,dungeonLightMaxRouteGapM:dungeonLighting?.maxRouteGapM??null,hasBakedTorchMaterial:!!lighting,hasMineLanternMaterial:mineBake};
     if(kind==="mine"&&!mineBake&&timber&&authenticIds&&source===shell.geometry){
       const kinds=mineNativeSurfaceKinds(shell.geometry,shell.supports,timber.length);
       if(kinds&&source.colors.length===kinds.length*4&&kinds.every(k=>k<=MINE_SURFACE_KIND.timber))
         rawMineRenderKinds.set(result,{source:result.geometry,kinds});
+    }else if(ordinaryEligible&&nativeFixtures&&source===shell.geometry&&authenticIds){
+      if(ordinaryPlan===null){
+        const full=buildCaveShell(plan,plan.rooms.map(r=>r.id));
+        ordinaryPlan=full?planOrdinaryNativeRouteLights(routeLightSeed!,caveMouthFootprint(mouth),plan,full,nativeKeepouts!):undefined;
+      }
+      const lamps=ordinaryPlan&&installedOrdinaryCaveRouteLights(shell,ordinaryPlan.lamps);
+      if(lamps?.length){
+        const empty:Geometry={positions:new Float32Array(),normals:new Float32Array(),indices:new Uint32Array(),colors:new Uint8Array()};
+        // Only the original bracket/cup/flame artwork; its old baked energy
+        // is not evaluated on the physical rock shell. Dynamic light owns illumination.
+        const art=projectGeometry(bakeKerranCaveTorches(empty,lamps,()=>undefined));
+        if(art&&art.indices.length===lamps.length*30*3){
+          for(let i=3;i<art.colors.length;i+=4)art.colors[i]=0;
+          ordinaryArt.set(result,{art,lamps});
+        }
+      }
     }
     if(nativeFixtures)authoredSections.set(result,nativeFixtures);
     if(kind==="sunken-stair"&&createSection===buildSunkenStairShell&&
@@ -207,10 +232,37 @@ export function prepareCaveMouthPacket(
   };
   const first=section(initial);
   if(!first)return;
+  function renderRouteLights(installed:NonNullable<ReturnType<typeof section>>){
+    const row=ordinaryArt.get(installed);if(!row)return;
+    const base=installed.geometry,a=row.art;
+    function join<T extends Float32Array|Uint8Array|Uint32Array>(a:T,b:T):T{
+      const out=(a instanceof Float32Array?new Float32Array(a.length+b.length):a instanceof Uint8Array?
+        new Uint8Array(a.length+b.length):new Uint32Array(a.length+b.length)) as T;
+      out.set(a);out.set(b,a.length);return out;
+    }
+    const indices=join(base.indices,a.indices);for(let i=base.indices.length;i<indices.length;i++)indices[i]+=base.positions.length/3;
+    const geometry:Geometry={...base,positions:join(base.positions,a.positions),normals:join(base.normals,a.normals),
+     colors:join(base.colors,a.colors),indices};
+    return {geometry,mounts:row.lamps.map(l=>({id:l.id,owner:l.owner,rect:kerranTorchKeepout(l)}))};
+  }
+  function routeLights(installed:NonNullable<ReturnType<typeof section>>,commit:CaveDressingCommit){
+    const row=ordinaryArt.get(installed);
+    if(!row||commit.fixtures.rects.length||!matchesCaveDressingCommit(mouth,commit,installed.loadedSectionKey,installed.loadedSectionIds))return [];
+    const roster=new Set(installed.loadedSectionIds);
+    return row.lamps.map(l=>{
+      const {x,z}=toDressingSource(l.head[0],l.head[2]);
+      const light={id:l.id,owner:l.owner,x,z,y:mouth.thresholdHeightM+l.head[1],rangeM:CAVE_ROUTE_LIGHTS.rangeM,
+        color:[255,186,112] as const,intensity:.90};
+      return {...light,visibleAt(fx:number,fz:number){
+        const q=sessionFrame.sourceToRender(fx,fz),p=portalMovement.local(q.x*SCALE,q.z*SCALE);
+        return routeLightVisible(plan,{ground:installed.localGround}, {...l,rangeM:light.rangeM},p.acrossM,p.inwardM,roster,light.rangeM);
+      }};
+    });
+  }
   const local=(p:InspectionPoint)=>({...movement.local(p.x,p.z),feetHeightM:p.y});
   function dressing(seed:string,installed:NonNullable<ReturnType<typeof section>>,commit:CaveDressingCommit){
     const nativeFixtures=authoredSections.get(installed);
-    if(!nativeFixtures||kind==="sunken-stair"||
+    if(!nativeFixtures||kind==="sunken-stair"||(ordinaryArt.has(installed)&&commit.fixtures.rects.length>0)||
        !matchesCaveDressingCommit(mouth,commit,installed.loadedSectionKey,installed.loadedSectionIds))
       return noCaveDressingReceipts();
     const rows=planUndergroundThemedDressing({seed,kind,mouth:caveMouthFootprint(mouth),
@@ -228,7 +280,7 @@ export function prepareCaveMouthPacket(
     const fixtures=authoredSections.get(installed);
     // Only an authenticated installed ordinary stock shell is eligible;
     // current seed/site biome selection cannot grant physical authority.
-    if(kind!=="cave"||createSection!==buildCaveShell||!fixtures||!ordinaryCaveFungalAdmitted(seed,mouth.interiorId)||
+    if(kind!=="cave"||createSection!==buildCaveShell||!fixtures||(ordinaryArt.has(installed)&&commit.fixtures.rects.length>0)||!ordinaryCaveFungalAdmitted(seed,mouth.interiorId)||
        !matchesCaveDressingCommit(mouth,commit,installed.loadedSectionKey,installed.loadedSectionIds))return {props:[],lights:[]};
     return caveFungalWorld(seed,mouth,plan,installed,fixtures,commit,toDressingSource);
   }
@@ -247,6 +299,6 @@ export function prepareCaveMouthPacket(
       const stock=collision.obstacles(bounds),shoulder=rim.contact?.solids(bounds,mouth.interiorId);
       return stock&&shoulder?[...stock,...shoulder]:undefined;
     }}:collision;
-  return {collision:pairedCollision,terrain:opened.terrain,structures:opened.structures,opening:Object.freeze(opening),first,section,local,movement,initial,dressing,ashDressing,fungalDressing,
+  return {collision:pairedCollision,terrain:opened.terrain,structures:opened.structures,opening:Object.freeze(opening),first,section,local,movement,initial,dressing,ashDressing,fungalDressing,renderRouteLights,routeLights,
     indexBytes:pairedCollision.estimatedBytes};
 }

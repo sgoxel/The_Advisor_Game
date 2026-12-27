@@ -97,6 +97,7 @@ import {borderTowerOwnsPoint,borderTowerDoorApproach} from "./border-watchtower-
 import {createInspectionNativeWorld} from "./inspection-native-world.ts";
 import {beginDoorInspection,inspectionEntryPlanAt,type InspectionDoorCandidateReceipt} from "./inspection-entry-target.ts";
 import {INSPECTION_BODY,INSPECTION_CROUCH,inspectionWheelAction,lookInspection,lookTouchInspection,stepInspection,inspectionStepDuration,type InspectionCollision,type InspectionPose,type InspectionKeys} from "./inspection-locomotion.ts";
+import {planDoorLightSwitches,groupDoorSwitchMounts,certifyDoorSwitchStance,aimedDoorLightSwitch,makeDoorSwitchGeometry,doorSwitchColours,type DoorLightSwitch} from "./residence-door-switch.ts";
 import {inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionNearCandidates,inspectionRecenterMotion,inspectionStreamRefresh,inspectionTile,inspectionViewLine,inspectionViewPoint,inspectionVerticalFov,inspectionTerrainCoverageView,INSPECTION_LENS} from "./inspection-view.ts";
 import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
 import {captureInspectionTileSource,createInspectionDetailCache,type InspectionTileSource} from "./inspection-detail-cache.ts";
@@ -122,6 +123,7 @@ import { debugMode, inspectDoorMode, holdTemporaryDoor } from "./debug-mode.ts";
 import { emptyInventory, itemsHeldBy, parseInventory, seededItems, serializeInventory, type InventoryState } from "./inventory.ts";
 import { performItemTransfer } from "./item-transfer.ts";
 import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, occupiedWindowGeometry, occupiedWindowCircuitGate, occupiedWindowTileKey } from "./night-lighting.ts";
+import {interiorWindowViewOwner} from "./residence-window-view.ts";
 import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentMayTakeIdleWorker, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentStationaryPartialCarryover, selectedResidentVisibleInView, selectedResidentCurrentCarryover, inspectedResidentSource, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentViewSearchWindow, residentGateWatchFocus, residentSnapshotDisplayTick, RESIDENT_SNAPSHOT_MAX_LAG_TICKS, RESIDENT_ACTOR_SCAN_BUDGET, RESIDENT_ACTOR_FIRST_LOOK_BUDGET, activeResidentWorkers, type ResidentQuery, type ResidentQueryJob, type ResidentQueryResult } from "./resident-query.ts";
 import { TIME_SCALE } from "./clock.ts";
 import { createWildernessOverlay } from "./wilderness-overlay.ts";
@@ -386,7 +388,7 @@ let projectionTransition = 0,
 let residenceInteriorMaterial:pc.StandardMaterial|undefined;
 let homeInteriorSurfaceMaterial:pc.StandardMaterial|undefined;
 let mossCaveMaterial:pc.StandardMaterial|undefined;
-let ordinaryCaveRockMaterial:pc.StandardMaterial|undefined;
+let ordinaryCaveRockMaterial:pc.StandardMaterial|undefined,ordinaryCaveRouteMaterial:pc.StandardMaterial|undefined;
 let kerranCaveTorchMaterial:pc.StandardMaterial|undefined;
 let rawMineSurfaceMaterial:pc.StandardMaterial|undefined;
 let shallowMineLanternMaterial:pc.StandardMaterial|undefined,dungeonStoneMaterial:pc.StandardMaterial|undefined;
@@ -536,7 +538,7 @@ type CaveDraw={
   target:CaveTarget;plan:CaveInteriorPlan;packet:CavePacket; bytes:number;open:boolean;
   terrain:pc.MeshInstance;original:pc.Mesh;structure:pc.Mesh;
   terrainCut?:pc.Mesh;shell?:pc.Entity;mesh?:pc.Mesh;contact:CavePacket["first"]["contact"];themedSection:CavePacket["first"];
-  motion?:ReturnType<typeof cavePhysicalMovement>;currentSection:string;sectionSignature:string;sectionBytes:number;surfaceEntranceEndM?:number;mineLookout?:MineLookoutScope;
+  routeFixtureDraw?:boolean;motion?:ReturnType<typeof cavePhysicalMovement>;currentSection:string;sectionSignature:string;sectionBytes:number;surfaceEntranceEndM?:number;mineLookout?:MineLookoutScope;
 };
 let pendingCaveDoor:CaveTarget|undefined, caveDraw:CaveDraw|undefined, caveFailure:CaveTarget|undefined;
 let nextCaveSectionCheck=0,nextCavePacketAttempt=0,nextMineExtensionProbe=0,deepSurfacePaused=false;
@@ -555,7 +557,7 @@ let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:nu
   mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];geometry:Geometry;openedRooms:Set<string>;
   hinges:Map<string,{entity:pc.Entity;state:RoomHinge;portal:RoomPartition;width:number}>;
   exteriorHinge?:{entity:pc.Entity;state:RoomHinge;left:number;depth:number;width:number;contact:ReturnType<typeof prepareExteriorLeaf>;frame:LocalRenderFrame};
-  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;dressingStream?:{update:(point:{acrossM:number;inwardM:number;aboveFloorM:number},now:number,admit:boolean,night?:boolean)=>readonly ThemedWorldSource["props"][number][];activeRoom:(point:{acrossM:number;inwardM:number;aboveFloorM:number},night?:boolean)=>string|undefined;lightSwitches:()=>readonly {roomKey:string;label:string;enabled:boolean}[];setRoomLight:(key:string,enabled:boolean)=>boolean;hasEnabledLight:()=>boolean;evidence:()=>unknown};roomLightAccess?:boolean;saveRoomLight?:(key:string,wasEnabled:boolean,enabled:boolean)=>void;themedPacket?:ResidencePacket}|undefined;
+  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;dressingStream?:{update:(point:{acrossM:number;inwardM:number;aboveFloorM:number},now:number,admit:boolean,night?:boolean)=>readonly ThemedWorldSource["props"][number][];activeRoom:(point:{acrossM:number;inwardM:number;aboveFloorM:number},night?:boolean)=>string|undefined;lightSwitches:()=>readonly {roomKey:string;label:string;enabled:boolean}[];setRoomLight:(key:string,enabled:boolean)=>boolean;hasEnabledLight:()=>boolean;evidence:()=>unknown};roomLightAccess?:boolean;doorSwitchPlans?:readonly DoorLightSwitch[];doorSwitchRetryAt?:number;doorSwitchDraw?:{entity:pc.Entity;mesh:pc.Mesh;geometry:ReturnType<typeof makeDoorSwitchGeometry>;signature:string};saveRoomLight?:(key:string,wasEnabled:boolean,enabled:boolean)=>void;themedPacket?:ResidencePacket}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
 let residenceOpenDraw:{key:string;serial:number;id:string;mesh:pc.Mesh;original:Uint32Array;road?:ResidenceRoadDraw;
@@ -596,7 +598,7 @@ const buildingGlowTiles = new Map<string, {
   meshKey?: string;
   meshBytes: number;
 }>();
-let buildingGlowKey = "";
+let buildingGlowKey = "",lastWindowInteriorView="";
 /**
  * Re-bake the occupancy-gated window glow. Runs on a coarse timer (not every
  * frame) and only rebuilds a tile when its lit-building set actually changed.
@@ -605,8 +607,22 @@ let buildingGlowKey = "";
 function refreshBuildingGlow(tick: number, uploadStarted: number) {
   if (!buildingGlowTiles.size) return;
   const now = performance.now();
-  if (now - lastBuildingGlowCheck < 400) return;
-  lastBuildingGlowCheck = now;
+  // Detect an actual eye crossing the native opened shell before the normal
+  // occupancy cadence. No new worker/geometry request and no extra draw.
+  const draw=residenceDraw,owner=draw&&tileCache.get(draw.key),opened=residenceOpenDraw,current=inspection;
+  const activeInterior=draw?.entity.enabled&&owner?.entity.enabled&&owner.serial===draw.serial&&owner.workerSeed===WORLD_SEED?draw.id:undefined;
+  let interiorView:ReturnType<typeof interiorWindowViewOwner>;
+  if(activeInterior&&draw&&opened&&current&&owner){
+    const aperture=owner.residenceInteriorSources?.find(s=>s.interiorId===draw.id&&(s.hasWindowOpenings||s.hasUpperLeftWindowOpenings));
+    if(aperture){
+      const eye=inspectionViewPoint(current.frame,current.pose),eyeHeight=current.pose.crouched?INSPECTION_CROUCH.eyeHeightM:INSPECTION_BODY.eyeHeightM;
+      interiorView=interiorWindowViewOwner(draw,opened,current.frame,draw.placement.fromWorld({...eye,y:current.pose.feet.y+eyeHeight}),draw.room,draw.plan.ceiling.yM);
+    }
+  }
+  const interiorViewKey=interiorView?interiorView.key+"/"+interiorView.serial+"/"+interiorView.id:"";
+  if(interiorViewKey===lastWindowInteriorView&&now-lastBuildingGlowCheck<400)return;
+  lastWindowInteriorView=interiorViewKey;
+  lastBuildingGlowCheck=now;
   const focusLon = flatToLonLat(view.x, view.z).lon,
     second = localSecondOfDay(tick, focusLon),
     night = isNightSecond(second),
@@ -622,14 +638,11 @@ function refreshBuildingGlow(tick: number, uploadStarted: number) {
   }
   // The actor query prioritizes people outside. Resolve each visible house’s
   // owner at the current Simulation tick, including accepted journeys.
-  const draw = residenceDraw, owner = draw && tileCache.get(draw.key);
-  const activeInterior = draw?.entity.enabled && owner?.entity.enabled &&
-    owner.serial === draw.serial && owner.workerSeed === WORLD_SEED ? draw.id : undefined;
-  const opened=residenceOpenDraw,stream=opened&&opened.frame===inspection?.frame&&opened.id===activeInterior
+  const stream=opened&&opened.frame===inspection?.frame&&opened.id===activeInterior
     &&opened.serial===draw?.serial&&opened.key===draw?.key&&draw?.roomLightAccess?draw.dressingStream:undefined;
   const lit=occupiedWindowCircuitGate(litBuildingCodes(residents,all,visible,code=>simulation.projectedResidentForHomeLight(code,tick)),
     activeInterior,stream?.hasEnabledLight()??null,night),
-    key = `${night ? "n" : "d"}/${visible ? "v" : "h"}/${buildingGlowTiles.size}/${visibleTileKeys.join(",")}/${litSetKey(lit)}/${activeInterior ?? ""}`;
+    key = `${night ? "n" : "d"}/${visible ? "v" : "h"}/${buildingGlowTiles.size}/${visibleTileKeys.join(",")}/${litSetKey(lit)}/${activeInterior ?? ""}/${interiorViewKey}`;
   if (key === buildingGlowKey) return;
   let rendered = 0, pendingUpload = false;
   let memory: ReturnType<typeof terrainAdmissionEstimate> | undefined;
@@ -654,7 +667,8 @@ function refreshBuildingGlow(tick: number, uploadStarted: number) {
     };
     const shown = Boolean(visible && owner.entity.enabled);
     const tileLit = shown ? lit : EMPTY_LIT_BUILDINGS;
-    const meshKey = occupiedWindowTileKey(tile.buildings, tileLit, activeInterior);
+    const interiorViewCode=interiorView?.key===jobKey&&owner.serial===interiorView.serial?interiorView.id:undefined;
+    const meshKey = occupiedWindowTileKey(tile.buildings, tileLit, activeInterior,interiorViewCode);
     if (tile.meshKey !== meshKey) {
       clearMesh(); // Never leave an old glow active while a new mode waits.
       tile.meshKey = undefined;
@@ -668,7 +682,7 @@ function refreshBuildingGlow(tick: number, uploadStarted: number) {
         continue;
       }
       const merged = mergeGlowGeometry(tile.buildings.flatMap(building => {
-        const selected = occupiedWindowGeometry(building, tileLit, activeInterior);
+        const selected = occupiedWindowGeometry(building, tileLit, activeInterior,interiorViewCode);
         return selected ? [selected] : [];
       }));
       if (!merged) { tile.meshKey = meshKey; continue; }
@@ -1126,6 +1140,14 @@ function prepareInspectionFrame(dt:number){
     if(!motion)return;
     inspection.pose=motion.pose;
     if(motion.interact)offerResidenceDoor();
+    else if(motion.push&&currentVrPropPilot()){
+      const view=inspection,pose=view.pose,active=activePropsPilot,open=residenceOpenDraw,actor=getProtagonistCode(),campaign=campaignIdentity;
+      const valid=()=>motion.push!()&&currentVrPropPilot()===active&&residenceOpenDraw===open&&inspection===view&&
+        getProtagonistCode()===actor&&campaignIdentity===campaign&&
+        Math.hypot(view.pose.feet.x-pose.feet.x,view.pose.feet.y-pose.feet.y,view.pose.feet.z-pose.feet.z)<=.03&&
+        Math.abs(Math.atan2(Math.sin(view.pose.yaw-pose.yaw),Math.cos(view.pose.yaw-pose.yaw)))<=.05;
+      if(valid())interactNearbyPilotProp("push",valid);
+    }
     if(seconds>0){
       updateResidenceRoomHinges(inspection,seconds,motion.keys);
       inspection.pose=stepInspection(inspection.pose,motion.keys,seconds,inspection.world);
@@ -2285,7 +2307,8 @@ function roomForResidencePrewarmProbe() {
 function closeResidenceDoor(){
   const open=residenceOpenDraw;
   if(!open)return;
-  residenceOpenDraw=undefined;
+  residenceOpenDraw=undefined;visibleDoorLightSwitch=undefined;
+  if(residenceDraw?.doorSwitchDraw)residenceDraw.doorSwitchDraw.entity.enabled=false;
   const h=residenceDraw?.exteriorHinge;
   if(h&&residenceDraw?.serial===open.serial&&residenceDraw.id===open.id){
     h.entity.enabled=false;
@@ -2490,6 +2513,90 @@ function offerResidenceDoor(aimedInteriorOnly=false,expectedRoomDoorKey?:string)
   return true;
 }
 const residenceRoomLightSession=createResidenceRoomLightSession();
+let visibleDoorLightSwitch:{draw:NonNullable<typeof residenceDraw>;value:DoorLightSwitch}|undefined;
+function currentDoorLightOwner(){
+  const view=inspection,draw=residenceDraw,open=residenceOpenDraw;
+  if(!view||!draw?.dressingStream||!draw.roomLightAccess||!draw.entity.enabled||open?.debugOnly||
+     open?.frame!==view.frame||open.key!==draw.key||open.id!==draw.id||open.serial!==draw.serial)return;
+  const owner=tileCache.get(draw.key),source=owner?.residenceInteriorSources?.find(s=>s.interiorId===draw.id);
+  if(!owner?.entity.enabled||owner.serial!==draw.serial||owner.workerSeed!==WORLD_SEED||!source)return;
+  const access=residenceCameraAccess(source);
+  return access.ok&&access.scope==="camera-only"?{draw,owner,view}:undefined;
+}
+function syncPhysicalDoorLights(){
+  const current=currentDoorLightOwner();
+  if(!current||!current.draw.doorSwitchPlans?.length){if(residenceDraw?.doorSwitchDraw)residenceDraw.doorSwitchDraw.entity.enabled=false;return;}
+  const {draw,owner,view}=current;let plans=draw.doorSwitchPlans!;const states=draw.dressingStream!.lightSwitches(),enabled=(key:string)=>states.some(s=>s.roomKey===key&&s.enabled);
+  let signature=plans.map(s=>enabled(s.roomKey)?"1":"0").join("");
+  if(draw.doorSwitchDraw){
+    const model=draw.doorSwitchDraw;model.entity.enabled=true;
+    if(model.signature!==signature){model.mesh.setColors32(doorSwitchColours(model.geometry,enabled));model.mesh.update(pc.PRIMITIVE_TRIANGLES,false);model.signature=signature;}
+    return;
+  }
+  if(!homeInteriorSurfaceMaterial||uploadsThisFrame>=streamingBudget.maxUploadsPerFrame||performance.now()<(draw.doorSwitchRetryAt??0))return;
+  const worldPoint=(p:{acrossM:number;inwardM:number;aboveFloorM:number})=>{
+    const q=draw.placement.toWorld(p.acrossM,p.inwardM,p.aboveFloorM),r=view.frame.sourceToRender(q.x,q.z,q.y),m=CANONICAL_METRES_PER_SOURCE_UNIT;
+    return {x:r.x*m,y:q.y,z:r.z*m};
+  };
+  const verified:DoorLightSwitch[]=[],pendingFaces:DoorLightSwitch[]=[];
+  for(const mounts of groupDoorSwitchMounts(plans)){let facePending=false;
+   for(const s of mounts){
+    const front=roomDoorPoint(s.portal,s.along,s.side*.14),back=roomDoorPoint(s.portal,s.along,-s.side*.14),y=s.centre.aboveFloorM;
+    const backed=view.world.clear(worldPoint({acrossM:front.x,inwardM:front.z,aboveFloorM:y}),worldPoint({acrossM:back.x,inwardM:back.z,aboveFloorM:y}),{...INSPECTION_BODY,radiusM:.015,heightM:.03});
+    if(backed!==false){facePending||=backed===undefined;continue;}
+    const result=certifyDoorSwitchStance(s,feet=>{
+      const stand=worldPoint(feet),ground=view.world.ground(stand.x,stand.z,INSPECTION_BODY.radiusM,stand.y+.1);
+      if(!ground)return undefined;
+      if(!ground.walkable||Math.abs(ground.heightM-stand.y)>.03)return false;
+      stand.y=ground.heightM;
+      const body=view.world.clear(stand,stand,INSPECTION_BODY);if(body!==true)return body;
+      const eye={...feet,aboveFloorM:feet.aboveFloorM+INSPECTION_BODY.eyeHeightM},from=worldPoint(eye);from.y-=.025;
+      let ray:boolean|undefined=false;
+      const hit=aimedDoorLightSwitch([s],feet,eye,s.centre,t=>{
+        const to=worldPoint(t);to.y-=.025;
+        ray=view.world.clear(from,to,{...INSPECTION_BODY,radiusM:.025,heightM:.05});return ray===true;
+      });
+      return hit?true:ray===undefined?undefined:false;
+    });
+    if(result.value){verified.push(result.value);facePending=false;break;}else facePending||=result.pending;
+   }
+   if(facePending)pendingFaces.push(mounts[0]);
+  }
+  // Unresolved optional duplicate faces cannot stall a real verified door
+  // and circuit. Wait only for a still-unrepresented room or doorway.
+  if(pendingFaces.some(f=>!verified.some(s=>s.roomKey===f.roomKey)||!verified.some(s=>s.doorKey===f.doorKey))){draw.doorSwitchRetryAt=performance.now()+1000;return;}
+  plans=draw.doorSwitchPlans=verified;if(!plans.length)return;
+  signature=plans.map(s=>enabled(s.roomKey)?"1":"0").join("");
+  const frame=new LocalRenderFrame(owner.tile.minX+owner.tile.size/2,owner.tile.minZ+owner.tile.size/2);
+  const geometry=makeDoorSwitchGeometry(plans,(x,z,y)=>{const q=draw.placement.toWorld(x,z,y);return frame.sourceToRender(q.x,q.z,q.y);});
+  const display={...geometry.geometry,colors:doorSwitchColours(geometry,enabled)};
+  const bytes=estimateGeometryBytes({mesh:display}),memory=terrainAdmissionEstimate();
+  if(!streamingMemoryReservationFits(memory.cpuBytes,memory.gpuBytes,bytes,streamingBudget))return;
+  const name="residenceDoorLightSwitches",mesh=uploadGeometry(display,draw.entity,name,homeInteriorSurfaceMaterial),entity=draw.entity.findByName(name) as pc.Entity|null;
+  if(!mesh||!entity?.render){entity?.destroy();return;}
+  entity.render.castShadows=false;entity.render.receiveShadows=true;
+  draw.doorSwitchDraw={entity,mesh,geometry,signature};draw.bytes+=bytes;owner.bytes+=bytes;cachedGeometryBytes+=bytes;caveDidUpload();
+}
+function currentDoorLightSwitchOffer(){
+  if(vrInspection?.busy)return; // Preserve the existing immersive door input until headset ray proof.
+  const current=currentDoorLightOwner();
+  if(!current?.view.pose.grounded||!current.draw.doorSwitchDraw?.entity.enabled||!current.draw.doorSwitchPlans)return;
+  const {draw,view}=current,line=inspectionViewLine(view.frame,view.pose);
+  const feet=draw.placement.fromWorld({...line.eye,y:view.pose.feet.y}),eye=draw.placement.fromWorld({...line.eye,y:line.eyeM}),look=draw.placement.fromWorld({...line.look,y:line.lookM});
+  const value=aimedDoorLightSwitch(draw.doorSwitchPlans!,feet,eye,look,target=>{
+    const q=draw.placement.toWorld(target.acrossM,target.inwardM,target.aboveFloorM),r=view.frame.sourceToRender(q.x,q.z,q.y),m=CANONICAL_METRES_PER_SOURCE_UNIT;
+    return view.world.clear({x:view.pose.feet.x,y:line.eyeM-.025,z:view.pose.feet.z},{x:r.x*m,y:q.y-.025,z:r.z*m},{...INSPECTION_BODY,radiusM:.025,heightM:.05})===true;
+  });
+  return value?{draw,value}:undefined;
+}
+function offerPhysicalDoorLight(expected?:{draw:NonNullable<typeof residenceDraw>;value:DoorLightSwitch}){
+  const offer=currentDoorLightSwitchOffer();
+  if(!offer||expected&&(offer.draw!==expected.draw||offer.value!==expected.value))return false;
+  const stream=offer.draw.dressingStream!,state=stream.lightSwitches().find(r=>r.roomKey===offer.value.roomKey);
+  if(!state||!stream.setRoomLight(state.roomKey,!state.enabled))return false;
+  offer.draw.saveRoomLight?.(state.roomKey,state.enabled,!state.enabled);
+  syncPhysicalDoorLights();syncResidenceLightControls();return true;
+}
 let residenceLightPanel:HTMLElement|undefined,residenceLightMenu:HTMLElement|undefined,residenceLightTitle:HTMLButtonElement|undefined;
 let residenceLightOpen=false,residenceLightOwner="",residenceLightSignature="";
 function currentResidenceLightBoard(){
@@ -2551,6 +2658,7 @@ function currentMobileInteriorOffer(view:InspectionSession,doorKey:string):Mobil
  return view.touch&&draw?{doorKey,id:draw.id,serial:draw.serial,frame:view.frame}:undefined;
 }
 function offerVisibleResidenceDoor(){
+ if(visibleDoorLightSwitch)return offerPhysicalDoorLight(visibleDoorLightSwitch);
  const view=inspection;
  if(!view?.touch||!residenceOpenDraw)return offerResidenceDoor();
  const target=reachableInteriorDoor(view),offer=target&&currentMobileInteriorOffer(view,target.doorKey);
@@ -2568,9 +2676,17 @@ let nextResidenceDoorActionCheck=0;
 function syncResidenceDoorAction(){
   const button=residenceDoorAction,view=inspection,now=performance.now();
   if(!button)return;
-  if(!view){syncResidenceLightControls();pendingResidenceDoor=undefined;failedResidenceDraw=loggedResidenceFailure=undefined;visibleMobileInteriorOffer=pendingMobileInteriorOffer=failedMobileInteriorOffer=undefined;button.hidden=true;return;}
+  if(!view){visibleDoorLightSwitch=undefined;syncResidenceLightControls();pendingResidenceDoor=undefined;failedResidenceDraw=loggedResidenceFailure=undefined;visibleMobileInteriorOffer=pendingMobileInteriorOffer=failedMobileInteriorOffer=undefined;button.hidden=true;return;}
   if(now<nextResidenceDoorActionCheck)return;
-  nextResidenceDoorActionCheck=now+120;syncResidenceLightControls();
+  nextResidenceDoorActionCheck=now+120;syncResidenceLightControls();syncPhysicalDoorLights();
+  visibleDoorLightSwitch=currentDoorLightSwitchOffer();
+  if(visibleDoorLightSwitch){
+    const row=visibleDoorLightSwitch.draw.dressingStream!.lightSwitches().find(r=>r.roomKey===visibleDoorLightSwitch!.value.roomKey);
+    if(row){visibleMobileInteriorOffer=pendingMobileInteriorOffer=failedMobileInteriorOffer=undefined;button.hidden=false;button.disabled=false;
+      const label="Turn "+(row.enabled?"off ":"on ")+row.label+" light"+(view.touch?"":" (E)");
+      if(button.textContent!==label)button.textContent=label;return;}
+    visibleDoorLightSwitch=undefined;
+  }
   const inside=reachableInteriorDoor(view);
   const offer=inside&&currentMobileInteriorOffer(view,inside.doorKey);
   visibleMobileInteriorOffer=offer;
@@ -2764,6 +2880,10 @@ function tryResidenceOpen(){
     },room=>shell.roomLightAccess?residenceRoomPendant(packet,owner.tile,room,shell.id):undefined,false,
       lightCirculation,shell.roomLightAccess?residenceRoomLightSession.bind(shell.id,lightCurrent,
         durableLight?keys=>durableLight.initialOff(keys):undefined):undefined);
+    // Only native room-side plates with an actual supported lamp circuit;
+    // planning does not admit furniture or manufacture lamp state.
+    if(access.ok&&access.scope==="camera-only"&&!residenceOpenDraw.debugOnly)
+      shell.doorSwitchPlans=planDoorLightSwitches(packet,shell.id,room=>residenceRoomPendant(packet,owner.tile,room,shell.id)?.residenceLight?.roomKey===room.key);
     // The player just opened the near native leaf; prewarm only the entrance
     // room while outside, not every rear room. The actual source still obeys
     // the existing inside-only camera/owner admission and draw budget.
@@ -2835,7 +2955,20 @@ function pilotPropSolids(view:InspectionSession,id:string,serial:number,b:Inspec
   }
   return out;
 }
-function interactNearbyPilotProp(action:"push"|"toss"):boolean {
+// Extra VR admission only; the established desktop/mobile path is unchanged.
+function currentVrPropPilot(){
+  const draw=residenceDraw,open=residenceOpenDraw,active=activePropsPilot,view=inspection;
+  if(!draw?.entity.enabled||!open||open.debugOnly||!active||!view?.pose.grounded||
+     open.frame!==view.frame||open.id!==draw.id||open.key!==draw.key||open.serial!==draw.serial||
+     active.id!==draw.id||active.serial!==draw.serial)return;
+  const owner=tileCache.get(draw.key);
+  if(!owner?.entity.enabled||owner.serial!==draw.serial||owner.workerSeed!==WORLD_SEED)return;
+  const source=owner.residenceInteriorSources?.find(s=>s.interiorId===draw.id);
+  if(!source)return;
+  const access=residenceCameraAccess(source);
+  if(access.ok&&access.scope==="camera-only")return active;
+}
+function interactNearbyPilotProp(action:"push"|"toss",stillAllowed?:()=>boolean):boolean {
   const draw=residenceDraw,active=activePropsPilot,v=inspection;
   if(!active||!draw||!v?.pose.grounded||active.id!==draw.id||active.serial!==draw.serial||residenceOpenDraw?.frame!==v.frame)return false;
   const local=(d:number)=>{
@@ -2869,7 +3002,7 @@ function interactNearbyPilotProp(action:"push"|"toss"):boolean {
     best={id,distance:d};
   }
   if(!best)return false;
-  void active.pilot.interact(best.id,dx,dz,action).then(ok=>{ if(residenceOpenDraw?.id===active.id&&activePropsPilot===active){ if(ok)debugLog.record(action==="toss"?"physics-toss":"physics-push");else if(active.pilot.report().error)debugLog.record("physics-unavailable"); } });
+  void active.pilot.interact(best.id,dx,dz,action,stillAllowed).then(ok=>{ if(residenceOpenDraw?.id===active.id&&activePropsPilot===active){ if(ok)debugLog.record(action==="toss"?"physics-toss":"physics-push");else if(active.pilot.report().error)debugLog.record("physics-unavailable"); } });
   return true;
 }
 function clearResidenceDraw() {
@@ -3106,12 +3239,25 @@ function prepareRawMineMaterial(template:pc.StandardMaterial,owner:string){
   rawMineSurfaceMaterial.setParameter("mineStoneOrigin",rawMineOrigin);
   return rawMineSurfaceMaterial;
 }
+function ordinaryCaveMaterial(template:pc.StandardMaterial,owner:string,routeFixtures:boolean){
+  let m=routeFixtures?ordinaryCaveRouteMaterial:ordinaryCaveRockMaterial;
+  if(!m){
+    m=template.clone();installNaturalCaveSurfaceMaterial(m,owner,routeFixtures);m.update();
+    if(routeFixtures)ordinaryCaveRouteMaterial=m;else ordinaryCaveRockMaterial=m;
+  }
+  m.setParameter("naturalCavePhase",new Float32Array(mineSurfaceSeedPhase(owner)));
+  m.setParameter("mossStoneOrigin",ordinaryCaveOrigin);
+  return m;
+}
 function syncSunkenSkirtPresentation(){
   const current=currentCaveDraw(inspection?.frame);
-  if(current?.shell?.parent&&ordinaryCaveRockMaterial&&plainNaturalCaveSurface(current.target.kind,current.themedSection)){
-    const p=current.shell.getPosition();
-    if(ordinaryCaveOrigin[0]!==Math.fround(p.x)||ordinaryCaveOrigin[1]!==Math.fround(p.y)||ordinaryCaveOrigin[2]!==Math.fround(p.z)){
-      ordinaryCaveOrigin.set([p.x,p.y,p.z]);ordinaryCaveRockMaterial.setParameter("mossStoneOrigin",ordinaryCaveOrigin);
+  if(current?.shell?.parent&&(ordinaryCaveRockMaterial||ordinaryCaveRouteMaterial)){
+    const active=current.shell.render?.meshInstances[0]?.material;
+    if(active&&(active===ordinaryCaveRockMaterial||active===ordinaryCaveRouteMaterial)){
+      const p=current.shell.getPosition();
+      if(ordinaryCaveOrigin[0]!==Math.fround(p.x)||ordinaryCaveOrigin[1]!==Math.fround(p.y)||ordinaryCaveOrigin[2]!==Math.fround(p.z)){
+      ordinaryCaveOrigin.set([p.x,p.y,p.z]);ordinaryCaveRockMaterial?.setParameter("mossStoneOrigin",ordinaryCaveOrigin);ordinaryCaveRouteMaterial?.setParameter("mossStoneOrigin",ordinaryCaveOrigin);
+      }
     }
   }
   if(current?.shell?.parent&&mossCaveMaterial&&isMossVisualPilot(current.plan.interiorId,current.target.kind==="sunken-stair")){
@@ -3238,7 +3384,8 @@ function syncCaveDoor(){
          (x,z,reach)=>next.contact.ground(x,z,d.target.receipt.interiorId,reach))))return;
     const instance=d.shell?.render?.meshInstances[0],owner=tileCache.get(d.target.key),old=d.mesh;
     if(!instance||!owner||!old)return;
-    const bytes=estimateGeometryBytes({mesh:next.geometry});
+    const fixtureRender=d.target.kind==="cave"?d.packet.renderRouteLights(next):undefined;
+    const bytes=estimateGeometryBytes({mesh:fixtureRender?.geometry??next.geometry});
     if(!caveUploadBudget(bytes))return;
     // The same existing baked material decodes native expansion fixtures in
     // every actual seed; no new shader, light or texture resource per mine.
@@ -3253,12 +3400,14 @@ function syncCaveDoor(){
     }else if(d.target.kind==="mine"){
       mineMaterial=rawMineGeometry?prepareRawMineMaterial(material,d.plan.interiorId):material;
     }
-    const replacement=makeGeometryMesh(rawMineGeometry??next.geometry);
+    const caveMaterial=plainNaturalCaveSurface(d.target.kind,next)?ordinaryCaveMaterial(material,d.plan.interiorId,Boolean(fixtureRender)):undefined;
+    const replacement=makeGeometryMesh(rawMineGeometry??fixtureRender?.geometry??next.geometry);
     if(!replacement)return;
     const delta=bytes-d.sectionBytes;
     // All preconditions are checked above. The single instance mesh and the
     // matching physical/owner roster become current in the same JS turn.
-    instance.mesh=replacement;if(mineMaterial)instance.material=mineMaterial;
+    instance.mesh=replacement;if(mineMaterial??caveMaterial)instance.material=mineMaterial??caveMaterial!;
+    d.routeFixtureDraw=Boolean(fixtureRender);
     d.bytes+=delta;owner.bytes+=delta;cachedGeometryBytes+=delta;
     d.sectionBytes=bytes;d.mesh=replacement;d.contact=next.contact;d.themedSection=next;
     d.currentSection=sectionId;d.sectionSignature=signature;
@@ -3310,7 +3459,7 @@ function syncCaveDoor(){
       pending.kind,mine?(_plan,ids)=>{
         const admission=ids.includes(mine.workChamber)&&ids.length+1<=7?prepareReciprocalMineExtension(WORLD_SEED,pending.receipt,nativeRoof,ids.length+2<=7):undefined;
         return buildMineShell(mine,ids,admission);
-      }:stair?buildSunkenStairShell:undefined);
+      }:stair?buildSunkenStairShell:undefined,WORLD_SEED);
     const terrain=(owner.entity.findByName("terrain") as pc.Entity|null)?.render?.meshInstances[0],
       structure=(owner.entity.findByName("structures") as pc.Entity|null)?.render?.meshInstances[0]?.mesh;
     if(!packet||!terrain?.mesh||!structure){fail();return;}
@@ -3330,7 +3479,8 @@ function syncCaveDoor(){
     caveDidUpload();return;
   }
   if(!d.shell){
-    const bytes=estimateGeometryBytes({mesh:d.packet.first.geometry});
+    const fixtureRender=pending.kind==="cave"?d.packet.renderRouteLights(d.packet.first):undefined;
+    const bytes=estimateGeometryBytes({mesh:fixtureRender?.geometry??d.packet.first.geometry});
     if(!caveUploadBudget(bytes))return;
     const rawMineGeometry=pending.kind==="mine"?rawMineRenderGeometry(d.packet.first):undefined;
     let caveMaterial=pending.kind==="sunken-stair"&&isMossVisualPilot(d.plan.interiorId,true)?mossCaveMaterial??material:material;
@@ -3366,20 +3516,13 @@ function syncCaveDoor(){
       }
       caveMaterial=kerranCaveTorchMaterial;
     }else if(plainNaturalCaveSurface(pending.kind,d.packet.first)){
-      if(!ordinaryCaveRockMaterial){
-        ordinaryCaveRockMaterial=material.clone();
-        installNaturalCaveSurfaceMaterial(ordinaryCaveRockMaterial,d.plan.interiorId);
-        ordinaryCaveRockMaterial.update();
-      }
-      ordinaryCaveRockMaterial.setParameter("naturalCavePhase",new Float32Array(mineSurfaceSeedPhase(d.plan.interiorId)));
-      ordinaryCaveRockMaterial.setParameter("mossStoneOrigin",ordinaryCaveOrigin);
-      caveMaterial=ordinaryCaveRockMaterial;
+      caveMaterial=ordinaryCaveMaterial(material,d.plan.interiorId,Boolean(fixtureRender));
     }
-    const mesh=uploadGeometry(rawMineGeometry??d.packet.first.geometry,owner.entity,"caveInterior",caveMaterial);
+    const mesh=uploadGeometry(rawMineGeometry??fixtureRender?.geometry??d.packet.first.geometry,owner.entity,"caveInterior",caveMaterial);
     const shell=owner.entity.findByName("caveInterior") as pc.Entity|null;
     if(!mesh||!shell?.render){if(shell)shell.destroy();fail();return;}
     shell.enabled=false;shell.render.castShadows=false;
-    d.shell=shell;d.mesh=mesh;d.sectionBytes=bytes;d.bytes+=bytes;owner.bytes+=bytes;cachedGeometryBytes+=bytes;
+    d.shell=shell;d.mesh=mesh;d.routeFixtureDraw=Boolean(fixtureRender);d.sectionBytes=bytes;d.bytes+=bytes;owner.bytes+=bytes;cachedGeometryBytes+=bytes;
     caveDidUpload();return;
   }
   if(!caveUploadBudget(0)||d.terrain.mesh!==d.original||
@@ -4665,8 +4808,10 @@ function setupControls() {
     if(!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&document.activeElement===canvas&&document.pointerLockElement===canvas&&
        (event.code==="KeyL"?toggleResidenceLightBoard():/^Digit[1-9]$/.test(event.code)&&switchResidenceRoom(Number(event.code.slice(-1))-1))){event.preventDefault();return;}
     if(event.code==="KeyE"&&!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&
-       document.activeElement===canvas&&document.pointerLockElement===canvas&&offerResidenceDoor()){
-      event.preventDefault();return;
+       document.activeElement===canvas&&document.pointerLockElement===canvas){
+      const offer=currentDoorLightSwitchOffer();
+      if(offer){offerPhysicalDoorLight(offer);event.preventDefault();return;}
+      if(offerResidenceDoor()){event.preventDefault();return;}
     }
     if (event.code === "KeyP" && document.activeElement === canvas &&
         !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat) {
@@ -5359,7 +5504,7 @@ async function start() {
       beforeStart(){pressed.clear();inspectionInput.clear();touchInspectionHud?.clear();touchInspectionHud?.show(false);tvRemote.clear();},
       afterExit(){pressed.clear();inspectionInput.clear();touchInspectionHud?.clear();touchInspectionHud?.show(!!inspection?.touch&&!tvEnabled);if(rendererState.phase==="ready")updateCamera();},
       nativeAnchor(pose){const p=inspectionViewPoint(inspection!.frame,pose);return renderFrame.sourceToRender(p.x,p.z,pose.feet.y);},
-      farM:()=>graphicsPreferences.distanceM,rendererAvailable:()=>rendererState.phase==="ready",
+      farM:()=>graphicsPreferences.distanceM,rendererAvailable:()=>rendererState.phase==="ready",canPushProp:()=>!!currentVrPropPilot(),
     });
     app.once("destroy",()=>vrInspection?.dispose());
   }
@@ -6213,7 +6358,9 @@ async function start() {
         y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[row.model].heightM*.5,yaw:row.yaw,mineLightTier:row.mineLightTier,
       }));
     const fungal=draw.packet.fungalDressing(WORLD_SEED,section,stamp),props=[...ordinary,...fungal.props];
-    const source:ThemedWorldSource|undefined=props.length?{id:draw.target.kind+"/"+receipt.interiorId,serial:nativeSerial,props,fungalLights:fungal.lights}:undefined;
+    const routeLights=draw.routeFixtureDraw&&draw.shell?.enabled&&draw.mesh===draw.shell.render?.meshInstances[0]?.mesh?
+      draw.packet.routeLights(section,stamp):[];
+    const source:ThemedWorldSource|undefined=props.length||routeLights.length?{id:draw.target.kind+"/"+receipt.interiorId,serial:nativeSerial,props,fungalLights:fungal.lights,routeLights}:undefined;
     cachedCaveThemed={draw,section,id,source};return source;
   }
 

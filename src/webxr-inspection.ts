@@ -4,12 +4,13 @@ import type {InspectionCollision,InspectionPose} from "./inspection-locomotion.t
 import {createVrControls,createVrGripTracker,createVrSessionLifecycle,deferVrRestore,offsetVrHead,safeVrHead,validVrPose,vrRigUnit,type VrVec} from "./webxr-inspection-input.ts";
 import {gripHandGeometry} from "./webxr-hand-art.ts";
 import {createVrHud} from "./webxr-hud.ts";
+import {createVrPropPushEdge,supportsVrPropPush} from "./webxr-prop-push.ts";
 import type {VrDoorPrompt} from "./webxr-hud-state.ts";
 type NativeSession=Readonly<{pose:InspectionPose;world:InspectionCollision}>;
 type Port={
  native():NativeSession|undefined;canEnter():boolean;prepare():boolean;beforeStart():void;afterExit():void;
  nativeAnchor(pose:InspectionPose):Readonly<{x:number;y:number;z:number}>;
- farM():number;rendererAvailable():boolean;
+ farM():number;rendererAvailable():boolean;canPushProp():boolean;
 };
 const UNIT=vrRigUnit(M),deg=180/Math.PI;
 const wrap=(x:number)=>Math.atan2(Math.sin(x),Math.cos(x));
@@ -37,7 +38,7 @@ function exitPanel(app:pc.AppBase,camera:pc.Entity){
  * (RenderView.updateTransforms); never relocate the terrain or save world. */
 export function mountVrInspection(app:pc.AppBase,camera:pc.Entity,port:Port){
  const xr=app.xr;if(!xr||!camera.camera)return;
- const lens=camera.camera,controls=createVrControls(),tracker=createVrGripTracker(),button=document.createElement("button"),status=document.createElement("span");
+ const lens=camera.camera,controls=createVrControls(),tracker=createVrGripTracker(),pushEdge=createVrPropPushEdge(),button=document.createElement("button"),status=document.createElement("span");
  button.type="button";button.id="advisor-enter-vr";button.hidden=true;
  status.id="advisor-vr-status";status.hidden=true;status.setAttribute("role","status");
  Object.assign(button.style,{position:"fixed",right:"12px",bottom:"14px",zIndex:"32",minHeight:"44px"});
@@ -48,7 +49,7 @@ export function mountVrInspection(app:pc.AppBase,camera:pc.Entity,port:Port){
  let head:VrVec|undefined,origin:VrVec|undefined,headYaw=0,headPitch=0,rigYaw=0,menu=false;
  let session:XRSession|undefined,disposed=false,prepared=false,restoring=false;
  const notice=(text:string)=>{status.textContent=text;status.hidden=!text;};
- const hideHands=()=>{hud?.update(false);if(leftHand)leftHand.entity.enabled=false;if(rightHand)rightHand.entity.enabled=false;tracker.clear();};
+ const hideHands=()=>{pushEdge.reset();hud?.update(false);if(leftHand)leftHand.entity.enabled=false;if(rightHand)rightHand.entity.enabled=false;tracker.clear();};
  const select=(e:XRInputSourceEvent)=>{if(life.phase==="active"&&session?.visibilityState==="visible")tracker.queueSelect(e.inputSource);};
  const visibility=()=>{if(session?.visibilityState!=="visible"){hideHands();controls.reset();menu=false;if(panel)panel.entity.enabled=false;}};
  const resetSpace=()=>{if(life.phase==="active"){camera.enabled=false;hideHands();life.stop("XR reference space changed. Re-enter from a safe position.");}};
@@ -123,6 +124,7 @@ export function mountVrInspection(app:pc.AppBase,camera:pc.Entity,port:Port){
   if(!origin){origin={x:head.x,y:0,z:head.z};rigYaw=wrap(native.pose.yaw-headYaw);}
   if(!safeVrHead(native.pose,native.world,offsetVrHead(origin,head,rigYaw))){camera.enabled=false;life.stop("Stay seated or standing in place on safe ground. VR ended.");return;}
   camera.enabled=true;tracker.accept(frame,space,session.visibilityState==="visible"?session.inputSources:[]);
+  if(!supportsVrPropPush(tracker.grips.find(g=>g.side==="right")))pushEdge.reset();
   if(!tracker.grips.length)hud?.update(false);
   for(const visual of [leftHand,rightHand]){
    if(!visual)continue;const g=tracker.grips.find(p=>p.side===(visual===leftHand?"left":"right"));
@@ -145,19 +147,28 @@ export function mountVrInspection(app:pc.AppBase,camera:pc.Entity,port:Port){
   // Read only the stock action presentation after its existing update.
   // Never resolve, click or mutate native actions from the HUD.
   syncHud(prompt:VrDoorPrompt|undefined){
-   hud?.update(life.phase==="active"&&tracker.fresh&&tracker.grips.length>0&&session?.visibilityState==="visible"&&!menu,prompt);
+   hud?.update(life.phase==="active"&&tracker.fresh&&tracker.grips.length>0&&session?.visibilityState==="visible"&&!menu,prompt,
+    supportsVrPropPush(tracker.grips.find(g=>g.side==="right"))&&port.canPushProp());
   },
   /** Run once from existing inspection frame before native stepInspection.
    * Menu and grip hold consume trigger rather than dispatch gameplay. */
   motion(pose:InspectionPose,dt:number){
    if(life.phase!=="active"||!tracker.fresh||!head||!origin)return;
-   const enabled=session?.visibilityState==="visible",m=controls.sample(tracker.grips.find(g=>g.side==="left"),tracker.grips.find(g=>g.side==="right"),dt,enabled);
+   const enabled=session?.visibilityState==="visible",left=tracker.grips.find(g=>g.side==="left"),right=tracker.grips.find(g=>g.side==="right"),
+    m=controls.sample(left,right,dt,enabled);
    if(m.exit){life.stop();return;}
-   if(m.menu){menu=!menu;hud?.update(false);if(panel)panel.entity.enabled=menu;tracker.discardSelect();}
+   if(m.menu){menu=!menu;pushEdge.reset();hud?.update(false);if(panel)panel.entity.enabled=menu;tracker.discardSelect();}
    if(menu&&tracker.consumeSelect()){life.stop();return;}
-   if(!enabled||menu){tracker.discardSelect();return;}
+   if(!enabled||menu){pushEdge.reset();tracker.discardSelect();return;}
    rigYaw=wrap(rigYaw+m.snap);const interact=tracker.consumeSelect();
-   return {pose:{...pose,yaw:wrap(rigYaw+headYaw),pitch:headPitch},keys:m.keys,interact};
+   const dualGrip=left?.source.gamepad?.buttons[1]?.pressed===true&&right?.source.gamepad?.buttons[1]?.pressed===true;
+   const push=pushEdge.sample(right,!interact&&!dualGrip&&supportsVrPropPush(right)&&port.canPushProp());
+   const originSession=session,source=right?.source;
+   // Only the same real session, uninterrupted tracking and actual input
+   // edge can authorize a deferred stock solver impulse.
+   return {pose:{...pose,yaw:wrap(rigYaw+headYaw),pitch:headPitch},keys:m.keys,interact,
+    push:push?()=>push()&&life.phase==="active"&&session===originSession&&session?.visibilityState==="visible"&&!menu&&
+      tracker.fresh&&tracker.grips.some(g=>g.source===source)&&port.canPushProp():undefined};
   },
   place(pose:InspectionPose,world:InspectionCollision){
    if(life.phase!=="active"||!tracker.fresh||!rig||!head||!origin)return;

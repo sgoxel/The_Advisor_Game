@@ -17,14 +17,15 @@ export function createVrHud(app:pc.AppBase,camera:pc.Entity){
  mesh.setNormals(Array.from({length:6},()=>[0,0,1]).flat());mesh.setUvs(0,[0,0,1,0,1,1,0,0,1,1,0,1]);mesh.update(pc.PRIMITIVE_TRIANGLES);
  const entity=new pc.Entity("XR nearby action HUD");entity.addComponent("render",{meshInstances:[new pc.MeshInstance(mesh,material)],castShadows:false,receiveShadows:false});
  camera.addChild(entity);entity.setLocalPosition(0,-.29,-1);entity.enabled=false;
- function paint(content:VrHudContent){
+ function paint(content:VrHudContent,canPush:boolean){
   c.fillStyle="#192826";c.fillRect(0,0,512,128);
   c.strokeStyle=content.mode==="available"?"#7ebac0":content.mode==="locked"||content.mode==="unavailable"?"#d3af76":"#657f7c";
   c.lineWidth=4;c.strokeRect(2,2,508,124);
-  c.textAlign="center";c.fillStyle="#ecf8f4";c.font="bold 23px system-ui";c.fillText(content.title,256,29);
-  c.font="19px system-ui";c.fillText(content.detail,256,53);
-  c.fillStyle="#c1d8d5";c.fillText("Left stick: move  ·  Right stick: turn",256,83);
-  c.fillText("Right stick click: menu  ·  Both grips 1s: exit",256,109);
+  c.textAlign="center";c.fillStyle="#ecf8f4";c.font="bold 23px system-ui";c.fillText(content.title,256,canPush?23:29);
+  c.font="19px system-ui";c.fillText(content.detail,256,canPush?45:53);
+  c.fillStyle="#c1d8d5";c.fillText("Left stick: move  ·  Right stick: turn",256,canPush?67:83);
+  c.fillText("Right stick click: menu  ·  Both grips 1s: exit",256,canPush?89:109);
+  if(canPush)c.fillText("Right A: push eligible nearby prop",256,111);
   texture.upload();
  }
  const presenter=createVrHudPresenter({paint,show(visible){entity.enabled=visible;}});
