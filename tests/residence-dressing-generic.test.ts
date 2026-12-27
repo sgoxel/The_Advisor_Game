@@ -223,7 +223,7 @@ if(!seed){
    const {themedArtGeometry,themedArtId}=await import("../src/themed-art-geometry.ts");
    const g=themedArtGeometry({family:"residence",kind:"low-stool",variant:0});
    assert(g);assert.equal(g.triangles,240);
-   assert.deepEqual(g,themedArtGeometry({family:"residence",kind:"low-stool",variant:1}));
+   const worn=themedArtGeometry({family:"residence",kind:"low-stool",variant:1});assert(worn);assert.equal(worn.triangles,64);assert.deepEqual(worn.sizeM,g.sizeM);
    assert(g.uvs.filter((_,i)=>i%2===0).every(u=>u>.008&&u<.333),"reuse only the shared wood atlas band");
    assert.equal(Math.min(...g.positions.filter((_,i)=>i%3===1)),-.5,"stock feet reach the physical support");
    const art={family:"residence",kind:"low-stool",variant:seat.recipe.condition==="worn"?1:0,visual:seat.visual} as const;

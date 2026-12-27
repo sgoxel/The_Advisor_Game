@@ -357,6 +357,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-025 ΓÇö Stream SEED-driven props by location theme](https://github.com/sgoxel/The_Advisor_Game/issues/1224)
 
+- Pending candidate: existing worn ordinary residence low stool receives a closed three-legged timber silhouette (64 triangles instead of 240). Maintained and Briar-specific art, slot IDs, envelope, shared atlas, physics, and prop counts remain unchanged. Two native shell/stream fixtures (Reedwell and Lakewell) passed, including 12 worn-stool foot corners on each native floor; strict TypeScript and the existing Briar shape/slot checks passed. Not yet published or browser-verified.
+
 #### [WP-S010-005-026 — Make the existing market platform aisle walkable](https://github.com/sgoxel/The_Advisor_Game/issues/1227)
 
 #### [WP-S010-005-027 — Make the Falconcross Town Square west slab approach walkable](https://github.com/sgoxel/The_Advisor_Game/issues/1266)
