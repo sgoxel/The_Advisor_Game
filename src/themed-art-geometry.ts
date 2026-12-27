@@ -15,6 +15,9 @@ import {buildHutchCeramicStillLife} from "./hutch-ceramic-still-life.ts";
 import {buildMedievalWorldProp,MEDIEVAL_WORLD_PROP_RECIPES,type MedievalWorldPropKind} from "./medieval-world-prop-recipes.ts";
 import {buildMedievalPoiDressingArt,MEDIEVAL_POI_DRESSING_ART,type MedievalPoiDressingKind} from "./medieval-poi-dressing-art.ts";
 import {buildMedievalVesselVariant} from "./medieval-prop-vessel-variants.ts";
+import {buildWornLowStool,WORN_LOW_STOOL_TRIANGLES} from "./ordinary-worn-stool-art.ts";
+import {buildWornSleepingPallet,WORN_SLEEPING_PALLET_TRIANGLES} from "./worn-sleeping-pallet-art.ts";
+import {buildWornWashstand,WORN_WASHSTAND_TRIANGLES} from "./worn-washstand-art.ts";
 import {BRIAR_ROUND_STOOL_SIZE,BRIAR_ROUND_STOOL_VISUAL,buildBriarRoundStool} from "./briar-round-stool-art.ts";
 import {buildMarshDriftwoodArt,MARSH_DRIFTWOOD_SIZE_M,MARSH_DRIFTWOOD_TRIANGLES} from "./marsh-driftwood-art.ts";
 import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
@@ -80,6 +83,15 @@ export function themedArtGeometry(art:ThemedArtKey,orchardEmitter?:OrchardArtEmi
    sizeM=BRIAR_ROUND_STOOL_SIZE;maxTriangles=76;emit=b=>buildBriarRoundStool(b.quad,variant===1,triangle);break;
   }
   const r=residenceDressingRecipe(art.kind,variant===0?"maintained":"worn");
+  if(art.kind==="low-stool"&&variant===1){
+   sizeM=r.sizeM;maxTriangles=WORN_LOW_STOOL_TRIANGLES;emit=b=>buildWornLowStool(b.quad,triangle);break;
+  }
+  if(art.kind==="sleeping-pallet"&&variant===1){
+   sizeM=r.sizeM;maxTriangles=WORN_SLEEPING_PALLET_TRIANGLES;emit=b=>buildWornSleepingPallet(b.quad);break;
+  }
+  if(art.kind==="washstand"&&variant===1){
+   sizeM=r.sizeM;maxTriangles=WORN_WASHSTAND_TRIANGLES;emit=b=>buildWornWashstand(b.quad,triangle);break;
+  }
   sizeM=r.sizeM;maxTriangles=r.maxTriangles;emit=b=>{buildResidenceDressing(b,r);
    if(r.key==="food-hutch")buildHutchCeramicStillLife(b.quad,r.condition);
   };break;

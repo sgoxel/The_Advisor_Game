@@ -357,6 +357,10 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-025 ΓÇö Stream SEED-driven props by location theme](https://github.com/sgoxel/The_Advisor_Game/issues/1224)
 
+- Pending candidate: existing worn ordinary residence low stool receives a closed three-legged timber silhouette (64 triangles instead of 240). Maintained and Briar-specific art, slot IDs, envelope, shared atlas, physics, and prop counts remain unchanged. Two native shell/stream fixtures (Reedwell and Lakewell) passed, including 12 worn-stool foot corners on each native floor; strict TypeScript and the existing Briar shape/slot checks passed. Not yet published or browser-verified.
+- Pending candidate: existing worn sleeping-pallet gets a supported timber runner frame, cross slats, folded blanket and pillow (168 rather than 180 triangles). Maintained art, slot IDs, placement envelope, atlas, physics, and prop count stay unchanged. Two native owner fixtures (Moss House and Wheatfield House) passed, each with 18 runner support samples; strict TypeScript passed. Not yet published or browser-verified.
+- Pending candidate: existing worn washstand receives a supported timber frame, deep ceramic basin and linen folds with lighter material tints (228 rather than 260 triangles). Maintained art, slot IDs, envelope, shared atlas, physics and lighting stay unchanged. Native Wheatfield and Briar worn fixtures passed with 36 leg support samples each, Valefield maintained control passed, and strict TypeScript passed. Not published or browser-verified; no particular room-darkness fix is claimed.
+
 #### [WP-S010-005-026 — Make the existing market platform aisle walkable](https://github.com/sgoxel/The_Advisor_Game/issues/1227)
 
 #### [WP-S010-005-027 — Make the Falconcross Town Square west slab approach walkable](https://github.com/sgoxel/The_Advisor_Game/issues/1266)
