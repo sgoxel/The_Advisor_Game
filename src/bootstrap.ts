@@ -20,7 +20,7 @@ import {
   validateSettlementFoundation,
   type SettlementFoundationPayload,
 } from "./foundation-cache.ts";
-import {STARTUP_TIMING_MARK,observeStartupVisibility} from "./startup-progress.ts";
+import {STARTUP_TIMING_MARK,observeStartupVisibility,defaultStartupTimeText} from "./startup-progress.ts";
 import { COARSE_GEOGRAPHY_VERSION, DEFAULT_WORLD_SEED, WORLD_SEED } from "./config.ts";
 import { campaignNeedsChoice, clearCampaign, readCampaign, resolveCampaign, saveNewCampaign } from "./campaign.ts";
 import {
@@ -262,7 +262,7 @@ async function start(): Promise<void> {
   const waitingClock=setInterval(()=>{
     const overlay=document.getElementById("loading"),time=document.getElementById("loading-time");
     if(!overlay||overlay.hidden||document.documentElement.dataset.advisorMain==="started"){clearInterval(waitingClock);return;}
-    if(time)time.textContent=`${Math.floor((performance.now()-startupAt)/1000)}s elapsed · estimate unavailable`;
+    if(time)time.textContent=defaultStartupTimeText(performance.now()-startupAt);
   },1000);
   const restored = await hydrateSettlementFoundation();
   provideHydratedSettlements(restored);
