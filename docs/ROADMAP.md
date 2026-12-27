@@ -317,6 +317,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 - WP-S010-008-003 — Restore saved game actions exactly once after restart ([#511](https://github.com/sgoxel/The_Advisor_Game/issues/511))
 - WP-S010-008-004 — Keep test clock and durable campaign saves mutually exclusive ([#1056](https://github.com/sgoxel/The_Advisor_Game/issues/1056))
 
+#### [WP-S010-008-005 — Persist player-interacted entity state per SEED campaign](https://github.com/sgoxel/The_Advisor_Game/issues/1396)
+
 #### [WP-S010-005-015 — Distinguish the worked face of the Alderwick mine without adding geometry](https://github.com/sgoxel/The_Advisor_Game/issues/1204)
 
 #### [WP-S010-005-016 ΓÇö Suspend surface dynamics only in deep underground interiors](https://github.com/sgoxel/The_Advisor_Game/issues/1205)
