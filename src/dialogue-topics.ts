@@ -1017,3 +1017,208 @@ export const TOPICS: readonly TopicDef[] = Object.freeze([
 
 /** Every topic id declared above, for validation and tests. */
 export const TOPIC_IDS: readonly TopicId[] = TOPICS.map((topic) => topic.id);
+
+/** Shared local encounter content for existing Conversation and ambient chatter
+ * (WP-S010-007-005). This is resolved presentation data only; neither a local
+ * catalog nor a future provider may decide identity, visibility or world writes.
+ * Future async providers may prefill this bounded validated catalog off-frame;
+ * this deterministic interface never invokes a service or blocks frame work. */
+export const encounterValues=["duty","prudence","courage","generosity","pragmatism","honesty","piety","curiosity","sociability"] as const;
+export type EncounterValue=typeof encounterValues[number];
+export type EncounterTone="respectful"|"neutral"|"dismissive";
+export type EncounterReaction="warm"|"neutral"|"displeased";
+export type EncounterAnswer=Readonly<{id:string;text:string;values:readonly EncounterValue[];tone:EncounterTone;
+ nextId?:string;reactions?:Readonly<Partial<Record<EncounterReaction,string>>>}>;
+export type EncounterQuestion=Readonly<{id:string;question:string;answers:readonly EncounterAnswer[];
+ themes?:readonly EncounterValue[];chainId?:string;topic?:TopicId;ignored?:Readonly<Partial<Record<EncounterReaction,string>>>}>;
+export type EncounterParticipant=Readonly<{
+ code:string;name:string;context:DialogueContextFacts;
+ profile:Pick<import("./simulation.ts").Resident,"traits"|"mood"|"activity">;
+}>;
+export type EncounterPrevious=Readonly<{chainId:string;topic?:TopicId;questionId:string;answerId:string;nextId:string}>;
+export type EncounterRequest=Readonly<{
+ speaker:EncounterParticipant;listener?:EncounterParticipant;
+ /** Actual first-class free-camera campaign player; never a fake resident. */
+ actorPrincipal?:Readonly<{kind:"campaign-player";code:string}>;seed:number;previous?:EncounterPrevious;
+}>;
+/** Implementations use actual contextFromFacts/matchesWhen and whitelisted
+ * bindings only. Missing native commodity/price has no positive fallback. */
+export type EncounterProvider=Readonly<{questions(request:EncounterRequest):readonly EncounterQuestion[]}>;
+const encounterId=(x:unknown):x is string=>typeof x==="string"&&/^[a-z0-9][a-z0-9_-]{0,63}$/.test(x);
+const encounterText=(x:unknown):x is string=>typeof x==="string"&&x.trim().length>0&&x.length<=400&&!/\{[^{}]*\}/.test(x);
+const encounterTags=(x:readonly EncounterValue[])=>Array.isArray(x)&&x.length>0&&x.length<=4&&new Set(x).size===x.length&&x.every(e=>encounterValues.includes(e));
+function validReactions(value:unknown):boolean{
+ if(value===undefined)return true;
+ return !!value&&typeof value==="object"&&!Array.isArray(value)&&Object.entries(value).every(([k,v])=>["warm","neutral","displeased"].includes(k)&&encounterText(v));
+}
+export function validEncounterQuestion(q:EncounterQuestion):boolean{
+ return !!q&&encounterId(q.id)&&encounterText(q.question)&&Array.isArray(q.answers)&&q.answers.length>=3&&q.answers.length<=5&&
+  new Set(q.answers.map(a=>a?.id)).size===q.answers.length&&new Set(q.answers.map(a=>typeof a?.text==="string"?a.text.trim():undefined)).size===q.answers.length&&q.answers.every(a=>!!a&&encounterId(a.id)&&encounterText(a.text)&&encounterTags(a.values)&&["respectful","neutral","dismissive"].includes(a.tone)&&
+   (a.nextId===undefined||encounterId(a.nextId)&&encounterId(q.chainId)&&a.nextId!==q.id)&&validReactions(a.reactions))&&
+  (q.chainId===undefined||encounterId(q.chainId))&&(q.topic===undefined||TOPIC_IDS.includes(q.topic))&&
+  (q.themes===undefined||encounterTags(q.themes))&&validReactions(q.ignored);
+}
+export function freezeEncounterQuestion(q:EncounterQuestion):EncounterQuestion{
+ return Object.freeze({...q,themes:q.themes&&Object.freeze([...q.themes]),ignored:q.ignored&&Object.freeze({...q.ignored}),
+  answers:Object.freeze(q.answers.map(a=>Object.freeze({...a,values:Object.freeze([...a.values]),reactions:a.reactions&&Object.freeze({...a.reactions})})))});
+}
+export function encounterHash(s:string){let h=2166136261;for(let i=0;i<s.length;i++)h=Math.imul(h^s.charCodeAt(i),16777619);return h>>>0;}
+/** Shared deterministic topic ranking, no independently randomized responses. */
+export function chooseEncounterQuestion(questions:readonly EncounterQuestion[],affinity:Readonly<Record<EncounterValue,number>>,onDuty:boolean,key:string):EncounterQuestion|undefined{
+ if(!Array.isArray(questions)||questions.length===0||questions.length>1024)return;
+ let best:EncounterQuestion|undefined,bestRank=-Infinity;
+ const seen=new Set<string>();
+ for(const q of questions as readonly EncounterQuestion[]){
+  if(!validEncounterQuestion(q)||seen.has(q.id))continue;
+  seen.add(q.id);
+  const themes=q.themes??[],match=themes.length?themes.reduce((sum,v)=>sum+affinity[v],0)/themes.length:.5;
+  const rank=match+.28*encounterHash(key+"/"+q.id)/4294967296+(onDuty&&themes.includes("duty")?.15:0);
+  if(rank>bestRank||(rank===bestRank&&best&&q.id<best.id)){best=q;bestRank=rank;}
+ }
+ return best&&freezeEncounterQuestion(best);
+}
+/** Only the explicit selected edge, same chain/topic, can return a next node.
+ * The second node cannot branch again; a provider cannot steer to another
+ * topic or introduce a third turn. */
+export function followEncounterQuestion(provider:EncounterProvider,request:EncounterRequest,previous:EncounterQuestion,answer:EncounterAnswer):EncounterQuestion|undefined{
+ if(!previous.chainId||!answer.nextId||!previous.answers.some(a=>a===answer))return;
+ const edge={chainId:previous.chainId,topic:previous.topic,questionId:previous.id,answerId:answer.id,nextId:answer.nextId};
+ try{
+  const candidates=provider.questions({...request,previous:edge});
+  if(!Array.isArray(candidates)||candidates.length>1024)return;
+  const matches=(candidates as readonly EncounterQuestion[]).filter(q=>validEncounterQuestion(q)&&q.id===edge.nextId&&q.chainId===edge.chainId&&q.topic===edge.topic&&!q.answers.some(a=>a.nextId!==undefined));
+  return matches.length===1?freezeEncounterQuestion(matches[0]):undefined;
+ }catch{return;}
+}
+
+/** Inert authored packs from the existing local Sentence Library workflow.
+ * The engine may select their words and linked options, never their suggested
+ * numerical effect or an inferred sale/stock/price. Host bindings are current
+ * native facts; unavailable authority makes only a reviewed generic fallback
+ * eligible. The exact same provider serves both Conversation channels. */
+export type EncounterBinding="name"|"residentName"|"speakerName"|"playerName"|"settlementName"|"villageName"|"placeName"|"regionName"|"gameDate"|"nearbyPoiName"|"itemName"|"price";
+export type EncounterCatalogHost=Readonly<{
+ bindings?:(request:EncounterRequest)=>Readonly<Partial<Record<EncounterBinding,string>>>;
+ hasAuthority?:(request:EncounterRequest,id:string)=>boolean;
+}>;
+type RawRecord=Record<string,unknown>;
+const record=(x:unknown):RawRecord|undefined=>x&&typeof x==="object"&&!Array.isArray(x)?x as RawRecord:undefined;
+const stringList=(x:unknown,max=16):readonly string[]|undefined=>Array.isArray(x)&&x.length<=max&&x.every(v=>typeof v==="string"&&v.length>0&&v.length<=96)&&new Set(x).size===x.length?x:undefined;
+const allowedWhen=new Set(["mood","time","role","place","indoors","travelling","sociability","temper","diligence","piety","curiosity","ageGroup","guardShift"]);
+const bindingNames=new Set<EncounterBinding>(["name","residentName","speakerName","playerName","settlementName","villageName","placeName","regionName","gameDate","nearbyPoiName","itemName","price"]);
+type AuthoredWhen=Readonly<Record<string,string|boolean|number|readonly (string|boolean|number)[]>>;
+function authoredWhen(value:unknown):AuthoredWhen|undefined{
+ const w=record(value??{});if(!w)return;
+ const valid=(k:string,v:unknown)=>typeof v==="string"||typeof v==="boolean"||k==="guardShift"&&(v===0||v===1);
+ if(!Object.entries(w).every(([k,v])=>allowedWhen.has(k)&&(Array.isArray(v)?v.length>0&&v.length<=8&&new Set(v).size===v.length&&v.every(x=>valid(k,x)):valid(k,v))))return;
+ return w as AuthoredWhen;
+}
+function matchesAuthoredWhen(when:AuthoredWhen,context:DialogueContextFacts):boolean{
+ return Object.entries(when).every(([k,v])=>(Array.isArray(v)?v:[v]).some(x=>matchesWhen({[k]:x} as When,context)));
+}
+type RawChain={id:string;topic?:TopicId;when:AuthoredWhen;required:readonly string[];entry:string;fallback:string;nodes:ReadonlyMap<string,RawRecord>};
+function rawChain(value:unknown):RawChain|undefined{
+ const c=record(value),when=authoredWhen(c?.when);if(!c||!encounterId(c.id)||!when)return;
+ if(c.topic!==undefined&&!TOPIC_IDS.includes(c.topic as TopicId))return;
+ const required=stringList(c.requiredAuthority??[]);
+ if(!required||c.maxQuestionTurns!==2||!encounterId(c.entry)||!encounterId(c.fallback)||!Array.isArray(c.nodes)||c.nodes.length<2||c.nodes.length>12)return;
+ const nodes=new Map<string,RawRecord>();
+ for(const raw of c.nodes){const n=record(raw);if(!n||!encounterId(n.id)||nodes.has(n.id))return;nodes.set(n.id,n);}
+ if(!nodes.has(c.entry)||!nodes.has(c.fallback)||c.entry===c.fallback)return;
+ return {id:c.id,topic:c.topic as TopicId|undefined,when,required,entry:c.entry,fallback:c.fallback,nodes};
+}
+function rawEntry(value:unknown):RawChain|undefined{
+ const e=record(value),when=authoredWhen(e?.when);if(!e||!encounterId(e.id)||!when)return;
+ if(e.topic!==undefined&&!TOPIC_IDS.includes(e.topic as TopicId)||!Array.isArray(e.options))return;
+ const needs=stringList(e.requires??[]);
+ if(!needs)return;
+ const fallback=e.id+"-fallback";if(!encounterId(fallback))return;
+ const n={id:e.id,question:e.question,requiredBindings:needs,answers:e.options,observedIgnore:e.observedIgnore??e.ignored};
+ const f={...n,id:fallback,question:e.fallbackQuestion,requiredBindings:[]};
+ return {id:e.id,topic:e.topic as TopicId|undefined,when,required:[],entry:e.id,fallback,nodes:new Map([[e.id,n],[fallback,f]])};
+}
+function localText(text:unknown,bindings:ReadonlyMap<string,string>):string|undefined{
+ if(typeof text!=="string"||text.length>600)return;
+ let missing=false;
+ const resolved=text.replace(/\{([A-Za-z][A-Za-z0-9]*)\}/g,(_,name:string)=>{
+  const value=bindings.get(name);if(!value){missing=true;return "";}return value;
+ });
+ return !missing&&encounterText(resolved)?resolved:undefined;
+}
+function reactionTextMap(value:unknown,missing:unknown,bindings:ReadonlyMap<string,string>):Readonly<Record<EncounterReaction,string>>|undefined{
+ const r=record(value),fallback=record(missing);if(!r)return;
+ const text=(...keys:string[])=>{
+  for(const key of keys){const raw=r[key],v=localText(record(raw)?.text??raw,bindings);if(v)return v;}
+  for(const key of keys){const raw=fallback?.[key],v=localText(record(raw)?.text??raw,bindings);if(v)return v;}
+ };
+ const warm=text("welcomed","warm"),neutral=text("neutral","reserved"),displeased=text("disliked","displeased","irritated");
+ return warm&&neutral&&displeased?{warm,neutral,displeased}:undefined;
+}
+function resolveAuthoredNode(chain:RawChain,id:string,bindings:ReadonlyMap<string,string>,terminal:boolean,previousAnswer?:string):EncounterQuestion|undefined{
+ const n=chain.nodes.get(id),needs=stringList(n?.requiredBindings??[]);
+ if(!n||n.previousAnswer!==undefined&&n.previousAnswer!==previousAnswer||!needs||needs.some(b=>!bindings.has(b))||!Array.isArray(n.answers)||n.answers.length<3||n.answers.length>5)return;
+ const question=localText(n.question,bindings);if(!question)return;
+ const answers:EncounterAnswer[]=[];
+ for(const row of n.answers){
+  const a=record(row);if(!a||!encounterId(a.id))return;
+  const text=localText(a.text??a.playerAnswer,bindings),values=a.values??a.valueTags,
+   tone=a.tone,reactions=reactionTextMap(a.npcReactions??a.reactions,a.missingBindingReactions,bindings),nextId=a.next;
+  if(!text||!Array.isArray(values)||!encounterTags(values as EncounterValue[])||!["respectful","neutral","dismissive"].includes(String(tone))||!reactions)return;
+  if(nextId!==undefined&&(!encounterId(nextId)||terminal||id!==chain.entry||nextId===chain.entry||nextId===chain.fallback||!chain.nodes.has(nextId)))return;
+  answers.push({id:a.id,text,values:values as EncounterValue[],tone:tone as EncounterTone,nextId:nextId as string|undefined,reactions});
+ }
+ const ignoredRaw=record(n.observedIgnore),
+  ignored=reactionTextMap(ignoredRaw?.npcReactions??ignoredRaw,undefined,bindings);
+ if(!ignored)return;
+ const themes=encounterValues.map(tag=>({tag,count:answers.filter(a=>a.values.includes(tag)).length}))
+  .filter(x=>x.count>=2).sort((a,b)=>b.count-a.count||encounterValues.indexOf(a.tag)-encounterValues.indexOf(b.tag)).slice(0,4).map(x=>x.tag);
+ const resolved={id,chainId:chain.id,topic:chain.topic,question,answers,ignored,...(themes.length?{themes}:{})};
+ return validEncounterQuestion(resolved)?freezeEncounterQuestion(resolved):undefined;
+}
+/** Accept original authored chain packs, revised single-question entries, or
+ * both; no content supplied numeric delta is read. Only current local facts
+ * from the existing canonical host are allowed to fill dynamic slots. */
+export function createLocalEncounterProvider(packs:readonly unknown[],host:EncounterCatalogHost={}):EncounterProvider{
+ const chains=new Map<string,RawChain>(),duplicates=new Set<string>();
+ if(!Array.isArray(packs)||packs.length>16)return {questions:()=>[]};
+ for(const pack of packs){const p=record(pack),rows=Array.isArray(p?.chains)?p.chains:Array.isArray(p?.entries)?p.entries:undefined;
+  if(!rows||rows.length>1024)continue;
+  for(const raw of rows){const chain=p?.chains===rows?rawChain(raw):rawEntry(raw);if(!chain)continue;
+   if(chains.has(chain.id))duplicates.add(chain.id);else if(chains.size<1024)chains.set(chain.id,chain);
+  }
+ }
+ for(const id of duplicates)chains.delete(id);
+ return {questions(request){
+  const memo=new Map<string,boolean>(),authority=(id:string)=>{let got=memo.get(id);if(got!==undefined)return got;
+   try{got=host.hasAuthority?.(request,id)===true;}catch{got=false;}memo.set(id,got);return got;};
+  let supplied:ReturnType<NonNullable<EncounterCatalogHost["bindings"]>>={};
+  try{supplied=host.bindings?.(request)??{};}catch{return [];}
+  const bindings=new Map<string,string>();
+  const add=(k:string,v:unknown)=>{if(bindingNames.has(k as EncounterBinding)&&typeof v==="string"&&v.trim().length>0&&v.length<=160&&!/[{}]/.test(v))bindings.set(k,v);};
+  for(const [k,v] of Object.entries(supplied))add(k,v);
+  add("name",request.speaker.name);add("residentName",request.speaker.name);add("speakerName",request.speaker.name);
+  if(request.listener)add("playerName",request.listener.name);
+  // Holding a cloak or being a merchant does not prove a current listing.
+  const sale=(bindings.has("itemName")||bindings.has("price"))&&authority("current-native-trader-listing")&&authority("seller-can-offer-this-listing")&&authority("item-currently-available");
+  if(!sale){bindings.delete("itemName");bindings.delete("price");}
+  if(bindings.has("price")&&!authority("current-authoritative-price-for-listing"))bindings.delete("price");
+  const previous=request.previous;
+  if(previous){
+   const chain=chains.get(previous.chainId);
+   if(!chain||chain.topic!==previous.topic||previous.questionId!==chain.entry||!matchesAuthoredWhen(chain.when,request.speaker.context)||!chain.required.every(authority))return [];
+   const entry=resolveAuthoredNode(chain,chain.entry,bindings,false),selected=entry?.answers.find(a=>a.id===previous.answerId);
+   if(!selected||selected.nextId!==previous.nextId)return [];
+   const next=resolveAuthoredNode(chain,previous.nextId,bindings,true,selected.id);return next?[next]:[];
+  }
+  const out:EncounterQuestion[]=[];
+  for(const chain of chains.values()){
+   if(!matchesAuthoredWhen(chain.when,request.speaker.context))continue;
+   const main=chain.required.every(authority)?resolveAuthoredNode(chain,chain.entry,bindings,false):undefined;
+   // No advertised follow-up without a valid explicit second node under the
+   // same authority. Terminal generic fallback is authored, not fabricated.
+   const ready=main&&main.answers.every(a=>!a.nextId||!!resolveAuthoredNode(chain,a.nextId,bindings,true,a.id))?main:undefined;
+   const chosen=ready??resolveAuthoredNode(chain,chain.fallback,bindings,true);if(chosen)out.push(chosen);
+  }
+  return out;
+ }};
+}
