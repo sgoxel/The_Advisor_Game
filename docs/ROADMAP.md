@@ -112,6 +112,10 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 #### [WP-S007-002-008 — Make the portrait forest zoom witness reproducible across the dawn boundary](https://github.com/sgoxel/The_Advisor_Game/issues/1077)
 
+#### [WP-S007-002-010 — Revalidate portrait WebGL2 Country captures on the current release base](https://github.com/sgoxel/The_Advisor_Game/issues/1124)
+
+- Status: CI experiment 1 pending — Full HD portrait WebGL2 Country Xvfb 1440×2304×24 only; existing headless/1080×1920 rules unchanged; no CI result yet.
+
 - WP-S007-002-001 — Remove the dark circular terrain stamp around settlements at Town zoom ([#894](https://github.com/sgoxel/The_Advisor_Game/issues/894))
 
 ### Water & shore visuals
