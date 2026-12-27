@@ -11,6 +11,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 /** Mirrors the validation in `setEvidenceTick`. */
 function acceptsHour(hour: number | undefined): boolean {
@@ -80,4 +81,61 @@ test("daylight hours are reachable and night hours are distinguishable", () => {
   const midnightSecond = ((midnight % 86400) + 86400) % 86400;
   assert.equal(noonSecond, 43_200);
   assert.equal(midnightSecond, 0);
+});
+
+/** Execute the actual JavaScript embedded in the Python capture helper, not a
+ * rewritten approximation. No browser or synthetic rendering is involved. */
+function captureReadinessPredicates() {
+  const source = readFileSync(new URL("../tools/screenshot_tool.py", import.meta.url), "utf8");
+  const embedded = /^SETTLED_JS = """([\s\S]*?)"""$/m.exec(source);
+  const replacement = /^READY_JS = SETTLED_JS\.replace\(("[^"\n]+"), ("[^"\n]+")\)$/m.exec(source);
+  assert(embedded && replacement, "actual screenshot helper declarations must be present");
+  const [from, to] = replacement.slice(1).map(value => JSON.parse(value) as string);
+  assert(embedded[1].includes(from), "ready-only predicate must actually replace the settled expression");
+  const compile = (code: string) => new Function("window", "document", "getComputedStyle", `return (${code})();`);
+  return { settled: compile(embedded[1]), ready: compile(embedded[1].replaceAll(from, to)) };
+}
+
+test("screenshot polling uses one actual world snapshot and preserves readiness and overlay gates (#1057)", () => {
+  const predicates = captureReadinessPredicates();
+  const cases = [
+    { name: "missing world", world: false, ready: false, settled: false },
+    { name: "world not ready", world: true, ready: false, settled: false },
+    { name: "coherent but detail pending", world: true, ready: true, settled: false },
+    { name: "fully settled", world: true, ready: true, settled: true },
+    { name: "visible loading overlay", world: true, ready: true, settled: true, opacity: "1" },
+    { name: "fading loading overlay", world: true, ready: true, settled: true, opacity: "0.2" },
+    { name: "transparent overlay", world: true, ready: true, settled: true, opacity: "0" },
+    { name: "hidden overlay", world: true, ready: true, settled: true, opacity: "1", hidden: true },
+  ];
+  for (const row of cases) {
+    const state = { ready: row.ready, settled: row.settled, error: "" };
+    for (const [mode, evaluate] of Object.entries(predicates)) {
+      let reads = 0;
+      const world = row.world ? { get state() { reads++; return state; } } : undefined;
+      const loading = row.opacity === undefined ? null : { hidden: !!row.hidden };
+      const document = { getElementById: (id: string) => id === "loading" ? loading : null };
+      const overlayBlocks = !!loading && !loading.hidden && row.opacity !== "0";
+      const expected = row.world && !overlayBlocks && row.ready && (mode === "ready" || row.settled);
+      assert.equal(evaluate({ advisorWorld: world }, document, () => ({ opacity: row.opacity })), expected, row.name + " " + mode);
+      assert.equal(reads, Number(row.world), row.name + " " + mode + " getter count");
+    }
+  }
+});
+
+test("screenshot polling keeps real visible alert and world-error details, even during loading (#1057)", () => {
+  for (const evaluate of Object.values(captureReadinessPredicates())) {
+    for (const row of [{ hidden: false, error: "", expectedAlert: true }, { hidden: true, error: "worker failed", expectedAlert: false }]) {
+      let reads = 0;
+      const state = { ready: true, settled: false, error: row.error };
+      const world = { get state() { reads++; return state; } };
+      const box = { hidden: row.hidden, textContent: " native alert " };
+      const document = { getElementById: (id: string) => id === "error" ? box : { hidden: false } };
+      assert.deepEqual(evaluate({ advisorWorld: world }, document, () => ({ opacity: "1" })), {
+        alertPresent: true, alertHidden: row.hidden, alertText: "native alert", worldError: row.error,
+        ready: true, settled: false,
+      });
+      assert.equal(reads, 1);
+    }
+  }
 });
