@@ -359,6 +359,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-025 ΓÇö Stream SEED-driven props by location theme](https://github.com/sgoxel/The_Advisor_Game/issues/1224)
 
+- Pending candidate: existing votive-incense-dish V1 only uses a low open ceramic shell, six raised bronze collar facets and three visibly protruding unlit dry sticks (144 instead of 276 triangles). Same native support, envelope, pose, atlas bands and grouping; V0 and the existing Rosefen alternate stay unchanged. Dunvale tagged flat plinth full-footprint and closed component contact tests passed; the 144-triangle ornate alternate still fits the exact saturated low cap without displacing a stock ID. Actual visual review remains pending.
+
 - Pending candidate: existing split-log-carrier V0 only uses a distinct low timber cradle and rear carrying handle at the same actual 144 triangles; the native producer, owned slot/footprint, static profile, ID, atlas and draw grouping stay unchanged. Falconcross /610 native worker admission and closed outward mesh/support checks are source verification only; ordinary visual acceptance pending.
 
 - Pending candidate: existing worn ordinary residence low stool receives a closed three-legged timber silhouette (64 triangles instead of 240). Maintained and Briar-specific art, slot IDs, envelope, shared atlas, physics, and prop counts remain unchanged. Two native shell/stream fixtures (Reedwell and Lakewell) passed, including 12 worn-stool foot corners on each native floor; strict TypeScript and the existing Briar shape/slot checks passed. Not yet published or browser-verified.
