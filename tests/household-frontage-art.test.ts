@@ -86,3 +86,32 @@ test("low-quality mixed owners keep the same IDs without relaxing either render 
  assert.equal(saturated.groups,16);
  assert(!saturated.selected.some(p=>p.id==="far-new-group"));
 });
+
+test("split-log-carrier v0 has the exact 144 triangle budget, closed outward components and grounded rear handle",()=>{
+ const g=themedArtGeometry({family:"household-frontage",kind:"split-log-carrier",variant:0});assert(g);
+ assert.equal(g.triangles,144);
+ const sizes=[...Array(8).fill(12),16,16,16],parts:{min:number[];max:number[]}[]=[];let offset=0;
+ for(const tri of sizes){
+  const raw=g.positions.slice(offset,offset+tri*9);offset+=tri*9;
+  const v=Array.from({length:raw.length/3},(_,i)=>raw.slice(i*3,i*3+3).map((n,j)=>(n+(j===1?.5:0))*g.sizeM[j]));
+  const edges=new Map<string,number>();let volume=0;
+  const key=(p:number[])=>p.map(n=>n.toFixed(8)).join(",");
+  for(let i=0;i<v.length;i+=3){
+   const [a,b,c]=v.slice(i,i+3);
+   volume+=(a[0]*(b[1]*c[2]-b[2]*c[1])+a[1]*(b[2]*c[0]-b[0]*c[2])+a[2]*(b[0]*c[1]-b[1]*c[0]))/6;
+   for(const [x,y] of [[a,b],[b,c],[c,a]]){const k=[key(x),key(y)].sort().join("|");edges.set(k,(edges.get(k)??0)+1);}
+  }
+  assert(volume>0);assert([...edges.values()].every(n=>n===2));
+  parts.push({min:[0,1,2].map(j=>Math.min(...v.map(p=>p[j]))),max:[0,1,2].map(j=>Math.max(...v.map(p=>p[j])))});
+ }
+ const close=(a:number,b:number)=>assert(Math.abs(a-b)<1e-7);
+ for(const i of [0,1]){close(parts[i].min[1],0);close(parts[i].max[1],parts[2].min[1]);}
+ for(const [a,b] of [[2,3],[2,5],[3,4],[5,6],[4,7],[6,7],[2,8],[2,9],[2,10]])close(parts[a].max[1],parts[b].min[1]);
+ for(let i=0;i<parts.length;i++)for(let j=i+1;j<parts.length;j++){
+  const a=parts[i],b=parts[j];assert([0,1,2].some(k=>Math.min(a.max[k],b.max[k])-Math.max(a.min[k],b.min[k])<=1e-7),"component interiors cannot overlap");
+ }
+ close(parts[7].max[1],.67);close(parts[7].min[0],-.31);close(parts[7].max[0],.31);
+ close(parts[0].min[2],-.18);close(parts[0].max[2],.18);
+ assert(parts[4].min[2]<-.12&&parts[4].max[2]<-.12);assert(parts[6].min[2]<-.12&&parts[6].max[2]<-.12);
+ assert(parts[8].max[0]<parts[9].min[0]&&parts[9].max[0]<parts[10].min[0]);
+});
