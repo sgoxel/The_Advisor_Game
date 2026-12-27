@@ -3534,6 +3534,35 @@ export class LazySimulation {
     return resident && this.siteVisitJournal ? this.siteVisitJournal.project(resident, tick) : resident;
   }
 
+  /** Presentation-only residence occupancy resolver. A negative is proven by
+   * the SAME current routine intent used by scheduleAt. Every possible indoor
+   * own-home arrival, unknown or actual override still uses full projection.
+   * We cannot infer a positive from planned intent: arrival can be late or
+   * blocked. No occupancy result or tick is cached. */
+  projectedResidentForHomeLight(code: string, tick = this.tick) {
+    if (tick !== this.tick || this.focusedRoutineWalks.has(code) || this.siteVisitJournal?.eventFor(code))
+      return this.projectedResidentByCode(code, tick);
+    const identity = this.routineResidentIdentity(code);
+    if (!identity) return this.projectedResidentByCode(code, tick);
+    const foundation = residentFoundationAt(identity.place, identity.index);
+    const { activity, index, indoorsAtDestination } = residentRoutineContext(identity.place, foundation, tick);
+    // scheduleAt's only other outcomes are active travel (outdoors), or
+    // BLOCKED routes (never light an own home). The arrived case uses exactly
+    // this indoorsAtDestination rule, including the commute-to-home exception.
+    if (!indoorsAtDestination(index)) return undefined;
+    if (activity.anchor !== "home") {
+      // anchorRoute for work can be a home workshop or a different service.
+      // A resolved door may replace a home-equal workOffset; consider BOTH
+      // the original site ID and workplace fallback, never reject a possibility.
+      if (activity.anchor !== "work") return undefined;
+      const isOwnHome = (route: string) =>
+        route === foundation.homeEntrance || route.startsWith(`${foundation.homeBuilding}/`);
+      const site = (foundation.workOffset as ActivitySite).id;
+      if (!isOwnHome(foundation.workplace) && (!site || !isOwnHome(site))) return undefined;
+    }
+    return this.projectedResidentByCode(code, tick);
+  }
+
   /** Keep a still-local carried walk even if delayed progress left its code
    * out of a new worker scan centred on the analytic schedule's destination. */
   projectResidentView(

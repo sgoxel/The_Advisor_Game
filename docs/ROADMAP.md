@@ -449,6 +449,14 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-067 — Synchronize occupied night windows with real interior illumination](https://github.com/sgoxel/The_Advisor_Game/issues/1376)
 
+#### [WP-S010-005-068 — Avoid redundant cold resident route reconstruction for window lighting](https://github.com/sgoxel/The_Advisor_Game/issues/1392)
+
+Proven-negative current residence occupancy skips redundant route reconstruction; possible occupancy and actual journey/focus authority keep full projection. Verify native occupancy parity across activity boundaries and the unchanged ordinary FullHD portrait readiness gate, with EVPC CPU sampling against the recorded live baseline. Preserve day/twilight, window spill and room circuits; public verification remains required.
+
+#### [WP-S010-005-069 — Add semantic raw mine rock relief without changing timber](https://github.com/sgoxel/The_Advisor_Game/issues/1403)
+
+#### [WP-S010-005-070 — Keep lit exterior window fallback out of the interior view](https://github.com/sgoxel/The_Advisor_Game/issues/1404)
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior

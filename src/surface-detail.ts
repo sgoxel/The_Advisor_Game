@@ -45,6 +45,12 @@ export const SURFACE_KIND = Object.freeze({
   meadow: 19, metal: 20, glass: 21, cloth: 22,
 });
 
+/** Exact authored opaque WALL palette and a vertical-only residence profile.
+ * The renderer's consumer proof must establish that every matching face is an
+ * internal partition before enabling this optional material uniform. */
+export const PARTITION_PLASTER_RGB=Object.freeze([178,172,149] as const);
+export const PARTITION_PLASTER_NORMAL_Y=.2;
+
 /** Display-RGB (0-255) classifier mirrored by the shaders: lit-material kind for a colour and |normal.y|. */
 export function litSurfaceKind(rgb: readonly [number, number, number], ny: number, alpha: number = WORLD_METAL.none): number {
   // Recipe identity wins over heuristics; old untagged/metal geometry is unchanged.
@@ -306,7 +312,7 @@ float sdKindTerrain(vec3 c, float road, float ny) {
 }
 `;
 
-const glslMainStart = (mode: SurfaceDetailMode) => `
+const glslMainStart = (mode: SurfaceDetailMode,partitionRelief=false) => `
 #ifdef FORWARD_PASS
 {
   vec3 sdP = vPositionW * ${M};
@@ -334,7 +340,10 @@ const glslMainStart = (mode: SurfaceDetailMode) => `
   if (sdFp < 0.45 && sdKind > 0.5 && sdStrength > 0.0) {
     ${mode === "terrain"
       ? "if (sdKind > 2.5 && sdKind < 3.5) { sdPat = sdRock3D(sdP, sdFp); } else { sdPat = sdPattern(sdKind, sdUv, sdFp); }"
-      : `sdPat = sdPattern(sdKind, sdUv, sdFp); if (abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5) { sdPat.rgb = vec3(1.0) + (sdPat.rgb - vec3(1.0)) * 1.65; sdPat.a *= 1.5; }`}
+       : partitionRelief ? `sdPat = sdPattern(sdKind, sdUv, sdFp); if (abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5) {
+        bool sdPartition = sdPartitionRelief > 0.5 && sdNy < ${PARTITION_PLASTER_NORMAL_Y} && all(lessThan(abs(sdC * 255.0 - vec3(${PARTITION_PLASTER_RGB.map(v=>v.toFixed(1)).join(", ")})), vec3(0.5)));
+        sdPat.rgb = vec3(1.0) + (sdPat.rgb - vec3(1.0)) * (sdPartition ? 2.05 : 1.65); sdPat.a *= sdPartition ? 1.9 : 1.5;
+      }`: `sdPat = sdPattern(sdKind, sdUv, sdFp); if (abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5) { sdPat.rgb = vec3(1.0) + (sdPat.rgb - vec3(1.0)) * 1.65; sdPat.a *= 1.5; }`}
   }
   float sdBeachMask = ${mode === "terrain" ? "smoothstep(0.015, 0.20, vVertexColor.a) * (1.0 - smoothstep(0.56, 0.66, vVertexColor.a))" : "0.0"};
   float sdFade = (1.0 - smoothstep(0.2, 0.45, sdFp)) * sdStrength;
@@ -636,7 +645,7 @@ fn sdKindTerrain(c: vec3f, road: f32, ny: f32) -> f32 {
 }
 `;
 
-const wgslMainStart = (mode: SurfaceDetailMode) => `
+const wgslMainStart = (mode: SurfaceDetailMode,partitionRelief=false) => `
 #ifdef FORWARD_PASS
 {
   let sdP = vPositionW * ${M};
@@ -664,7 +673,10 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
   if (sdFp < 0.45 && sdKind > 0.5 && uniform.sdStrength > 0.0) {
     ${mode === "terrain"
       ? "if (sdKind > 2.5 && sdKind < 3.5) { sdPat = sdRock3D(sdP, sdFp); } else { sdPat = sdPattern(sdKind, sdUv, sdFp); }"
-      : `sdPat = sdPattern(sdKind, sdUv, sdFp); if (abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5) { sdPat = vec4f(vec3f(1.0) + (sdPat.rgb - vec3f(1.0)) * 1.65, sdPat.a * 1.5); }`}
+       : partitionRelief ? `sdPat = sdPattern(sdKind, sdUv, sdFp); if (abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5) {
+        let sdPartition = uniform.sdPartitionRelief > 0.5 && sdNy < ${PARTITION_PLASTER_NORMAL_Y} && all(abs(sdC * 255.0 - vec3f(${PARTITION_PLASTER_RGB.map(v=>v.toFixed(1)).join(", ")})) < vec3f(0.5));
+        sdPat = vec4f(vec3f(1.0) + (sdPat.rgb - vec3f(1.0)) * select(1.65, 2.05, sdPartition), sdPat.a * select(1.5, 1.9, sdPartition));
+      }`: `sdPat = sdPattern(sdKind, sdUv, sdFp); if (abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5) { sdPat = vec4f(vec3f(1.0) + (sdPat.rgb - vec3f(1.0)) * 1.65, sdPat.a * 1.5); }`}
   }
   let sdBeachMask = ${mode === "terrain" ? "smoothstep(0.015, 0.20, vVertexColor.a) * (1.0 - smoothstep(0.56, 0.66, vVertexColor.a))" : "0.0"};
   let sdFade = (1.0 - smoothstep(0.2, 0.45, sdFp)) * uniform.sdStrength;
@@ -755,12 +767,13 @@ const wgslMainStart = (mode: SurfaceDetailMode) => `
 `;
 
 /** Shader pieces for one material; installLodCoverage composes them with its own coverage code. */
-export function surfaceDetailChunks(mode: SurfaceDetailMode) {
+export function surfaceDetailChunks(mode: SurfaceDetailMode,residencePartition=false) {
+  const partition=mode==="lit"&&residencePartition;
   return {
-    glslDeclaration: GLSL_DECLARATION + (mode==="terrain"?"uniform vec4 stairSkirtOrigin; uniform vec4 stairSkirtInverse; uniform vec4 stairSkirtBounds;":""),
-    glslMainStart: glslMainStart(mode),
-    wgslDeclaration: WGSL_DECLARATION + (mode==="terrain"?"uniform stairSkirtOrigin: vec4f; uniform stairSkirtInverse: vec4f; uniform stairSkirtBounds: vec4f;":""),
-    wgslMainStart: wgslMainStart(mode),
+    glslDeclaration: GLSL_DECLARATION + (mode==="terrain"?"uniform vec4 stairSkirtOrigin; uniform vec4 stairSkirtInverse; uniform vec4 stairSkirtBounds;":"")+(partition?"uniform float sdPartitionRelief;":""),
+    glslMainStart: glslMainStart(mode,partition),
+    wgslDeclaration: WGSL_DECLARATION + (mode==="terrain"?"uniform stairSkirtOrigin: vec4f; uniform stairSkirtInverse: vec4f; uniform stairSkirtBounds: vec4f;":"")+(partition?"uniform sdPartitionRelief: f32;":""),
+    wgslMainStart: wgslMainStart(mode,partition),
   };
 }
 

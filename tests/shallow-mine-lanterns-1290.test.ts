@@ -9,7 +9,7 @@ import {refineTileSurfacePresentation} from "../src/surface-refinement.ts";
 import {appendWildernessGeometry} from "../src/wilderness-geometry.ts";
 import {convertTileGeometryToEnu,LocalRenderFrame} from "../src/render-frame.ts";
 import {inspectionTile} from "../src/inspection-view.ts";
-import {caveMouthFootprint,prepareCaveMouthPacket} from "../src/cave-runtime-packet.ts";
+import {caveMouthFootprint,prepareCaveMouthPacket,rawMineRenderGeometry} from "../src/cave-runtime-packet.ts";
 import {caveFloorAtDepth,nearbyCaveSections} from "../src/cave-room-plan.ts";
 import {planMineInterior} from "../src/mine-route-plan.ts";
 import {buildMineShell,readStockMineTimber} from "../src/mine-shell-geometry.ts";
@@ -30,7 +30,7 @@ test("exact shallow mine authentic stock posts, route endpoints and stable strea
  assert(workLamp.wallCell&&entryLamp.wallCell);assert.equal(allShell.loadedNativeWall(...workLamp.wallCell),workLamp.owner);assert.equal(workLamp.facingX,-1);assert.equal(allShell.loadedNativeWall(...entryLamp.wallCell),entryLamp.owner);assert.equal(entryLamp.facingX,1);assert(entryLamp.keepout.x1 < -1.55);
  assert(Math.max(...route.gaps)<=6);
  for(const l of lanterns.filter(l=>l.mount)){assert(l.mount);assert.equal(l.mount.frameId,l.frameId);assert.equal(l.mount.kind,"left-post");assert.equal(g(l.head[0],l.head[2])?.owner,l.owner);assert(l.keepout.x0<l.mount.x1&&l.keepout.x1<=-1.11&&1.24-l.keepout.x1>=2.35);assert(l.keepout.z0>=l.mount.z0&&l.keepout.z1<=l.mount.z1);assert(l.center[1]-.11>=l.mount.y0&&l.center[1]+.11<=l.mount.y1);}
- for(const room of mine.shell.rooms){const ids=nearbyCaveSections(mine.shell,room.id),section=packet.section(ids);assert(section?.hasMineLanternMaterial&&section.nativeFixtures);const wanted=lanterns.filter(l=>ids.includes(l.owner));assert.deepEqual(section.mineLanterns.map(l=>l.id),wanted.map(l=>l.id));assert.equal(section.nativeFixtures.stockLights,wanted.length?"mine-baked":"none");assert.equal(section.nativeFixtures.rects.filter(r=>r.kind==="light").length,wanted.length);const stock=buildMineShell(mine,ids);assert(stock);assert.equal(section.geometry.indices.length-stock.geometry.indices.length,80*3*wanted.length);assert.deepEqual(section.mineLanterns,packet.section([...ids].reverse())?.mineLanterns);}
+ for(const room of mine.shell.rooms){const ids=nearbyCaveSections(mine.shell,room.id),section=packet.section(ids);assert(section?.hasMineLanternMaterial&&section.nativeFixtures);assert.equal(rawMineRenderGeometry(section),undefined);const wanted=lanterns.filter(l=>ids.includes(l.owner));assert.deepEqual(section.mineLanterns.map(l=>l.id),wanted.map(l=>l.id));assert.equal(section.nativeFixtures.stockLights,wanted.length?"mine-baked":"none");assert.equal(section.nativeFixtures.rects.filter(r=>r.kind==="light").length,wanted.length);const stock=buildMineShell(mine,ids);assert(stock);assert.equal(section.geometry.indices.length-stock.geometry.indices.length,80*3*wanted.length);assert.deepEqual(section.mineLanterns,packet.section([...ids].reverse())?.mineLanterns);}
 });
 test("baked emission is bounded, never through unloaded cells, exterior or stock beam; exact material mesh and finite normals",()=>{
  const bake=bakeShallowMineLanterns(allShell.geometry,lanterns,(x,z)=>!!g(x,z),allTimber,allShell.supports);assert.equal((bake.indices.length-allShell.geometry.indices.length)/3,480);assert(bake.normals.every(Number.isFinite));
