@@ -7,6 +7,7 @@ import {GLAZED_BASIN_ART_SIZE_M} from "./themed-art-metadata.ts";
 import {buildResidencePendant,RESIDENCE_PENDANT_SIZE_M} from "./residence-pendant-art.ts";
 import {buildFungalArt,FUNGAL_ART_RECIPES,type FungalArtKey} from "./fungal-prop-art.ts";
 import {buildCafeServingArt,CAFE_SERVING_LIMITS,type CafeServingKind} from "./cafe-serving-art.ts";
+import {buildRearHandleLogCarrier} from "./household-carrier-presentation-art.ts";
 import {buildHouseholdFrontageArt,HOUSEHOLD_FRONTAGE_ART,type HouseholdFrontageArt} from "./household-frontage-art.ts";
 import {buildMarketProp,marketPropRecipe,MARKET_PROP_KINDS,type MarketPropKind} from "./market-prop-art.ts";
 import {buildResidenceDressing,residenceDressingRecipe,RESIDENCE_DRESSING_KINDS,type ResidenceDressingKind} from "./residence-dressing-art.ts";
@@ -99,7 +100,7 @@ export function themedArtGeometry(art:ThemedArtKey,orchardEmitter?:OrchardArtEmi
  case "household-frontage":{
   if(art.variant>1||!Object.hasOwn(HOUSEHOLD_FRONTAGE_ART,art.kind))return undefined;
   const r=HOUSEHOLD_FRONTAGE_ART[art.kind];
-  sizeM=r.sizeM;maxTriangles=r.maxTriangles;emit=b=>buildHouseholdFrontageArt(b,art.kind,art.variant);break;
+  sizeM=r.sizeM;maxTriangles=r.maxTriangles;emit=b=>art.kind==="split-log-carrier"&&art.variant===0?buildRearHandleLogCarrier(b):buildHouseholdFrontageArt(b,art.kind,art.variant);break;
  }
  case "harbor":{
   if(!harborEmitter||variant!==0)return undefined;
