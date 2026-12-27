@@ -210,6 +210,8 @@ import { climateSampleAt } from "./climate.ts";
 import { drainageRecipes, hydrologyTelemetry, hydrologyTopology, freshwaterAccessAt, naturalSurfaceAt } from "./hydrology.ts";
 import { forestBodiesVisibleAtScale, roadRepresentationAtScale, roadVisibleAtScale, reliefSceneryVisible, LOD_BLEND_SECONDS, SURFACE_PRESENTATION, createTerrainMaterial, installLodCoverage, installLitSurfaceDetail, installFoliageSway, localDetailWeight } from "./surface-presentation.ts";
 import { AdvisorPanel } from "./advisor-panel.ts";
+import {directResidentPhysicalTarget,mountDirectResidentDialog} from "./resident-direct-talk.ts";
+import type {AdvisorFacts} from "./advisor-dialogue.ts";
 import { getProtagonistCode, restoreProtagonist, setProtagonistCode, subscribeProtagonist } from "./protagonist.ts";
 import { adviceVerdict, eveningAdviceFor, loadCharacter, saveCharacter } from "./character-state.ts";
 import { dailyPlan } from "./routines.ts";
@@ -1292,6 +1294,7 @@ let pickResidentAt: ((clientX: number, clientY: number) => Resident | undefined)
 let pickResidentByKeyboard: (() => { resident: Resident; clientX: number; clientY: number } | undefined) | undefined;
 let verifyResidentAtTap: ((resident: Resident, x: number, y: number) => Promise<boolean>) | undefined;
 let residentPickGeneration = 0;
+let residentTalkAction:HTMLButtonElement|undefined,offerDirectResidentTalk:(()=>boolean)|undefined,syncDirectResidentPrompt:(()=>void)|undefined;
 let navigationFingerprint = "";
 let rulerState = {
   pixels: 0,
@@ -4611,12 +4614,15 @@ function setupControls() {
       if(offerVisibleResidenceDoor()&&!inspection?.touch)canvas.focus({preventScroll:true});
     });
     document.body.append(action);residenceDoorAction=action;
+    const talk=document.createElement("button");talk.id="resident-talk-action";talk.type="button";talk.hidden=true;
+    Object.assign(talk.style,{position:"fixed",bottom:"148px",left:"50%",transform:"translateX(-50%)",zIndex:"31",minHeight:"44px"});
+    talk.addEventListener("click",event=>{event.stopPropagation();offerDirectResidentTalk?.();});document.body.append(talk);residentTalkAction=talk;
   }
   tvControls=mountTvRemote(canvas,tvRemote,{
     enabled:()=>tvEnabled,canUse:gameplayCanUse,
     inFps:()=>!!inspection,
     enter:()=>{if(inspectionAtLimit()){touchInspectionRequested=true;inspectionEntryRetryAt=0;selectionDirty=true;}else $("zoom-in").click();},
-    interact:()=>offerTvPrompt(residenceDoorAction,offerVisibleResidenceDoor),
+    interact:()=>offerTvPrompt(residenceDoorAction,offerVisibleResidenceDoor)||offerTvPrompt(residentTalkAction,()=>offerDirectResidentTalk?.()),
     pan:(key,down)=>{if(down)pressed.add(key);else pressed.delete(key);},
     clear:()=>pressed.clear(),
     setEnabled(enabled){
@@ -4934,7 +4940,7 @@ function setupControls() {
     if(event.defaultPrevented)return;
     if(vrInspection?.busy){if(event.key==="Escape")vrInspection.stop();event.preventDefault();return;}
     if(!gameplayCanUse())return;
-    if ($<HTMLDialogElement>("graphics-settings").open) return;
+    if ($<HTMLDialogElement>("graphics-settings").open||document.querySelector("#direct-resident-dialog[open]")) return;
     if((event.code==="KeyF"||event.code==="KeyG")&&!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&
       document.activeElement===canvas&&document.pointerLockElement===canvas&&interactNearbyPilotProp(event.code==="KeyG"?"toss":"push")){event.preventDefault();return;}
     if(!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&document.activeElement===canvas&&document.pointerLockElement===canvas&&
@@ -4944,6 +4950,7 @@ function setupControls() {
       const offer=currentDoorLightSwitchOffer();
       if(offer){offerPhysicalDoorLight(offer);event.preventDefault();return;}
       if(offerResidenceDoor()){event.preventDefault();return;}
+      if(offerDirectResidentTalk?.()){event.preventDefault();return;}
     }
     if (event.code === "KeyP" && document.activeElement === canvas &&
         !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat) {
@@ -6144,6 +6151,93 @@ async function start() {
     const result = pendingResidentPick.then(readDepth, readDepth);
     pendingResidentPick = result.then(() => {}, () => {});
     return result;
+  };
+  // Direct nearby conversation (WP-S010-007-004). Existing GPU/structural
+  // picker authority is reused unchanged, only on actual player actions.
+  let directCode="",directPending=false,directDialog:ReturnType<typeof mountDirectResidentDialog>|undefined,nextDirectPrompt=0,displayedDirectCode="";
+  const directDoorPriority=()=>{
+    const v=inspection;
+    return Boolean(residenceDoorAction&&!residenceDoorAction.hidden||currentDoorLightSwitchOffer()||
+      v&&(reachableInteriorDoor(v)||reachableResidenceDoor(v)||pendingResidenceDoor||pendingCaveDoor||
+        !residenceOpenDraw&&!caveDraw?.open&&reachableCaveDoor(v,false)));
+  };
+  function currentDirectTarget(allowOwnDialog=false){
+    const v=inspection,lens=camera.camera;
+    if(!gameplayCanUse()||!v?.pose.grounded||!lens||vrInspection?.busy||deepSurfacePaused||
+       projectionTransition>.001||document.hidden||!allowOwnDialog&&touchInspectionBlocked())return;
+    const rect=canvas.getBoundingClientRect(),cx=rect.width*.5,cy=rect.height*.5,x=rect.left+cx,y=rect.top+cy;
+    if(!rect.width||!rect.height||!allowOwnDialog&&document.elementFromPoint(x,y)!==canvas)return;
+    const picked=pickResidentAt?.(x,y);if(!picked)return;
+    const actor=actors.find(a=>a.enabled&&actorResidents.get(a)?.code===picked.code&&actorSources.has(a)&&hasResidentMesh(a));
+    if(!actor||!residentInFrontOfCamera(actor))return;
+    const current=simulation.projectedResidentByCode(picked.code);
+    if(!current||!current.grounded||current.indoors)return;
+    const m=CANONICAL_METRES_PER_SOURCE_UNIT,p=actor.getLocalPosition(),at=renderFrame.renderToSource(p.x,p.z),
+      r=v.frame.sourceToRender(at.x,at.z),a=v.frame.sourceToRender(current.x,current.z);
+    const rendered={x:r.x*m,y:p.y*m,z:r.z*m},authority={x:a.x*m,y:finalSurfaceAt(current.x,current.z).surfaceHeight,z:a.z*m};
+    const near={current,code:picked.code,rendered,authority,camera:v.pose.feet,drawable:true,grounded:true,faced:true,
+      nativeClear:true,structuralClear:true,selfCode:residentFocusPreview?getProtagonistCode():undefined};
+    if(!directResidentPhysicalTarget(near))return;
+    const head=new pc.Vec3(),footScreen=new pc.Vec3(),headScreen=new pc.Vec3(),tap=new pc.Vec3(),depthPoint=new pc.Vec3();
+    const foot=actor.getPosition();characterVisuals.headPoint(actor,head);lens.worldToScreen(foot,footScreen);lens.worldToScreen(head,headScreen);
+    const fraction=residentActorPaintedTapFraction(cx,cy,footScreen,headScreen);if(fraction===null)return;
+    tap.lerp(foot,head,fraction);
+    const depth=residentOcclusionReachDepth(lens.viewMatrix.transformPoint(tap,depthPoint).z,lens.viewMatrix.transformPoint(foot,depthPoint).z);
+    const nativeClear=v.native.clear({...v.pose.feet,y:v.pose.feet.y+(v.pose.crouched?1.06:1.25)},
+      {...rendered,y:rendered.y+1.25},{radiusM:.035,heightM:.08})===true;
+    const structuralClear=nativeClear&&!solidWorldBlocksTap(cx,cy,depth,lens);
+    if(!directResidentPhysicalTarget({...near,nativeClear,structuralClear}))return;
+    return {resident:current,actor,v,pose:v.pose,x,y,rendered};
+  }
+  async function verifyDirectTarget(code:string,allowDialog=false){
+    const before=currentDirectTarget(allowDialog);
+    if(!before||before.resident.code!==code||!verifyResidentAtTap)return;
+    const gen=++residentPickGeneration;
+    if(!await verifyResidentAtTap(before.resident,before.x,before.y)||gen!==residentPickGeneration)return;
+    const after=currentDirectTarget(allowDialog);
+    if(!after||after.resident.code!==code||after.actor!==before.actor||after.v!==before.v||
+       Math.hypot(after.pose.feet.x-before.pose.feet.x,after.pose.feet.y-before.pose.feet.y,after.pose.feet.z-before.pose.feet.z)>.10||
+       Math.abs(Math.atan2(Math.sin(after.pose.yaw-before.pose.yaw),Math.cos(after.pose.yaw-before.pose.yaw)))>.035||
+       Math.abs(after.pose.pitch-before.pose.pitch)>.035||
+       Math.hypot(after.rendered.x-before.rendered.x,after.rendered.y-before.rendered.y,after.rendered.z-before.rendered.z)>.35)return;
+    return after.resident;
+  }
+  function directFacts(resident:Resident):AdvisorFacts{
+    const second=localSecondOfDay(simulation.tick,resident.position.lon),names=anchorNames(resident),place=places.find(p=>p.id===resident.settlement);
+    const readable=(s:string)=>s.startsWith("ADVISOR-")||s.includes("/")?"":s.replaceAll("_"," ").replaceAll("-"," ");
+    return {name:resident.name,role:String(resident.role),settlement:names.settlement??place?.name??"the settlement",
+      homeName:names.home||"my house",workName:names.work||"my workplace",task:readable(resident.task??""),
+      activity:readable(String(resident.activity)),activityKey:String(resident.activity),indoors:false,mood:resident.mood.label,moodValue:resident.mood.value,
+      clockLabel:clockLabel(second),daylightPhase:daylightAt(second).phase,travelling:resident.travelProgress!==undefined,
+      knownPlaces:place?[{id:place.id,name:place.name}]:[],knownPeople:[],
+      hour:second/3600,region:countryOf(place),placeKind:place?.kind==="city"?"city":"village",ageGroup:resident.ageGroup,
+      guardShift:resident.guardShift,personality:resident.traits.personality,day:localDayIndex(simulation.tick,resident.position.lon)};
+  }
+  offerDirectResidentTalk=()=>{
+    if(directPending||directDialog?.open||residenceDoorAction&&!residenceDoorAction.hidden)return false;
+    const current=currentDirectTarget();if(!current||displayedDirectCode&&displayedDirectCode!==current.resident.code||directDoorPriority())return false;
+    const code=current.resident.code;directPending=true;if(residentTalkAction)residentTalkAction.disabled=true;
+    void verifyDirectTarget(code).then(resident=>{
+      if(!resident||!gameplayCanUse()||directDoorPriority())return;
+      directCode=resident.code;
+      directDialog??=mountDirectResidentDialog({
+        async readFacts(){const candidate=await verifyDirectTarget(directCode,true);return candidate?directFacts(candidate):undefined;},
+        beforeOpen(){pressed.clear();inspectionInput.clear();touchInspectionHud?.clear();tvRemote.clear();if(inspectionLock?.phase==="immersive")inspectionLock.pause();},
+        afterClose(){directCode="";residentPickGeneration++;if(!gameplayCanUse()){if(inspectionLock?.phase==="paused")inspectionLock.leave("inspect-location");return;}canvas.focus({preventScroll:true});if(inspectionLock?.phase==="paused"&&!inspectionLock.resume())inspectionLock.leave("inspect-location");}
+      });
+      directDialog.show(resident.name);
+    }).catch(()=>{}).finally(()=>{directPending=false;if(residentTalkAction)residentTalkAction.disabled=false;});
+    return true;
+  };
+  syncDirectResidentPrompt=()=>{
+    const button=residentTalkAction;if(!button)return;
+    if(!gameplayCanUse()||!inspection||directDialog?.open||residenceDoorAction&&!residenceDoorAction.hidden){button.hidden=true;displayedDirectCode="";return;}
+    const now=performance.now();if(now<nextDirectPrompt)return;nextDirectPrompt=now+200;
+    const target=currentDirectTarget();
+    if(target&&directDoorPriority()){button.hidden=true;displayedDirectCode="";return;}
+    displayedDirectCode=target?.resident.code??"";
+    button.hidden=!target;button.disabled=directPending;
+    if(target){const text="Talk to "+target.resident.name+(inspection.touch?"":" (E)");if(button.textContent!==text)button.textContent=text;}
   };
   pickResidentByKeyboard = () => {
     // Enter inspects only an actually rendered, canvas-visible SEED resident;
@@ -7825,6 +7919,7 @@ async function start() {
       if(!deepSurfacePaused)syncCaveDoor();
       syncSunkenSkirtPresentation();
       if(!earlyDoor)syncResidenceDoorAction();
+      syncDirectResidentPrompt?.();
       if(vrInspection?.active)vrInspection.syncHud(residenceDoorAction);
       if(!deepSurfacePaused)refreshBuildingGlow(simulation.tick,uploadStarted);
     }
