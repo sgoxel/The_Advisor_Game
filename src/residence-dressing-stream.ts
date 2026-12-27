@@ -90,16 +90,21 @@ type RoomLightSessionLease=ReturnType<ReturnType<typeof createResidenceRoomLight
  * Generated placements stay admitted for this exact open owner; never delete
  * or recreate a room because the camera turned or moved across its boundary. */
 export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,"shell">,interiorId:string,
- generate:(roomKeys?:ReadonlySet<string>)=>readonly T[],toProp:(row:T)=>ThemedWorldProp,roomFixture?:(room:ResidenceDressingStreamRoom)=>ThemedWorldProp|readonly ThemedWorldProp[]|undefined,perRoom=false,lightCirculation=false,lightSession?:RoomLightSessionLease){
+ generate:(roomKeys?:ReadonlySet<string>)=>readonly T[],toProp:(row:T)=>ThemedWorldProp,roomFixture?:(room:ResidenceDressingStreamRoom)=>ThemedWorldProp|readonly ThemedWorldProp[]|undefined,perRoom=false,lightCirculation=false,lightSession?:RoomLightSessionLease,readOnlyPower?:()=>boolean){
  const rooms=residenceDressingRooms(packet,interiorId),groundRoomKeys=new Set(rooms.filter(r=>r.storey===0).map(r=>r.key)),independent=perRoom||packet.shell.roomPlan?.layout==="circulation-rects"||(!packet.shell.roomPlan&&packet.shell.storeys===2);
  const halls=lightCirculation&&roomFixture?residenceCirculationLightRooms(packet,interiorId):[],
   circuits=[...rooms,...halls],hallKeys=new Set(halls.map(r=>r.key));
  const generated=new Set<string>(),ids=new Set<string>(),lightsOff=new Set([...lightSession?.initialOff(circuits.map(r=>r.key))??[]].filter(key=>circuits.some(r=>r.key===key)));let groundRows:readonly ResidenceDressingRuntimeReceipt[]=[],groundRowsComplete=true,legacy:readonly T[]|undefined,props:readonly ThemedWorldProp[]=[],next=0;
- let daylightSource:readonly ThemedWorldProp[]|undefined,daylight:readonly ThemedWorldProp[]=[];
+ let daylightSource:readonly ThemedWorldProp[]|undefined,daylight:readonly ThemedWorldProp[]=[],unpoweredSource:readonly ThemedWorldProp[]|undefined,unpowered:readonly ThemedWorldProp[]=[];
  const shown=(night:boolean)=>{
-  if(night||!halls.length)return props;
-  if(daylightSource!==props){daylightSource=props;daylight=props.filter(p=>!p.residenceLight||!hallKeys.has(p.residenceLight.roomKey));}
-  return daylight;
+  let visible=props;
+  if(!night&&halls.length){
+   if(daylightSource!==props){daylightSource=props;daylight=props.filter(p=>!p.residenceLight||!hallKeys.has(p.residenceLight.roomKey));}
+   visible=daylight;
+  }
+  if(!readOnlyPower||night&&readOnlyPower())return visible;
+  if(unpoweredSource!==visible){unpoweredSource=visible;unpowered=visible.map(p=>p.residenceLight&&p.residenceLight.enabled!==false?{...p,residenceLight:{...p.residenceLight,enabled:false}}:p);}
+  return unpowered;
  };
  return {update(point:Point,now:number,admit:boolean,night=false){
   if(!admit||![point.acrossM,point.inwardM,point.aboveFloorM,now].every(Number.isFinite)||now<next||point.inwardM<=.12)return shown(night);
@@ -124,13 +129,13 @@ export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,
     point.acrossM>=r.rect[0]&&point.acrossM<=r.rect[2]&&point.inwardM>=r.rect[1]&&point.inwardM<=r.rect[3]);
   if(inside.length)return inside[0].key;
   if(Math.abs(point.aboveFloorM)<=1.2&&packet.shell.roomPlan?.circulation?.some(([l,n,r,f])=>point.acrossM>=l&&point.acrossM<=r&&point.inwardM>=n&&point.inwardM<=f))return rooms[0]?.key;
- },hasEnabledLight(){return props.some(p=>p.residenceLight&&p.residenceLight.enabled!==false);},
+ },hasEnabledLight(){return (!readOnlyPower||readOnlyPower())&&props.some(p=>p.residenceLight&&p.residenceLight.enabled!==false);},
  lightSwitches(){return circuits.map((r,i)=>{
    const purpose=(r.storey===1?packet.shell.upperRoomPlan:packet.shell.roomPlan)?.rooms.find(q=>q.id===r.key)?.purpose;
    const label=hallKeys.has(r.key)?`Floor ${r.storey+1} hall ${i-rooms.length+1}`:purpose?purpose.replaceAll("-"," "):`Floor ${r.storey+1} room ${i+1}`;
    return {roomKey:r.key,label,enabled:!lightsOff.has(r.key)};
   });},setRoomLight(key:string,enabled:boolean){
-  if(!circuits.some(r=>r.key===key)||typeof enabled!=="boolean"||enabled===!lightsOff.has(key)||
+  if(readOnlyPower||!circuits.some(r=>r.key===key)||typeof enabled!=="boolean"||enabled===!lightsOff.has(key)||
      lightSession&&!lightSession.write(key,enabled))return false;
   if(enabled)lightsOff.delete(key);else lightsOff.add(key);
   if(props.some(p=>p.residenceLight?.roomKey===key&&p.residenceLight.enabled!==enabled))
