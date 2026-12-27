@@ -1,0 +1,25 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {WORLD_SEED,featuresFor,finalSurfaceAt,tileForPosition} from "../src/world.ts";
+import {buildTile} from "../src/geometry.ts";
+import {residenceFrontageCurrent,residenceFrontageReceipts} from "../src/residence-frontage-dressing.ts";
+import {themedArtGeometry} from "../src/themed-art-geometry.ts";
+test("actual Falconcross /610 worker emits the unchanged owned V0 carrier slot and 144-triangle render silhouette",()=>{
+ assert.equal(WORLD_SEED,"ADVISOR-0126-ALDERWICK");
+ const tile=tileForPosition(-45268.76750091759,14762.495772960447),stamp={tile,workerSeed:WORLD_SEED,serial:90};
+ const packet=buildTile(tile,{skipBaseTerrain:true,includeResidenceInteriorSources:true});
+ const row=packet.frontageDressing?.find(r=>r.ownerCode.endsWith("/RESIDENCE/610")&&r.model==="fuel-carrier");assert(row);
+ assert.deepEqual(row.art,{family:"household-frontage",kind:"split-log-carrier",variant:0});
+ assert.deepEqual(row.sizeM,[.62,.67,.36]);assert.equal(row.physics,"static-dressing");
+ assert.equal(row.slot,"right/0.62");assert.equal(row.y,row.anchorYM+row.sizeM[1]/2);assert.equal(row.tileKey,tile.key);
+ assert.equal(row.season,"autumn");
+ const exact=residenceFrontageReceipts({stamp,season:row.season}).find(r=>r.id===row.id);assert(exact);
+ const {serial,...native}=exact;assert.deepEqual(native,row);
+ assert(residenceFrontageCurrent(exact,stamp));assert(!residenceFrontageCurrent(exact,{...stamp,serial:91}));
+ const home=featuresFor(tile,true).find(q=>q.code===row.ownerCode),path=featuresFor(tile,true).find(q=>q.code===row.routeCode);
+ assert(home?.kind==="residence"&&path?.kind==="path"&&home.ownerId===row.residentId&&path.ownerId===row.residentId);
+ const ground=finalSurfaceAt(row.x,row.z);assert(ground.walkable&&ground.water.kind==="none"&&ground.deckHeight===null);
+ assert.equal(row.anchorYM,ground.groundHeight);
+ const art=themedArtGeometry(row.art);assert(art);assert.equal(art.triangles,144);assert.deepEqual(art.sizeM,row.sizeM);
+ console.log(JSON.stringify({owner:row.ownerCode,tile:row.tileKey,route:row.routeCode,position:[row.x,row.y,row.z],yaw:row.yaw,triangles:art.triangles}));
+});
