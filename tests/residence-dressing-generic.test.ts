@@ -68,6 +68,46 @@ if(!seed){
    assert.deepEqual(calls,[[rooms[0].key],[rooms[1].key]]);assert.equal(stream.props.length,5);
    assert(stream.props.some(r=>r.id===rows[2].id),"Briar historical upper stool retained");
   }
+  // A new native stream after eviction receives only this owner's manually
+  // switched room state. Exercise the same session API as the renderer.
+  const {residenceDressingRooms,createResidenceDressingStream,createResidenceRoomLightSession}=await import("../src/residence-dressing-stream.ts");
+  const {residenceRoomPendant}=await import("../src/residence-room-light.ts");
+  const session=createResidenceRoomLightSession(),roomKeys=residenceDressingRooms(p,source.interiorId);
+  assert(roomKeys.length>=2);
+  const target=roomKeys[0],sibling=roomKeys[1],point=(r:typeof target)=>({acrossM:(r.rect[0]+r.rect[2])/2,inwardM:(r.rect[1]+r.rect[3])/2,aboveFloorM:r.floorYM});
+  let currentSerial=28;
+  const make=(serial:number,store=session)=>createResidenceDressingStream(p,source.interiorId,()=>[],()=>{throw Error("fixture-only test")},r=>residenceRoomPendant(p,tile,r,source.interiorId),false,true,store.bind(source.interiorId,()=>currentSerial===serial));
+  const a=make(28);
+  assert(a.lightSwitches().every(r=>r.enabled),"fresh native owner default unchanged");
+  for(let i=0;i<8;i++)a.update(point(target),250*i,true,true);
+  assert(a.props.some(q=>q.residenceLight?.roomKey===target.key&&q.residenceLight.enabled));
+  assert(a.setRoomLight(target.key,false));
+  assert(a.lightSwitches().find(r=>r.roomKey===sibling.key)?.enabled);
+  assert(!a.props.some(q=>q.residenceLight?.roomKey===target.key&&q.residenceLight.enabled));
+  currentSerial=29;
+  assert(!a.setRoomLight(target.key,true),"evicted stream cannot write");
+  const b=make(29);
+  assert(!b.lightSwitches().find(r=>r.roomKey===target.key)?.enabled,"re-entry remembers OFF before fixture generation");
+  assert(b.lightSwitches().find(r=>r.roomKey===sibling.key)?.enabled);
+  assert(!a.setRoomLight(target.key,true),"old serial remains rejected");
+  for(let i=0;i<8;i++)b.update(point(target),250*i,true,true);
+  assert(b.props.some(q=>q.residenceLight?.roomKey===target.key&&q.residenceLight.enabled===false),"actual regenerated fixture remains OFF");
+  const foreign=featuresFor(tileForPosition(feature.x,feature.z,14),true).find(q=>q.kind==="residence"&&q.code!==feature.code);
+  assert(foreign,"real foreign native home");
+  assert(!b.setRoomLight(foreign.code+"/FLOOR/0/OPEN-HALL",false));
+  const foreignLease=session.bind(foreign.code,()=>true);
+  assert.equal(foreignLease.initialOff().size,0,"other owner cannot inherit the prior switch");
+  assert(!b.setRoomLight(target.key,true),"superseded owner cannot write");
+  currentSerial=30;
+  const c=make(30);
+  assert(!c.lightSwitches().find(r=>r.roomKey===target.key)?.enabled);
+  assert(c.setRoomLight(target.key,true));
+  currentSerial=31;
+  const d=make(31);
+  assert(d.lightSwitches().find(r=>r.roomKey===target.key)?.enabled);
+  assert(d.lightSwitches().find(r=>r.roomKey===sibling.key)?.enabled);
+  assert(make(31,createResidenceRoomLightSession()).lightSwitches().every(r=>r.enabled),"new page session starts defaults");
+
   const sameStamp={...stamp,serial:29};
   assert.deepEqual(planGenericHomeDressing({...input,installed:sameStamp,opened:sameStamp,
    inventory:{...input.inventory,stamp:sameStamp}}).map(r=>r.id),rows.map(r=>r.id));

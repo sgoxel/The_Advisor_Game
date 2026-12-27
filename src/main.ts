@@ -8,6 +8,7 @@ import {createDogBarkAudio} from "./dog-bark-audio.ts";
 import {greatCircleDistance,type CanonicalPosition} from "./planet.ts";
 import {createWildlifePlayerProximity} from "./wildlife-player-proximity.ts";
 import {wildlifeNativeProximity} from "./wildlife-native-proximity.ts";
+import {harborShoreNear,certifyHarborShoreRows,nearHarborShoreRows,harborShoreRowMask} from "./harbor-shore-dressing.ts";
 import {fpsVillageWallPriority} from "./settlement-wall-fringe.ts";
 import {certifyOrchardWorkArea,ORCHARD_PILOT,type OrchardWorkArea} from "./orchard-work-dressing.ts";
 import {EMPTY_FUNGAL_GROUND,groundFungalForTile,applyFungalGround} from "./fungal-ground-light.ts";
@@ -76,14 +77,16 @@ import {marketPropRecipe} from "./market-prop-art.ts";
 import {residenceFrontageCurrent,type ResidenceFrontageReceipt} from "./residence-frontage-dressing.ts";
 import {streetDressingModelSize} from "./street-themed-dressing.ts";
 import type {createThemedWorldScene,ThemedWorldSource} from "./themed-world-scene.ts";
+import {nativePoiRenderProp} from "./rosefen-original-art.ts";
 import {residenceRoomPendant} from "./residence-room-light.ts";
 import {createKeepFloorDressing} from "./keep-floor-dressing.ts";
 import {applyResidenceBounce,installResidenceBounce,roomBounce} from "./residence-room-bounce.ts";
-import {createResidenceDressingStream} from "./residence-dressing-stream.ts";
+import {createResidenceDressingStream,createResidenceRoomLightSession} from "./residence-dressing-stream.ts";
 import {residenceDressingRuntime} from "./residence-dressing-runtime.ts";
 import {planGenericHomeDressing} from "./residence-dressing-generic.ts";
 import {visibleForestVerge} from "./forest-verge-presentation.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
+import {medievalWorldPropRenderCenterY} from "./forest-fern-presentation-art.ts";
 import {MEDIEVAL_WORLD_PROP_RECIPES} from "./medieval-world-prop-recipes.ts";
 import {createInspectionLock} from "./inspection-pointer-lock.ts";
 import {borderTowerDressing,borderTowerDressingFloor} from "./border-watchtower-dressing.ts";
@@ -2453,6 +2456,7 @@ function offerResidenceDoor(aimedInteriorOnly=false,expectedRoomDoorKey?:string)
   pendingResidenceDoor=target;
   return true;
 }
+const residenceRoomLightSession=createResidenceRoomLightSession();
 let residenceLightPanel:HTMLElement|undefined,residenceLightMenu:HTMLElement|undefined,residenceLightTitle:HTMLButtonElement|undefined;
 let residenceLightOpen=false,residenceLightOwner="",residenceLightSignature="";
 function currentResidenceLightBoard(){
@@ -2470,10 +2474,11 @@ function toggleResidenceLightBoard(){
   if(!currentResidenceLightBoard())return false;
   residenceLightOpen=!residenceLightOpen;syncResidenceLightControls();return true;
 }
-function switchResidenceRoom(index:number){
+function switchResidenceRoom(index:number,expectedOpen?:NonNullable<typeof residenceOpenDraw>,expectedRoomKey?:string){
   const draw=currentResidenceLightBoard(),state=draw?.dressingStream?.lightSwitches()[index];
-  if(!state||!residenceLightOpen)return false;
-  draw!.dressingStream!.setRoomLight(state.roomKey,!state.enabled);
+  if(!state||!residenceLightOpen||expectedOpen&&expectedOpen!==residenceOpenDraw||
+     expectedRoomKey!==undefined&&expectedRoomKey!==state.roomKey)return false;
+  if(!draw!.dressingStream!.setRoomLight(state.roomKey,!state.enabled))return false;
   syncResidenceLightControls();return true;
 }
 function syncResidenceLightControls(){
@@ -2494,10 +2499,11 @@ function syncResidenceLightControls(){
   if(!residenceLightOpen)return;
   const states=draw.dressingStream!.lightSwitches(),signature=JSON.stringify(states);
   if(signature===residenceLightSignature)return;residenceLightSignature=signature;
+  const boardOpen=residenceOpenDraw;
   const buttons=states.map((row,i)=>{const b=document.createElement("button");b.type="button";b.setAttribute("aria-pressed",String(row.enabled));
     b.textContent=`${i+1}. ${row.label}: ${row.enabled?"ON":"OFF"}`;
     Object.assign(b.style,{display:"block",width:"100%",minHeight:"44px",marginTop:"4px",color:"white",background:row.enabled?"#43533d":"#454545",border:"1px solid #9e895c",borderRadius:"4px",textAlign:"left"});
-    b.addEventListener("click",()=>switchResidenceRoom(i));return b;});
+    b.addEventListener("click",()=>switchResidenceRoom(i,boardOpen,row.roomKey));return b;});
   residenceLightMenu!.replaceChildren(...buttons);
 }
 type MobileInteriorOffer={doorKey:string;id:string;serial:number;frame:InspectionSession["frame"]};
@@ -2696,7 +2702,13 @@ function tryResidenceOpen(){
         : {family:"residence" as const,kind:d.recipe.key,variant};
       return {id:d.id,art,x:c.x,z:c.z,y:c.y,yaw:Math.atan2(wrapX(q.x-c.x)/u.x,(q.z-c.z)/u.z)};
     },room=>shell.roomLightAccess?residenceRoomPendant(packet,owner.tile,room,shell.id):undefined,false,
-      !source.keepInteriorPilot&&!source.watchhouseInteriorPilot&&!source.forgeInteriorPilot&&!source.chateauInteriorPilot);
+      !source.keepInteriorPilot&&!source.watchhouseInteriorPilot&&!source.forgeInteriorPilot&&!source.chateauInteriorPilot,
+      shell.roomLightAccess?residenceRoomLightSession.bind(shell.id,()=>{
+        const open=residenceOpenDraw,active=tileCache.get(shell.key);
+        return residenceDraw===shell&&shell.entity.enabled&&shell.roomLightAccess===true&&
+          open?.id===shell.id&&open.key===shell.key&&open.serial===shell.serial&&open.frame===inspection?.frame&&
+          active===owner&&active.entity.enabled&&active.workerSeed===WORLD_SEED&&active.serial===shell.serial;
+      }):undefined);
     // The player just opened the near native leaf; prewarm only the entrance
     // room while outside, not every rear room. The actual source still obeys
     // the existing inside-only camera/owner admission and draw budget.
@@ -6006,12 +6018,13 @@ async function start() {
     const stamp={interiorId:receipt.interiorId,outsideSurfaceKey:key,
       ownerSerial:serial,displaySerial:serial,collisionSerial:serial,nativeSerial,sectionId:id,
       loadedSectionKey:draw.sectionSignature,open:true,side:"underground" as const,fixtures:{complete:true,nativeSerial,rects:[]}};
-    const props:ThemedWorldSource["props"]=isAsh?draw.packet.ashDressing(WORLD_SEED,section,stamp):
+    const ordinary:ThemedWorldSource["props"]=isAsh?draw.packet.ashDressing(WORLD_SEED,section,stamp):
       draw.packet.dressing(WORLD_SEED,section,stamp).map(row=>({
         id:row.id,art:{family:"natural" as const,kind:row.model,variant:row.variant},x:row.x,z:row.z,
         y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[row.model].heightM*.5,yaw:row.yaw,mineLightTier:row.mineLightTier,
       }));
-    const source:ThemedWorldSource|undefined=props.length?{id:draw.target.kind+"/"+receipt.interiorId,serial:nativeSerial,props}:undefined;
+    const fungal=draw.packet.fungalDressing(WORLD_SEED,section,stamp),props=[...ordinary,...fungal.props];
+    const source:ThemedWorldSource|undefined=props.length?{id:draw.target.kind+"/"+receipt.interiorId,serial:nativeSerial,props,fungalLights:fungal.lights}:undefined;
     cachedCaveThemed={draw,section,id,source};return source;
   }
 
@@ -6127,7 +6140,19 @@ async function start() {
       orchardProof={area:a,signature:stamp,rows:certifyOrchardWorkArea(a,v.frame,v.native)};
     return orchardProof.rows;
   }
+  // An owner-scoped two-station dry-shore decorative pilot reuses the current
+  // terrain index and themed art admission. No worker/geometry certificate edits.
+  let harborProof:{tileKey:string;serial:number;index:object;rows:ReturnType<typeof certifyHarborShoreRows>}|undefined;
+  function harborFor(t:CachedTile){
+    const v=inspection;
+    if(!v?.pose.grounded||t.kind!=="detail"||t.workerSeed!==WORLD_SEED||!t.entity.enabled||!t.entity.findByName("terrain")?.enabled)return;
+    if(!harborShoreNear(WORLD_SEED,t.tile,inspectionViewPoint(v.frame,v.pose)))return;
+    const index=inspectionDetail?.get(t.tile.key,t.serial);if(!index)return;
+    if(harborProof?.tileKey!==t.tile.key||harborProof.serial!==t.serial||harborProof.index!==index)harborProof={tileKey:t.tile.key,serial:t.serial,index,rows:certifyHarborShoreRows(WORLD_SEED,t.tile,t.serial,index)};
+    return nearHarborShoreRows(harborProof.rows,inspectionViewPoint(v.frame,v.pose));
+  }
   function updateThemedExterior(enabled:boolean){
+    if(harborProof&&(!enabled||!activeKeys.includes(harborProof.tileKey)||!tileCache.get(harborProof.tileKey)?.entity.enabled))harborProof=undefined;
     if(orchardProof&&(!enabled||!activeKeys.includes(ORCHARD_PILOT.tile)||!tileCache.get(ORCHARD_PILOT.tile)?.entity.enabled))orchardProof=undefined;
     const cafeFor=(t:CachedTile)=>allowCityDressing&&t.kind==="detail"&&t.cafeDressing?.length===2&&
       t.entity.findByName("closeDetail")?.enabled?t.cafeDressing:undefined;
@@ -6154,16 +6179,16 @@ async function start() {
         if(verge)variants+=i+":"+verge.model+":"+verge.variant+"|";
       }
       const mask=allowCityDressing?t.frontageDressing?.reduce((n,row,i)=>frontageReady(t,row)?n|(1<<i):n,0)??0:0;
-      const cafe=Boolean(cafeFor(t)), orchard=orchardFor(t)?.length??0;
+      const cafe=Boolean(cafeFor(t)), orchard=orchardFor(t)?.length??0, harbor=harborShoreRowMask(harborFor(t)??[]);
       return (allowMarketDressing&&t.marketDressing?.length)||t.poiDressing?.length||t.streetDressing?.length||
-        forestCount||fungal?.props.length||mask||cafe||orchard||(allowCityDressing&&t.civicDressing?.length)?t.serial+":"+forestCount+":"+mask+":"+variants+":"+Number(cafe)+":"+orchard:"";
+        forestCount||fungal?.props.length||mask||cafe||orchard||harbor||(allowCityDressing&&t.civicDressing?.length)?t.serial+":"+forestCount+":"+mask+":"+variants+":"+Number(cafe)+":"+orchard+":"+harbor:"";
     }).filter(Boolean).join(","):"";
     if(themedExteriorKey===key)return exteriorThemedSources;
     themedExteriorKey=key;
     exteriorThemedSources=key?activeKeys.flatMap(k=>{
       const t=tileCache.get(k);
       if(!t?.entity.enabled||t.workerSeed!==WORLD_SEED)return [];
-      const fungal=forestFungalFor(t);
+      const currentSeed=t.workerSeed, fungal=forestFungalFor(t);
       const props:ThemedWorldSource["props"]=[
         ...(fungal?.props??[]),
         ...(allowMarketDressing?t.marketDressing??[]:[]).map(row=>({
@@ -6175,10 +6200,11 @@ async function start() {
             visibleForestVerge(row.verge,true,currentRoadSerial)??row:row;
           const marsh=marshFor(t,row);
           return {id:row.id,art:{family:"natural" as const,kind:model.model,variant:model.variant},x:row.x,z:row.z,
-            y:row.y+MEDIEVAL_WORLD_PROP_RECIPES[model.model].heightM*.5,yaw:row.yaw,...(marsh?{marshReplacement:{y:marsh.y,owner:marsh.owner,serial:t.serial,wetness:marsh.wetness}}:{})};
+            y:medievalWorldPropRenderCenterY(row.y,model.model,model.variant),yaw:row.yaw,...(marsh?{marshReplacement:{y:marsh.y,owner:marsh.owner,serial:t.serial,wetness:marsh.wetness}}:{})};
         }),
         ...(allowCityDressing?t.civicDressing??[]:[]).map(row=>({id:row.id,art:row.model,x:row.x,y:row.y,z:row.z,yaw:row.yaw})),
         ...(cafeFor(t)??[]),
+        ...(harborFor(t)??[]),
         ...(orchardFor(t)??[]).map(({id,art,x,y,z,yaw})=>({id,art,x,y,z,yaw})),
         ...(allowCityDressing?t.frontageDressing??[]:[]).filter(row=>frontageReady(t,row))
           .map(row=>({id:row.id,art:row.art,x:row.x,y:row.y,z:row.z,yaw:row.yaw})),
@@ -6187,10 +6213,7 @@ async function start() {
           y:row.y+streetDressingModelSize(row.model)[1]*.5,
           yaw:row.yaw,
         })),
-        ...(t.poiDressing??[]).map(row=>({
-          id:row.id,art:{family:"poi" as const,kind:row.model,variant:row.variant},
-          x:row.x,z:row.z,y:row.y,yaw:row.yaw,
-        })),
+        ...(t.poiDressing??[]).map(row=>nativePoiRenderProp(row,currentSeed,k,t.serial)),
       ];
       return props.length?[{id:"exterior/"+k,serial:t.serial,props,fungalLights:fungal?.lights}]:[];
     }):[];
