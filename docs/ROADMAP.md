@@ -420,6 +420,7 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-054 - Generate seeded fungal and climbing vine biomes in caves and dark forests](https://github.com/sgoxel/The_Advisor_Game/issues/1313)
 - Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.
+- Candidate: native cave-wall bracket fungi can replace one of two certified vine slots per owner, preserving the sibling vine, existing object/light counts and forest vine art. Shared atlas, 120 triangles; native two-seed source checks passed, normal live visual check pending.
 
 #### [WP-S010-005-055 - Generate seeded swamp and wet woodland biomes](https://github.com/sgoxel/The_Advisor_Game/issues/1314)
 - Accepted owner request; scoped acceptance and current implementation status are tracked in the linked Issue. Deliver verified increments through the ordinary public game.

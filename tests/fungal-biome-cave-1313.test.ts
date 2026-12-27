@@ -15,6 +15,7 @@ import {MEDIEVAL_WORLD_PROP_RECIPES,type MedievalWorldPropKind} from "../src/med
 import {activeCaveFungalLights,activeNativeFungalLights,ordinaryCaveFungalAdmitted} from "../src/cave-fungal-runtime.ts";
 import {themedArtGeometry} from "../src/themed-art-geometry.ts";
 import {fungalCaveAdmitted,planCaveFungalBiome,selectFungalLights,type CaveFungalInput} from "../src/fungal-biome.ts";
+import {assertCaveBracketNative} from "./cave-bracket-native-check.ts";
 const seed="ADVISOR-0126-KERRAN",x=-38502.90381362124,z=11674.334526029348,id=seed+"/COUNTRYSIDE/-151/45/0/ENTRANCE";
 test("actual Kerran native cave floor, true walls, fixture exclusions and shared fungal lights",()=>{
  assert.equal(WORLD_SEED,seed,"start this exact source test with Kerran");
@@ -32,7 +33,7 @@ test("actual Kerran native cave floor, true walls, fixture exclusions and shared
  const leaf=data.caveMouthReceipts?.find(r=>r.interiorId===id);assert(leaf);
  const mouth=caveMouthFootprint(leaf),plan=planCaveInterior(seed,mouth)!;assert(plan);
  const packet=prepareCaveMouthPacket(tile,data,n.replaced?n.surfaceVertices:0,leaf,plan,new LocalRenderFrame(x,z),"cave");assert(packet);
- let mushrooms=0,vines=0;const worldIds=new Set<string>(),worldVines=new Set<string>(),worldLights=new Set<string>();const ids=new Set<string>(),lights=[];
+ let mushrooms=0,vines=0;const worldIds=new Set<string>(),worldVines=new Set<string>(),worldBrackets=new Set<string>(),worldLights=new Set<string>();const ids=new Set<string>(),lights=[];
  for(const room of plan.rooms){
   const active=nearbyCaveSections(plan,room.id),section=packet.section(active);assert(section);
   const exact=buildCaveShell(plan,active)!;assert(exact);
@@ -60,6 +61,7 @@ test("actual Kerran native cave floor, true walls, fixture exclusions and shared
   for(const p of actual.props){
    assert.equal(p.art.family,"fungal");assert(themedArtGeometry(p.art));assert(p.scale&&p.heightScale&&p.scale>=.86&&p.scale<=1.24);
    worldIds.add(p.id);if(p.art.kind==="climbing-vine")worldVines.add(p.id);
+   if(p.art.kind==="cave-bracket-fungus"){assertCaveBracketNative(p,actual.props,leaf,section.localGround,section.localWall);worldBrackets.add(p.id);}
   }
   for(const l of actual.lights){assert(activeIds.has(l.propId));worldLights.add(l.id);}
   assert.equal(activeCaveFungalLights(actual.lights,new Set(),()=>1).length,0);
@@ -85,8 +87,9 @@ test("actual Kerran native cave floor, true walls, fixture exclusions and shared
   lights.push(...roster.lights);
  }
  assert(mushrooms>0&&vines>0,"at least one actual native fungal cave cluster and attached vine");
- assert(worldIds.size>0&&worldVines.size>0&&worldLights.size>0,"actual runtime source admitted mushrooms/vines/light");
- console.log(JSON.stringify({runtimeWorldProps:worldIds.size,runtimeWorldVines:worldVines.size,runtimeLightCandidates:worldLights.size}));
+ assert(worldVines.size>0&&worldBrackets.size>0,"both bracket and original vine remain");
+ assert.equal(worldVines.size+worldBrackets.size,6);assert.equal(worldIds.size,10);assert.equal(worldLights.size,1);
+ console.log(JSON.stringify({runtimeWorldProps:worldIds.size,runtimeWorldVines:worldVines.size,runtimeWorldBrackets:worldBrackets.size,runtimeLightCandidates:worldLights.size}));
  assert(lights.length>0);for(const light of lights){assert(!light.castShadows);assert.equal(light.rangeM,3.5)}
  assert(selectFungalLights(lights,"cave",3,()=>1).length<=3);
  console.log(JSON.stringify({id,rooms:plan.rooms.length,mushrooms,vines,lightCandidates:lights.length}));

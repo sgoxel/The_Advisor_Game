@@ -14,6 +14,8 @@ import {FUNGAL_ART_RECIPES} from "../src/fungal-prop-art.ts";
 import {themedArtGeometry} from "../src/themed-art-geometry.ts";
 import {sourceUnitsPerMetreAt} from "../src/physical-scale.ts";
 
+import {assertCaveBracketNative} from "./cave-bracket-native-check.ts";
+
 test("second real ordinary Alderwick cave uses global seed/owner selection and authentic native wall/floor authority",()=>{
  const seed="ADVISOR-0126-ALDERWICK",x=-49257.71428265436,z=11414.678503885412,id=seed+"/COUNTRYSIDE/-193/44/0/ENTRANCE";
  assert.equal(WORLD_SEED,seed);
@@ -50,12 +52,13 @@ test("second real ordinary Alderwick cave uses global seed/owner selection and a
   const ids=new Set(real.props.map(p=>p.id));assert.equal(ids.size,real.props.length);
   for(const p of real.props){
    const at=p.id.lastIndexOf("/fungal-");assert(at>0);const [owner,section]=JSON.parse(p.id.slice(0,at));assert.equal(owner,id);assert(sec.loadedSectionIds.includes(section));
-   assert(p.art.family==="fungal");const model=FUNGAL_ART_RECIPES[p.art.kind];assert(model&&themedArtGeometry(p.art));
+   assert(p.art.family==="fungal");const model=FUNGAL_ART_RECIPES[p.art.kind==="cave-bracket-fungus"?"climbing-vine":p.art.kind];assert(model&&themedArtGeometry(p.art));
    const e=(p.x-x)/m.x,f=(p.z-z)/m.z,a=e*cs+f*sn,b=-e*sn+f*cs;
    const support=sec.localGround(a,b,id);assert.equal(support?.owner,section);
    const scale=p.scale??1,heightScale=p.heightScale??1;
-   assert(Math.abs(p.y-leaf.thresholdHeightM-model.sizeM[1]*scale*heightScale*.5-support!.heightM-(p.art.kind==="climbing-vine"?.08:0))<.081);
-   if(p.art.kind==="climbing-vine"){const cell=p.id.split("/fungal-wall-v1/")[1].split("/").map(Number);assert.equal(cell.length,4);assert.equal(sec.localWall(cell[0],cell[1],cell[2],cell[3]),section);}
+   assert(Math.abs(p.y-leaf.thresholdHeightM-model.sizeM[1]*scale*heightScale*.5-support!.heightM-(p.art.kind==="mushroom-cluster"?0:.08))<.081);
+   if(p.art.kind!=="mushroom-cluster"){const cell=p.id.split("/fungal-wall-v1/")[1].split("/").map(Number);assert.equal(cell.length,4);assert.equal(sec.localWall(cell[0],cell[1],cell[2],cell[3]),section);}
+   if(p.art.kind==="cave-bracket-fungus")assertCaveBracketNative(p,real.props,leaf,sec.localGround,sec.localWall);
    if(all.has(p.id))assert.equal(all.get(p.id),JSON.stringify(p));else all.set(p.id,JSON.stringify(p));
   }
   for(const l of real.lights){assert(ids.has(l.propId));assert.equal(l.domain,"cave");lights.add(l.id);}
@@ -63,7 +66,8 @@ test("second real ordinary Alderwick cave uses global seed/owner selection and a
   assert.equal(activeNativeFungalLights(real.lights,new Set(),()=>1).length,0);
  }
  assert.equal([...all.values()].filter(v=>JSON.parse(v).art.kind==="mushroom-cluster").length,4);
- assert.equal([...all.values()].filter(v=>JSON.parse(v).art.kind==="climbing-vine").length,7);
+ const vines=[...all.values()].filter(v=>JSON.parse(v).art.kind==="climbing-vine").length,brackets=[...all.values()].filter(v=>JSON.parse(v).art.kind==="cave-bracket-fungus").length;
+ assert(vines>0&&brackets>0);assert.equal(vines+brackets,7);
  assert.equal(all.size,11);assert.equal(lights.size,1);
- console.log(JSON.stringify({id,tile:tile.key,rooms:plan.rooms.length,mushrooms:4,vines:7,lights:lights.size}));
+ console.log(JSON.stringify({id,tile:tile.key,rooms:plan.rooms.length,mushrooms:4,vines,brackets,lights:lights.size}));
 });

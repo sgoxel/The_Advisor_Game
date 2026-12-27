@@ -43,10 +43,21 @@ test("native forest worker candidates and real refined ground, visible true trun
   const noTrunk=certifyForestFungal(c,tile,owners,ground,()=>undefined);assert(noTrunk.props.every(p=>p.art.kind!=="climbing-vine"));
   assert.equal(certifyForestFungal(c,tile,owners.map((o,j)=>j===0?{...o,serial:0}:o),ground,()=>undefined).props.length,0);
   assert.equal(certifyForestFungal(c,tile,owners,()=>undefined,()=>undefined).props.length,0);
+  // Cave-only art must never reach this real native leafy trunk path.
+  assert(world.props.every(p=>p.art.kind!=="cave-bracket-fungus"));
   for(const p of world.props){
    assert(!ids.has(p.id)&&!stock.some(s=>s.id===p.id));ids.add(p.id);assert(themedArtGeometry(p.art)!.triangles<=140);
-   if(p.art.kind==="climbing-vine")vines++;else if(i<2)dark++;else wet++;
+   if(p.art.kind==="climbing-vine"){
+    const q=c.props.find(q=>q.prop.id===p.id);assert(q?.prop.attachment);
+    const trunk=trunks.find(t=>t.id===q.prop.attachment!.supportId);assert(trunk);
+    assert.deepEqual(p.art,{family:"fungal",kind:"climbing-vine",variant:0});
+    assert.equal(themedArtGeometry(p.art)!.triangles,128);
+    assert.deepEqual([p.x,p.z,p.yaw,p.scale,p.heightScale],[q.x,q.z,q.prop.yaw,q.prop.scale,q.prop.heightScale]);
+    assert(Math.abs(p.y-trunk.y-.05-.90*q.prop.scale*q.prop.heightScale*.5)<1e-9);
+    vines++;
+   }else if(i<2)dark++;else wet++;
   }
+  assert.equal(world.props.length,world.props.filter(p=>p.art.kind==="climbing-vine").length+world.props.filter(p=>p.art.kind==="mushroom-cluster").length);
   lights.push(...world.lights);diagnostics.push({tile:tile.key,candidate:c.props.length,native:world.props.length,mushrooms:world.props.filter(p=>p.art.kind==="mushroom-cluster").length,vines:world.props.filter(p=>p.art.kind==="climbing-vine").length});
  }
  assert(dark>=4&&wet>=1&&vines>=2,"expected both dark and native wet forest art");
