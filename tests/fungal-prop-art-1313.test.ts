@@ -46,3 +46,19 @@ test("four species share bounded mushroom mesh geometry and one vine group; no p
  const selected=selectThemedRenderProps(candidates,"low");assert.equal(selected.selected.length,60);
  assert.equal(selected.groups,5);assert(selected.submittedTriangles<selected.limits.triangles);
 });
+
+test("cave bracket art has closed positive shells within existing attached budget and shared atlas only",()=>{
+ const art={family:"fungal",kind:"cave-bracket-fungus",variant:0} as const,g=themedArtGeometry(art);assert(g);
+ const raw=JSON.parse(readFileSync(new URL("../src/generated/fungal/cave-bracket-fungus-120.json",import.meta.url)).toString());
+ assert.equal(raw.vertices.length,66);assert.equal(g.triangles,120);assert.deepEqual(g.sizeM,[.24,.168,.135]);
+ assert.equal(fungalArtForSpecies("cave-bracket-fungus","green-vine"),undefined);assert(raw.nonEmissive);
+ assert(g.colors.filter((_,i)=>i%4===3).every(a=>a===255));assert(g.uvs.filter((_,i)=>i%2===0).every(u=>u>2/3&&u<1));
+ for(let c=0;c<3;c++){
+  const edge=new Map<string,number[]>();let vol=0;
+  for(const t of raw.triangles.slice(c*40,c*40+40)){
+   const [a,b,d]=t.v.map((i:number)=>raw.vertices[i]);vol+=(a[0]*(b[1]*d[2]-b[2]*d[1])+a[1]*(b[2]*d[0]-b[0]*d[2])+a[2]*(b[0]*d[1]-b[1]*d[0]))/6;
+   for(let j=0;j<3;j++){const u=t.v[j],v=t.v[(j+1)%3],key=[u,v].sort((a,b)=>a-b).join("/");const list=edge.get(key)??[];list.push(u<v?1:-1);edge.set(key,list);}
+  }
+  assert(vol>0);assert(edge.size===60);assert([...edge.values()].every(v=>v.length===2&&v[0]+v[1]===0));
+ }
+});
