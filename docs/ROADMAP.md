@@ -349,6 +349,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-021 ΓÇö Place indoor lighting at intervals of at most 10 m](https://github.com/sgoxel/The_Advisor_Game/issues/1214)
 
+- Status: ordinary cave route-only intensity calibration candidate; local HALL A/B passed at unchanged light count/range, public verification pending.
+
 #### [WP-S010-005-022 — Apply a lightweight rock texture to natural caves](https://github.com/sgoxel/The_Advisor_Game/issues/1216)
 
 #### [WP-S010-005-023 ΓÇö Keep hinged doors visible, animated and pushable](https://github.com/sgoxel/The_Advisor_Game/issues/1219)

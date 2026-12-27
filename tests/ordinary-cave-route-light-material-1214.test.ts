@@ -21,3 +21,18 @@ test("only applicable real mount rows can consume the remaining three shared slo
  assert.deepEqual(select(0),["c","a","b"]);assert.deepEqual(select(1),["c","a"]);assert.deepEqual(select(2),["c"]);assert.deepEqual(select(3),[]);
  assert.equal(selectMountedCaveRouteLights(Array(13).fill(rows[0]),0,{x:0,z:0},l=>l.x).length,0);
 });
+
+import {CAVE_ROUTE_OMNI_GAIN,FUNGAL_OMNI_GAIN} from "../src/fungal-light-tone.ts";
+import {readFileSync} from "node:fs";
+test("ordinary route presentation gain leaves source authority, shared capacity and fungal gain intact",()=>{
+ const focus={x:0,z:0};
+ const route:MountedCaveRouteLight={id:"mount",owner:"native-room",x:3,y:1,z:0,rangeM:6,color:[255,186,112],intensity:.90,visibleAt:()=>true};
+ const [selected]=selectMountedCaveRouteLights([route],2,focus,l=>l.x);
+ assert.equal(selected,route);assert.equal(selected.intensity,.90);assert.equal(selected.rangeM,6);
+ assert.equal(selectMountedCaveRouteLights([route],3,focus,l=>l.x).length,0);
+ assert.equal(selectMountedCaveRouteLights([{...route,intensity:1.44}],0,focus,l=>l.x).length,0);
+ assert.equal(CAVE_ROUTE_OMNI_GAIN,1.6);assert(Math.abs(selected.intensity*CAVE_ROUTE_OMNI_GAIN-1.44)<1e-12);
+ assert.equal(FUNGAL_OMNI_GAIN,2);assert.equal(.36*FUNGAL_OMNI_GAIN,.72);
+ const scene=readFileSync(new URL("../src/themed-world-scene.ts",import.meta.url),"utf8");
+ assert(scene.includes('e.light!.intensity="domain" in l?l.intensity*FUNGAL_OMNI_GAIN:l.intensity*CAVE_ROUTE_OMNI_GAIN;'));
+});
