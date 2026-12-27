@@ -136,3 +136,101 @@ PASS 1/1 in 24.64s: real ceiling/floor support, switch OFF before admission,
 fresh stream and session retain OFF on actual fixture, unchanged sibling,
 one scoped removal on accepted ON. This is native source/CPU evidence;
 normal browser switch/reload and live publication remain pending.
+
+## Fourth slice: bounded accepted physically settled translation
+A direct ordinary authorized push of a balanced nonfragile box can now
+persist its **actual final translation**, only if the real packaged physics
+solver reports both the initial and final orientation unchanged/upright,
+resting and the final body genuinely asleep after a real substep. All
+promoted peers must also be asleep. A meaningful horizontal movement of at
+least 10 mm is necessary; no timer, observation, unsuccessful input,
+intermediate solver frame or disposal writes a record. Accepted tosses
+cancel this pending translation path. No rotation is approximated or
+restored in this slice.
+
+The current native geometry is the authority at both save and restore.
+The conservative complete footprint must remain on the real floor support
+in the original bounded room, outside the existing centre route, outer
+hinge sweep, native partitions/circulation, table/stool, immutable original
+peer placements, and actual current peer envelope at save. The existing
+passive solver reinstalls the same translated centre with its unchanged
+identity orientation, and promotion preserves that centre. No solver,
+collision model, placement, asset or gameplay authority is invented or
+modified. One exact campaign/SEED/interior/prop delta is stored only
+relative to the stock placement. A later valid reversal removes only
+that exact record. An unsafe/foreign/stale/invalid change does not overwrite
+a previously confirmed move. Terminal fracture authority wins over any old
+movement. Evidence sessions and debug-only access cannot write movement.
+
+The profile rule is semantic, not a named owner allowlist. The existing
+physical pilot itself still only admits its previously certified native
+room; wider admission remains separate. The first genuine eligible stock
+object is the balanced light crate, not the off-centre loaded crate,
+cylinder/barrel, breakable vase, rotated object, arbitrary carried object
+or a pickup/inventory/kill action. Collision-induced moves without the direct
+accepted push receipt and moving objects whose final pose is not certified
+are not claimed durable. No synthetic gameplay or real user save is touched.
+
+Actual packaged-Ammo focused proof PASS 1/1: from the existing measured
+native Kerran Millwell crate fixture, the ordinary 6 Ns +X impulse moved
+27.600 mm and slept at 2.008333 s. Real final saved centre [1.2676,.26,.72],
+zero motion, upright identity within tolerance. A new solver's passive
+collider and subsequent promotion retained the centre within 1e-6 metres;
+a real reverse push returned to stock and removed only this exact sparse
+record. Unsafe locations/peer overlap, rotated, floating, moving, denied,
+evidence, stale/foreign campaign and terminal precedence negatives all pass.
+The routine fixture executes the actual local packaged backend in Node, not
+a physics mock or rendered live browser. The existing migrated native
+Millwell route test also runs the same proof using the actual native packet
+and checks the restored conservative box against the actual original
+circulation and door sweeps; normal gameplay visuals remain pending.
+
+## Fifth slice: exact upright circular yaw and translation
+
+The next existing admitted semantic object is the nonfragile balanced
+upright barrel (circular X/Z dimensions, zero horizontal COM offset and
+within the existing pilot height envelope). The prior identity-only
+approach was deliberately rejected: an actual reverse impulse generated
+yaw outside its numerical identity budget. This is not an arbitrary
+rotation, carried placement, toss or rotation-only persistence extension.
+
+A separate `prop-upright-cylinder-transform-v1` record stores true settled
+horizontal solver coordinates and canonical upright yaw. The cylinder's
+initial and final tilted components must be within the existing numerical
+upright quaternion tolerance, with zero velocity and actual sleeping
+receipts; the same >=10 mm translation gate remains. No yaw magnitude is
+silently normalized away. Stock reversal only means stock center within
+Float32's numeric roundtrip tolerance (1 micrometre), and zero canonical
+yaw. A real nonzero residual center or yaw remains a delta. The existing
+box codec, 0.1 mm default threshold, translation quantization and strict
+identity orientation remain unchanged.
+
+The packaged solver's actual rotation API installs the saved circular
+yaw before creating the passive body; promotion preserves that same
+retained orientation using the real balanced COM and identical collision
+shape. The renderer uses the same existing solver-to-render quaternion
+convention on restored initial visuals. The conservative native FPS
+horizontal radius and vertical envelope are unchanged. The shared native
+worker profile bytes and existing canonical admission are unchanged; the
+new circular yaw policy is a consumer-only module. Same current native
+floor, route, door, peers, campaign/seed/owner, terminal fracture, evidence
+and actual accepted push guards apply. No actual user save was inspected.
+
+Focused packaged Ammo proof: prior box outward and reverse unchanged.
+Real barrel +6 Ns settled [1.252440610731985,.42,2.0295757865838566],
+yaw -0.00005212505856163578 rad. On new solver passive installation
+and promotion preserve center/rotation to 1e-6; the genuine reverse
+settled [1.2400669249097052,.42,2.029579583441738],
+yaw -0.00035945261674402826 rad, so the single scoped delta is updated,
+not falsely deleted. A fresh passive mount and promotion preserve both
+actual residual coordinates and yaw. Normal gameplay, physical live
+appearance and broader native admission remain separate.
+
+The exact current native Millwell worker test
+`timeout 180s node --experimental-strip-types --test tests/residence-millwell-circulation-native-1207.test.ts`
+also passed 1/1 (7.791 s actual test; 157.578 s cold start), using the
+real F4/L21/93660/517339 tile and native room/door/support packet. Both the
+outward and reversed actual cylinder poses, together with the actual
+translated box, preserve the native independent room routes and door
+sweeps. This covers exact source and CPU authority, not a published
+gameplay browser acceptance.

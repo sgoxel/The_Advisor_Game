@@ -20,7 +20,7 @@ import type {RoomPartition} from "./residence-room-plan.ts";
 import {ASH_DUNGEON_ID,ASH_DUNGEON_SECTION} from "./ash-dungeon-dressing.ts";
 import {undergroundEntranceEnd,pauseSurfacePresentation} from "./underground-surface-presentation.ts";
 import {prepareMineLookoutScope,mineLookoutNearHall,mineLookoutExterior,mineLookoutUniforms,type MineLookoutScope} from "./mine-portal-lookout.ts";
-import {installMossCaveMaterial} from "./moss-cave-material.ts";
+import {installMossCaveMaterial,installNaturalCaveSurfaceMaterial,plainNaturalCaveSurface} from "./moss-cave-material.ts";
 import {mineSurfaceSeedPhase} from "./mine-surface-encoding.ts";
 import {installMineSurfaceMaterial} from "./mine-surface-material.ts";
 import {isMossVisualPilot} from "./moss-cave-visual.ts";
@@ -53,6 +53,7 @@ import { buildResidenceWalkContact } from "./residence-walk-contact.ts";
 import {advanceRoomHinge,startRoomHinge,type RoomHinge} from "./residence-door-hinge.ts";
 import {inspectionCollision,type InspectionSolid,type InspectionBounds} from "./inspection-contact.ts";
 import type {PilotFracture,PilotSaveScope} from "./residence-prop-save.ts";
+import type {PilotMoveScope} from "./residence-prop-move.ts";
 type PropsPilot = ReturnType<typeof import("./residence-prop-pilot-render.ts").mountResidencePropPilot>;
 import type {StructureSurfaceRange} from "./geometry-core.ts";
 import { createFoliageCardMaterial } from "./foliage-card-material.ts";
@@ -99,7 +100,7 @@ import {inspectionGroundFocus,inspectionEntry,inspectionHalo,inspectionNearCandi
 import { cameraFocusGeometry } from "./camera-focus-footprint.ts";
 import {captureInspectionTileSource,createInspectionDetailCache,type InspectionTileSource} from "./inspection-detail-cache.ts";
 import {urgentTerrainTrimPressure} from "./urgent-terrain-pressure.ts";
-import type {createGroundBillboardDriver,BillboardInput,ForestBillboardDemand} from "./grass-preview-driver.ts";
+import type {createGroundBillboardDriver,BillboardInput,ForestBillboardDemand,BillboardWarmContext} from "./grass-preview-driver.ts";
 // Opt-in only; an ordinary Pages visit still uses the original grass renderer and lens.
 const grassPreview=new URLSearchParams(location.search).get("grassPrototype")==="120";
 import {windPhase} from "./wind.ts";
@@ -384,8 +385,10 @@ let projectionTransition = 0,
 let residenceInteriorMaterial:pc.StandardMaterial|undefined;
 let homeInteriorSurfaceMaterial:pc.StandardMaterial|undefined;
 let mossCaveMaterial:pc.StandardMaterial|undefined;
+let ordinaryCaveRockMaterial:pc.StandardMaterial|undefined;
 let kerranCaveTorchMaterial:pc.StandardMaterial|undefined;
 let shallowMineLanternMaterial:pc.StandardMaterial|undefined,dungeonStoneMaterial:pc.StandardMaterial|undefined;
+const ordinaryCaveOrigin=new Float32Array(3);
 const mossStoneOrigin=new Float32Array(3),mineStoneOrigin=new Float32Array(3),dungeonStoneOrigin=new Float32Array(3);
 let worldMaterial: pc.StandardMaterial | undefined;
 let foliageCardMaterial: pc.StandardMaterial | undefined;
@@ -739,6 +742,8 @@ const pending = new Set<string>();
 // Screenshot-tool-only: keep game/Simulation rendering live while deferring
 // background GPU buffer churn during a bounded real WebGPU readback.
 let captureStreamingQuiesced = false;
+// Disposable map-Hero vegetation preparation is accounted independently of terrain and player saves.
+let billboardWarmBytes=()=>0, releaseBillboardWarm=()=>{};
  // Camera-only label for a real validated SEED owned home; never a world actor or collision.
  let focusedOwnedDoorPin: OwnedDoorViewPin | undefined;
 const uploads: {
@@ -1945,7 +1950,7 @@ function prefetchCandidates(): Tile[] {
 function terrainAdmissionEstimate(){
   const surfaceBytes=globe?globe.stats.textureWidth*globe.stats.textureHeight*4:0,
     readyBytes=uploads.reduce((sum,job)=>sum+estimateGeometryBytes(job.data),0),
-    cpuBytes=cachedGeometryBytes+readyBytes+surfaceBytes+continuityCpuBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes()+inspectionBytes(),
+    cpuBytes=cachedGeometryBytes+readyBytes+surfaceBytes+continuityCpuBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes()+inspectionBytes()+billboardWarmBytes(),
     gpuBytes=cachedGeometryBytes+Math.ceil(surfaceBytes*4/3);
   return {cpuBytes,gpuBytes};
 }
@@ -1962,7 +1967,7 @@ function combinedResourcePressureBytes(): number {
   const surface = globe ? globe.stats.textureWidth * globe.stats.textureHeight * 4 : 0;
   const vram = measureDeviceVram();
   const assets = vram ? { textures: 0, meshes: 0 } : measureAssetBytes();
-  const cpu = cachedGeometryBytes + ready + continuityCpuBytes() + (dogGameFeed?.bytes??0)+wolfRetainedBytes() + inspectionBytes() + (vram ? 0 : surface);
+  const cpu = cachedGeometryBytes + ready + continuityCpuBytes() + (dogGameFeed?.bytes??0)+wolfRetainedBytes() + inspectionBytes() + billboardWarmBytes() + (vram ? 0 : surface);
   const gpu = ready + (vram ? vram.total : cachedGeometryBytes + Math.ceil(surface * 4 / 3) + assets.textures + assets.meshes);
   return cpu + gpu;
 }
@@ -2767,7 +2772,7 @@ function tryResidenceOpen(){
   }
   if(shell.physicsProps?.length&&shell.livedIn) {
     const ownerOpen=residenceOpenDraw,specs=shell.physicsProps,furniture=shell.livedIn;
-    void import("./residence-prop-pilot-render.ts").then(({mountResidencePropPilot,readSavedPilotBreaks,saveAcceptedPilotBreak})=>{
+    void import("./residence-prop-pilot-render.ts").then(({mountResidencePropPilot,readSavedPilotBreaks,saveAcceptedPilotBreak,readSavedPilotMoves,saveAcceptedPilotMove,pilotMoveIsDefault})=>{
       if(residenceOpenDraw!==ownerOpen||residenceDraw!==shell||tileCache.get(shell.key)?.serial!==shell.serial)return;
       const tile=owner.tile,frame=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2);
       const campaign=campaignIdentity?.seed===WORLD_SEED?campaignIdentity.id:undefined;
@@ -2778,8 +2783,25 @@ function tryResidenceOpen(){
       if(scope&&(pilotFractureSession?.campaign!==campaign||pilotFractureSession?.interior!==shell.id))
         pilotFractureSession={campaign:scope.campaign,interior:shell.id,values:readSavedPilotBreaks(storage,scope)};
       const fractures=scope?pilotFractureSession?.values:undefined;
+      const hinge=shell.exteriorHinge,moveAccess=residenceCameraAccess(source);
+      const moveScope:PilotMoveScope|undefined=scope&&hinge&&fractures&&!ownerOpen.debugOnly&&moveAccess.ok&&moveAccess.scope==="camera-only"
+        ?{...scope,room:furniture,shell:shell.plan,exterior:{left:hinge.left,depth:hinge.depth,width:hinge.width}}:undefined;
+      const moves=moveScope&&fractures?readSavedPilotMoves(storage,moveScope,fractures):undefined;
       const pilot=mountResidencePropPilot({parent:shell.entity,device:app.graphicsDevice,specs,table:furniture.table,
         savedFracture:id=>fractures?.get(id),
+        savedMove:id=>moves?.get(id),
+        saveMove:moveScope&&moves&&fractures?(id,value,peers)=>{
+          if(residenceOpenDraw!==ownerOpen||residenceDraw!==shell||tileCache.get(shell.key)?.serial!==shell.serial||
+             campaignIdentity?.id!==campaign||campaignIdentity?.seed!==WORLD_SEED||ownerOpen.debugOnly)return;
+          const access=residenceCameraAccess(source);if(!access.ok||access.scope!=="camera-only")return;
+          const saved=runEvidenceSafeSave(evidenceClock,()=>saveAcceptedPilotMove(storage,moveScope,id,moves.get(id),value,peers,fractures,true));
+          evidenceClock=saved.state;
+          if(saved.result==="refused")debugLog.record("physics-move-save-refused");
+          else if(saved.result==="saved"||saved.result==="unchanged"){
+            const spec=specs.find(s=>s.id===id);
+            if(spec&&pilotMoveIsDefault(spec,value))moves.delete(id);else moves.set(id,value);
+          }
+        }:undefined,
         saveFracture(id,value){
           if(residenceOpenDraw===ownerOpen&&residenceDraw===shell&&tileCache.get(shell.key)?.serial===shell.serial&&campaignIdentity?.id===campaign&&campaignIdentity?.seed===WORLD_SEED&&
              scope&&fractures&&fractures.size<4&&!fractures.has(id)){
@@ -3072,6 +3094,12 @@ function caveDidUpload(){
 }
 function syncSunkenSkirtPresentation(){
   const current=currentCaveDraw(inspection?.frame);
+  if(current?.shell?.parent&&ordinaryCaveRockMaterial&&plainNaturalCaveSurface(current.target.kind,current.themedSection)){
+    const p=current.shell.getPosition();
+    if(ordinaryCaveOrigin[0]!==Math.fround(p.x)||ordinaryCaveOrigin[1]!==Math.fround(p.y)||ordinaryCaveOrigin[2]!==Math.fround(p.z)){
+      ordinaryCaveOrigin.set([p.x,p.y,p.z]);ordinaryCaveRockMaterial.setParameter("mossStoneOrigin",ordinaryCaveOrigin);
+    }
+  }
   if(current?.shell?.parent&&mossCaveMaterial&&isMossVisualPilot(current.plan.interiorId,current.target.kind==="sunken-stair")){
     const p=current.shell.getPosition();
     if(mossStoneOrigin[0]!==Math.fround(p.x)||mossStoneOrigin[1]!==Math.fround(p.y)||mossStoneOrigin[2]!==Math.fround(p.z)){
@@ -3310,6 +3338,15 @@ function syncCaveDoor(){
         kerranCaveTorchMaterial=baked;
       }
       caveMaterial=kerranCaveTorchMaterial;
+    }else if(plainNaturalCaveSurface(pending.kind,d.packet.first)){
+      if(!ordinaryCaveRockMaterial){
+        ordinaryCaveRockMaterial=material.clone();
+        installNaturalCaveSurfaceMaterial(ordinaryCaveRockMaterial,d.plan.interiorId);
+        ordinaryCaveRockMaterial.update();
+      }
+      ordinaryCaveRockMaterial.setParameter("naturalCavePhase",new Float32Array(mineSurfaceSeedPhase(d.plan.interiorId)));
+      ordinaryCaveRockMaterial.setParameter("mossStoneOrigin",ordinaryCaveOrigin);
+      caveMaterial=ordinaryCaveRockMaterial;
     }
     const mesh=uploadGeometry(d.packet.first.geometry,owner.entity,"caveInterior",caveMaterial);
     const shell=owner.entity.findByName("caveInterior") as pc.Entity|null;
@@ -3656,6 +3693,7 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
     peakCachePressureBytes = Math.max(peakCachePressureBytes, combinedResourcePressureBytes());
     const overCacheBudget = () =>
       shouldTrimCombinedBytes(cachePressureBytes(), streamingBudget, reservationBytes);
+    if(!captureStreamingQuiesced&&billboardWarmBytes()&&overCacheBudget())releaseBillboardWarm();
     if(!captureStreamingQuiesced&&wolfPrepared.size&&overCacheBudget())clearWolfPrepared();
     if (!captureStreamingQuiesced && overCacheBudget()) {
       const beforeTrim = cachedGeometryBytes;
@@ -6393,6 +6431,23 @@ async function start() {
   }
 
   let billboardSelectionKey="", billboardTiles:readonly BillboardInput[]=[];
+  const currentWarmBillboard=(tile:Tile)=>{
+    const owner=tileCache.get(tile.key),input=owner?.billboardInput;
+    return owner?.kind==="detail"&&owner.workerSeed===WORLD_SEED&&input&&owner.serial===input.serial&&
+      input.tile.key===tile.key&&input.tile.level===tile.level&&input.tile.x===tile.x&&input.tile.z===tile.z&&
+      input.tile.minX===tile.minX&&input.tile.minZ===tile.minZ&&input.tile.size===tile.size?input:undefined;
+  };
+  const billboardWarmContext:BillboardWarmContext={
+    current:currentWarmBillboard,neighbor(level,x,z){try{return currentWarmBillboard(tileAt(level,x,z));}catch{return undefined;}},
+    live:()=>!document.hidden&&!inspection&&!deepSurfacePaused&&ready&&layers.nature&&projectionTransition<=.001&&!bridgeInspectionAngle&&
+      !captureStreamingQuiesced&&rendererState.phase!=="lost"&&isHeroScale(view.halfHeight)&&!!camera.camera&&camera.camera.projection!==pc.PROJECTION_PERSPECTIVE,
+    spare:()=>!selectionDirty&&coverageComplete&&!lodTransition&&pending.size===0&&inFlight===0&&uploads.length===0&&
+      !residentQueries.busy&&residentBatches.size===0&&residentRunningWorkers()===0&&measuredStreamingFps>=30,
+    fits:extra=>combinedResourcePressureBytes()+extra<=streamingBudget.cacheTrimStartBytes*.85,
+  };
+  const dismissWarmBillboards=()=>{if(document.hidden)releaseBillboardWarm();};
+  document.addEventListener("visibilitychange",dismissWarmBillboards);
+  app.once("destroy",()=>document.removeEventListener("visibilitychange",dismissWarmBillboards));
   let inspectionNavigationHud:ReturnType<typeof mountInspectionHud>|undefined;
   app.on("update", (dt: number) => {
     if (rendererState.phase === "lost") return;
@@ -6471,9 +6526,10 @@ async function start() {
       const grassDriver=import("./grass-preview-driver.ts");
       void grassDriver.then(({createGroundBillboardDriver})=>{
         groundBillboards=createGroundBillboardDriver(app,flatRoot,renderFrame,grassPreview);
+        billboardWarmBytes=groundBillboards.warmBytes;releaseBillboardWarm=groundBillboards.clearWarm;
       }).catch(error=>console.warn("Decorative vegetation could not be displayed",error));
     }
-    groundBillboards?.update(spritesVisible,billboardTiles,camera,performance.now()/1000,daylightTintUniform,inspection?inspectionViewPoint(inspection.frame,inspection.pose):{x:view.x,z:view.z},grassMoon,updateForestDemand());
+    groundBillboards?.update(spritesVisible,billboardTiles,camera,performance.now()/1000,daylightTintUniform,inspection?inspectionViewPoint(inspection.frame,inspection.pose):{x:view.x,z:view.z},grassMoon,updateForestDemand(), !inspection?billboardWarmContext:undefined);
     const cropsVisible=!deepSurfacePaused&&ready&&projectionTransition<=.001&&!bridgeInspectionAngle&&
       tileLayerVisible("detail")&&rabbitHalfHeightM<=FIELD_CROP_CLOSE_M;
     const cropTileKey=cropsVisible?activeKeys.map(k=>{const t=tileCache.get(k);return t?.entity.enabled&&t.fieldCropFields?t.serial:0;})
@@ -7391,6 +7447,7 @@ async function start() {
       if(!deepSurfacePaused)syncCaveDoor();
       syncSunkenSkirtPresentation();
       if(!earlyDoor)syncResidenceDoorAction();
+      if(vrInspection?.active)vrInspection.syncHud(residenceDoorAction);
       if(!deepSurfacePaused)refreshBuildingGlow(simulation.tick,uploadStarted);
     }
     updateThemedWorld();
@@ -8192,7 +8249,7 @@ async function start() {
             readyUploadBytes: readyGeometryBytes,
             surfaceBytes,
             continuityCpuBytes: continuityRetainedBytes(),
-            transientCpuBytes: continuityTransientBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes()+inspectionBytes(),
+            transientCpuBytes: continuityTransientBytes()+(dogGameFeed?.bytes??0)+wolfRetainedBytes()+inspectionBytes()+billboardWarmBytes(),
             // Measured from the live asset registry, not estimated.
             assetTextureBytes: assetBytes.textures,
             assetMeshBytes: assetBytes.meshes,

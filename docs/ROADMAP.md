@@ -252,6 +252,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 - WP-S009-005-003 — Show that the local map is loading after zooming in from the globe ([#897](https://github.com/sgoxel/The_Advisor_Game/issues/897))
 - WP-S009-005-004 — Let the world open when the external font service is blocked ([#1116](https://github.com/sgoxel/The_Advisor_Game/issues/1116))
 
+#### [WP-S009-005-005 — Apply one foreground-first policy to nearby world loading](https://github.com/sgoxel/The_Advisor_Game/issues/967)
+
 ### Lightweight integration & offline asset optimization
 
 - WP-S009-007-001 — [Nice-to-have] Evaluate lightweight glTF Transform integration — Evaluation required; adoption optional ([#1142](https://github.com/sgoxel/The_Advisor_Game/issues/1142))

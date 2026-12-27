@@ -1,8 +1,9 @@
 import {type PropPhysicsProfile,type PropVec3,validPropProfile} from "./prop-physics-profile.ts";
+import {circularUprightProfile} from "./prop-upright-yaw.ts";
 
 type V = {x():number;y():number;z():number};
 type Q = V & {w():number};
-type Transform = {setIdentity():void;setOrigin(v:V):void;getOrigin():V;getRotation():Q};
+type Transform = {setIdentity():void;setOrigin(v:V):void;getOrigin():V;getRotation():Q;setRotation?(q:Q):void};
 type Shape = {calculateLocalInertia(mass:number,inertia:V):void};
 type Compound = Shape & {addChildShape(t:Transform,shape:Shape):void};
 type Body = {
@@ -18,7 +19,7 @@ type Dispatcher={getNumManifolds():number;getManifoldByIndexInternal(i:number):M
 type Handle=object;
 export type PropAmmoBackend={
  btVector3:new(x:number,y:number,z:number)=>V;
- btTransform:new()=>Transform;
+ btTransform:new()=>Transform;btQuaternion?:new(x:number,y:number,z:number,w:number)=>Q;
  btBoxShape:new(v:V)=>Shape;btCylinderShape:new(v:V)=>Shape;btCompoundShape:new()=>Compound;
  btDefaultMotionState:new(t:Transform)=>Handle;
  btRigidBodyConstructionInfo:new(mass:number,motion:Handle,shape:Shape,inertia:V)=>Handle;
@@ -29,7 +30,7 @@ export type PropAmmoBackend={
  btDiscreteDynamicsWorld:new(d:Dispatcher,b:Handle,s:Handle,c:Handle)=>SolverWorld;
  destroy(v:unknown):void;getPointer(v:unknown):number;
 };
-type Instance={p:PropPhysicsProfile;primitive:Shape;shape:Shape;motion:Handle;body:Body;pointer:number;passive:boolean};
+type Instance={p:PropPhysicsProfile;primitive:Shape;shape:Shape;motion:Handle;body:Body;pointer:number;passive:boolean;yawRad?:number};
 const DT=1/120,MAX_SUBSTEPS=4;
 const finite3=(v:PropVec3)=>v.length===3&&v.every(Number.isFinite);
 const readV=(v:V):PropVec3=>[v.x(),v.y(),v.z()];
@@ -55,7 +56,7 @@ export function createPropSolver(A:PropAmmoBackend,awakeBudget:number,passiveBud
   const p=new A.btVector3(x,y,z),tr=new A.btTransform();
   tr.setIdentity();tr.setOrigin(p);A.destroy(p);return tr;
  }
- function makeInstance(p:PropPhysicsProfile,centreM:PropVec3,passive:boolean,continuous:boolean):Instance{
+ function makeInstance(p:PropPhysicsProfile,centreM:PropVec3,passive:boolean,continuous:boolean,yawRad?:number):Instance{
   const [x,y,z]=p.sizeM,[cx,cy,cz]=passive?[0,0,0]:p.centerOfMassM,[px,py,pz]=centreM;
   const half=new A.btVector3(x/2,y/2,z/2);
   const primitive=p.shape==="cylinder"?new A.btCylinderShape(half):new A.btBoxShape(half);
@@ -63,7 +64,16 @@ export function createPropSolver(A:PropAmmoBackend,awakeBudget:number,passiveBud
   let shape=primitive;
   if(cx||cy||cz){const c=new A.btCompoundShape(),tr=startTransform(-cx,-cy,-cz);
     c.addChildShape(tr,primitive);A.destroy(tr);shape=c;}
-  const t=startTransform(px+cx,py+cy,pz+cz),motion=new A.btDefaultMotionState(t);
+  const t=startTransform(px+cx,py+cy,pz+cz);
+  // The admitted circular shape has no horizontal COM offset. The real
+  // passive and promoted poses therefore share the same upright yaw.
+  if(yawRad!==undefined){
+   const Rotation=A.btQuaternion;
+   if(!Rotation||!t.setRotation){A.destroy(t);if(shape!==primitive)A.destroy(shape);A.destroy(primitive);throw new Error("Upright yaw unavailable");}
+   const rotation=new Rotation(0,Math.sin(yawRad/2),0,Math.cos(yawRad/2));
+   t.setRotation(rotation);A.destroy(rotation);
+  }
+  const motion=new A.btDefaultMotionState(t);
   A.destroy(t);
   const mass=p.body==="dynamic"&&!passive?p.massKg:0,inertia=new A.btVector3(0,0,0);
   if(mass>0)shape.calculateLocalInertia(mass,inertia);
@@ -74,7 +84,7 @@ export function createPropSolver(A:PropAmmoBackend,awakeBudget:number,passiveBud
     body.setCcdMotionThreshold(Math.min(x,y,z)*.3);
     body.setCcdSweptSphereRadius(Math.min(x,y,z)*.22);
   }
-  return {p,primitive,shape,motion,body,pointer:A.getPointer(body),passive};
+  return {p,primitive,shape,motion,body,pointer:A.getPointer(body),passive,yawRad};
  }
  function free(hit:Instance){
   A.destroy(hit.body);A.destroy(hit.motion);
@@ -89,22 +99,24 @@ export function createPropSolver(A:PropAmmoBackend,awakeBudget:number,passiveBud
   active.set(id,hit);byPointer.set(hit.pointer,id);
   if(hit.passive)passives++;else if(hit.p.body==="dynamic")dynamics++;
  }
- function addImpl(id:string,p:PropPhysicsProfile,centreM:PropVec3,passive:boolean,continuous:boolean){
+ function addImpl(id:string,p:PropPhysicsProfile,centreM:PropVec3,passive:boolean,continuous:boolean,yawRad?:number){
   if(destroyed||!id||active.has(id)||!validPropProfile(p)||!finite3(centreM)||p.body==="hinged"||
     (passive?(p.body!=="dynamic"||passives>=passiveBudget):(p.body==="dynamic"&&dynamics>=awakeBudget)))return false;
-  const hit=makeInstance(p,centreM,passive,continuous);
+  if(yawRad!==undefined&&(!passive||!circularUprightProfile(p)||!Number.isFinite(yawRad)||yawRad< -Math.PI||yawRad>=Math.PI||!A.btQuaternion))return false;
+  if(yawRad!==undefined){const t=new A.btTransform();const supported=typeof t.setRotation==="function";A.destroy(t);if(!supported)return false;}
+  const hit=makeInstance(p,centreM,passive,continuous,yawRad);
   attach(hit);remember(id,hit);return true;
  }
  function add(id:string,p:PropPhysicsProfile,centreM:PropVec3,continuous=false){
   return addImpl(id,p,centreM,false,continuous);
  }
- function addPassive(id:string,p:PropPhysicsProfile,centreM:PropVec3){
-  return addImpl(id,p,centreM,true,false);
+ function addPassive(id:string,p:PropPhysicsProfile,centreM:PropVec3,yawRad?:number){
+  return addImpl(id,p,centreM,true,false,yawRad);
  }
  function promote(id:string,continuous=false){
   const old=active.get(id);
   if(!old?.passive||dynamics>=awakeBudget)return false;
-  const staged=makeInstance(old.p,readV(old.body.getWorldTransform().getOrigin()),false,continuous);
+  const staged=makeInstance(old.p,readV(old.body.getWorldTransform().getOrigin()),false,continuous,old.yawRad);
   // Attach first: if construction or attach fails the old blocker is retained.
   // No physics step or caller-observable state sits between attach and removal.
   attach(staged);

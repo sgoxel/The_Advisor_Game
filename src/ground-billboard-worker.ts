@@ -13,7 +13,7 @@ import {CANONICAL_METRES_PER_SOURCE_UNIT as M,positionToEnu,sourceToLonLat} from
 import {createForestBillboardWorkerCache,type ForestBillboardWork,type ForestBillboardReply} from "./forest-billboard-work.ts";
 
 export type GroundBillboardResult=ReturnType<typeof paletteBillboardRoots>;
-export type GroundBillboardRequest=Readonly<{id:number;serial:number;tile:Tile;terrain:BillboardGround}>;
+export type GroundBillboardRequest=Readonly<{id:number;serial:number;tile:Tile;terrain:BillboardGround;speculative?:true}>;
 export type GroundBillboardReply=Readonly<{
  id:number;serial:number;key:string;seed:string;result:GroundBillboardResult|null;
 }>;
@@ -61,6 +61,6 @@ self.onmessage=async(event:MessageEvent<GroundBillboardRequest|ForestBillboardWo
  }
  let result:GroundBillboardResult|null;
  try{result=build(q);}catch{result=null;}
- if(result)forestCache.remember(WORLD_SEED,q,result.roots);
+ if(result&&!q.speculative)forestCache.remember(WORLD_SEED,q,result.roots);
  self.postMessage({id:q.id,serial:q.serial,seed:WORLD_SEED,key:q.tile.key,result} satisfies GroundBillboardReply);
 };
