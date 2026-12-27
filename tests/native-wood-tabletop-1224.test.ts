@@ -22,7 +22,7 @@ import type {ThemedRenderCandidate} from "../src/themed-render-budget.ts";
 test("two original timber tabletop silhouettes are bounded, solid, shared atlas",()=>{
  for(const kind of Object.keys(WOOD_TABLETOP_ART) as (keyof typeof WOOD_TABLETOP_ART)[]){
   const g=themedArtGeometry({family:"wood-tabletop",kind,variant:0})!;assert(g);
-  assert.equal(g.triangles,60);assert.deepEqual(g.sizeM,WOOD_TABLETOP_ART[kind].sizeM);
+  assert.equal(g.triangles,WOOD_TABLETOP_ART[kind].triangles);assert.deepEqual(g.sizeM,WOOD_TABLETOP_ART[kind].sizeM);
   assert(g.positions.every(x=>Number.isFinite(x)&&Math.abs(x)<=.500000001));
   assert.equal(Math.min(...g.positions.filter((_,i)=>i%3===1)),-.5);
   assert(g.uvs.filter((_,i)=>i%2===0).every(u=>u>0&&u<1/3));
@@ -30,7 +30,7 @@ test("two original timber tabletop silhouettes are bounded, solid, shared atlas"
  }
  const host={id:"native-table",group:"residence/trestle-table/0",distanceM:12,triangles:204};
  const serving={id:"existing-serving",group:"cafe/oat-loaf/0",distanceM:20,triangles:46,supplemental:true as const};
- const child={id:"wood-trencher",group:"wood-tabletop/wooden-trencher/0",distanceM:1,triangles:60,supplemental:true as const,requiresHost:host.id};
+ const child={id:"wood-trencher",group:"wood-tabletop/wooden-trencher/0",distanceM:1,triangles:48,supplemental:true as const,requiresHost:host.id};
  assert.deepEqual(selectThemedRenderProps([child,serving],"low").selected.map(q=>q.id),[serving.id],"host absent");
  assert.deepEqual(selectThemedRenderProps([child,host,serving],"low").selected.map(q=>q.id),[host.id,serving.id,child.id]);
  const full:ThemedRenderCandidate[]=Array.from({length:118},(_,i)=>({id:"stock-"+i,group:"stock",distanceM:1,triangles:12}));
@@ -65,6 +65,10 @@ test(seed+" actual admitted native gallery table and exact vacant plank supports
   const room=all.find(r=>row.id.startsWith(r.key+"/"));assert(room);
   const geometry=themedArtGeometry(row.art)!,hostGeo=themedArtGeometry(host.art)!;
   artKinds.add(row.art.kind);
+  if(row.art.kind==="wooden-trencher"){
+    assert.equal(geometry.triangles,48);
+    t.diagnostic(JSON.stringify({id:row.id,host:host.id,room:room.key,world:[row.x,row.y,row.z],size:geometry.sizeM,triangles:geometry.triangles}));
+  }
   assert(Math.abs(row.y-geometry.sizeM[1]/2-host.y-hostGeo.sizeM[1]/2)<1e-9);
   const metric=sourceUnitsPerMetreAt(host.z),dx=wrapSourceX(row.x-host.x)/metric.x,dz=(row.z-host.z)/metric.z,c=Math.cos(host.yaw),s=Math.sin(host.yaw),x=dx*c-dz*s,z=dx*s+dz*c;
   const [w,,d]=geometry.sizeM;
@@ -74,6 +78,7 @@ test(seed+" actual admitted native gallery table and exact vacant plank supports
   for(const a of [-hostGeo.sizeM[0]/2,0,hostGeo.sizeM[0]/2])for(const b of [-hostGeo.sizeM[2]/2,0,hostGeo.sizeM[2]/2])assert(residenceActualPlane(p,frame,q.acrossM+a,q.inwardM+b,room.floorYM,true));
   if(k&&room.storey<2)assert(!host.id.endsWith("/banquet-table"),"existing native Ald food slots keep their table untouched");
  }
+ assert(artKinds.has("wooden-trencher"),"actual native serving slot required");
  const top=all.at(-1)!;
  const topRows=stream.props.filter(q=>q.id.startsWith(top.key+"/")&&q.art.family!=="wood-tabletop"&&!q.residenceLight).map(q=>({...q,roomKey:top.key,storey:top.storey}));
  const mounted=(x:number,z:number,w:number,d:number)=>[-w,0,w].every(a=>[-d,0,d].every(b=>residenceActualPlane(p,frame,x+a,z+b,top.floorYM,true)));
@@ -87,4 +92,26 @@ test(seed+" actual admitted native gallery table and exact vacant plank supports
  assert(decor.selected.every(q=>!q.requiresHost||decor.selected.some(p=>p.id===q.requiresHost)));
  assert(decor.selected.length<=THEMED_PROP_BUDGETS.low.count&&decor.submittedTriangles<=THEMED_PROP_BUDGETS.low.triangles&&decor.groups<=THEMED_PROP_BUDGETS.low.groups);
  t.diagnostic(JSON.stringify({owner:source.interiorId,galleryFloors:all.length,base:base.length,wood:known.length,art:[...artKinds],lowSelected:decor.selected.filter(q=>q.requiresHost).length}));
+});
+
+test("hex trencher is a closed outward 48-triangle concave shell with actual 31mm open cavity",()=>{
+ const g=themedArtGeometry({family:"wood-tabletop",kind:"wooden-trencher",variant:0})!;assert(g);
+ assert.equal(g.triangles,48);const vertices=Array.from({length:g.positions.length/3},(_,i)=>g.positions.slice(i*3,i*3+3).map((x,j)=>(x+(j===1?.5:0))*g.sizeM[j]));
+ const key=(p:number[])=>p.map(n=>n.toFixed(9)).join(","),edges=new Map<string,{n:number;orientation:number}>();
+ let volume=0;
+ for(let i=0;i<vertices.length;i+=3){const [a,b,c]=vertices.slice(i,i+3);
+  volume+=(a[0]*(b[1]*c[2]-b[2]*c[1])+a[1]*(b[2]*c[0]-b[0]*c[2])+a[2]*(b[0]*c[1]-b[1]*c[0]))/6;
+  for(const [u,v] of [[a,b],[b,c],[c,a]]){const x=key(u),y=key(v),k=[x,y].sort().join("|"),e=edges.get(k)??{n:0,orientation:0};e.n++;e.orientation+=x<y?1:-1;edges.set(k,e);}
+  const n=g.normals.slice(i*3,i*3+3),height=a[1],part=(i/3)%8;
+  if(part===0)assert(n[1]<-.999);else if(part===3||part===4||part===7)assert(n[1]>.999);
+  else if(part===1||part===2)assert(n[1]<0);else assert(n[1]>0);
+  if(Math.abs(height-.043)<1e-8&&[b,c].every(p=>Math.abs(p[1]-.043)<1e-8)){
+   // Rim triangles cannot accidentally cap the centre.
+   assert([a,b,c].every(p=>Math.hypot(p[0]/.075,p[2]/.094)>.86));
+  }
+ }
+ assert(volume>0&&[...edges.values()].every(e=>e.n===2&&e.orientation===0));
+ const ext=[0,1,2].map(j=>Math.max(...vertices.map(v=>v[j]))-Math.min(...vertices.map(v=>v[j])));
+ assert(ext.every((x,j)=>Math.abs(x-g.sizeM[j])<1e-9));
+ assert(vertices.some(v=>v[0]===0&&v[2]===0&&Math.abs(v[1]-.012)<1e-9));
 });
