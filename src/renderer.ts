@@ -1,4 +1,5 @@
 import * as pc from "playcanvas";
+import {vrRendererPreference} from "./webxr-inspection-input.ts";
 import { initializeRenderer } from "./renderer-policy.ts";
 export const rendererState = {
   requested: "webgpu",
@@ -6,6 +7,7 @@ export const rendererState = {
   phase: "starting" as "starting" | "ready" | "failed" | "lost",
   error: "",
   fallbackReason: "",
+  immersiveVrSupport:false,
 };
 Object.defineProperty(window, "advisorRenderer", { value: rendererState });
 
@@ -25,12 +27,17 @@ function requestedBackend(): "webgpu" | "webgl2" | undefined {
 export async function createRenderer(
   canvas: HTMLCanvasElement,
 ): Promise<pc.GraphicsDevice> {
+  // Ask the installed engine's genuine immersive support preflight. A
+  // non-XR browser keeps its original renderer policy and requests no session.
+  const vrGl=isSecureContext&&!!navigator.xr&&await pc.XrManager.isDeviceSupported(pc.DEVICETYPE_WEBGL2,pc.XRTYPE_VR);
+  const vrGpu=vrGl&&await pc.XrManager.isDeviceSupported(pc.DEVICETYPE_WEBGPU,pc.XRTYPE_VR);
+  const explicit=requestedBackend(),preference=vrRendererPreference(vrGl,vrGpu,explicit),xrFallback=preference.fallback;
   const options = {
     antialias: true,
     powerPreference: "default" as const,
-    xrCompatible: false,
+    xrCompatible: vrGl,
   };
-  const required = requestedBackend();
+  const required = preference.required;
   try {
     const { device, fallbackReason } = await initializeRenderer<
       pc.GraphicsDevice & {
@@ -58,9 +65,10 @@ export async function createRenderer(
         return new pc.WebglGraphicsDevice(replacement, options);
       },
     );
-    rendererState.requested = required ?? "auto";
+    rendererState.requested = explicit ?? "auto";
     rendererState.backend = device.deviceType;
-    rendererState.fallbackReason = fallbackReason;
+    rendererState.fallbackReason = xrFallback?"Immersive VR supported; this device requires WebGL2 XR binding.":fallbackReason;
+    rendererState.immersiveVrSupport=device.deviceType==="webgl2"?vrGl:vrGpu;
     rendererState.phase = "ready";
     return device;
   } catch (error) {
