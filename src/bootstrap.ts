@@ -20,7 +20,7 @@ import {
   validateSettlementFoundation,
   type SettlementFoundationPayload,
 } from "./foundation-cache.ts";
-import {STARTUP_TIMING_MARK,STARTUP_HIDDEN_MARK} from "./startup-progress.ts";
+import {STARTUP_TIMING_MARK,observeStartupVisibility} from "./startup-progress.ts";
 import { COARSE_GEOGRAPHY_VERSION, DEFAULT_WORLD_SEED, WORLD_SEED } from "./config.ts";
 import { campaignNeedsChoice, clearCampaign, readCampaign, resolveCampaign, saveNewCampaign } from "./campaign.ts";
 import {
@@ -257,10 +257,8 @@ async function start(): Promise<void> {
   // Measure real loading after the seed choice, never time spent in a dialog.
   const startupAt=performance.now();
   performance.mark(STARTUP_TIMING_MARK);
-  const startupVisibility=()=>{if(document.hidden&&!performance.getEntriesByName(STARTUP_HIDDEN_MARK,"mark").length)performance.mark(STARTUP_HIDDEN_MARK);};
-  startupVisibility();
-  document.addEventListener("visibilitychange",startupVisibility);
-  window.addEventListener("advisor:main-started",()=>document.removeEventListener("visibilitychange",startupVisibility),{once:true});
+  const stopStartupVisibility=observeStartupVisibility(document,performance);
+  window.addEventListener("advisor:main-started",stopStartupVisibility,{once:true});
   const waitingClock=setInterval(()=>{
     const overlay=document.getElementById("loading"),time=document.getElementById("loading-time");
     if(!overlay||overlay.hidden||document.documentElement.dataset.advisorMain==="started"){clearInterval(waitingClock);return;}
