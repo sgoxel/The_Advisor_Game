@@ -177,9 +177,14 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 ### Atlas UI & input
 
 - WP-S008-001-001 — Accessible atlas UI: ≥44px touch targets, readable safe-area panels, semantic picking & focus return ([#37](https://github.com/sgoxel/The_Advisor_Game/issues/37))
+
 - WP-S008-002-001 — Owner request: settlement icons from 1/50 outward, close-up buildings inward ([#90](https://github.com/sgoxel/The_Advisor_Game/issues/90))
 - WP-S008-002-002 — Keep the map still when a finger slips as a pinch ends ([#883](https://github.com/sgoxel/The_Advisor_Game/issues/883))
 - WP-S008-003-001 — Show the released version and build date and time in the game ([#892](https://github.com/sgoxel/The_Advisor_Game/issues/892))
+
+#### [WP-S008-001-002 — Prevent travel summary errors during canonical map selection](https://github.com/sgoxel/The_Advisor_Game/issues/1433)
+
+- Guard direct-road endpoints that are canonical junctions rather than named villages; reset stale travel metrics on every selection refresh. Local focused checks and strict TypeScript passed; normal public Falconcross travel/pan acceptance pending.
 
 ### Picking, inspection & follow camera
 
