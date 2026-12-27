@@ -39,6 +39,24 @@ function parse(raw:string|null):HistoryRow[]{
 export function readStartupHistory(raw:string|null,profile:string){
  return parse(raw).find(r=>r.profile===profile)?.samples??[];
 }
+/** The only permitted near-profile measurement is the opposite foundation
+ * hydration flag. The other ten profile fields must still match exactly.
+ * Exact history wins; no cross-SEED, renderer, graphics or device inference. */
+export type StartupHistoryBasis="same-profile"|"alternate-cache";
+export function readComparableStartupHistory(raw:string|null,profile:string):Readonly<{samples:readonly StartupTiming[];basis:StartupHistoryBasis}>{
+ const rows=parse(raw),exact=rows.find(r=>r.profile===profile)?.samples;
+ if(exact?.length)return {samples:exact,basis:"same-profile"};
+ try{
+  const p=JSON.parse(profile);
+  if(!Array.isArray(p)||p.length!==11||typeof p[0]!=="string"||!p[0]||typeof p[1]!=="string"||typeof p[2]!=="string"||
+    !Number.isFinite(p[3])||!Number.isSafeInteger(p[4])||typeof p[5]!=="boolean"||typeof p[6]!=="boolean"||
+    ![p[7],p[8],p[9]].every(Number.isSafeInteger)||typeof p[10]!=="boolean")return {samples:[],basis:"same-profile"};
+  const alternate=JSON.stringify([...p.slice(0,10),!p[10]]);
+  const samples=rows.find(r=>r.profile===alternate)?.samples??[];
+  if(samples.length)return {samples,basis:"alternate-cache"};
+ }catch{/* old/malformed profile must not widen comparison */}
+ return {samples:[],basis:"same-profile"};
+}
 export function writeStartupHistory(raw:string|null,profile:string,sample:StartupTiming){
  if(!profile||profile.length>256||!valid(sample))return raw??"[]";
  const rows=parse(raw),prior=rows.find(r=>r.profile===profile)?.samples??[];
@@ -50,7 +68,7 @@ const median=(values:readonly number[])=>{
 export function startupPhase(state:StartupState):StartupPhase{
  return gates.find(k=>!state[k])??"finalizing";
 }
-export type StartupProgress=Readonly<{percent:number|null;elapsedMs:number;estimatedTotalMs:number|null;overrun:boolean;phase:StartupPhase;phaseRemainingMs?:number}>;
+export type StartupProgress=Readonly<{percent:number|null;elapsedMs:number;estimatedTotalMs:number|null;overrun:boolean;phase:StartupPhase;phaseRemainingMs?:number;estimateBasis?:StartupHistoryBasis}>;
 export type StartupWorkCount=Readonly<{phase:"terrain"|"detail";key:string;done:number;total:number;unit:string}>;
 export type LiveStartupRate=Readonly<{phase:"terrain"|"detail";remainingMs:number}>;
 /** Current-run phase rate only. The stable real target roster must advance
@@ -79,18 +97,18 @@ export class StartupWorkRate{
  }
 }
 export class StartupProgressTracker {
- private calibration:{total:number;ends:Record<Gate,number>}|undefined;
+ private calibration:{total:number;ends:Record<Gate,number>;basis:StartupHistoryBasis}|undefined;
  private ends:Partial<Record<Gate,number>>={};
  private highWater:number|null=null;
  private lastElapsed=0;
  private completeSample:StartupTiming|undefined;
  constructor(history:readonly StartupTiming[]=[]){this.setHistory(history);}
- setHistory(history:readonly StartupTiming[]){
+ setHistory(history:readonly StartupTiming[],basis:StartupHistoryBasis="same-profile"){
   const validHistory=history.filter(valid).slice(-3);
   // Highly divergent same-profile observations are not a reliable estimate.
   const totals=validHistory.map(s=>s.totalMs);
   this.calibration=totals.length&&Math.max(...totals)<=2*Math.min(...totals)?
-   {total:median(totals),ends:Object.fromEntries(gates.map(k=>[k,median(validHistory.map(s=>s.ends[k]))])) as Record<Gate,number>}:undefined;
+   {total:median(totals),ends:Object.fromEntries(gates.map(k=>[k,median(validHistory.map(s=>s.ends[k]))])) as Record<Gate,number>,basis}:undefined;
  }
  update(elapsedMs:number,state:StartupState,playable=false,liveRate?:LiveStartupRate):StartupProgress{
   const elapsed=this.lastElapsed=Math.max(this.lastElapsed,Number.isFinite(elapsedMs)?Math.max(0,elapsedMs):0);
@@ -125,13 +143,27 @@ export class StartupProgressTracker {
   if(overrun)return liveFallback(true);
   const estimate=Math.max(0,Math.min(96,Math.floor(100*elapsed/predictedTotal)));
   this.highWater=Math.max(this.highWater??0,estimate);
-  return {percent:this.highWater,elapsedMs:elapsed,estimatedTotalMs:predictedTotal,overrun:false,phase};
+  return {percent:this.highWater,elapsedMs:elapsed,estimatedTotalMs:predictedTotal,overrun:false,phase,estimateBasis:this.calibration.basis};
  }
  completedTiming(){return this.completeSample;}
 }
+/** Explicit phase work is not a prediction of the whole startup. The
+ * phase bar can reset on a changed real roster; a completed phase does not
+ * claim overall 100 before the actual playable gate. */
+export type StartupObservedWork=Readonly<{phase:StartupPhase;done:number;total:number;unit:string}>;
+export function startupDisplay(progress:StartupProgress,state:StartupState,work?:StartupObservedWork){
+ if(progress.percent!==null)return {kind:"overall" as const,percent:progress.percent,label:`Loading ${progress.percent}%`,ariaLabel:progress.percent===100?"Startup complete":"Estimated overall startup progress"};
+ const checks=gates.filter(k=>state[k]).length;
+ const phaseLabel=progress.phase==="terrain"?"Terrain":progress.phase==="detail"?"Detail":progress.phase==="residents"?"Resident facts":"Startup";
+ if(work&&work.phase===progress.phase&&Number.isSafeInteger(work.done)&&Number.isSafeInteger(work.total)&&work.done>0&&work.done<work.total){
+  const percent=Math.min(99,Math.floor(100*work.done/work.total));
+  return {kind:"phase" as const,percent,label:`${phaseLabel} work ${percent}% - ${checks}/5 readiness checks`,ariaLabel:`${phaseLabel} phase progress only`};
+ }
+ return {kind:"checks" as const,percent:null,label:`${checks}/5 readiness checks`,ariaLabel:"Startup preparation; overall percent unavailable"};
+}
 export function startupTimeText(p:StartupProgress){
  const elapsed=Math.floor(p.elapsedMs/1000);
- if(p.estimatedTotalMs!==null)return p.percent===100?`${elapsed}s elapsed`:`${elapsed}s / ~${Math.ceil(p.estimatedTotalMs/1000)}s total`;
+ if(p.estimatedTotalMs!==null)return p.percent===100?`${elapsed}s elapsed`:`${elapsed}s / ~${Math.ceil(p.estimatedTotalMs/1000)}s total${p.estimateBasis==="alternate-cache"?" - other cache, rough estimate":""}`;
  if(p.phaseRemainingMs!==undefined)return `${elapsed}s elapsed · ${p.phase==="terrain"?"terrain":"detail"} ~${Math.ceil(p.phaseRemainingMs/1000)}s remaining · total unknown`;
  return p.overrun?`${elapsed}s elapsed · taking longer than estimate`:`${elapsed}s elapsed · estimate unavailable`;
 }

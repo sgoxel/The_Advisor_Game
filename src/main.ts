@@ -142,7 +142,7 @@ import {SETTLEMENT_ICON_FROM_SCALE, settlementSmallDetailsVisible} from "./polit
 import {closeLightingEnabled, closeLightingWeight, eveningLightWeight} from "./street-lighting.ts";
 import {emergencyTerrainRootVisible,nextForegroundTerrainJob,fpsDistantCanopyOwnsFrame, inspectionSceneryFringe} from "./inspection-terrain-streaming.ts";
 import {coverageKey, tileJobKey, progressiveDetailKeys, visibleCoverageKeys, type TileJobKind} from "./streaming-coverage.ts";
-import { StartupProgressTracker,StartupWorkRate,startupPhase,STARTUP_HISTORY_KEY,STARTUP_TIMING_MARK,STARTUP_HIDDEN_MARK,readStartupHistory,writeStartupHistory,startupTimeText,type StartupState,type StartupProgress,type StartupWorkCount,type StartupPhase } from "./startup-progress.ts";
+import { StartupProgressTracker,StartupWorkRate,startupPhase,STARTUP_HISTORY_KEY,STARTUP_TIMING_MARK,STARTUP_HIDDEN_MARK,readComparableStartupHistory,writeStartupHistory,startupTimeText,startupDisplay,type StartupState,type StartupProgress,type StartupWorkCount,type StartupPhase,type StartupObservedWork } from "./startup-progress.ts";
 import { residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus, zoomPreparationLabel } from "./readiness-presentation.ts";
 import {elevationToRenderY, visibleSurfaceElevation, tiltedGroundPickDistance, firstComposedSurfaceRayHitDistance} from "./render-frame.ts";
 import * as pc from "playcanvas";
@@ -454,7 +454,7 @@ const LOADING_READINESS_TIMEOUT_MS = 120_000;
 const startupWorkStartedAt=performance.getEntriesByName(STARTUP_TIMING_MARK,"mark").at(-1)?.startTime??performance.now();
 const startupProgress=new StartupProgressTracker(),startupWorkRate=new StartupWorkRate();
 let startupTimingProfile="",startupProfileCheckAt=0,startupHistoryComparable=!document.hidden&&!location.search&&!performance.getEntriesByName(STARTUP_HIDDEN_MARK,"mark").length;
-let startupDisplayedPercent:number|null=null;
+let startupDisplayedPercent:number|null=null,startupDisplayedKind:string|undefined;
 let startupPresentationStarted=false;
 document.addEventListener("visibilitychange",()=>{if(!initialWorldComplete&&document.hidden){startupHistoryComparable=false;startupProgress.setHistory([]);startupWorkRate.update(performance.now(),undefined);}});
 const startupEarlyClock=setInterval(()=>{
@@ -467,15 +467,18 @@ function currentStartupTimingProfile(){
     Math.round(innerWidth/100),Math.round(innerHeight/100),Math.round(devicePixelRatio*10),
     Boolean((globalThis as Record<string,unknown>).__advisorFoundationHydrated)]);
 }
-function showStartupProgress(p:StartupProgress,message:string){
+function showStartupProgress(p:StartupProgress,message:string,state:StartupState,work?:StartupObservedWork){
   startupPresentationStarted=true;
-  if(p.percent!==startupDisplayedPercent){
-    startupDisplayedPercent=p.percent;
+  const display=startupDisplay(p,state,work);
+  if(display.percent!==startupDisplayedPercent||display.kind!==startupDisplayedKind){
+    startupDisplayedPercent=display.percent;startupDisplayedKind=display.kind;
     const bar=$("loading-bar"),fill=$("loading-fill");
-    if(p.percent===null){bar.removeAttribute("aria-valuenow");fill.style.removeProperty("width");}
-    else{bar.setAttribute("aria-valuenow",String(p.percent));fill.style.width=`${p.percent}%`;}
+    bar.dataset.progressKind=display.kind;
+    if(display.percent===null){bar.removeAttribute("aria-valuenow");fill.style.removeProperty("width");}
+    else{bar.setAttribute("aria-valuenow",String(display.percent));fill.style.width=`${display.percent}%`;}
   }
-  setText($("loading-percent"),p.percent===null?"Preparing…":`Loading ${p.percent}%`);
+  const bar=$("loading-bar");if(bar.getAttribute("aria-label")!==display.ariaLabel)bar.setAttribute("aria-label",display.ariaLabel);
+  setText($("loading-percent"),display.label);
   setText($("loading-time"),startupTimeText(p));
   setText($("loading-text"),message);
 }
@@ -490,6 +493,13 @@ function startupWorkCount(phase:StartupPhase,coarseKeys:readonly string[],retain
   if(phase==="detail"){
     const need=inspectionStartupDetail??wanted;
     return {phase,key:need.map(t=>t.key).join("|"),done:need.filter(t=>activeKeys.includes(t.key)).length,total:need.length,unit:"tiles"};
+  }
+}
+function startupObservedWork(phase:StartupPhase,work:StartupWorkCount|undefined,residentRequest:ResidentQuery|undefined):StartupObservedWork|undefined{
+  if(work?.phase===phase)return work;
+  if(phase==="residents"){
+    const batch=residentRequest&&[...residentBatches.values()].find(b=>b.job.key===residentRequest.key&&residentQueries.acceptsPreview(b.job.id,residentRequest.tick));
+    if(batch)return {phase,done:batch.completed.size,total:batch.count,unit:"batches"};
   }
 }
 function startupPhaseMessage(p:StartupProgress,work:StartupWorkCount|undefined,
@@ -4113,7 +4123,7 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
     const liveRate=startupWorkRate.update(performance.now(),document.hidden?undefined:work);
     const progress=startupProgress.update(performance.now()-startupWorkStartedAt,state,genuineInitialReady,liveRate);
     showStartupProgress(progress,genuineInitialReady?"Entering the realm…":
-      startupPhaseMessage(progress,work,startupDetailSettled,residentRequest,residentFactPending));
+      startupPhaseMessage(progress,work,startupDetailSettled,residentRequest,residentFactPending),state,progress.percent===null?startupObservedWork(progress.phase,work,residentRequest):undefined);
   }
   // Only the existing genuine readiness contract can rearm a future independent
   // stale-release recovery. The loading honesty timeout below is not readiness.
@@ -5692,7 +5702,7 @@ async function start() {
   // fixed timing constants, no failed or hidden-session measurement.
   startupTimingProfile=currentStartupTimingProfile();
   if(startupHistoryComparable)
-    try{startupProgress.setHistory(readStartupHistory(localStorage.getItem(STARTUP_HISTORY_KEY),startupTimingProfile));}catch{/* UI-only */}
+    try{const history=readComparableStartupHistory(localStorage.getItem(STARTUP_HISTORY_KEY),startupTimingProfile);startupProgress.setHistory(history.samples,history.basis);}catch{/* UI-only */}
   if(startupInspectionPending){
     view.halfHeight=MIN_HALF_HEIGHT;
     touchInspectionRequested=phoneInspectionSupported||tvEnabled;
