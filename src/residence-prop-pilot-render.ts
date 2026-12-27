@@ -27,8 +27,10 @@ export function loadOfficialPilotAmmo(){
  return backend;
 }
 type Point=Readonly<{x:number;y:number;z:number}>;
-type Visual={spec:ResidencePhysicsProp;entity:pc.Entity;centreM:PropVec3;radiusM:number;damage:PropDamageState};
+type Visual={spec:ResidencePhysicsProp;entity:pc.Entity;centreM:PropVec3;yawRad?:number;radiusM:number;damage:PropDamageState};
 import type {PilotFracture} from "./residence-prop-save.ts";
+import {eligiblePilotMove,settledPilotMove,pilotMoveYaw,type PilotMove,type PilotMovePeer,type PilotMoveSnapshot} from "./residence-prop-move.ts";
+export {readSavedPilotMoves,saveAcceptedPilotMove,pilotMoveIsDefault} from "./residence-prop-move.ts";
 export {readSavedPilotBreaks,saveAcceptedPilotBreak} from "./residence-prop-save.ts";
 const SHARD_PLACEMENTS=[[-.115,-.045,.033,26],[.072,.085,.039,-31],[.091,-.093,.025,71],[-.075,.109,.022,-55]] as const;
 // The profile uses game severity, not a literal solver impulse. Calibrated
@@ -41,6 +43,8 @@ type PropsInput=Readonly<{
  table:readonly[number,number,number,number,number];
  savedFracture(id:string):PilotFracture|undefined;
  saveFracture(id:string,value:PilotFracture):void;
+ savedMove?(id:string):PilotMove|undefined;
+ saveMove?(id:string,value:PilotMove,peers:readonly PilotMovePeer[]):void;
 }>;
 
 /** Bounded field pilot: one prepared room, no boot dependency or unrestricted
@@ -87,14 +91,18 @@ export function mountResidencePropPilot(input:PropsInput){
   meshes.set(spec.profile,mesh);
   entity.addComponent("render",{meshInstances:[new pc.MeshInstance(mesh,surface.material)],castShadows:false,receiveShadows:true});
   const [w,h,d]=p.sizeM;entity.setLocalScale(w/SCALE,h/SCALE,d/SCALE);input.parent.addChild(entity);
-  const at=input.project(spec.centreM[0],spec.centreM[2],spec.centreM[1]);
-  entity.setLocalPosition(at.x,at.y,at.z);entity.setLocalRotation(baseRotation);
-  const v:Visual={spec,entity,centreM:spec.centreM,radiusM:Math.hypot(w*.5,d*.5),damage:"intact"};
-  visual.set(spec.id,v);
   const saved=input.savedFracture(spec.id);
+  const move=!saved?input.savedMove?.(spec.id):undefined;
+  const centreM=move?.centreM??spec.centreM,yawRad=pilotMoveYaw(move);
+  const at=input.project(centreM[0],centreM[2],centreM[1]);
+  entity.setLocalPosition(at.x,at.y,at.z);
+  if(yawRad!==undefined){localRotation.set(0,-Math.sin(yawRad/2),0,Math.cos(yawRad/2));entity.setLocalRotation(outRotation.mul2(baseRotation,localRotation));}
+  else entity.setLocalRotation(baseRotation);
+  const v:Visual={spec,entity,centreM,yawRad,radiusM:Math.hypot(w*.5,d*.5),damage:"intact"};
+  visual.set(spec.id,v);
   if(saved&&p.durability&&addBrokenVisual(v,saved))restoredBreaks++;
  }
- const born=new Set<string>(),playerAffected=new Set<string>();
+ const born=new Set<string>(),playerAffected=new Set<string>(),pendingPush=new Map<string,PilotMoveSnapshot>();
  async function interact(id:string,dx:number,dz:number,action:"push"|"toss"){
   const item=visual.get(id),length=Math.hypot(dx,dz);
   if(!item||item.damage==="broken"||!alive||pending||!Number.isFinite(length)||length<.08)return false;
@@ -115,7 +123,7 @@ export function mountResidencePropPilot(input:PropsInput){
      addFixed("table",[r-l,h,F-N],[(l+r)*.5,h*.5,(N+F)*.5]);
      for(const [key,v] of visual){
       if(v.damage==="broken")continue;
-      if(!local.addPassive(key,profiles[v.spec.profile],v.centreM))throw new Error("Pilot passive collider could not be installed");
+      if(!local.addPassive(key,profiles[v.spec.profile],v.centreM,v.yawRad))throw new Error("Pilot passive collider could not be installed");
      }
      solver=local;
     }catch(e){local.dispose();throw e;}
@@ -135,6 +143,8 @@ export function mountResidencePropPilot(input:PropsInput){
     :[dx/length*soft,0,dz/length*soft];
    if(!solver.impulse(id,delta))return false;
    playerAffected.add(id);
+   if(action==="toss")pendingPush.delete(id);
+   else if(input.saveMove&&before&&eligiblePilotMove(item.spec)&&!pendingPush.has(id))pendingPush.set(id,before);
    if(action==="toss"){lastTossed=id;tosses++;maxTossContact=0;}
    else{lastPushed=id;pushes++;}
    return true;
@@ -143,7 +153,7 @@ export function mountResidencePropPilot(input:PropsInput){
  }
  function advance(dt:number){
   if(!alive||!solver)return;
-  solver.step(dt);
+  const steps=solver.step(dt);
   if(lastTossed)maxTossContact=Math.max(maxTossContact,solver.peakContactImpulse(lastTossed));
   for(const id of born){
    const v=visual.get(id),s=solver.snapshot(id);
@@ -155,7 +165,7 @@ export function mountResidencePropPilot(input:PropsInput){
     if(damage.state==="broken"){
      const value={centreM:s.centreM,pieces:damage.pieces};
      if(addBrokenVisual(v,value)){
-      solver.remove(id);born.delete(id);breakEvents++;
+      solver.remove(id);born.delete(id);pendingPush.delete(id);breakEvents++;
       if(playerAffected.delete(id))input.saveFracture(id,value);
       continue;
      }
@@ -165,12 +175,26 @@ export function mountResidencePropPilot(input:PropsInput){
    localRotation.set(-qx,-qy,qz,qw);outRotation.mul2(baseRotation,localRotation);
    v.entity.setLocalPosition(t.x,t.y,t.z);v.entity.setLocalRotation(outRotation);
   }
+  // Consume each directly accepted push once, on a real solver substep when
+  // all currently promoted bodies have slept. No frame-by-frame storage.
+  if(steps>0&&pendingPush.size&&[...born].every(id=>solver!.snapshot(id)?.awake===false)){
+   for(const [id,before] of pendingPush){
+    const v=visual.get(id),actual=solver.snapshot(id);
+    pendingPush.delete(id);
+    if(!v||v.damage==="broken"||!actual)continue;
+    const value=settledPilotMove(v.spec,actual,before);
+    if(!value)continue;
+    const peers=[...visual].filter(([other])=>other!==id).map(([other,p])=>({id:other,
+      centreM:solver!.snapshot(other)?.centreM??p.centreM,broken:p.damage==="broken"}));
+    input.saveMove?.(id,value,peers);
+   }
+  }
  }
  function dispose(){
   if(!alive)return;alive=false;solver?.dispose();solver=undefined;
   for(const v of visual.values())v.entity.destroy();for(const shard of shards)shard.destroy();shards.length=0;
   for(const mesh of meshes.values())mesh.destroy();surface.dispose();
-  visual.clear();meshes.clear();born.clear();playerAffected.clear();
+  visual.clear();meshes.clear();born.clear();playerAffected.clear();pendingPush.clear();
  }
  return {visual,interact,advance,dispose,report:()=>({ready:Boolean(solver),pending,error,pushes,lastPushed,tosses,lastTossed,maxTossContact,
   halfWidthM:input.halfWidthM,breakEvents,restoredBreaks,fragmentCount:shards.length,

@@ -62,6 +62,15 @@ test("Millwell actual worker: independent private rooms, old physics and save se
  const lamps=residenceDressingRooms(p,f.code).map(r=>residenceRoomPendant(p,tile,r,f.code)),oldLamps=residenceDressingRooms(old,f.code).map(r=>residenceRoomPendant(old,tile,r,f.code));assert(lamps.every(Boolean));assert.deepEqual(lamps.map(r=>r?.id),oldLamps.map(r=>r?.id));assert.deepEqual(lamps[0],oldLamps[0]);
  const storage=new Map<string,string>(),store={getItem:(k:string)=>storage.get(k)??null,setItem:(k:string,v:string)=>{storage.set(k,v);}};
  const scope=(q:typeof p):PilotSaveScope=>({campaign:"native-test-only",seed:WORLD_SEED,interior:f.code,specs:q.physicsProps!,halfWidthM:q.livedIn!.halfWidthM,nearM:q.livedIn!.nearM,farM:q.livedIn!.farM});assert.deepEqual(scope(p),scope(old));const vase=p.physicsProps!.find(r=>r.slot==="table-vase")!;const broken=new Map([[vase.id,{centreM:vase.centreM,pieces:3}]]);assert(writePilotFractures(store,scope(old),broken));const raw=[...storage];assert.deepEqual(readPilotFractures(store,scope(p)),broken);assert(writePilotFractures(store,scope(p),broken));assert.deepEqual([...storage],raw);
+ const {proveUprightMove,proveUprightCylinderMove}=await import("./fixtures/prop-upright-move-proof-1396.ts");
+ const width=p.placement.closedLeaf.widthM;
+ const moveScope={...scope(p),room:p.livedIn!,shell:p.shell,exterior:{left:-width*.5,depth:.34,width}};
+ const moved=await proveUprightMove(moveScope),cylinder=await proveUprightCylinderMove(moveScope);
+ for(const centreM of [cylinder.centreM,cylinder.reverseCentreM]){
+ const movedFixtures=[...after,...p.physicsProps!.map(q=>{const [x,y,z]=q.id===moved.id?moved.centreM:q.id===cylinder.id?centreM:q.centreM,[w,,d]=PROP_PHYSICS_PROFILES[q.profile].sizeM,r=Math.hypot(w,d)/2,h=q.profile==="vase"?.19:.44;
+  return {...after[0],bounds:{x0:x-r,x1:x+r,z0:z-r,z1:z+r,y0:y-h,y1:y+h}};})];
+ assert(verifyRetainedResidenceRoutes(p,movedFixtures,proof),"actual restored box and cylinder transforms preserve native independent room route and exact door sweeps");
+ }
  const renderFrame=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2),view=(x:number,z:number,y:number):readonly[number,number,number]=>{const w=p.placement.toWorld(x,z,y),q=renderFrame.sourceToRender(w.x,w.z,w.y);return [q.x,q.y,q.z];};
  const windows=residenceWindowPlan(6,9,2.8,1,1.35,2.2)!;assert.equal(windows.windows.length,8);assert(owner.residenceGlass);
  for(const w of windows.windows){const along=(w.left+w.right)/2,y=(w.bottom+w.top)/2;let a:readonly[number,number,number],b:readonly[number,number,number];if(w.side===1){a=view(2.55,4.5-along,y);b=view(3.2,4.5-along,y);}else if(w.side===3){a=view(-2.55,4.5+along,y);b=view(-3.2,4.5+along,y);}else if(w.side===2){a=view(-along,8.55,y);b=view(-along,9.2,y);}else{a=view(along,.15,y);b=view(along,-.2,y);}assert.equal(millwellRayHits(p.mesh.geometry,a,b),0,JSON.stringify(w));assert(millwellRayHits(owner.residenceGlass,a,b)>0,JSON.stringify(w));}

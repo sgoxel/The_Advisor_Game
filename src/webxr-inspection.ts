@@ -3,6 +3,8 @@ import {CANONICAL_METRES_PER_SOURCE_UNIT as M} from "./planet.ts";
 import type {InspectionCollision,InspectionPose} from "./inspection-locomotion.ts";
 import {createVrControls,createVrGripTracker,createVrSessionLifecycle,deferVrRestore,offsetVrHead,safeVrHead,validVrPose,vrRigUnit,type VrVec} from "./webxr-inspection-input.ts";
 import {gripHandGeometry} from "./webxr-hand-art.ts";
+import {createVrHud} from "./webxr-hud.ts";
+import type {VrDoorPrompt} from "./webxr-hud-state.ts";
 type NativeSession=Readonly<{pose:InspectionPose;world:InspectionCollision}>;
 type Port={
  native():NativeSession|undefined;canEnter():boolean;prepare():boolean;beforeStart():void;afterExit():void;
@@ -41,19 +43,19 @@ export function mountVrInspection(app:pc.AppBase,camera:pc.Entity,port:Port){
  Object.assign(button.style,{position:"fixed",right:"12px",bottom:"14px",zIndex:"32",minHeight:"44px"});
  Object.assign(status.style,{position:"fixed",right:"12px",bottom:"66px",zIndex:"32",maxWidth:"300px",background:"#192826ee",color:"white",padding:"8px",borderRadius:"6px",pointerEvents:"none"});
  document.body.append(button,status);
- let rig:pc.Entity|undefined,leftHand:ReturnType<typeof hand>|undefined,rightHand:ReturnType<typeof hand>|undefined,panel:ReturnType<typeof exitPanel>|undefined,material:pc.StandardMaterial|undefined;
+ let rig:pc.Entity|undefined,leftHand:ReturnType<typeof hand>|undefined,rightHand:ReturnType<typeof hand>|undefined,panel:ReturnType<typeof exitPanel>|undefined,hud:ReturnType<typeof createVrHud>,material:pc.StandardMaterial|undefined;
  let oldParent:pc.GraphNode|undefined,oldAutoRender=true,oldEnabled=true,oldNear=0,oldFar=0,oldFov=0,oldProjection=0;
  let head:VrVec|undefined,origin:VrVec|undefined,headYaw=0,headPitch=0,rigYaw=0,menu=false;
  let session:XRSession|undefined,disposed=false,prepared=false,restoring=false;
  const notice=(text:string)=>{status.textContent=text;status.hidden=!text;};
- const hideHands=()=>{if(leftHand)leftHand.entity.enabled=false;if(rightHand)rightHand.entity.enabled=false;tracker.clear();};
+ const hideHands=()=>{hud?.update(false);if(leftHand)leftHand.entity.enabled=false;if(rightHand)rightHand.entity.enabled=false;tracker.clear();};
  const select=(e:XRInputSourceEvent)=>{if(life.phase==="active"&&session?.visibilityState==="visible")tracker.queueSelect(e.inputSource);};
  const visibility=()=>{if(session?.visibilityState!=="visible"){hideHands();controls.reset();menu=false;if(panel)panel.entity.enabled=false;}};
  const resetSpace=()=>{if(life.phase==="active"){camera.enabled=false;hideHands();life.stop("XR reference space changed. Re-enter from a safe position.");}};
  const release=()=>{
   session?.removeEventListener("select",select);session?.removeEventListener("visibilitychange",visibility);
   xr._referenceSpace?.removeEventListener("reset",resetSpace);
-  session=undefined;hideHands();panel?.dispose();panel=undefined;leftHand?.dispose();rightHand?.dispose();leftHand=rightHand=undefined;material?.destroy();material=undefined;
+  session=undefined;hideHands();hud?.dispose();hud=undefined;panel?.dispose();panel=undefined;leftHand?.dispose();rightHand?.dispose();leftHand=rightHand=undefined;material?.destroy();material=undefined;
   if(rig){camera.reparent(oldParent??app.root);rig.destroy();rig=undefined;}
   if(prepared){
    // PlayCanvas fires "end" BEFORE removing the lens listeners which
@@ -94,7 +96,7 @@ export function mountVrInspection(app:pc.AppBase,camera:pc.Entity,port:Port){
    camera.reparent(rig);camera.setLocalPosition(0,0,0);camera.setLocalEulerAngles(0,0,0);
    material=new pc.StandardMaterial();material.diffuse.set(.45,.78,.84);material.emissive.set(.08,.16,.18);material.opacity=.42;
    material.blendType=pc.BLEND_NORMAL;material.depthWrite=false;material.useLighting=false;material.update();
-   leftHand=hand(app,rig,"left",material);rightHand=hand(app,rig,"right",material);panel=exitPanel(app,camera);
+   leftHand=hand(app,rig,"left",material);rightHand=hand(app,rig,"right",material);panel=exitPanel(app,camera);hud=createVrHud(app,camera);
    session.addEventListener("select",select);session.addEventListener("visibilitychange",visibility);xr._referenceSpace.addEventListener("reset",resetSpace);
    camera.enabled=true;app.autoRender=oldAutoRender;
    notice("VR active · left stick move · right stick turn/menu · trigger interact · both grips hold 1s to exit");sync();
@@ -121,6 +123,7 @@ export function mountVrInspection(app:pc.AppBase,camera:pc.Entity,port:Port){
   if(!origin){origin={x:head.x,y:0,z:head.z};rigYaw=wrap(native.pose.yaw-headYaw);}
   if(!safeVrHead(native.pose,native.world,offsetVrHead(origin,head,rigYaw))){camera.enabled=false;life.stop("Stay seated or standing in place on safe ground. VR ended.");return;}
   camera.enabled=true;tracker.accept(frame,space,session.visibilityState==="visible"?session.inputSources:[]);
+  if(!tracker.grips.length)hud?.update(false);
   for(const visual of [leftHand,rightHand]){
    if(!visual)continue;const g=tracker.grips.find(p=>p.side===(visual===leftHand?"left":"right"));
    visual.entity.enabled=!!g;if(g){visual.entity.setLocalPosition(g.position.x,g.position.y,g.position.z);visual.entity.setLocalRotation(g.rotation.x,g.rotation.y,g.rotation.z,g.rotation.w);}
@@ -139,13 +142,18 @@ export function mountVrInspection(app:pc.AppBase,camera:pc.Entity,port:Port){
  return {
   get busy(){return restoring||life.phase!=="idle";},get active(){return life.phase==="active";},
   sync,stop:(reason?:string)=>life.stop(reason),
+  // Read only the stock action presentation after its existing update.
+  // Never resolve, click or mutate native actions from the HUD.
+  syncHud(prompt:VrDoorPrompt|undefined){
+   hud?.update(life.phase==="active"&&tracker.fresh&&tracker.grips.length>0&&session?.visibilityState==="visible"&&!menu,prompt);
+  },
   /** Run once from existing inspection frame before native stepInspection.
    * Menu and grip hold consume trigger rather than dispatch gameplay. */
   motion(pose:InspectionPose,dt:number){
    if(life.phase!=="active"||!tracker.fresh||!head||!origin)return;
    const enabled=session?.visibilityState==="visible",m=controls.sample(tracker.grips.find(g=>g.side==="left"),tracker.grips.find(g=>g.side==="right"),dt,enabled);
    if(m.exit){life.stop();return;}
-   if(m.menu){menu=!menu;if(panel)panel.entity.enabled=menu;tracker.discardSelect();}
+   if(m.menu){menu=!menu;hud?.update(false);if(panel)panel.entity.enabled=menu;tracker.discardSelect();}
    if(menu&&tracker.consumeSelect()){life.stop();return;}
    if(!enabled||menu){tracker.discardSelect();return;}
    rigYaw=wrap(rigYaw+m.snap);const interact=tracker.consumeSelect();

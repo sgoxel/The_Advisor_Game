@@ -1,14 +1,27 @@
 import * as pc from "playcanvas";
 import {CANONICAL_METRES_PER_SOURCE_UNIT} from "./planet.ts";
+import {mineSurfaceSeedPhase} from "./mine-surface-encoding.ts";
 import {LIT_DIFFUSE_GLSL,LIT_DIFFUSE_WGSL,LIT_NORMAL_GLSL,LIT_NORMAL_WGSL} from "./surface-detail.ts";
 
 // One cave material, no surface classification by colour and no terrain changes.
 // Vertex alpha is not opacity: 128..255 encodes local bounce on stone,
 // 64 is unlit bracket and 0 is the luminous flame.
-export function installMossCaveMaterial(m:pc.StandardMaterial){
+export function installMossCaveMaterial(m:pc.StandardMaterial){installCaveRockMaterial(m,false);}
+
+/** Plain native cave shell only. The existing Moss relief algorithm is reused
+ * without the Moss bounce/flame encoding or any emissive channel. Fixtures
+ * in separate meshes and packed-alpha cave/mine/dungeon paths are untouched. */
+export function installNaturalCaveSurfaceMaterial(m:pc.StandardMaterial,owner:string){
+  installCaveRockMaterial(m,true);
+  m.setParameter("naturalCavePhase",new Float32Array(mineSurfaceSeedPhase(owner)));
+}
+export function plainNaturalCaveSurface(kind:string,section:{hasBakedTorchMaterial:boolean;hasMineLanternMaterial:boolean}){
+  return kind==="cave"&&!section.hasBakedTorchMaterial&&!section.hasMineLanternMaterial;
+}
+function installCaveRockMaterial(m:pc.StandardMaterial,plain:boolean){
   const scale=CANONICAL_METRES_PER_SOURCE_UNIT.toFixed(6);
-  m.name="Moss Sunken Stair stone";
-  m.emissive.set(1,1,1);
+  m.name=plain?"Native natural cave rock":"Moss Sunken Stair stone";
+  if(!plain)m.emissive.set(1,1,1);
   m.setParameter("mossStoneOrigin",[0,0,0]);
   for(const w of [false,true]){
     const C=m.getShaderChunks(w?pc.SHADERLANGUAGE_WGSL:pc.SHADERLANGUAGE_GLSL);
@@ -16,8 +29,9 @@ export function installMossCaveMaterial(m:pc.StandardMaterial){
     const decl=w
       ?"uniform mossStoneOrigin: vec3f; var<private> sdMul: vec3f = vec3f(1.0); var<private> sdGrad: vec3f = vec3f(0.0); var<private> mossBounceShade: f32 = 1.0;"
       :"uniform vec3 mossStoneOrigin; vec3 sdMul = vec3(1.0); vec3 sdGrad = vec3(0.0); float mossBounceShade = 1.0;";
+    const pattern=plain?"pattern":"rp";
     const fn=(name:string)=>w?`fn ${name}(p: vec3f) -> f32`:`float ${name}(vec3 p)`;
-    C.set("litUserDeclarationPS",decl+`
+    C.set("litUserDeclarationPS",decl+(plain?(w?"\nuniform naturalCavePhase: vec3f;":"\nuniform vec3 naturalCavePhase;"):"")+`
       ${fn("mossHash")} {
         ${VDecl} k = fract(p*${V}(0.1031,0.1096,0.11369));
         ${VDecl} j = k + ${V}(dot(k,k.yzx+${V}(33.33)));
@@ -41,11 +55,11 @@ export function installMossCaveMaterial(m:pc.StandardMaterial){
         ${VDecl} rx = ${dx}(rp);
         ${VDecl} ry = ${dy}(rp);
         ${D} footprint = max(length(rx), length(ry));
-        ${D} fade = (1.0-smoothstep(0.035,0.21,footprint))*step(0.498,vVertexColor.a);
-        ${D} mottled = mossNoise(rp*${V}(2.0,3.5,2.0));
-        ${D} coarse = mossNoise(rp*${V}(0.92,1.42,0.83));
-        ${D} strata = sin(rp.y*8.2+coarse*5.1+mottled*1.1);
-        ${D} grain = mossNoise(rp*11.4)-0.5;
+        ${D} fade = (1.0-smoothstep(0.035,0.21,footprint))${plain?"":"*step(0.498,vVertexColor.a)"};
+        ${plain?`${VDecl} pattern = rp + ${w?"uniform.naturalCavePhase":"naturalCavePhase"};\n        `:""}${D} mottled = mossNoise(${pattern}*${V}(2.0,3.5,2.0));
+        ${D} coarse = mossNoise(${pattern}*${V}(0.92,1.42,0.83));
+        ${D} strata = sin(${pattern}.y*8.2+coarse*5.1+mottled*1.1);
+        ${D} grain = mossNoise(${pattern}*11.4)-0.5;
         ${D} grainFade = 1.0-smoothstep(0.026,0.076,footprint);
         ${D} h = (strata*0.013+(mottled-0.5)*0.031+grain*0.009*grainFade)*fade;
         sdMul = ${V}(1.0 + (strata*0.12+(mottled-0.5)*0.44+grain*0.26*grainFade)*fade);
@@ -60,7 +74,7 @@ export function installMossCaveMaterial(m:pc.StandardMaterial){
     `);
     C.set("diffusePS",w?LIT_DIFFUSE_WGSL:LIT_DIFFUSE_GLSL);
     C.set("normalMapPS",w?LIT_NORMAL_WGSL:LIT_NORMAL_GLSL);
-    C.set("emissivePS",`
+    if(!plain)C.set("emissivePS",`
       ${w?"fn":"void"} getEmission() {
         ${D} alpha = vVertexColor.a;
         ${D} stone = step(0.498,alpha);
