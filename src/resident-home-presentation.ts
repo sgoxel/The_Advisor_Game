@@ -21,6 +21,10 @@ export function homeResidentEntryRoom(packet:ResidenceTileShellPacket){
  if(l>-.36||r<.36||room.far<1.61)return;
  const result={key:room.id,left:l,right:r,far:room.far};entryRoomCache.set(packet,result);return result;
 }
+const nativeVisuals=new WeakMap<object,{packet:ResidenceTileShellPacket;stamp:Stamp;tick:number}>();
+export function homeResidentVisualCurrent(value:object,packet:ResidenceTileShellPacket,stamp:Stamp,tick:number){
+ const proof=nativeVisuals.get(value);return !!proof&&proof.packet===packet&&matching(proof.stamp,stamp)&&proof.tick===tick;
+}
 const matching=(a:Stamp,b:Stamp)=>a.tileKey===b.tileKey&&a.serial===b.serial&&a.seed===b.seed&&a.interiorId===b.interiorId;
 const valid=(b:DressingVolume)=>[b.x0,b.x1,b.y0,b.y1,b.z0,b.z1].every(Number.isFinite)&&b.x1>b.x0&&b.y1>b.y0&&b.z1>b.z0;
 /** Single current ground-floor owner, conservative source fixture reservations
@@ -59,6 +63,7 @@ export function createHomeResidentPresentation(){
    if(!pose?.indoorFloorOwned||!pose.roomKey||pose.floor!==0)return;
    const distance=Math.hypot(pose.acrossM-camera.acrossM,pose.inwardM-camera.inwardM);
    if(distance<.58||distance>12)return; // no overlapping camera body or distant actor admission
-   return {pose,resident:receipt.resident,world:packet.placement.toWorld(pose.acrossM,pose.inwardM,pose.aboveFloorM)};
+   const visual=Object.freeze({pose:Object.freeze(pose),resident:receipt.resident,world:Object.freeze(packet.placement.toWorld(pose.acrossM,pose.inwardM,pose.aboveFloorM))});
+   nativeVisuals.set(visual,{packet,stamp:Object.freeze({...stamp}),tick});return visual;
  }};
 }

@@ -6,6 +6,7 @@
 import {campaignPlayerPrincipal,type CampaignPlayerPrincipal} from "./campaign-player.ts";
 import type {CampaignRecord} from "./campaign.ts";
 import type {Resident} from "./simulation.ts";
+import {isHomeResidentDialogueProof,type HomeResidentDialogueProof} from "./resident-home-dialogue.ts";
 import {runEvidenceSafeSave,type EvidenceClockState} from "./evidence-clock.ts";
 import {readWorldDelta,commitDefaultRelativeWorldDelta,type MutableDeltaStorage,type DeltaRead,type DeltaWrite} from "./world-entity-delta.ts";
 import {acceptedInvitationRelation,invitationRelationCodec,invitationRelationScope,INVITATION_MAX_SAMPLE_GAP_MS,INVITATION_MAX_LEVEL_M,INVITATION_REACH_M,
@@ -14,6 +15,7 @@ export type InvitationVerifiedFrame=Readonly<{observation:InvitationObservation;
 export type CampaignPlayerInvitationHost=Readonly<{
  worldSeed:string;activeCampaign:()=>CampaignRecord|undefined;persistedCampaign:()=>CampaignRecord|undefined;
  tick:()=>number;nowMs:()=>number;resident:(code:string,tick:number)=>Resident|undefined;
+ indoor?:(code:string,tick:number)=>HomeResidentDialogueProof|undefined;
  storage:()=>MutableDeltaStorage|undefined;frame:()=>InvitationVerifiedFrame|undefined;
  evidence:()=>EvidenceClockState;setEvidence:(state:EvidenceClockState)=>void;
 }>;
@@ -29,7 +31,7 @@ export function createCampaignPlayerInvitationAuthority(host:CampaignPlayerInvit
  }
  function resident(code:string,tick:number){
   if(tick!==host.tick()||!nativeCode(host.worldSeed,code))return;
-  try{const r=host.resident(code,tick);return r?.code===code&&r.grounded&&!r.indoors&&r.activity!=="sleep"?r:undefined;}catch{return;}
+  try{const r=host.resident(code,tick);return r?.code===code&&r.grounded&&r.activity!=="sleep"&&(!r.indoors||isHomeResidentDialogueProof(host.indoor?.(code,tick),code,tick))?r:undefined;}catch{return;}
  }
  function pairFor(code:string):InvitationPair|undefined{
   const p=principal();if(!p||!resident(code,host.tick()))return;
@@ -41,7 +43,9 @@ export function createCampaignPlayerInvitationAuthority(host:CampaignPlayerInvit
    if(!currentPair(pair)||tick!==host.tick()||!Number.isSafeInteger(tick)||tick<0||!o||!samePair(pair,o.pair)||o.tick!==tick||o.snapshotTick!==tick||
     !Number.isFinite(now)||!Number.isFinite(o.nowMs)||!Number.isFinite(o.sampleAtMs)||o.sampleAtMs>o.nowMs||o.nowMs>now||now-o.sampleAtMs>INVITATION_MAX_SAMPLE_GAP_MS||
     !o.playable||!o.foreground||o.paused||!o.rendered||!o.visible||!o.reachable||!o.groundedPlayer||!Number.isFinite(o.distanceM)||o.distanceM<0||o.distanceM>INVITATION_REACH_M||
-    !Number.isFinite(o.levelGapM)||Math.abs(o.levelGapM)>INVITATION_MAX_LEVEL_M||!resident(pair.resident,tick))return;
+    !Number.isFinite(o.levelGapM)||Math.abs(o.levelGapM)>INVITATION_MAX_LEVEL_M)return;
+   const r=resident(pair.resident,tick);if(!r)return;
+   if(r.indoors?(!isHomeResidentDialogueProof(o.indoor,pair.resident,tick)||host.indoor?.(pair.resident,tick)!==o.indoor):o.indoor!==undefined)return;
    return frame;
   }catch{return;}
  }

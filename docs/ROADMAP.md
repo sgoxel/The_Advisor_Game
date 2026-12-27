@@ -300,6 +300,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-007-005 — Let nearby residents initiate questions with persistent relationship consequences](https://github.com/sgoxel/The_Advisor_Game/issues/1412)
 
+- Candidate: the existing dialogue system may admit the current awake, visible native home owner only within its verified entry room and actual unobstructed interaction range, preserving campaign relationship authority. Browser/GPU and release validation pending.
+
 ### Same-world interiors
 
 #### [WP-S010-005-010 — Open generated room doors with E or a touch button](https://github.com/sgoxel/The_Advisor_Game/issues/994)
