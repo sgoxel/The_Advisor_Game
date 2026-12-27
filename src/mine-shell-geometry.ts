@@ -1,8 +1,9 @@
 import {appendFirstMineExtension,type PreparedMineExtension} from "./mine-expansion-native.ts";
 import type {Geometry} from "./geometry-core.ts";
-import {buildCaveShell} from "./cave-shell-mesh.ts";
+import {buildCaveShell,CAVE_CELL_M} from "./cave-shell-mesh.ts";
 import {caveFloorAtDepth} from "./cave-room-plan.ts";
-import type {MinePlan} from "./mine-route-plan.ts";
+import {mineSectionZone,type MinePlan} from "./mine-route-plan.ts";
+import {mineSurfaceSeedPhase} from "./mine-surface-encoding.ts";
 
 type Point=readonly [number,number,number];
 export type MineTimberBox=Readonly<{
@@ -15,6 +16,37 @@ const noTimber:readonly MineTimberBox[]=Object.freeze([]);
  * caller-supplied `braces` property is not an authored native shell. */
 export const readStockMineTimber=(shell:object)=>stockTimber.get(shell);
 
+/** Recolour only emitted, truly exterior forward faces of the authored terminal
+ * WORK chamber. A stream frontier is not a worked face. Do not alter the
+ * physical shell, support receipts, material tag/alpha or timber. With an
+ * admitted extension the old WORK chamber is no longer a terminal face. */
+function paintTerminalWorkedFace(plan:MinePlan,shell:NonNullable<ReturnType<typeof buildCaveShell>>){
+ const work=plan.shell.rooms.find(r=>r.id===plan.workChamber);
+ if(!work||work.role!=="hall"||mineSectionZone(plan,work.id)!=="work chamber")return;
+ const links=plan.shell.links.filter(l=>l.from===work.id||l.to===work.id);
+ if(links.length!==1)return;
+ const other=plan.shell.rooms.find(r=>r.id===(links[0].from===work.id?links[0].to:links[0].from));
+ if(!other||other.point[0]!==work.point[0]||other.point[1]>=work.point[1])return;
+ const {positions,normals,colors,indices}=shell.geometry,S=CAVE_CELL_M;
+ const tone=Math.floor(mineSurfaceSeedPhase(plan.shell.interiorId)[0])%7-3;
+ const tint=[111+tone,100+tone,84+tone];
+ // The stock builder emits isolated four-vertex/six-index quads. Recognize
+ // the intact face and its actual loaded owner rather than a proxy box.
+ for(let k=0;k<indices.length;k+=6){
+  const v=indices[k];
+  if(indices[k+1]!==v+1||indices[k+2]!==v+2||indices[k+3]!==v||indices[k+4]!==v+2||indices[k+5]!==v+3)continue;
+  const z=positions[v*3+2];let x=Infinity,forward=true;
+  for(let j=0;j<4;j++){const p=(v+j)*3;
+   if(positions[p+2]!==z||normals[p]!==0||normals[p+1]!==0||normals[p+2]!==-1){forward=false;break;}
+   x=Math.min(x,positions[p]);
+  }
+  if(!forward)continue;
+  const i=x/S,row=z/S-1;
+  if(!Number.isInteger(i)||!Number.isInteger(row)||shell.loadedNativeWall(i,row,0,1)!==work.id)continue;
+  for(let j=0;j<4;j++)colors.set(tint,(v+j)*4);
+ }
+}
+
 /** Append only miner support timber in the chosen loaded sections. The
  * braces are physical faces in the same mesh used by the collision caster,
  * and never tagged as floors. No rail is removed, and no outside terrain
@@ -23,6 +55,7 @@ export function buildMineShell(plan:MinePlan,activeSectionIds:readonly string[],
  const native=buildCaveShell(plan.shell,activeSectionIds);
  if(!native)return;
  const extended=admission&&appendFirstMineExtension(native,admission,activeSectionIds);
+ if(!extended)paintTerminalWorkedFace(plan,native);
  const shell=extended??native;
  const geometry=shell.geometry,frames=plan.braces.filter(f=>activeSectionIds.includes(f.section));
  if(!frames.length){

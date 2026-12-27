@@ -29,7 +29,7 @@ export function loadOfficialPilotAmmo(){
 type Point=Readonly<{x:number;y:number;z:number}>;
 type Visual={spec:ResidencePhysicsProp;entity:pc.Entity;centreM:PropVec3;radiusM:number;damage:PropDamageState};
 import type {PilotFracture} from "./residence-prop-save.ts";
-export {readPilotFractures,writePilotFractures} from "./residence-prop-save.ts";
+export {readSavedPilotBreaks,saveAcceptedPilotBreak} from "./residence-prop-save.ts";
 const SHARD_PLACEMENTS=[[-.115,-.045,.033,26],[.072,.085,.039,-31],[.091,-.093,.025,71],[-.075,.109,.022,-55]] as const;
 // The profile uses game severity, not a literal solver impulse. Calibrated
 // on the unchanged Millwell tabletop: soft .30, hard 5.72 in this solver.
@@ -94,7 +94,7 @@ export function mountResidencePropPilot(input:PropsInput){
   const saved=input.savedFracture(spec.id);
   if(saved&&p.durability&&addBrokenVisual(v,saved))restoredBreaks++;
  }
- const born=new Set<string>();
+ const born=new Set<string>(),playerAffected=new Set<string>();
  async function interact(id:string,dx:number,dz:number,action:"push"|"toss"){
   const item=visual.get(id),length=Math.hypot(dx,dz);
   if(!item||item.damage==="broken"||!alive||pending||!Number.isFinite(length)||length<.08)return false;
@@ -134,6 +134,7 @@ export function mountResidencePropPilot(input:PropsInput){
     ?[dx/length*mass*4.2,mass*2.35,dz/length*mass*4.2]
     :[dx/length*soft,0,dz/length*soft];
    if(!solver.impulse(id,delta))return false;
+   playerAffected.add(id);
    if(action==="toss"){lastTossed=id;tosses++;maxTossContact=0;}
    else{lastPushed=id;pushes++;}
    return true;
@@ -154,7 +155,8 @@ export function mountResidencePropPilot(input:PropsInput){
     if(damage.state==="broken"){
      const value={centreM:s.centreM,pieces:damage.pieces};
      if(addBrokenVisual(v,value)){
-      solver.remove(id);born.delete(id);breakEvents++;input.saveFracture(id,value);
+      solver.remove(id);born.delete(id);breakEvents++;
+      if(playerAffected.delete(id))input.saveFracture(id,value);
       continue;
      }
     }else v.damage=damage.state;
@@ -168,7 +170,7 @@ export function mountResidencePropPilot(input:PropsInput){
   if(!alive)return;alive=false;solver?.dispose();solver=undefined;
   for(const v of visual.values())v.entity.destroy();for(const shard of shards)shard.destroy();shards.length=0;
   for(const mesh of meshes.values())mesh.destroy();surface.dispose();
-  visual.clear();meshes.clear();born.clear();
+  visual.clear();meshes.clear();born.clear();playerAffected.clear();
  }
  return {visual,interact,advance,dispose,report:()=>({ready:Boolean(solver),pending,error,pushes,lastPushed,tosses,lastTossed,maxTossContact,
   halfWidthM:input.halfWidthM,breakEvents,restoredBreaks,fragmentCount:shards.length,

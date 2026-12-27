@@ -12,6 +12,28 @@ import type {ThemedWorldProp} from "./themed-world-scene.ts";
 import type {Tile} from "./world.ts";
 type Packet=NonNullable<ReturnType<typeof buildResidenceTileShell>>;
 type KeepRow=ThemedWorldProp&{roomKey:string;storey:number};
+type LightStation=readonly [number,number];
+/** The four existing gallery circuits flank the real front and rear
+ * cross-aisles. Their stations follow the admitted floor/room/stair geometry,
+ * irrespective of SEED, owner, door offset or number of floors.
+ * The caller still verifies all actual floor/ceiling mounts. */
+export function galleryLanternStations(packet:Pick<Packet,"shell">,room:ResidenceDressingStreamRoom):readonly LightStation[]|undefined{
+ const floor=packet.shell.floors[room.storey],authored=packet.shell.fortificationRoomPlans?.[room.storey];
+ if(!floor||!authored?.rooms.some(r=>r.id===room.key)||!room.key.endsWith("/GALLERY")||Math.abs(floor.yM-room.floorYM)>.001)return;
+ const [l,n,r,f]=room.rect,w=r-l,d=f-n,mid=(l+r)/2;
+ if(![l,n,r,f].every(Number.isFinite)||w<4||d<3)return;
+ const flights=packet.shell.stairs.filter(s=>s.fromLevel===room.storey||s.toLevel===room.storey);
+ if(!flights.length)return;
+ const front=Math.min(...flights.map(s=>s.startZM)),back=Math.max(...flights.map(s=>s.endZM));
+ if(![front,back].every(Number.isFinite)||front<=n||back>=f||back<=front)return;
+ // Set back from stair ends, but close enough to the circulation stations
+ // to avoid the old centreward cluster. Equal lateral spacing preserves four
+ // independent stock IDs and the open central axis.
+ const near=n+(front-n)*.75,far=back+(f-back)*.35;
+ const lateral=w*.24,rows:readonly LightStation[]=[[mid-lateral,near],[mid+lateral,near],[mid-lateral,far],[mid+lateral,far]];
+ return rows.every(([x,z])=>x-l>.15&&r-x>.15&&z-n>.15&&f-z>.15&&
+   flights.every(s=>x+.15<s.opening[0]||x-.15>s.opening[2]||z+.15<s.startZM||z-.15>s.endZM))?rows:undefined;
+}
 /** Exact installed native floor and ceiling (not approximate height), no
  * content until the pre-existing Debug-only portal has been authorized. */
 export function createKeepFloorDressing(packet:Packet,tile:Pick<Tile,"key"|"minX"|"minZ"> & {size:number},source:ResidenceInteriorSource,authorized:()=>boolean){
@@ -60,9 +82,14 @@ export function createKeepFloorDressing(packet:Packet,tile:Pick<Tile,"key"|"minX
      }
      content.push(...aldGalleryTrial(packet,source,room,doorX,content,reserved,mounted));
    }
-   const positions:readonly (readonly [number,number])[]=chateau?gallery?[[-3.4-doorX,1.4],[3.4-doorX,1.4],[-2-doorX,5.7],[2-doorX,5.7]]:[[side*3.6-doorX,10.8]]:[[-3,3.5],[3,3.5],[-3,9.4],[3,9.4]];
+   const stockPositions:readonly LightStation[]=chateau?gallery?[[-3.4-doorX,1.4],[3.4-doorX,1.4],[-2-doorX,5.7],[2-doorX,5.7]]:[[side*3.6-doorX,10.8]]:[[-3,3.5],[3,3.5],[-3,9.4],[3,9.4]];
+   const fitsLight=(x:number,z:number)=>mounted(x,z,.14,.14)&&[-.14,0,.14].every(dx=>[-.14,0,.14].every(dz=>residenceActualPlane(packet,frame,x+dx,z+dz,roof,false)));
+   const proposed=chateau&&gallery?galleryLanternStations(packet,room):undefined;
+   // Never trade an installed light for an unsupported one. Keep all four
+   // stock stations if any new mounting plane cannot be certified.
+   const positions=proposed?.every(([x,z])=>fitsLight(x,z))?proposed:stockPositions;
    for(const [i,[x,z]] of positions.entries()){
-     if(!mounted(x,z,.14,.14)||![-.14,0,.14].every(dx=>[-.14,0,.14].every(dz=>residenceActualPlane(packet,frame,x+dx,z+dz,roof,false))))continue;
+     if(!fitsLight(x,z))continue;
      const world=packet.placement.toWorld(x,z,roof-.16),rangeM=roof-.16-.12-floor.yM+.06;
      const turretClear=Math.hypot(Math.max(4.3-Math.abs(x),0),Math.max(z-3.2,0));
      const clear=Math.min(x-l,r-x,z-n,f-z,chateau?99:turretClear)-.15;

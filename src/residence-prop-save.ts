@@ -1,3 +1,4 @@
+import {commitTerminalWorldDelta,readWorldDelta,type DeltaCodec,type DeltaWrite} from "./world-entity-delta.ts";
 import type {ResidencePhysicsProp} from "./prop-physics-pilot.ts";
 import {PROP_PHYSICS_PROFILES as profiles,type PropVec3} from "./prop-physics-profile.ts";
 
@@ -53,4 +54,40 @@ export function writePilotFractures(storage:PilotStorage|undefined,scope:PilotSa
   storage.setItem(key,raw);
   return storage.getItem(key)===raw;
  }catch{return false;}
+}
+
+// Legacy snapshot is read only on the live path; existing saved breaks stay
+// intact without migration, copying, deleting or writing a second record.
+const deltaScope=(scope:PilotSaveScope,id:string)=>({campaign:scope.campaign,seed:scope.seed,owner:scope.interior,entity:id});
+function fractureCodec(scope:PilotSaveScope,id:string):DeltaCodec<PilotFracture>{
+ const spec=scope.specs.find(s=>s.id===id);
+ const expected=spec&&profiles[spec.profile].durability?.pieces;
+ return {kind:"prop-fracture-v1",decode(value){
+  if(expected===undefined||!record(value)||Object.keys(value).length!==2||
+     !boundedCentre(value.centreM,scope)||value.pieces!==expected)return;
+  return {centreM:[...value.centreM] as PropVec3,pieces:expected};
+ }};
+}
+export function readSavedPilotBreaks(storage:PilotStorage|undefined,scope:PilotSaveScope){
+ const values=readPilotFractures(storage,scope);
+ for(const spec of scope.specs){
+  // Existing historical break wins. It is never copied into the new store.
+  if(values.has(spec.id)||!profiles[spec.profile]?.durability)continue;
+  const read=readWorldDelta(storage,deltaScope(scope,spec.id),fractureCodec(scope,spec.id));
+  if(read.state==="present")values.set(spec.id,read.value);
+ }
+ return values;
+}
+export function saveAcceptedPilotBreak(storage:PilotStorage|undefined,scope:PilotSaveScope,id:string,
+ value:PilotFracture,accepted:boolean):DeltaWrite{
+ const codec=fractureCodec(scope,id);
+ if(!accepted||!storage||codec.decode(value)===undefined)return "refused";
+ // Never replace or duplicate an existing legacy mutation.
+ const legacy=readPilotFractures(storage,scope).get(id);
+ if(legacy)return JSON.stringify(legacy)===JSON.stringify({centreM:value.centreM,pieces:value.pieces})?"unchanged":"refused";
+ const values=readSavedPilotBreaks(storage,scope);
+ let pieces=0;
+ for(const [key,v] of values)if(key!==id)pieces+=v.pieces;
+ if(values.size>=MAX_BROKEN&&!values.has(id)||pieces+value.pieces>4)return "refused";
+ return commitTerminalWorldDelta(storage,deltaScope(scope,id),codec,value,accepted);
 }

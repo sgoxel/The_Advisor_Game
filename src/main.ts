@@ -2719,24 +2719,26 @@ function tryResidenceOpen(){
   }
   if(shell.physicsProps?.length&&shell.livedIn) {
     const ownerOpen=residenceOpenDraw,specs=shell.physicsProps,furniture=shell.livedIn;
-    void import("./residence-prop-pilot-render.ts").then(({mountResidencePropPilot,readPilotFractures,writePilotFractures})=>{
+    void import("./residence-prop-pilot-render.ts").then(({mountResidencePropPilot,readSavedPilotBreaks,saveAcceptedPilotBreak})=>{
       if(residenceOpenDraw!==ownerOpen||residenceDraw!==shell||tileCache.get(shell.key)?.serial!==shell.serial)return;
       const tile=owner.tile,frame=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2);
-      const campaign=campaignIdentity?.id;
+      const campaign=campaignIdentity?.seed===WORLD_SEED?campaignIdentity.id:undefined;
       const scope:PilotSaveScope|undefined=campaign?{campaign,seed:WORLD_SEED,interior:shell.id,specs,
         halfWidthM:furniture.halfWidthM,nearM:furniture.nearM,farM:furniture.farM}:undefined;
       let storage:Storage|undefined;
       try { storage=window.localStorage; }catch { /* The room still works without persistence. */ }
       if(scope&&(pilotFractureSession?.campaign!==campaign||pilotFractureSession?.interior!==shell.id))
-        pilotFractureSession={campaign:scope.campaign,interior:shell.id,values:readPilotFractures(storage,scope)};
+        pilotFractureSession={campaign:scope.campaign,interior:shell.id,values:readSavedPilotBreaks(storage,scope)};
       const fractures=scope?pilotFractureSession?.values:undefined;
       const pilot=mountResidencePropPilot({parent:shell.entity,device:app.graphicsDevice,specs,table:furniture.table,
         savedFracture:id=>fractures?.get(id),
         saveFracture(id,value){
-          if(residenceOpenDraw===ownerOpen&&residenceDraw===shell&&campaignIdentity?.id===campaign&&
+          if(residenceOpenDraw===ownerOpen&&residenceDraw===shell&&tileCache.get(shell.key)?.serial===shell.serial&&campaignIdentity?.id===campaign&&campaignIdentity?.seed===WORLD_SEED&&
              scope&&fractures&&fractures.size<4&&!fractures.has(id)){
             fractures.set(id,value);
-            writePilotFractures(storage,scope,fractures);
+            const saved=runEvidenceSafeSave(evidenceClock,()=>saveAcceptedPilotBreak(storage,scope,id,value,true));
+            evidenceClock=saved.state;
+            if(saved.result==="refused")debugLog.record("physics-break-save-refused");
           }
         },
         halfWidthM:furniture.halfWidthM,nearM:furniture.nearM,farM:furniture.farM,
