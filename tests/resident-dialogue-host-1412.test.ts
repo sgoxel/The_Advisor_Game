@@ -30,7 +30,21 @@ test("all reviewed local catalog chains resolve once against supported facts, wi
    }
   }
  }
- assert.equal(ids.size,147);assert.equal(nodes,458);assert.equal(choices,1378);assert(edges>100);
+ assert.equal(ids.size,188);assert.equal(nodes,581);assert.equal(choices,1747);assert(edges>100);
+ // New puzzle solutions remain factual for every selected personality response.
+ const last=residentDialoguePacks.slice(6);
+ assert.equal(last.length,2);assert.equal((last[0] as any).chains.length,33);assert.equal((last[1] as any).chains.length,8);
+ assert(!/"(?:provenance|providerOutputStatus|suggestedEffect|sourceReceiptSha256)":/.test(JSON.stringify(last)), "editorial/provenance data is not runtime authority");
+ const puzzles=(last[0] as any).chains.filter((c:any)=>c.id.includes("-riddle-"));
+ assert.equal(puzzles.length,7);
+ for(const c of puzzles){
+  const follow=c.nodes.find((n:any)=>n.id.endsWith("-follow"));
+  const factual=follow.answers[0];
+  for(const reaction of Object.values(factual.npcReactions))assert.match(String(reaction),/correct|exactly|remain|right|indeed/i,c.id);
+ }
+ for(const c of (last[1] as any).chains){
+  for(const n of c.nodes)assert.equal(new Set(n.answers.map((a:any)=>a.npcReactions.neutral)).size,3,n.id);
+ }
 });
 test("actual host lazy-loads one shared provider and commits only verified native replies through the existing modal",()=>{
  const main=readFileSync(new URL("../src/main.ts",import.meta.url),"utf8");
