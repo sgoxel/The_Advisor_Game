@@ -2484,7 +2484,7 @@ function reachableResidenceDoor(view:InspectionSession,lockedFarmsteadOnly=false
     for(const source of owner.residenceInteriorSources??[]){
       if(!source.closedLeafDetailRange)continue;
       const d=residenceDoorReach(source,p.x,p.z);
-      if(d===undefined||(nearest&&d>=nearest.distance)||(lockedFarmsteadOnly&&!source.farmsteadInteriorPilot&&!source.watchhouseInteriorPilot&&!source.forgeInteriorPilot))continue;
+      if(d===undefined||(nearest&&d>=nearest.distance)||(lockedFarmsteadOnly&&!source.farmsteadInteriorPilot&&!source.watchhouseInteriorPilot&&!source.forgeInteriorPilot&&!source.butcherInteriorPilot))continue;
       const denied=residenceDoorMode(source)==="denied";
       if(lockedFarmsteadOnly?!denied:denied)continue;
       // Grounded outside approach must be physically clear to the real frame,
@@ -2851,7 +2851,7 @@ function syncResidenceDoorAction(){
   button.disabled=Boolean(pendingResidenceDoor)||Boolean(lockedBarn);
   if(!button.hidden){
     const lockedSource=lockedBarn?tileCache.get(lockedBarn.key)?.residenceInteriorSources?.find(s=>s.interiorId===lockedBarn.id):undefined;
-    const label=lockedBarn?(lockedSource?.watchhouseInteriorPilot?"Watchhouse locked":lockedSource?.forgeInteriorPilot?"Forge locked":"Barn locked"):pendingResidenceDoor?"Preparing room…":view.touch?"Open door":"Open door (E)";
+    const label=lockedBarn?(lockedSource?.watchhouseInteriorPilot?"Watchhouse locked":lockedSource?.forgeInteriorPilot?"Forge locked":lockedSource?.butcherInteriorPilot?"Butchery locked":"Barn locked"):pendingResidenceDoor?"Preparing room…":view.touch?"Open door":"Open door (E)";
     if(button.textContent!==label)button.textContent=label;
   }
 }
@@ -2881,7 +2881,7 @@ function tryResidenceOpen(){
       const point=view.frame.renderToSource(x/CANONICAL_METRES_PER_SOURCE_UNIT,z/CANONICAL_METRES_PER_SOURCE_UNIT);
       return shell.placement.fromWorld({...point,y:0});
     },
-  },doorKey=>shell.hinges.get(doorKey)?.state.angle??0,source.hasWindowOpenings===true||source.farmsteadInteriorPilot===true||source.watchhouseInteriorPilot===true||source.forgeInteriorPilot===true,
+  },doorKey=>shell.hinges.get(doorKey)?.state.angle??0,source.hasWindowOpenings===true||source.farmsteadInteriorPilot===true||source.watchhouseInteriorPilot===true||source.forgeInteriorPilot===true||source.butcherInteriorPilot===true,
   shell.physicsProps?.length?bounds=>pilotPropSolids(view,shell.id,shell.serial,bounds):undefined):undefined;
   const fail=(reason:string)=>{const intent={key:shell.key,id:shell.id,serial:shell.serial,frame:view.frame};
     if(sameResidenceIntent(pendingResidenceDoor,intent))failedResidenceDraw={intent,reason};
@@ -2971,12 +2971,12 @@ function tryResidenceOpen(){
       const debugReadOnly=debugHomeDressingView(installed,opened,open.debugOnly,debugMode.enabled,canonicalHomeOwner);
       if(!ordinary&&!debugReadOnly)return [];
       if(packet.livedIn)return residenceDressingRuntime(packet,installed,opened,roomKeys);
-      if(source.watchhouseInteriorPilot||source.forgeInteriorPilot||packet.physicsProps?.length)return [];
+      if(source.watchhouseInteriorPilot||source.forgeInteriorPilot||source.butcherInteriorPilot||packet.physicsProps?.length)return [];
       return planGenericHomeDressing({tile:owner.tile,packet,source,installed,opened,access:ordinary,debugReadOnly,roomKeys,
         layoutFacts:packet.shell.storeys===2&&source.ownerId?{identity:simulation.residentIdentityByCode(source.ownerId)}:undefined,
         inventory:{stamp:installed,complete:true,fixtures:[]}});
     };
-    shell.roomLightAccess=access.ok&&access.scope==="camera-only"||Boolean((source.chateauInteriorPilot||source.watchhouseInteriorPilot||source.forgeInteriorPilot)&&residenceOpenDraw.debugOnly);
+    shell.roomLightAccess=access.ok&&access.scope==="camera-only"||Boolean((source.chateauInteriorPilot||source.watchhouseInteriorPilot||source.forgeInteriorPilot||source.butcherInteriorPilot)&&residenceOpenDraw.debugOnly);
     const appearance=!shell.roomLightAccess&&residenceOpenDraw.debugOnly&&source.ownerId?
       certifyReadOnlyResidenceLight(source,installed,opened,true,false,simulation.residenceCameraAccess(source.ownerId,source)):undefined;
     shell.roomLightAppearance=appearance;
@@ -2987,7 +2987,7 @@ function tryResidenceOpen(){
         open?.id===shell.id&&open.key===shell.key&&open.serial===shell.serial&&open.frame===inspection?.frame&&
         active===owner&&active.entity.enabled&&active.workerSeed===WORLD_SEED&&active.serial===shell.serial;
     };
-    const lightCirculation=!source.keepInteriorPilot&&!source.watchhouseInteriorPilot&&!source.forgeInteriorPilot&&!source.chateauInteriorPilot;
+    const lightCirculation=!source.keepInteriorPilot&&!source.watchhouseInteriorPilot&&!source.forgeInteriorPilot&&!source.butcherInteriorPilot&&!source.chateauInteriorPilot;
     const lightCampaign=campaignIdentity?.seed===WORLD_SEED?campaignIdentity:undefined;
     const lightDeltas=lightCampaign&&lightCirculation&&(appearance||access.ok&&access.scope==="camera-only"&&!residenceOpenDraw.debugOnly)
       ?createResidenceRoomLightDeltas((()=>{try{return globalThis.localStorage;}catch{return undefined;}})(),
