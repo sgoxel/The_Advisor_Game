@@ -111,6 +111,24 @@ export function buildResidenceShellMesh(
      doorBox(left,right,.04,floorYM,floorYM+height,LEAF);
      roomLeaves.push({doorKey:partition.doorKey,start,end:indices.length});
    }
+   if(shell.butcherFixtures?.length)for(const f of shell.butcherFixtures){
+     const [l,b,n,r,t,z]=f.box,wood=[129,91,56,WORLD_SURFACE.wood],trim=[169,137,91,WORLD_SURFACE.wood],stone=[151,146,132,WORLD_SURFACE.stone];
+     if(f.kind==="counter"){
+       box(l,t-.15,n,r,t,z,stone);
+       for(const x of [l+.055,r-.145])for(const zz of [n+.055,z-.145])box(x,b,zz,x+.09,t-.15,zz+.09,wood);
+       box(l+.06,b+.24,n+.06,r-.06,b+.32,z-.06,wood);
+     }else if(f.kind==="block"){
+       box(l,b,n,r,t-.13,z,wood);
+       box(l-.02,t-.13,n-.02,r+.02,t,z+.02,trim);
+       for(const y of [b+.18,b+.52])box(l-.015,y,n-.015,r+.015,y+.055,z+.015,stone);
+     }else{
+       for(const x of [l,r-.10])for(const zz of [n,z-.10])box(x,b,zz,x+.10,t,zz+.10,wood);
+       for(const y of [b+.36,b+.94,t-.08])box(l,y,n,r,y+.08,z,trim);
+       // Grounded stock boxes on the lower shelf, leaving a discernible rack silhouette.
+       box(l+.10,b+.44,n+.35,r-.10,b+.74,n+.91,wood);
+       box(l+.10,b+.44,z-.92,r-.10,b+.74,z-.35,wood);
+     }
+   }
    if(shell.forgeFixtures?.length)for(const item of shell.forgeFixtures){
      const [l,b,n,r,t,z]=item.box,wood=[129,91,56,WORLD_SURFACE.wood],iron=[75,77,76,64],charcoal=[50,47,43,WORLD_SURFACE.stone];
      if(item.kind==="anvil"){
