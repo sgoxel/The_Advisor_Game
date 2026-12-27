@@ -143,7 +143,7 @@ import {SETTLEMENT_ICON_FROM_SCALE, settlementSmallDetailsVisible} from "./polit
 import {closeLightingEnabled, closeLightingWeight, eveningLightWeight} from "./street-lighting.ts";
 import {emergencyTerrainRootVisible,nextForegroundTerrainJob,fpsDistantCanopyOwnsFrame, inspectionSceneryFringe} from "./inspection-terrain-streaming.ts";
 import {coverageKey, tileJobKey, progressiveDetailKeys, visibleCoverageKeys, type TileJobKind} from "./streaming-coverage.ts";
-import { StartupProgressTracker,StartupWorkRate,startupPhase,STARTUP_HISTORY_KEY,STARTUP_TIMING_MARK,STARTUP_HIDDEN_MARK,readComparableStartupHistory,writeStartupHistory,startupTimeText,startupDisplay,type StartupState,type StartupProgress,type StartupWorkCount,type StartupPhase,type StartupObservedWork } from "./startup-progress.ts";
+import { StartupProgressTracker,StartupWorkRate,startupPhase,STARTUP_HISTORY_KEY,STARTUP_TIMING_MARK,STARTUP_HIDDEN_MARK,readComparableStartupHistory,writeStartupHistory,startupTimeText,defaultStartupTimeText,startupDisplay,type StartupState,type StartupProgress,type StartupWorkCount,type StartupPhase,type StartupObservedWork } from "./startup-progress.ts";
 import { residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus, zoomPreparationLabel } from "./readiness-presentation.ts";
 import {elevationToRenderY, visibleSurfaceElevation, tiltedGroundPickDistance, firstComposedSurfaceRayHitDistance} from "./render-frame.ts";
 import * as pc from "playcanvas";
@@ -454,7 +454,7 @@ let readinessHeldSince: number | null = null;
 const LOADING_READINESS_TIMEOUT_MS = 120_000;
 // Measure the actual startup work after campaign selection. A previous
 // genuinely playable matching device/profile run calibrates elapsed/total;
-// unknown or overdue estimates never fabricate a percent.
+// the nominal default ETA does not constitute measured progress.
 const startupWorkStartedAt=performance.getEntriesByName(STARTUP_TIMING_MARK,"mark").at(-1)?.startTime??performance.now();
 const startupProgress=new StartupProgressTracker(),startupWorkRate=new StartupWorkRate();
 let startupTimingProfile="",startupProfileCheckAt=0,startupHistoryComparable=!document.hidden&&!location.search&&!performance.getEntriesByName(STARTUP_HIDDEN_MARK,"mark").length;
@@ -463,7 +463,7 @@ let startupPresentationStarted=false;
 document.addEventListener("visibilitychange",()=>{if(!initialWorldComplete&&document.hidden){startupHistoryComparable=false;startupProgress.setHistory([]);startupWorkRate.update(performance.now(),undefined);}});
 const startupEarlyClock=setInterval(()=>{
   if(initialWorldComplete||startupPresentationStarted||$("loading").hidden){clearInterval(startupEarlyClock);return;}
-  setText($("loading-time"),`${Math.floor((performance.now()-startupWorkStartedAt)/1000)}s elapsed · estimate unavailable`);
+  setText($("loading-time"),defaultStartupTimeText(performance.now()-startupWorkStartedAt));
 },1000);
 function currentStartupTimingProfile(){
   return JSON.stringify([WORLD_SEED,rendererState.backend,graphicsPreferences.quality,graphicsPreferences.distanceM,
@@ -4144,7 +4144,7 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
     initialWorldComplete = true;
     const timing=startupProgress.completedTiming();
     if(startupHistoryComparable&&startupTimingProfile&&timing&&!document.hidden&&startupTimingProfile===currentStartupTimingProfile())
-      try{localStorage.setItem(STARTUP_HISTORY_KEY,writeStartupHistory(localStorage.getItem(STARTUP_HISTORY_KEY),startupTimingProfile,timing));}catch{/* UI-only estimate unavailable */}
+      try{localStorage.setItem(STARTUP_HISTORY_KEY,writeStartupHistory(localStorage.getItem(STARTUP_HISTORY_KEY),startupTimingProfile,timing));}catch{/* UI-only timing history unavailable */}
     // Now that terrain detail AND the first authoritative resident facts exist there
     // is a real world to show, so the overlay may fade. A short delay lets 100% be
     // seen instead of flashing past.
@@ -5703,7 +5703,7 @@ async function start() {
   }
   startupInspectionPending=!!inspectionDetail;
   // Bounded, same-browser profile history: no cross-device prediction, no
-  // fixed timing constants, no failed or hidden-session measurement.
+  // fabricated calibration, failed or hidden-session measurement.
   startupTimingProfile=currentStartupTimingProfile();
   if(startupHistoryComparable)
     try{const history=readComparableStartupHistory(localStorage.getItem(STARTUP_HISTORY_KEY),startupTimingProfile);startupProgress.setHistory(history.samples,history.basis);}catch{/* UI-only */}

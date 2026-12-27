@@ -4,6 +4,9 @@
 export const STARTUP_TIMING_MARK="advisor-startup-work";
 export const STARTUP_HIDDEN_MARK="advisor-startup-hidden";
 export const STARTUP_HISTORY_KEY="advisor.startupTiming.v1";
+/** Nominal display-only estimate requested by the owner when no reliable
+ * measured overall estimate is available. Never calibrate from this value. */
+export const DEFAULT_STARTUP_ESTIMATE_MS=65_000;
 /** A startup measurement subscriber only. It can mark an interrupted sample;
  * there is no network, recovery, reload or readiness action on visibility. */
 export function observeStartupVisibility(
@@ -161,9 +164,15 @@ export function startupDisplay(progress:StartupProgress,state:StartupState,work?
  }
  return {kind:"checks" as const,percent:null,label:`${checks}/5 readiness checks`,ariaLabel:"Startup preparation; overall percent unavailable"};
 }
+/** Preserve an honest distinction between a nominal ETA and measured work. */
+export function defaultStartupTimeText(elapsedMs:number){
+ const elapsed=Math.floor(Math.max(0,elapsedMs)/1000);
+ return `${elapsed}s / ~${DEFAULT_STARTUP_ESTIMATE_MS/1000}s default estimate${elapsedMs>=DEFAULT_STARTUP_ESTIMATE_MS?" · taking longer":""}`;
+}
 export function startupTimeText(p:StartupProgress){
  const elapsed=Math.floor(p.elapsedMs/1000);
  if(p.estimatedTotalMs!==null)return p.percent===100?`${elapsed}s elapsed`:`${elapsed}s / ~${Math.ceil(p.estimatedTotalMs/1000)}s total${p.estimateBasis==="alternate-cache"?" - other cache, rough estimate":""}`;
- if(p.phaseRemainingMs!==undefined)return `${elapsed}s elapsed · ${p.phase==="terrain"?"terrain":"detail"} ~${Math.ceil(p.phaseRemainingMs/1000)}s remaining · total unknown`;
- return p.overrun?`${elapsed}s elapsed · taking longer than estimate`:`${elapsed}s elapsed · estimate unavailable`;
+ const fallback=p.overrun?`${elapsed}s elapsed · taking longer than estimate`:defaultStartupTimeText(p.elapsedMs);
+ if(p.phaseRemainingMs!==undefined)return `${fallback} · ${p.phase==="terrain"?"terrain":"detail"} ~${Math.ceil(p.phaseRemainingMs/1000)}s remaining`;
+ return fallback;
 }

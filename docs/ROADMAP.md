@@ -247,6 +247,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S009-001-003 — Make startup progress reflect measured work](https://github.com/sgoxel/The_Advisor_Game/issues/1131)
 
+- When no reliable measured overall ETA is available, display a nominal 65-second estimate (owner-reported Galaxy A55 startup); measured comparable history and current rates retain priority, overdue estimates are labeled honestly, and genuine readiness and timeout remain unchanged.
+
 ### Readiness, audits & release verification
 
 - WP-S009-004-001 — Audit what the deployed game actually supports ([#38](https://github.com/sgoxel/The_Advisor_Game/issues/38))
