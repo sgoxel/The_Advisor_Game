@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {StartupProgressTracker,StartupWorkRate,readStartupHistory,writeStartupHistory,startupTimeText,type StartupState,type StartupTiming} from "../src/startup-progress.ts";
+import {observeStartupVisibility,STARTUP_HIDDEN_MARK,StartupProgressTracker,StartupWorkRate,readStartupHistory,writeStartupHistory,startupTimeText,type StartupState,type StartupTiming} from "../src/startup-progress.ts";
 const observed:StartupTiming={totalMs:100_000,ends:{workers:30_000,terrain:70_000,detail:80_000,residents:95_000,inspection:100_000}};
 const all={workers:true,terrain:true,detail:true,residents:true,inspection:true} satisfies StartupState;
 const waiting={workers:false,terrain:false,detail:false,residents:false,inspection:false} satisfies StartupState;
@@ -79,4 +79,17 @@ test("cold run uses actual stable measured tile rate only for phase ETA unless a
  assert.equal(last.estimatedTotalMs,32_000);assert.equal(last.percent,78);
  assert.equal(rate.update(5500,w(3)),undefined,"stalled roster");
  assert.equal(rate.update(5600,w(3,"new-native-roster")),undefined,"changed roster");
+});
+
+test("startup visibility telemetry marks hidden once and unsubscribes, without recovery or readiness actions",()=>{
+ class Visibility extends EventTarget{hidden=false;}
+ const target=new Visibility(),marks:string[]=[];
+ const timing={mark:(name:string)=>marks.push(name),getEntriesByName:(name:string)=>marks.filter(value=>value===name)};
+ const stop=observeStartupVisibility(target,timing);
+ target.dispatchEvent(new Event("visibilitychange"));assert.deepEqual(marks,[]);
+ target.hidden=true;target.dispatchEvent(new Event("visibilitychange"));
+ target.hidden=false;target.dispatchEvent(new Event("visibilitychange"));target.hidden=true;target.dispatchEvent(new Event("visibilitychange"));
+ assert.deepEqual(marks,[STARTUP_HIDDEN_MARK]);stop();marks.length=0;
+ target.dispatchEvent(new Event("visibilitychange"));assert.deepEqual(marks,[]);
+ const stopInitiallyHidden=observeStartupVisibility(target,timing);assert.deepEqual(marks,[STARTUP_HIDDEN_MARK]);stopInitiallyHidden();
 });

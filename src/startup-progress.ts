@@ -4,6 +4,17 @@
 export const STARTUP_TIMING_MARK="advisor-startup-work";
 export const STARTUP_HIDDEN_MARK="advisor-startup-hidden";
 export const STARTUP_HISTORY_KEY="advisor.startupTiming.v1";
+/** A startup measurement subscriber only. It can mark an interrupted sample;
+ * there is no network, recovery, reload or readiness action on visibility. */
+export function observeStartupVisibility(
+ target: {readonly hidden:boolean;addEventListener(type:"visibilitychange",callback:()=>void):void;
+  removeEventListener(type:"visibilitychange",callback:()=>void):void},
+ timing: {mark(name:string):unknown;getEntriesByName(name:string,type:"mark"):readonly unknown[]},
+):()=>void{
+ const markHidden=()=>{if(target.hidden&&!timing.getEntriesByName(STARTUP_HIDDEN_MARK,"mark").length)timing.mark(STARTUP_HIDDEN_MARK);};
+ markHidden();target.addEventListener("visibilitychange",markHidden);
+ return ()=>target.removeEventListener("visibilitychange",markHidden);
+}
 export type StartupPhase="workers"|"terrain"|"detail"|"residents"|"inspection"|"finalizing";
 const gates=["workers","terrain","detail","residents","inspection"] as const;
 type Gate=typeof gates[number];
