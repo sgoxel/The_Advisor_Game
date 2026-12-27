@@ -68,9 +68,11 @@ if(isMainThread){
  const entry=check(ids.filter(id=>id!==plan.workChamber));assert.equal(entry.count,0);assert(entry.after.frontierFaces>0);
  const partial=check([plan.shell.entranceId,plan.workChamber]);assert.equal(partial.count,full.count);assert(partial.after.frontierFaces>0);
  const frame=new LocalRenderFrame(mouth.sourceX,mouth.sourceZ),vertices=natural.replaced?natural.surfaceVertices:0;
- const packet=prepareCaveMouthPacket(tile,data,vertices,mouth,plan.shell,frame,"mine",(_p,loaded)=>buildMineShell(plan,loaded));assert(packet);
+ const packet=prepareCaveMouthPacket(tile,data,vertices,mouth,plan.shell,frame,"mine",(_p,loaded)=>buildMineShell(plan,loaded),fixture.seed);assert(packet);
  const stockPacket=prepareCaveMouthPacket(tile,data,vertices,mouth,plan.shell,frame,"mine",(_p,loaded)=>buildMineShell({...plan,workChamber:"unrecognized-work-role"},loaded));assert(stockPacket);
  const section=packet.section(ids),stock=stockPacket.section(ids);assert(section&&stock);
+ assert.equal(packet.renderRouteLights(section),undefined,"even with route-light SEED, real mine never receives ordinary cave fixture geometry");
+ assert.equal(packet.renderRouteLights(packet.first),undefined);
  for(const key of ["positions","normals","indices"] as const)assert.deepEqual(section.geometry[key],stock.geometry[key]);
  assert.equal(section.geometry.colors.length,stock.geometry.colors.length);
  for(let v=0;v<section.geometry.colors.length;v+=4)assert.equal(section.geometry.colors[v+3],stock.geometry.colors[v+3]);

@@ -11,6 +11,7 @@
 import type { Geometry, NightGlowBuilding } from "./geometry-core.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { wrapSourceX } from "./planet.ts";
+import {outwardWindowSpill} from "./residence-window-view.ts";
 
 /** Canonical night start, local Fantasy Time (docs/README.md: darkness at 22:00). */
 export const NIGHT_START_SECOND = 22 * 3600;
@@ -108,19 +109,20 @@ export function litBuildingCodes(
  * buildings use the low-cost solid fallback. */
 export function occupiedWindowGeometry(
   building: Pick<NightGlowBuilding,"code"|"geometry"|"interiorGeometry">,
-  lit: ReadonlySet<string>, interiorCode?: string,
+  lit: ReadonlySet<string>, interiorCode?: string, interiorViewCode?:string,
 ): Geometry | undefined {
   if(!lit.has(building.code))return;
-  return building.code===interiorCode ? building.interiorGeometry??building.geometry : building.geometry;
+  if(building.code!==interiorCode||!building.interiorGeometry)return building.geometry;
+  return building.code===interiorViewCode?outwardWindowSpill(building.interiorGeometry):building.interiorGeometry;
 }
 
 /** Geometry signature scoped to one tile, not every building in view. */
 export function occupiedWindowTileKey(
   buildings: readonly Pick<NightGlowBuilding,"code"|"interiorGeometry">[],
-  lit: ReadonlySet<string>, interiorCode?: string,
+  lit: ReadonlySet<string>, interiorCode?: string, interiorViewCode?:string,
 ): string {
   return JSON.stringify(buildings.filter(b=>lit.has(b.code))
-    .map(b=>[b.code,Boolean(interiorCode===b.code&&b.interiorGeometry)]));
+    .map(b=>[b.code,Boolean(interiorCode===b.code&&b.interiorGeometry),Boolean(interiorCode===b.code&&interiorViewCode===b.code&&b.interiorGeometry)]));
 }
 
 /** Stable key for a lit set, so callers rebuild only on a real change. */

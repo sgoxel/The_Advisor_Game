@@ -103,14 +103,14 @@ export function mountResidencePropPilot(input:PropsInput){
   if(saved&&p.durability&&addBrokenVisual(v,saved))restoredBreaks++;
  }
  const born=new Set<string>(),playerAffected=new Set<string>(),pendingPush=new Map<string,PilotMoveSnapshot>();
- async function interact(id:string,dx:number,dz:number,action:"push"|"toss"){
+ async function interact(id:string,dx:number,dz:number,action:"push"|"toss",stillAllowed?:()=>boolean){
   const item=visual.get(id),length=Math.hypot(dx,dz);
-  if(!item||item.damage==="broken"||!alive||pending||!Number.isFinite(length)||length<.08)return false;
+  if(!item||item.damage==="broken"||!alive||pending||!Number.isFinite(length)||length<.08||stillAllowed&&!stillAllowed())return false;
   pending=true;
   try{
    if(!solver){
     const ammo=await loadOfficialPilotAmmo();
-    if(!alive)return false;
+    if(!alive||stillAllowed&&!stillAllowed())return false;
     const local=createPropSolver(ammo,4,4);
     const book=profiles.bearingWall,{nearM:n,farM:f,halfWidthM:w,table}=input;
     const L=f-n,mid=(n+f)*.5,W=w*2;
@@ -128,6 +128,7 @@ export function mountResidencePropPilot(input:PropsInput){
      solver=local;
     }catch(e){local.dispose();throw e;}
    }
+   if(stillAllowed&&!stillAllowed())return false;
    const before=solver.snapshot(id);
    // A toss starts at the actual collider, not at a teleported hand position.
    // Only accept a resting object; repeated input never stacks throw speed.

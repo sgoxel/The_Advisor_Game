@@ -25,12 +25,12 @@ export function vrHudContent(prompt:VrDoorPrompt|undefined):VrHudContent {
 }
 /** One paint for each recognized visible state change; hidden sessions do
  * not paint and a re-shown identical state retains the same texture. */
-export function createVrHudPresenter(port:{paint(content:VrHudContent):void;show(visible:boolean):void}){
- let previous:VrHudContent|undefined,visible=false;
- return {update(active:boolean,prompt?:VrDoorPrompt){
+export function createVrHudPresenter(port:{paint(content:VrHudContent,canPush:boolean):void;show(visible:boolean):void}){
+ let previous:VrHudContent|undefined,previousPush=false,visible=false;
+ return {update(active:boolean,prompt?:VrDoorPrompt,canPush=false){
   if(!active){if(visible){visible=false;port.show(false);}return;}
   const content=vrHudContent(prompt);
-  if(content!==previous){port.paint(content);previous=content;}
+  if(content!==previous||canPush!==previousPush){port.paint(content,canPush);previous=content;previousPush=canPush;}
   if(!visible){visible=true;port.show(true);}
  }};
 }

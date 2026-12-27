@@ -26,7 +26,8 @@ export type ThemedWorldProp=Readonly<{
  shrineOffering?:NativeShrineOffering;
  marshReplacement?:Readonly<{y:number;owner:string;serial:number;wetness:number}>;
 }>;
-export type ThemedWorldSource=Readonly<{id:string;serial:number;props:readonly ThemedWorldProp[];residenceLightRoom?:string;fungalLights?:readonly CaveFungalWorldLight[]}>;
+import {selectMountedCaveRouteLights,type MountedCaveRouteLight} from "./ordinary-cave-route-lights.ts";
+export type ThemedWorldSource=Readonly<{id:string;serial:number;props:readonly ThemedWorldProp[];residenceLightRoom?:string;fungalLights?:readonly CaveFungalWorldLight[];routeLights?:readonly MountedCaveRouteLight[]}>;
 type Location=Readonly<{x:number;z:number}>;
 type VisibleProp={row:ThemedWorldProp;point:RenderPoint;group:string;triangles:number;ald?:AldSlot;harbor?:number;harborNet?:number;rosefen?:RosefenSlot};
 type Batch={entity:pc.Entity;mesh:pc.Mesh;instance:pc.MeshInstance;capacity:number;data:Float32Array;buffer:pc.VertexBuffer;rows:readonly VisibleProp[]};
@@ -58,7 +59,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  const mineMaterials=new Map<number,pc.StandardMaterial>();
  let luminousCapMaterial:pc.StandardMaterial|undefined;
  let pendantMaterial:pc.StandardMaterial|undefined,pendantLight:pc.Entity|undefined,pendantId:string|undefined;
- const fungalLights:pc.Entity[]=[];let fungalLightIds:string[]=[],fungalCandidates:readonly CaveFungalWorldLight[]=[];
+ const fungalLights:pc.Entity[]=[];let fungalLightIds:string[]=[],fungalCandidates:readonly CaveFungalWorldLight[]=[],routeCandidates:readonly MountedCaveRouteLight[]=[];
  let groundLights=EMPTY_FUNGAL_GROUND,groundKey="";
  let sources=new Map<string,ThemedWorldSource>(),active=new Set<string>(),nextOwned=0,duplicates=0;
  const buckets=new Map<number,Map<number,VisibleProp[]>>(),groups=new Map<string,Batch>();
@@ -160,9 +161,9 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  function update(roster:readonly ThemedWorldSource[],focus:Location,quality:ThemedPropQuality,uploadAvailable=true){
   if(disposed)return;
   const changed=roster.length!==sources.size||roster.some(s=>{
-   const p=sources.get(s.id);return !p||p.serial!==s.serial||p.props!==s.props||p.residenceLightRoom!==s.residenceLightRoom||p.fungalLights!==s.fungalLights;
+   const p=sources.get(s.id);return !p||p.serial!==s.serial||p.props!==s.props||p.residenceLightRoom!==s.residenceLightRoom||p.fungalLights!==s.fungalLights||p.routeLights!==s.routeLights;
   });
-  if(changed){sources=new Map(roster.map(s=>[s.id,s]));fungalCandidates=roster.flatMap(s=>s.fungalLights??[]);}
+  if(changed){sources=new Map(roster.map(s=>[s.id,s]));fungalCandidates=roster.flatMap(s=>s.fungalLights??[]);routeCandidates=roster.flatMap(s=>s.routeLights??[]);}
   const moved=lastRebase!==frame.stats.rebases;
   if(changed||moved){index();lastRebase=frame.stats.rebases;}
   // Same roster/position with no available shared slot cannot change the
@@ -277,7 +278,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    uploads++;old.rows=rows;old.instance.instancingCount=rows.length;old.entity.enabled=true;
   }
   active=new Set([...groups.values()].flatMap(b=>b.rows.map(p=>p.row.id)));
-  root.enabled=active.size>0;
+  root.enabled=active.size>0||routeCandidates.length>0;
   // Only one actual visible lantern in the current authorized native room.
   // This is not the outdoor night-light roster and never crosses an inactive home.
   const house=[...sources.values()].find(s=>s.residenceLightRoom);
@@ -291,13 +292,18 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    pendantLight.light!.outerConeAngle=l.outerConeDeg;pendantLight.light!.innerConeAngle=l.outerConeDeg*.82;
    pendantLight.light!.color=new pc.Color(...l.color);pendantLight.enabled=true;pendantId=lamp.id;
   }else{if(pendantLight)pendantLight.enabled=false;pendantId=undefined;}
-  const lights=activeNativeFungalLights(fungalCandidates,active,l=>{const p=frame.sourceToRender(l.x,l.z,l.y);return Math.hypot(p.x-at.x,p.z-at.z)/UNIT;});
-  for(let i=0;i<lights.length;i++){
-   const l=lights[i];let e=fungalLights[i];
-   if(!e){e=new pc.Entity("Shared fungal light",app);e.addComponent("light",{type:"omni",castShadows:false,layers:[pc.LAYERID_WORLD],range:elevationToRenderY(l.rangeM)});root.addChild(e);fungalLights[i]=e;}
-   const p=frame.sourceToRender(l.x,l.z,l.y);e.setLocalPosition(p.x,p.y,p.z);e.light!.color=new pc.Color(l.color[0]/255,l.color[1]/255,l.color[2]/255);e.light!.intensity=l.intensity*FUNGAL_OMNI_GAIN;e.enabled=true;
+  const distance=(l:{x:number;z:number;y:number})=>{const p=frame.sourceToRender(l.x,l.z,l.y);return Math.hypot(p.x-at.x,p.z-at.z)/UNIT;};
+  const lights=activeNativeFungalLights(routeCandidates.length?fungalCandidates.filter(l=>l.domain==="cave"&&distance(l)<=l.rangeM):fungalCandidates,active,distance);
+  // Exactly the same three pooled omni nodes: genuine admitted fungal light
+  // first, then visible native mounted route fixtures with current shell authority.
+  const route=!lights.length||lights.every(l=>l.domain==="cave")?selectMountedCaveRouteLights(routeCandidates,lights.length,focus,distance):[];
+  const combined=[...lights,...route];
+  for(let i=0;i<combined.length;i++){
+   const l=combined[i];let e=fungalLights[i];
+   if(!e){e=new pc.Entity("Shared native themed light",app);e.addComponent("light",{type:"omni",castShadows:false,layers:[pc.LAYERID_WORLD],range:elevationToRenderY(l.rangeM)});root.addChild(e);fungalLights[i]=e;}
+   const p=frame.sourceToRender(l.x,l.z,l.y);e.setLocalPosition(p.x,p.y,p.z);e.light!.range=elevationToRenderY(l.rangeM);e.light!.color=new pc.Color(l.color[0]/255,l.color[1]/255,l.color[2]/255);e.light!.intensity=l.intensity*("domain" in l?FUNGAL_OMNI_GAIN:1);e.enabled=true;
   }
-  for(let i=lights.length;i<fungalLights.length;i++)fungalLights[i].enabled=false;fungalLightIds=lights.map(l=>l.id);
+  for(let i=combined.length;i<fungalLights.length;i++)fungalLights[i].enabled=false;fungalLightIds=lights.map(l=>l.id);
   if(lights.length||groundLights.length){
    const key=lights.map(l=>l.id+":"+l.x+":"+l.y+":"+l.z+":"+l.color.join(",")).join("|")+":"+frame.stats.rebases;
    if(key!==groundKey){groundKey=key;

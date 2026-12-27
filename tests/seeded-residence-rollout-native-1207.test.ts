@@ -22,6 +22,8 @@ import {eligibleSeededResidenceLayout,eligibleResidenceLayoutRecovery,seededResi
 import {verifyRetainedResidenceRoutes,retainedFixtureClearOfDoorSweep} from "../src/residence-layout-admission.ts";
 import {createResidenceDressingStream} from "../src/residence-dressing-stream.ts";
 import type {TileGeometry} from "../src/geometry-core.ts";
+import {planDoorLightSwitches,groupDoorSwitchMounts,certifyDoorSwitchStance,aimedDoorLightSwitch,makeDoorSwitchGeometry,doorSwitchColours} from "../src/residence-door-switch.ts";
+import {residenceRoomPendant} from "../src/residence-room-light.ts";
 const seed=process.env.AD_RESIDENCE_ROLLOUT_SEED??"ADVISOR-0126-ALDERWICK",coupled=process.env.AD_RESIDENCE_COUPLED_MATRIX!=="0";
 const witnesses=seed==="ADVISOR-0126-KERRAN"?[
  {name:"Valebrook House",x:-33350.126167331844,z:23487.16161740301,style:"compact",role:"innkeeper",urban:false,width:6,depth:9},
@@ -134,6 +136,59 @@ for(const site of selected)test("generic real native "+site.style+" "+site.name,
  assert(walk(start,point(0,1.2)).gap>.7,"closed native exterior");
  if(coupled){const tf=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2),q=p.placement.toWorld(-p.placement.closedLeaf.widthM/2,.34,0);exterior=prepareExteriorLeaf(leaf,tf.sourceToRender(q.x,q.z,q.y),frame.patchTransform(tile));}
  opened=true;active=buildResidenceWalkContact(p.shell,p.floor.floorY,{project:point,local:(x,z)=>p.placement.fromWorld({...frame.renderToSource(x/M,z/M),y:p.floor.floorY})},key=>angles.get(key)??0,true,()=>boxes);assert(active);
+ // Exact native door-switch proof on two independently generated SEED owners.
+ if(site.name==="Oakfield House"||site.name==="Valebrook House"){
+  const fixture=(r:Parameters<typeof residenceRoomPendant>[2])=>residenceRoomPendant(p,tile,r,home.interiorId);
+  const lamps=(r:Parameters<typeof fixture>[0])=>fixture(r)?.residenceLight?.roomKey===r.key;
+  const switches=planDoorLightSwitches(p,home.interiorId,lamps);
+  assert.deepEqual(planDoorLightSwitches(p,home.interiorId,lamps),switches);
+  assert.equal(planDoorLightSwitches(p,home.interiorId,()=>false).length,0);
+  assert.equal(planDoorLightSwitches({...p,mesh:{...p.mesh,roomLeaves:[]}},home.interiorId,lamps).length,0);
+  const targets=rp.partitions.map(d=>d.rooms[1]);assert(targets.every(k=>switches.some(s=>s.roomKey===k)),JSON.stringify({targets,switches}));
+  assert(new Set(switches.map(s=>s.roomKey)).size>=2);
+
+  const circuitStream=createResidenceDressingStream(p,home.interiorId,()=>[],()=>{throw Error("no fake furniture");},fixture,true);
+  const certified:typeof switches[number][]=[];
+  for(const mounts of groupDoorSwitchMounts(switches)){
+   for(const s of mounts){
+    const reachable=certifyDoorSwitchStance(s,f=>{
+      const actual=point(f.acrossM,f.inwardM,f.aboveFloorM),ground=world.ground(actual.x,actual.z,INSPECTION_BODY.radiusM,p.floor.floorY+.1);
+      if(!ground)return undefined;if(!ground.walkable||Math.abs(ground.heightM-actual.y)>.03)return false;actual.y=ground.heightM;
+      const body=world.clear(actual,actual,INSPECTION_BODY);if(body!==true)return body;
+      const e={...f,aboveFloorM:f.aboveFloorM+1.68},eye=point(e.acrossM,e.inwardM,e.aboveFloorM-.025);
+      return aimedDoorLightSwitch([s],f,e,s.centre,t=>world.clear(eye,point(t.acrossM,t.inwardM,t.aboveFloorM-.025),{...INSPECTION_BODY,radiusM:.025,heightM:.05})===true)!==undefined;
+    });
+    if(!reachable.value)continue;
+    certified.push(reachable.value);
+    const f=reachable.value.approach,e={...f,aboveFloorM:f.aboveFloorM+1.68},look={...s.centre};
+    const eye=point(e.acrossM,e.inwardM,e.aboveFloorM-.025);
+    const clear=(t:typeof e)=>world.clear(eye,point(t.acrossM,t.inwardM,t.aboveFloorM-.025),{...INSPECTION_BODY,radiusM:.025,heightM:.05})===true;
+    // Its actual solid native jamb blocks a ray across the backing wall.
+    const backing=roomDoorPoint(s.portal,s.along,-s.side*.14),front=roomDoorPoint(s.portal,s.along,s.side*.14);
+    assert.equal(world.clear(point(front.x,front.z,s.centre.aboveFloorM),point(backing.x,backing.z,s.centre.aboveFloorM),{...INSPECTION_BODY,radiusM:.015,heightM:.03}),false,"actual backing wall");
+    assert.equal(aimedDoorLightSwitch([reachable.value],f,e,look,clear)?.id,s.id,JSON.stringify({s,site}));
+    assert(!aimedDoorLightSwitch([reachable.value],f,e,look,()=>false));
+    assert(!aimedDoorLightSwitch([reachable.value],{...f,aboveFloorM:2.8},e,look,clear));
+    assert(!aimedDoorLightSwitch([reachable.value],f,e,{...look,aboveFloorM:look.aboveFloorM+.7},clear));break;
+   }
+  }
+  assert(targets.every(k=>certified.some(s=>s.roomKey===k)),JSON.stringify({targets,certified}));
+  assert(rp.partitions.every(d=>certified.some(s=>s.doorKey===d.doorKey)),JSON.stringify({partitions:rp.partitions,certified}));
+  const model=makeDoorSwitchGeometry(certified,(x,z,y)=>point(x,z,y));assert.equal(model.geometry.indices.length,certified.length*72);
+  const off=doorSwitchColours(model,()=>false),on=doorSwitchColours(model,()=>true);assert.notDeepEqual(off,on);
+  const [first,second]=targets;assert(first&&second&&first!==second);
+  for(const [i,r] of rp.rooms.entries())for(let j=0;j<3;j++)
+    circuitStream.update({acrossM:(r.lateral![0]+r.lateral![1])/2,inwardM:(r.near+r.far)/2,aboveFloorM:0},500+i*500+j*140,true,true);
+  const actualLamp=(key:string)=>circuitStream.props.find(q=>q.residenceLight?.roomKey===key)?.residenceLight?.enabled;
+  assert.equal(actualLamp(first),true);assert.equal(actualLamp(second),true);
+  assert.equal(circuitStream.lightSwitches().find(q=>q.roomKey===second)?.enabled,true);
+  assert(circuitStream.setRoomLight(first,false));assert.equal(circuitStream.lightSwitches().find(q=>q.roomKey===first)?.enabled,false);assert.equal(actualLamp(first),false);assert.equal(actualLamp(second),true);
+  assert.equal(circuitStream.lightSwitches().find(q=>q.roomKey===second)?.enabled,true);
+  assert(!circuitStream.setRoomLight(home.interiorId+"/foreign",false));
+  assert(circuitStream.setRoomLight(second,false));assert(circuitStream.setRoomLight(first,true));
+  assert.equal(circuitStream.lightSwitches().find(q=>q.roomKey===second)?.enabled,false);assert.equal(actualLamp(first),true);assert.equal(actualLamp(second),false);
+  t.diagnostic(JSON.stringify({doorSwitches:certified.map(s=>({id:s.id,roomKey:s.roomKey,side:s.side,centre:s.centre,approach:s.approach})),triangles:model.geometry.indices.length/3}));
+ }
  let lobby=at(start,0,1.2);
  if(rp.style==="H"){const rear=rp.circulation!.at(-1)!,z=(rear[1]+rear[3])/2;let pose=at(lobby,0,z);pose=at(pose,rear[0]+.65,z);pose=at(pose,rear[2]-.65,z);pose=at(pose,0,z);lobby=at(pose,0,1.2);}const hall=rp.style==="L"?rp.circulation!.at(-1)!:null,centre=hall?(hall[0]+hall[2])/2:0,lobbyEnd=rp.rooms[0].far;
  for(const door of rp.partitions){
