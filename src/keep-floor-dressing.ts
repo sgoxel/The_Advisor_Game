@@ -1,3 +1,4 @@
+import {planWoodTabletops} from "./wood-tabletop-placement.ts";
 import {aldGalleryTrial} from "./ald-gallery-trial.ts";
 import {hallDressingSlots,HALL_PROP_TARGET} from "./fortification-hall-dressing.ts";
 import {KEEP_PILOT} from "./keep-native-plan.ts";
@@ -81,6 +82,7 @@ export function createKeepFloorDressing(packet:Packet,tile:Pick<Tile,"key"|"minX
        occupied.push(box);
      }
      content.push(...aldGalleryTrial(packet,source,room,doorX,content,reserved,mounted));
+     content.push(...planWoodTabletops(profile?.seed??KEEP_PILOT.seed,packet,source,room,content,mounted));
    }
    const stockPositions:readonly LightStation[]=chateau?gallery?[[-3.4-doorX,1.4],[3.4-doorX,1.4],[-2-doorX,5.7],[2-doorX,5.7]]:[[side*3.6-doorX,10.8]]:[[-3,3.5],[3,3.5],[-3,9.4],[3,9.4]];
    const fitsLight=(x:number,z:number)=>mounted(x,z,.14,.14)&&[-.14,0,.14].every(dx=>[-.14,0,.14].every(dz=>residenceActualPlane(packet,frame,x+dx,z+dz,roof,false)));

@@ -1,5 +1,5 @@
 export type ThemedPropQuality="auto"|"low"|"medium"|"high";
-export type ThemedRenderCandidate=Readonly<{id:string;group:string;distanceM:number;triangles:number;supplemental?:true}>;
+export type ThemedRenderCandidate=Readonly<{id:string;group:string;distanceM:number;triangles:number;supplemental?:true;requiresHost?:string}>;
 export const THEMED_PROP_BUDGETS={
  auto:{count:160,triangles:36000,groups:24,radiusM:92},
  low:{count:120,triangles:24000,groups:16,radiusM:64},
@@ -17,12 +17,12 @@ export function selectThemedRenderProps<T extends ThemedRenderCandidate>(
  const valid=candidates.filter(c=>Boolean(c.id)&&Boolean(c.group)&&Number.isFinite(c.distanceM)&&
   c.distanceM>=0&&c.distanceM<=limits.radiusM&&Number.isSafeInteger(c.triangles)&&c.triangles>0);
  // Decorative café servings use only capacity left by established native art.
- valid.sort((a,b)=>Number(Boolean(a.supplemental))-Number(Boolean(b.supplemental))||a.distanceM-b.distanceM||Number(active.has(b.id))-Number(active.has(a.id))||ord(a.id,b.id)||ord(a.group,b.group)||a.triangles-b.triangles);
+ valid.sort((a,b)=>Number(Boolean(a.supplemental))-Number(Boolean(b.supplemental))||Number(Boolean(a.requiresHost))-Number(Boolean(b.requiresHost))||a.distanceM-b.distanceM||Number(active.has(b.id))-Number(active.has(a.id))||ord(a.id,b.id)||ord(a.group,b.group)||a.triangles-b.triangles);
  const ids=new Set<string>(),groups=new Set<string>(),selected:T[]=[];
  let submittedTriangles=0;
  for(const c of valid){
   if(selected.length===limits.count)break;
-  if(ids.has(c.id)||submittedTriangles+c.triangles>limits.triangles||(!groups.has(c.group)&&groups.size===limits.groups))continue;
+  if(c.requiresHost&&(!c.supplemental||!ids.has(c.requiresHost))||ids.has(c.id)||submittedTriangles+c.triangles>limits.triangles||(!groups.has(c.group)&&groups.size===limits.groups))continue;
   ids.add(c.id);groups.add(c.group);selected.push(c);submittedTriangles+=c.triangles;
  }
  return {selected,groups:groups.size,submittedTriangles,limits};

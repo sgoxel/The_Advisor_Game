@@ -15,6 +15,8 @@ import { ResidentSiteVisitJournal, residentChoosesSiteVisit } from "../src/resid
 import { siteVisitCorridors } from "../src/site-visit-advice.ts";
 import type { TransportNetwork } from "../src/transport-network.ts";
 import { LazySimulation, type Resident } from "../src/simulation.ts";
+import {createCampaign} from "../src/campaign.ts";
+import {commitJournal,emptyJournal,loadJournal,projectSiteVisits,recordAcceptedSiteVisit} from "../src/campaign-journal.ts";
 import type { TransportRoadEdge, TransportNode, TransportBridge } from "../src/transport-network.ts";
 
 const codes = ["a","b","c","d","e"] as const;
@@ -568,6 +570,20 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
     accepted!.journey.edgeCodes, "UI advice cannot substitute a different route or fabricated destination");
   const originalEvent = advised.preparedSiteVisitFor(chosenCode);
   const exported = advised.savedSiteVisitHistory();
+  // Same accepted player intent, same original native actor, real receipt.
+  // Persist only the approved route; the browser itself is represented by
+  // synthetic storage in this source test.
+  const campaign=createCampaign(1791362909000,exported.seed),storeRecords=new Map<string,string>();
+  const store={getItem:(key:string)=>storeRecords.get(key)??null,
+    setItem:(key:string,value:string)=>{storeRecords.set(key,value);},
+    removeItem:(key:string)=>{storeRecords.delete(key);}};
+  const saved=recordAcceptedSiteVisit(emptyJournal(campaign.id),campaign,chosenCode,exported,response.started);
+  assert.equal(saved.added,1);assert.equal(saved.skipped,0);
+  assert(commitJournal(store,saved.journal).ok);
+  const reloaded=loadJournal(store,campaign.id,true);assert(reloaded.journal);
+  assert.deepEqual(projectSiteVisits(reloaded.journal),exported.visits);
+  assert.equal(recordAcceptedSiteVisit(reloaded.journal,campaign,chosenCode,exported,false).added,0);
+  assert.equal(recordAcceptedSiteVisit(reloaded.journal,campaign,chosenCode,exported,true).added,0);
   const failedImport = advised.restoreSiteVisitHistory({
     ...exported,
     visits: [...exported.visits, { residentCode: "INVENTED/PERSON",
@@ -608,8 +624,8 @@ test("a real independently deciding SEED resident reaches a legal bridge site an
   assert.ok(Math.abs(arrived!.x - siteTransportNetwork.nodes.find(n => n.code === siteCode)!.x) < 1e-6);
   const replay = new LazySimulation();
   replay.advance(destinationTick);
-  assert.equal(await replay.restoreSiteVisitHistory(selected!.savedSiteVisitHistory()), true,
-    "saved canonical event must recompute the same physical original-person visit");
+  assert.equal(await replay.restoreSiteVisitHistory({...exported,visits:projectSiteVisits(reloaded.journal)}), true,
+    "saved accepted journal event must recompute the same physical original-person visit");
   assert.deepEqual(replay.projectedResidentByCode(chosenCode), arrived,
     "Fantasy Time replay restores the original site arrival without trusting saved coordinates");
   const outboundHistory = selected!.savedSiteVisitHistory();

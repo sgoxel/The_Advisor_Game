@@ -1,3 +1,4 @@
+import {buildWoodTabletopArt,WOOD_TABLETOP_ART,type WoodTabletopKey} from "./wood-tabletop-art.ts";
 import {HARBOR_ART_SIZE,HARBOR_ART_TRIANGLES,HARBOR_NET_SIZE,HARBOR_NET_TRIANGLES,type HarborArtKey,type HarborArtEmitter} from "./harbor-art-metadata.ts";
 import {ROSEFEN_SIZE,ROSEFEN_TRIANGLES,type RosefenArtKey,type RosefenEmitter} from "./rosefen-original-art.ts";
 import {ALD_ART_RECIPES,type AldArtKey,type AldArtEmitter} from "./ald-original-art-metadata.ts";
@@ -10,6 +11,7 @@ import {buildHouseholdFrontageArt,HOUSEHOLD_FRONTAGE_ART,type HouseholdFrontageA
 import {buildMarketProp,marketPropRecipe,MARKET_PROP_KINDS,type MarketPropKind} from "./market-prop-art.ts";
 import {buildResidenceDressing,residenceDressingRecipe,RESIDENCE_DRESSING_KINDS,type ResidenceDressingKind} from "./residence-dressing-art.ts";
 import {compoundFern,medievalWorldPropRenderHeightM} from "./forest-fern-presentation-art.ts";
+import {buildHutchCeramicStillLife} from "./hutch-ceramic-still-life.ts";
 import {buildMedievalWorldProp,MEDIEVAL_WORLD_PROP_RECIPES,type MedievalWorldPropKind} from "./medieval-world-prop-recipes.ts";
 import {buildMedievalPoiDressingArt,MEDIEVAL_POI_DRESSING_ART,type MedievalPoiDressingKind} from "./medieval-poi-dressing-art.ts";
 import {buildMedievalVesselVariant} from "./medieval-prop-vessel-variants.ts";
@@ -19,7 +21,7 @@ import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
 type XYZ=readonly [number,number,number];
 type Band=0|1|2;
 type Builder={quad(a:XYZ,b:XYZ,c:XYZ,d:XYZ,rgb:XYZ,band?:Band):void;box(x:number,y:number,z:number,w:number,h:number,d:number,rgb:XYZ,band?:Band):void};
-export type ThemedArtKey= HarborArtKey|RosefenArtKey|AldArtKey|OrchardArtKey|FungalArtKey|HouseholdFrontageArt|
+export type ThemedArtKey= WoodTabletopKey|HarborArtKey|RosefenArtKey|AldArtKey|OrchardArtKey|FungalArtKey|HouseholdFrontageArt|
  {family:"cafe";kind:CafeServingKind;variant:0}|
  {family:"market";kind:MarketPropKind;variant:0|1}|
  {family:"medieval";kind:"barrel"|"wash-basin";variant:0|1}|
@@ -37,6 +39,10 @@ export function themedArtGeometry(art:ThemedArtKey,orchardEmitter?:OrchardArtEmi
  if(!Number.isInteger(variant)||variant<0)return undefined;
  let sizeM:XYZ,maxTriangles:number,emit:(b:Builder)=>void;
  switch(art.family){
+ case "wood-tabletop":{
+  if(variant!==0||!Object.hasOwn(WOOD_TABLETOP_ART,art.kind))return undefined;
+  const recipe=WOOD_TABLETOP_ART[art.kind];sizeM=recipe.sizeM;maxTriangles=recipe.triangles;emit=b=>buildWoodTabletopArt(b,art.kind);break;
+ }
  case "cafe":{
   if(variant!==0||!Object.hasOwn(CAFE_SERVING_LIMITS,art.kind))return undefined;
   const recipe=CAFE_SERVING_LIMITS[art.kind];
@@ -74,7 +80,9 @@ export function themedArtGeometry(art:ThemedArtKey,orchardEmitter?:OrchardArtEmi
    sizeM=BRIAR_ROUND_STOOL_SIZE;maxTriangles=76;emit=b=>buildBriarRoundStool(b.quad,variant===1,triangle);break;
   }
   const r=residenceDressingRecipe(art.kind,variant===0?"maintained":"worn");
-  sizeM=r.sizeM;maxTriangles=r.maxTriangles;emit=b=>buildResidenceDressing(b,r);break;
+  sizeM=r.sizeM;maxTriangles=r.maxTriangles;emit=b=>{buildResidenceDressing(b,r);
+   if(r.key==="food-hutch")buildHutchCeramicStillLife(b.quad,r.condition);
+  };break;
  }
  case "household-frontage":{
   if(art.variant>1||!Object.hasOwn(HOUSEHOLD_FRONTAGE_ART,art.kind))return undefined;

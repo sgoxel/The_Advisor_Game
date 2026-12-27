@@ -1,3 +1,4 @@
+import {woodTabletopHostMatches,WOOD_TABLETOP_RADIUS_M,type WoodTabletopHost} from "./wood-tabletop-placement.ts";
 import {createDeferredHarborArt,selectHarborCandidates} from "./harbor-art-loader.ts";
 import {HARBOR_ART,HARBOR_ART_GROUP,HARBOR_ART_TRIANGLES,harborArtSlot,HARBOR_NET_ART,HARBOR_NET_GROUP,HARBOR_NET_TRIANGLES,harborNetSlot,type NativeHarborReceipt} from "./harbor-art-metadata.ts";
 import {ROSEFEN_ART,ROSEFEN_GROUP,ROSEFEN_TRIANGLES,createDeferredRosefenArt,rosefenStockSlot,selectRosefenOriginal,type RosefenSlot,type NativeShrineOffering} from "./rosefen-original-art.ts";
@@ -21,7 +22,7 @@ export type ThemedWorldProp=Readonly<{
  id:string;art:ThemedArtKey;x:number;z:number;
  /** Absolute elevation of the mesh centre, not of its support. */ y:number; yaw:number;mineLightTier?:number;residenceLight?:ResidenceLight;scale?:number;heightScale?:number;
  /** Certified alternate art; same owner/id/position, stock remains fallback. */
- aldOriginal?:AldArtKind;harborReceipt?:NativeHarborReceipt;
+ aldOriginal?:AldArtKind;harborReceipt?:NativeHarborReceipt;woodTabletopHost?:WoodTabletopHost;
  shrineOffering?:NativeShrineOffering;
  marshReplacement?:Readonly<{y:number;owner:string;serial:number;wetness:number}>;
 }>;
@@ -44,7 +45,7 @@ function fungalScale(row:ThemedWorldProp):readonly[number,number]{
 function sameRow(a:VisibleProp,b:VisibleProp){
  const x=a.row,y=b.row;
  if(a.harborNet!==b.harborNet||a.harbor!==b.harbor||a.ald?.serial!==b.ald?.serial||a.rosefen?.serial!==b.rosefen?.serial)return false;
- return x===y||(x.id===y.id&&x.x===y.x&&x.y===y.y&&x.z===y.z&&x.yaw===y.yaw&&x.scale===y.scale&&x.heightScale===y.heightScale&&themedMineLightTier(x)===themedMineLightTier(y)&&x.residenceLight?.enabled===y.residenceLight?.enabled);
+ return x===y||(x.id===y.id&&x.x===y.x&&x.y===y.y&&x.z===y.z&&x.yaw===y.yaw&&x.woodTabletopHost?.id===y.woodTabletopHost?.id&&x.woodTabletopHost?.group===y.woodTabletopHost?.group&&x.scale===y.scale&&x.heightScale===y.heightScale&&themedMineLightTier(x)===themedMineLightTier(y)&&x.residenceLight?.enabled===y.residenceLight?.enabled);
 }
 /** The caller passes only the active game's authoritative, current sources.
  * An indoors/underground transition replaces the source roster, rather than
@@ -170,13 +171,15 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   if((!deferred||!uploadAvailable)&&!changed&&!moved&&lastX===focus.x&&lastZ===focus.z&&lastQuality===quality)return;
   lastX=focus.x;lastZ=focus.z;lastQuality=quality;
   const at=frame.sourceToRender(focus.x,focus.z),max=THEMED_PROP_BUDGETS[quality].radiusM*UNIT;
-  const candidates:(VisibleProp&{id:string;distanceM:number;supplemental?:true})[]=[];
+  const candidates:(VisibleProp&{id:string;distanceM:number;supplemental?:true;requiresHost?:string})[]=[];
   if(Number.isFinite(at.x+at.z))for(let z=Math.floor((at.z-max)/CELL);z<=Math.floor((at.z+max)/CELL);z++){
    const byX=buckets.get(z);if(!byX)continue;
    for(let x=Math.floor((at.x-max)/CELL);x<=Math.floor((at.x+max)/CELL);x++){
     for(const p of byX.get(x)??[]){
      const distanceM=Math.hypot(p.point.x-at.x,p.point.z-at.z)/UNIT;
-     if(p.row.art.family==="cafe"){
+     if(p.row.art.family==="wood-tabletop"){
+      if(distanceM<=WOOD_TABLETOP_RADIUS_M&&p.row.woodTabletopHost)candidates.push({...p,id:p.row.id,distanceM,supplemental:true,requiresHost:p.row.woodTabletopHost.id});
+     }else if(p.row.art.family==="cafe"){
       if(distanceM<=CAFE_SERVING_RADIUS_M)candidates.push({...p,id:p.row.id,distanceM,supplemental:true});
      }else candidates.push({...p,id:p.row.id,distanceM});
     }
@@ -241,6 +244,15 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   for(const [key,b] of groups)if(!wanted.has(key)){release(key,b);dimensions.delete(key);}
   for(const [key,rows] of wanted){
    let old=groups.get(key);
+   if(rows[0]?.row.art.family==="wood-tabletop"){
+    // Supplemental candidates were ordered after their host. On an actual
+    // upload denial or withdrawal, never retain or upload a floating child.
+    for(let i=rows.length-1;i>=0;i--){
+     const receipt=rows[i].row.woodTabletopHost,carrier=receipt&&groups.get(receipt.group);
+     if(!carrier?.entity.enabled||!carrier.rows.some(q=>woodTabletopHostMatches(receipt,q.row)))rows.splice(i,1);
+    }
+    if(!rows.length){if(old){release(key,old);dimensions.delete(key);}continue;}
+   }
    rows.sort((a,b)=>order(a.row.id,b.row.id));
    if(old&&!moved&&old.rows.length===rows.length&&rows.every((p,i)=>sameRow(p,old!.rows[i])))continue;
    const request=(old?0:rows[0].triangles*3*36+(surface?0:ATLAS_BASE_BYTES*2))+rows.length*128;

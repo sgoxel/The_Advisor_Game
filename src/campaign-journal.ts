@@ -19,7 +19,7 @@
  *    rather than silently dropped. This is honest verified promotion, not a
  *    claim of transactional durability.
  */
-import { DEFAULT_WORLD_SEED, WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
+import { DEFAULT_WORLD_SEED, WORLD_FOUNDATION_VERSION, WORLD_SEED, isValidSeedCode } from "./config.ts";
 
 export const JOURNAL_VERSION = "campaign-journal-v1";
 export const EVENT_VERSION = "campaign-event-v1";
@@ -318,85 +318,93 @@ export function inventoryStorageKey(campaignId: string): string {
 }
 
 export type CommitResult =
-  | { readonly ok: true; readonly recovered?: boolean }
+  | { readonly ok: true; readonly recovered?: boolean; readonly unchanged?: boolean }
   | { readonly ok: false; readonly reason: string };
 
-/**
- * Verified promotion: write pending, read it back and verify, write live, verify
- * the live read-back, then clear pending. If any step fails the pending record
- * is deliberately left in place so the next load can recover it.
+/** Full event identity, not merely the number of events, must be retained. */
+function includesJournal(newer:CampaignJournal,older:CampaignJournal):boolean {
+  if(newer.campaignId!==older.campaignId)return false;
+  const byId=new Map(newer.events.map(event=>[event.id,event]));
+  return older.events.every(event=>{
+    const next=byId.get(event.id);
+    return next?.type===event.type&&next.tick===event.tick&&next.subject===event.subject&&
+      next.detail===event.detail&&next.version===event.version&&next.campaignId===event.campaignId;
+  });
+}
+
+const JOURNAL_CONFLICT="Stored campaign histories conflict or are unreadable; existing records were kept.";
+
+/** Verified append-only promotion. Existing valid records must be a subset
+ * of the candidate; a stale tab cannot silently erase accepted changes.
+ * This synchronous storage protocol still is not a multi-tab transaction.
  */
 export function commitJournal(storage: JournalStorage, journal: CampaignJournal): CommitResult {
   const serialised = serializeJournal(journal);
   if (!serialised.ok) return { ok: false, reason: serialised.reason };
-  const liveKey = journalStorageKey(journal.campaignId);
-  const pendingKey = journalPendingKey(journal.campaignId);
+  const candidate=parseJournal(serialised.payload,journal.campaignId);
+  if(!candidate.ok)return {ok:false,reason:candidate.reason};
+  const liveKey=journalStorageKey(journal.campaignId),pendingKey=journalPendingKey(journal.campaignId);
   try {
-    storage.setItem(pendingKey, serialised.payload);
-    const written = parseJournal(storage.getItem(pendingKey), journal.campaignId);
-    if (!written.ok || written.journal.events.length !== journal.events.length) {
-      storage.removeItem(pendingKey);
-      return { ok: false, reason: "The campaign history could not be verified after writing." };
+    const liveRaw=storage.getItem(liveKey),pendingRaw=storage.getItem(pendingKey);
+    const live=liveRaw===null?undefined:parseJournal(liveRaw,journal.campaignId);
+    const pending=pendingRaw===null?undefined:parseJournal(pendingRaw,journal.campaignId);
+    if((live&&(!live.ok||!includesJournal(candidate.journal,live.journal)))||
+       (pending&&(!pending.ok||!includesJournal(candidate.journal,pending.journal))))
+      return {ok:false,reason:JOURNAL_CONFLICT};
+    if(live?.ok&&includesJournal(live.journal,candidate.journal)){
+      if(pending?.ok)try{storage.removeItem(pendingKey);}catch{/* harmless stale receipt */}
+      return {ok:true,unchanged:true};
     }
-    storage.setItem(liveKey, serialised.payload);
-    const promoted = parseJournal(storage.getItem(liveKey), journal.campaignId);
-    if (!promoted.ok || promoted.journal.events.length !== journal.events.length)
-      return { ok: false, reason: "The campaign history could not be verified after promotion." };
-    storage.removeItem(pendingKey);
-    return { ok: true };
+    // The pending receipt may already contain this exact accepted mutation.
+    if(pendingRaw!==serialised.payload)storage.setItem(pendingKey,serialised.payload);
+    if(storage.getItem(pendingKey)!==serialised.payload)
+      return {ok:false,reason:"The campaign history could not be verified after writing."};
+    storage.setItem(liveKey,serialised.payload);
+    if(storage.getItem(liveKey)!==serialised.payload)
+      return {ok:false,reason:"The campaign history could not be verified after promotion."};
+    try{storage.removeItem(pendingKey);}catch{/* exact live receipt is already durable */}
+    return {ok:true};
   } catch {
-    return { ok: false, reason: "Browser storage refused to save the campaign history." };
+    return {ok:false,reason:"Browser storage refused to save the campaign history."};
   }
 }
 
 export type LoadResult =
-  | {
-      readonly journal: CampaignJournal;
-      /** Set when an interrupted commit was completed on this load. */
-      readonly recovered?: string;
-    }
-  | { readonly journal?: undefined; readonly problem: string };
+  | { readonly journal:CampaignJournal; readonly recovered?:string;
+      /** Gameplay defers pending promotion until Simulation has revalidated it. */
+      readonly pendingPromotion?:true; readonly problem?:string }
+  | { readonly journal?:undefined; readonly problem:string };
 
-/**
- * Loads the authoritative journal. A valid pending record that was never
- * promoted is completed here, because that is exactly the torn state a failed
- * promotion leaves behind; nothing is invented to fill a gap.
+/** A valid newer pending superset is the accepted receipt, not stale debris.
+ * The gameplay caller defers all promotion until lawful native replay. A
+ * conflicting/invalid record is retained, never replaced by guessed history.
  */
-export function loadJournal(storage: JournalStorage, campaignId: string): LoadResult {
-  const liveKey = journalStorageKey(campaignId);
-  const pendingKey = journalPendingKey(campaignId);
-  let liveRaw: string | null = null;
-  let pendingRaw: string | null = null;
-  try {
-    liveRaw = storage.getItem(liveKey);
-    pendingRaw = storage.getItem(pendingKey);
-  } catch {
-    return { problem: "Browser storage could not be read." };
+export function loadJournal(storage:JournalStorage,campaignId:string,deferPromotion=false):LoadResult {
+  const liveKey=journalStorageKey(campaignId),pendingKey=journalPendingKey(campaignId);
+  let liveRaw:string|null,pendingRaw:string|null;
+  try{liveRaw=storage.getItem(liveKey);pendingRaw=storage.getItem(pendingKey);}
+  catch{return {problem:"Browser storage could not be read."};}
+  const live=liveRaw===null?undefined:parseJournal(liveRaw,campaignId);
+  const pending=pendingRaw===null?undefined:parseJournal(pendingRaw,campaignId);
+  if(live?.ok&&pending&&!pending.ok)return {journal:live.journal,problem:JOURNAL_CONFLICT};
+  if(live&&!live.ok)return {problem:live.reason};
+  if(pending&&!pending.ok)return {problem:pending.reason};
+  if(live?.ok&&(!pending||pending.ok&&includesJournal(live.journal,pending.journal))){
+    // Stale pending debris is never a new mutation. Gameplay observation is read-only.
+    if(pending?.ok&&!deferPromotion)try{storage.removeItem(pendingKey);}catch{/* harmless */}
+    return {journal:live.journal};
   }
-  const live = liveRaw === null || liveRaw === undefined
-    ? undefined : parseJournal(liveRaw, campaignId);
-  const pending = pendingRaw === null || pendingRaw === undefined
-    ? undefined : parseJournal(pendingRaw, campaignId);
-  if (live?.ok) {
-    // A stale pending record after a successful promotion is debris, not data.
-    if (pendingRaw !== null && pendingRaw !== undefined) {
-      try { storage.removeItem(pendingKey); } catch { /* harmless */ }
-    }
-    return { journal: live.journal };
+  if(pending?.ok){
+    if(live?.ok&&!includesJournal(pending.journal,live.journal))return {problem:JOURNAL_CONFLICT};
+    if(!pending.journal.events.length)return {journal:pending.journal};
+    if(deferPromotion)return {journal:pending.journal,pendingPromotion:true};
+    const committed=commitJournal(storage,pending.journal);
+    return {journal:pending.journal,
+      recovered:committed.ok?"An interrupted save was completed from its pending record."
+        :"An interrupted save was recovered for this session but could not be re-saved.",
+      ...(!committed.ok?{problem:committed.reason}:{})};
   }
-  if (pending?.ok) {
-    const committed = commitJournal(storage, pending.journal);
-    return {
-      journal: pending.journal,
-      recovered: committed.ok
-        ? "An interrupted save was completed from its pending record."
-        : "An interrupted save was recovered for this session but could not be re-saved.",
-    };
-  }
-  // Something was stored and nothing valid could be read: say so plainly.
-  if (liveRaw !== null && liveRaw !== undefined)
-    return { problem: live?.ok === false ? live.reason : "The stored campaign history is invalid and was not used." };
-  return { journal: emptyJournal(campaignId) };
+  return {journal:emptyJournal(campaignId)};
 }
 
 /** The site-visit record shape Simulation revalidates on replay. */
@@ -490,6 +498,36 @@ export function recordSiteVisits(journal: CampaignJournal, visits: unknown): Rec
     else if (!applied.duplicate) skipped++;
   }
   return { journal: working, added, skipped };
+}
+
+/**
+ * Only called after a Simulation-approved player suggestion/return. The
+ * history is a native authority receipt, never camera/cache state. Persist
+ * precisely the affected resident, not every resident currently in memory.
+ */
+export function recordAcceptedSiteVisit(journal:CampaignJournal,campaign:Readonly<{id:string;seed:string}>,
+ residentCode:string,history:unknown,accepted:boolean):RecordResult{
+ const refused={journal,added:0,skipped:1};
+ if(!accepted||campaign.id!==journal.campaignId||!isValidSeedCode(campaign.seed)||
+    !boundedText(residentCode,MAX_SUBJECT)||!residentCode.startsWith(campaign.seed+"/")||
+    !/\/RESIDENT\/\d+$/.test(residentCode)||!history||typeof history!=="object")return refused;
+ const h=history as Record<string,unknown>;
+ if(h.version!==1||h.seed!==campaign.seed||h.foundation!==WORLD_FOUNDATION_VERSION||
+    !Array.isArray(h.visits)||h.visits.length>16)return refused;
+ const matching=h.visits.filter((v):v is Record<string,unknown>=>!!v&&typeof v==="object"&&v.residentCode===residentCode);
+ if(matching.length!==1)return refused;
+ const v=matching[0],tick=v.decidedTick,returned=v.homeReturnTick;
+ if(!Number.isSafeInteger(tick)||(tick as number)<0||
+    !boundedText(v.from,MAX_SUBJECT)||!boundedText(v.to,MAX_SUBJECT)||v.from===v.to||
+    !Array.isArray(v.edgeCodes)||v.edgeCodes.length<2||v.edgeCodes.length>12||
+    !v.edgeCodes.every(e=>boundedText(e,MAX_SUBJECT))||
+    (returned!==undefined&&(!Number.isSafeInteger(returned)||(returned as number)<=(tick as number))))return refused;
+ const old=projectSiteVisits(journal).find(r=>r.residentCode===residentCode);
+ if(old&&(old.decidedTick!==tick||old.from!==v.from||old.to!==v.to||
+    JSON.stringify(old.edgeCodes)!==JSON.stringify(v.edgeCodes)||
+    (old.homeReturnTick!==undefined&&returned!==undefined&&old.homeReturnTick!==returned)))return refused;
+ const next=recordSiteVisits(journal,[v]);
+ return next.skipped?refused:next;
 }
 
 /**

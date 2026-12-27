@@ -33,7 +33,7 @@ import { FPS_FOREST_PROMOTION_MS,forestPromotionIndexCount } from "./fps-forest-
 import { INTERIOR_PREWARM_RADIUS_M, InteriorPrewarmResidency } from "./interior-prewarm.ts";
 import { caveDryLipReady,caveSurfaceApproach,type CaveMouthReceipt } from "./cave-mouth-approach.ts";
 import { planCaveInterior,nearbyCaveSections,type CaveInteriorPlan } from "./cave-room-plan.ts";
-import {prepareFirstMineExtension,type PreparedMineExtension} from "./mine-expansion-native.ts";
+import {prepareReciprocalMineExtension} from "./mine-expansion-native.ts";
 import { MINE_ENTRY_VERSION,planMineInterior,streamedMineSections,mineStreamFootprintReady,type MinePlan } from "./mine-route-plan.ts";
 import { buildMineShell } from "./mine-shell-geometry.ts";
 import { SUNKEN_STAIR_VERSION } from "./sunken-stair-approach.ts";
@@ -81,7 +81,8 @@ import {nativePoiRenderProp} from "./rosefen-original-art.ts";
 import {residenceRoomPendant} from "./residence-room-light.ts";
 import {createKeepFloorDressing} from "./keep-floor-dressing.ts";
 import {applyResidenceBounce,installResidenceBounce,roomBounce} from "./residence-room-bounce.ts";
-import {createResidenceDressingStream,createResidenceRoomLightSession} from "./residence-dressing-stream.ts";
+import {createResidenceDressingStream,createResidenceRoomLightSession,residenceDressingRooms,residenceCirculationLightRooms} from "./residence-dressing-stream.ts";
+import {createResidenceRoomLightDeltas} from "./residence-room-light-delta.ts";
 import {residenceDressingRuntime} from "./residence-dressing-runtime.ts";
 import {planGenericHomeDressing} from "./residence-dressing-generic.ts";
 import {visibleForestVerge} from "./forest-verge-presentation.ts";
@@ -218,7 +219,7 @@ import {
   importLegacySiteVisits,
   loadJournal,
   projectSiteVisits,
-  recordSiteVisits,
+  recordAcceptedSiteVisit,
   type CampaignJournal,
 } from "./campaign-journal.ts";
 import { CampaignPanel } from "./campaign-panel.ts";
@@ -548,7 +549,7 @@ let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:nu
   mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];geometry:Geometry;openedRooms:Set<string>;
   hinges:Map<string,{entity:pc.Entity;state:RoomHinge;portal:RoomPartition;width:number}>;
   exteriorHinge?:{entity:pc.Entity;state:RoomHinge;left:number;depth:number;width:number;contact:ReturnType<typeof prepareExteriorLeaf>;frame:LocalRenderFrame};
-  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;dressingStream?:{update:(point:{acrossM:number;inwardM:number;aboveFloorM:number},now:number,admit:boolean,night?:boolean)=>readonly ThemedWorldSource["props"][number][];activeRoom:(point:{acrossM:number;inwardM:number;aboveFloorM:number},night?:boolean)=>string|undefined;lightSwitches:()=>readonly {roomKey:string;label:string;enabled:boolean}[];setRoomLight:(key:string,enabled:boolean)=>boolean;hasEnabledLight:()=>boolean;evidence:()=>unknown};roomLightAccess?:boolean;themedPacket?:ResidencePacket}|undefined;
+  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;dressingStream?:{update:(point:{acrossM:number;inwardM:number;aboveFloorM:number},now:number,admit:boolean,night?:boolean)=>readonly ThemedWorldSource["props"][number][];activeRoom:(point:{acrossM:number;inwardM:number;aboveFloorM:number},night?:boolean)=>string|undefined;lightSwitches:()=>readonly {roomKey:string;label:string;enabled:boolean}[];setRoomLight:(key:string,enabled:boolean)=>boolean;hasEnabledLight:()=>boolean;evidence:()=>unknown};roomLightAccess?:boolean;saveRoomLight?:(key:string,wasEnabled:boolean,enabled:boolean)=>void;themedPacket?:ResidencePacket}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
 let residenceOpenDraw:{key:string;serial:number;id:string;mesh:pc.Mesh;original:Uint32Array;road?:ResidenceRoadDraw;
@@ -2479,6 +2480,8 @@ function switchResidenceRoom(index:number,expectedOpen?:NonNullable<typeof resid
   if(!state||!residenceLightOpen||expectedOpen&&expectedOpen!==residenceOpenDraw||
      expectedRoomKey!==undefined&&expectedRoomKey!==state.roomKey)return false;
   if(!draw!.dressingStream!.setRoomLight(state.roomKey,!state.enabled))return false;
+  // Only the actual accepted switch, never opening the control or streaming.
+  draw!.saveRoomLight?.(state.roomKey,state.enabled,!state.enabled);
   syncResidenceLightControls();return true;
 }
 function syncResidenceLightControls(){
@@ -2694,6 +2697,31 @@ function tryResidenceOpen(){
           layoutFacts:packet.shell.storeys===2&&source.ownerId?{identity:simulation.residentIdentityByCode(source.ownerId)}:undefined,
           inventory:{stamp:installed,complete:true,fixtures:[]}});
     shell.roomLightAccess=access.ok&&access.scope==="camera-only"||Boolean((source.chateauInteriorPilot||source.watchhouseInteriorPilot||source.forgeInteriorPilot)&&residenceOpenDraw.debugOnly);
+    const lightCurrent=()=>{
+      const open=residenceOpenDraw,active=tileCache.get(shell.key);
+      return residenceDraw===shell&&shell.entity.enabled&&shell.roomLightAccess===true&&
+        open?.id===shell.id&&open.key===shell.key&&open.serial===shell.serial&&open.frame===inspection?.frame&&
+        active===owner&&active.entity.enabled&&active.workerSeed===WORLD_SEED&&active.serial===shell.serial;
+    };
+    const lightCirculation=!source.keepInteriorPilot&&!source.watchhouseInteriorPilot&&!source.forgeInteriorPilot&&!source.chateauInteriorPilot;
+    const lightCampaign=campaignIdentity?.seed===WORLD_SEED?campaignIdentity:undefined;
+    const durableLight=lightCampaign&&access.ok&&access.scope==="camera-only"&&!residenceOpenDraw.debugOnly&&lightCirculation
+      ?createResidenceRoomLightDeltas((()=>{try{return globalThis.localStorage;}catch{return undefined;}})(),
+        {campaign:lightCampaign.id,seed:lightCampaign.seed,owner:shell.id}):undefined;
+    if(durableLight)shell.saveRoomLight=(key,wasEnabled,enabled)=>{
+      if(!lightCurrent()||residenceOpenDraw?.debugOnly||campaignIdentity?.id!==lightCampaign!.id||
+        campaignIdentity?.seed!==lightCampaign!.seed)return;
+      const currentAccess=residenceCameraAccess(source);if(!currentAccess.ok||currentAccess.scope!=="camera-only")return;
+      const write=runEvidenceSafeSave(evidenceClock,()=>{
+        // Logical switch may precede admission. Verify the actual native lamp
+        // support only on this explicit action; do not stream the rear room.
+        const room=[...residenceDressingRooms(packet,shell.id),...residenceCirculationLightRooms(packet,shell.id)].find(r=>r.key===key);
+        if(!room||residenceRoomPendant(packet,owner.tile,room,shell.id)?.residenceLight?.roomKey!==key)return "refused";
+        return durableLight.set(key,wasEnabled,enabled,true);
+      });
+      evidenceClock=write.state;
+      if(write.result==="refused")debugLog.record("room-light-save-refused");
+    };
     shell.dressingStream=(source.keepInteriorPilot||source.chateauInteriorPilot)&&residenceOpenDraw.debugOnly?createKeepFloorDressing(packet,owner.tile,source,()=>debugMode.enabled&&residenceOpenDraw?.id===shell.id&&residenceOpenDraw.serial===shell.serial):createResidenceDressingStream(packet,shell.id,generate,d=>{
       const c=d.worldCenter,q=d.worldFront,u=sourceUnitsPerMetreAt(c.z);
       const variant:0|1=d.recipe.condition==="maintained"?0:1;
@@ -2702,13 +2730,8 @@ function tryResidenceOpen(){
         : {family:"residence" as const,kind:d.recipe.key,variant};
       return {id:d.id,art,x:c.x,z:c.z,y:c.y,yaw:Math.atan2(wrapX(q.x-c.x)/u.x,(q.z-c.z)/u.z)};
     },room=>shell.roomLightAccess?residenceRoomPendant(packet,owner.tile,room,shell.id):undefined,false,
-      !source.keepInteriorPilot&&!source.watchhouseInteriorPilot&&!source.forgeInteriorPilot&&!source.chateauInteriorPilot,
-      shell.roomLightAccess?residenceRoomLightSession.bind(shell.id,()=>{
-        const open=residenceOpenDraw,active=tileCache.get(shell.key);
-        return residenceDraw===shell&&shell.entity.enabled&&shell.roomLightAccess===true&&
-          open?.id===shell.id&&open.key===shell.key&&open.serial===shell.serial&&open.frame===inspection?.frame&&
-          active===owner&&active.entity.enabled&&active.workerSeed===WORLD_SEED&&active.serial===shell.serial;
-      }):undefined);
+      lightCirculation,shell.roomLightAccess?residenceRoomLightSession.bind(shell.id,lightCurrent,
+        durableLight?keys=>durableLight.initialOff(keys):undefined):undefined);
     // The player just opened the near native leaf; prewarm only the entrance
     // room while outside, not every rear room. The actual source still obeys
     // the existing inside-only camera/owner admission and draw budget.
@@ -3031,7 +3054,7 @@ function syncSunkenSkirtPresentation(){
       mossCaveMaterial.setParameter("mossStoneOrigin",mossStoneOrigin);
     }
   }
-  if(current?.shell?.parent&&shallowMineLanternMaterial&&current.packet.first.hasMineLanternMaterial){
+  if(current?.shell?.parent&&shallowMineLanternMaterial&&current.themedSection.hasMineLanternMaterial){
     const p=current.shell.getPosition();
     if(mineStoneOrigin[0]!==Math.fround(p.x)||mineStoneOrigin[1]!==Math.fround(p.y)||mineStoneOrigin[2]!==Math.fround(p.z)){
       mineStoneOrigin.set([p.x,p.y,p.z]);shallowMineLanternMaterial.setParameter("mineStoneOrigin",mineStoneOrigin);
@@ -3100,20 +3123,24 @@ function syncCaveDoor(){
     }
     if(performance.now()<nextCaveSectionCheck)return;
     nextCaveSectionCheck=performance.now()+180;
-    let sectionId:string,selected:readonly string[],retryExtension=false;
+    let sectionId:string,selected:readonly string[],retryExtension=false,nativeMineOwner:string|undefined;
     if(d.target.kind==="mine"){
       // The installed grid (not Euclidean room proximity) identifies which
       // section actually owns this floor. The three-link lookahead was
       // committed before the entry opened; moving one room preloads the
       // next window while both contact and visible geometry remain intact.
       const native=d.themedSection.localGround(p.acrossM,p.inwardM,d.target.receipt.interiorId);
-      if(!native||!d.themedSection.loadedSectionIds.includes(native.owner))return;
-      retryExtension=!d.themedSection.extensionId&&d.target.receipt.interiorId===
-        "ADVISOR-0126-ALDERWICK/COUNTRYSIDE/-194/30/0/ENTRANCE"&&native.owner.endsWith("/MINE/WORK")&&performance.now()>=nextMineExtensionProbe;
-      if(native.owner===d.currentSection&&!retryExtension)return;
-      if(retryExtension)nextMineExtensionProbe=performance.now()+2500;
-      sectionId=native.owner;
+      if(!native)return;
+      const expanded=d.themedSection.extensionIds.includes(native.owner);
+      if(!expanded&&!d.themedSection.loadedSectionIds.includes(native.owner))return;
+      nativeMineOwner=native.owner;
+      const work=d.plan.rooms.find(r=>r.id.endsWith("/MINE/WORK"));
+      sectionId=expanded?work?.id??"":native.owner;
       selected=streamedMineSections(d.plan,sectionId);
+      const count=d.themedSection.extensionIds.length;
+      retryExtension=Boolean(work&&sectionId===work.id&&count<2&&selected.length+count+1<=7&&performance.now()>=nextMineExtensionProbe);
+      if(sectionId===d.currentSection&&!retryExtension)return;
+      if(retryExtension)nextMineExtensionProbe=performance.now()+2500;
     }else{
       const neighbours=new Set(nearbyCaveSections(d.plan,d.currentSection));
       const order=d.plan.rooms.filter(r=>neighbours.has(r.id)).map(r=>({id:r.id,dist:Math.hypot(p.acrossM-r.point[0],p.inwardM-r.point[1])}))
@@ -3130,21 +3157,31 @@ function syncCaveDoor(){
     // The old frontier remains a real physical blocker if the budget stalls.
     if(!caveUploadBudget(0))return;
     const next=d.packet.section(selected);
-    if(!next||(retryExtension&&signature===d.sectionSignature&&!next.extensionId)||next.loadedSectionKey!==signature||
+    if(!next||(retryExtension&&signature===d.sectionSignature&&next.extensionIds.length<=d.themedSection.extensionIds.length)||next.loadedSectionKey!==signature||
        !next.contact.ground(view.pose.feet.x,view.pose.feet.z,d.target.receipt.interiorId,view.pose.feet.y+.03))return;
-    if(d.target.kind==="mine"&&(next.localGround(p.acrossM,p.inwardM,d.target.receipt.interiorId)?.owner!==sectionId||
+    if(d.target.kind==="mine"&&(next.localGround(p.acrossM,p.inwardM,d.target.receipt.interiorId)?.owner!==nativeMineOwner||
        !mineStreamFootprintReady(view.pose.feet,INSPECTION_BODY.radiusM,
          (x,z,reach)=>next.contact.ground(x,z,d.target.receipt.interiorId,reach))))return;
     const instance=d.shell?.render?.meshInstances[0],owner=tileCache.get(d.target.key),old=d.mesh;
     if(!instance||!owner||!old)return;
     const bytes=estimateGeometryBytes({mesh:next.geometry});
     if(!caveUploadBudget(bytes))return;
+    // The same existing baked material decodes native expansion fixtures in
+    // every actual seed; no new shader, light or texture resource per mine.
+    let mineMaterial:pc.StandardMaterial|undefined;
+    if(d.target.kind==="mine"&&next.hasMineLanternMaterial){
+      if(!shallowMineLanternMaterial){
+        const baked=material.clone();installMineSurfaceMaterial(baked,d.plan.interiorId);baked.update();shallowMineLanternMaterial=baked;
+      }
+      shallowMineLanternMaterial.setParameter("mineStonePhase",new Float32Array(mineSurfaceSeedPhase(d.plan.interiorId)));
+      mineMaterial=shallowMineLanternMaterial;
+    }else if(d.target.kind==="mine"&&d.themedSection.hasMineLanternMaterial)mineMaterial=material;
     const replacement=makeGeometryMesh(next.geometry);
     if(!replacement)return;
     const delta=bytes-d.sectionBytes;
     // All preconditions are checked above. The single instance mesh and the
     // matching physical/owner roster become current in the same JS turn.
-    instance.mesh=replacement;
+    instance.mesh=replacement;if(mineMaterial)instance.material=mineMaterial;
     d.bytes+=delta;owner.bytes+=delta;cachedGeometryBytes+=delta;
     d.sectionBytes=bytes;d.mesh=replacement;d.contact=next.contact;d.themedSection=next;
     d.currentSection=sectionId;d.sectionSignature=signature;
@@ -3182,7 +3219,6 @@ function syncCaveDoor(){
     // The first expansion is admitted only once real current native terrain
     // indices above all its cells agree. Preserve the original closed WORK
     // face while data is unavailable; retry when the ordinary viewer reaches WORK.
-    let mineExpansion:PreparedMineExtension|undefined;
     const mineRoofFrames=new Map<string,LocalRenderFrame>();
     const nativeRoof=(x:number,z:number)=>{
       const tile=inspectionTile(x,z),row=tile&&tileCache.get(tile.key);
@@ -3190,12 +3226,13 @@ function syncCaveDoor(){
       const index=inspectionDetail?.get(tile.key,row.serial);if(!index)return;
       let f=mineRoofFrames.get(tile.key);if(!f){f=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2);mineRoofFrames.set(tile.key,f);}
       const r=f.sourceToRender(x,z);
-      return index.support(r.x*CANONICAL_METRES_PER_SOURCE_UNIT,r.z*CANONICAL_METRES_PER_SOURCE_UNIT)?.heightM;
+      const h=index.support(r.x*CANONICAL_METRES_PER_SOURCE_UNIT,r.z*CANONICAL_METRES_PER_SOURCE_UNIT);
+      return h?{tileKey:tile.key,serial:row.serial,heightM:h.heightM}:undefined;
     };
     const packet=prepareCaveMouthPacket(owner.tile,source.data,source.topVertices,pending.receipt,plan,view.frame,
       pending.kind,mine?(_plan,ids)=>{
-        if(ids.includes(mine.workChamber)&&!mineExpansion)mineExpansion=prepareFirstMineExtension(WORLD_SEED,pending.receipt,nativeRoof);
-        return buildMineShell(mine,ids,mineExpansion);
+        const admission=ids.includes(mine.workChamber)&&ids.length+1<=7?prepareReciprocalMineExtension(WORLD_SEED,pending.receipt,nativeRoof,ids.length+2<=7):undefined;
+        return buildMineShell(mine,ids,admission);
       }:stair?buildSunkenStairShell:undefined);
     const terrain=(owner.entity.findByName("terrain") as pc.Entity|null)?.render?.meshInstances[0],
       structure=(owner.entity.findByName("structures") as pc.Entity|null)?.render?.meshInstances[0]?.mesh;
@@ -3233,6 +3270,7 @@ function syncCaveDoor(){
         const baked=residenceInteriorMaterial.clone();installMineSurfaceMaterial(baked,d.plan.interiorId);baked.update();
         shallowMineLanternMaterial=baked;
       }
+      shallowMineLanternMaterial.setParameter("mineStonePhase",new Float32Array(mineSurfaceSeedPhase(d.plan.interiorId)));
       caveMaterial=shallowMineLanternMaterial;
     }else if(d.packet.first.hasBakedTorchMaterial){
       // This stock template is created only for the exact admitted pilot.
@@ -5233,23 +5271,30 @@ async function start() {
   // (WP-S010-008-003). It is campaign-scoped, content-addressed and checksummed,
   // so an interrupted write can be completed but a forged or duplicated entry
   // cannot be applied twice.
-  const journalCampaignId = campaignIdentity?.id ?? "no-campaign";
+  const journalCampaign = campaignIdentity?.seed===WORLD_SEED?campaignIdentity:undefined;
+  const journalCampaignId = journalCampaign?.id ?? "no-campaign";
   const journalStorage = (() => {
     try { return globalThis.localStorage ?? undefined; } catch { return undefined; }
   })();
   let loadedVisits: readonly unknown[] = [];
   /** True when every stored event arrived by migration, so rejection can discard it. */
   let journalIsLegacyImport = false;
-  if (journalStorage) {
-    const loaded = loadJournal(journalStorage, journalCampaignId);
+  let journalPendingPromotion=false,journalStorageTrusted=false,journalWritable=false;
+  if (journalStorage&&journalCampaign) {
+    // Load without writing. A pending accepted receipt is promoted only after
+    // native route replay and at the evidence-safe durable boundary.
+    const loaded = loadJournal(journalStorage, journalCampaignId,true);
     if (loaded.journal) {
       campaignJournal = loaded.journal;
-      journalStatus = { saved: true, ...(loaded.recovered ? { recovered: loaded.recovered } : {}) };
+      journalPendingPromotion=loaded.pendingPromotion===true;
+      journalStorageTrusted=!loaded.problem;
+      journalStatus={saved:journalStorageTrusted&&!journalPendingPromotion,
+        ...(loaded.problem?{problem:loaded.problem}:{}),...(loaded.recovered?{recovered:loaded.recovered}:{})};
       // Migrate the pre-journal blob exactly once, so an existing player keeps
       // their journeys instead of silently losing them. It is NOT promoted yet:
       // Simulation must revalidate the replay first, otherwise a fabricated blob
       // would be laundered into authoritative storage.
-      if (campaignJournal.events.length === 0) {
+      if (journalStorageTrusted&&campaignJournal.events.length === 0) {
         try {
           const legacyRaw = journalStorage.getItem(LEGACY_SITE_VISITS_KEY);
           if (legacyRaw && legacyRaw.length <= 24_576) {
@@ -5257,16 +5302,18 @@ async function start() {
             if (imported.imported > 0) {
               campaignJournal = imported.journal;
               journalIsLegacyImport = true;
+              journalStatus={saved:false};
             }
           }
         } catch { /* an unreadable legacy blob is left untouched, never guessed at */ }
       }
       loadedVisits = projectSiteVisits(campaignJournal);
+      journalWritable=journalStorageTrusted&&!journalIsLegacyImport&&!journalPendingPromotion&&loadedVisits.length===0;
     } else {
       journalStatus = { saved: false, problem: loaded.problem };
     }
   } else {
-    journalStatus = { saved: false, problem: "Browser storage is unavailable; this session will not be remembered." };
+    journalStatus={saved:false,problem:"No matching durable campaign is available; this session will not be remembered."};
   }
   // A history that cannot be trusted is reported in the existing alert box, so a
   // rejected or unreadable save never looks like a saved campaign.
@@ -5282,15 +5329,34 @@ async function start() {
    * change again adds nothing, so a reload or a repeat caller cannot move an
    * actor or an item twice. A failed commit is reported, never glossed over.
    */
-  const saveSiteVisits = () => {
-    if (!journalStorage) return;
-    const recorded = recordSiteVisits(campaignJournal, simulation.savedSiteVisitHistory().visits);
-    if (recorded.added === 0 && !journalStatus.problem) return;
-    campaignJournal = recorded.journal;
-    const committed = commitJournal(journalStorage, campaignJournal);
-    journalStatus = committed.ok
-      ? { saved: true }
-      : { saved: false, problem: committed.reason };
+  const commitAcceptedJournal=() => {
+    if(!journalStorage||!journalCampaign||campaignIdentity?.id!==journalCampaign.id||
+      campaignIdentity.seed!==journalCampaign.seed||!journalStorageTrusted)
+      return {saved:false,problem:"No matching writable campaign history is available."};
+    let committed:ReturnType<typeof commitJournal>|undefined;
+    const write=runEvidenceSafeSave(evidenceClock,()=>{
+      committed=commitJournal(journalStorage,campaignJournal);
+      return committed.ok?(committed.unchanged?"unchanged":"saved"):"refused";
+    });
+    evidenceClock=write.state;
+    return write.result==="blocked"?{saved:false,problem:"Evidence-clock changes are session-only."}:
+      committed?.ok?{saved:true}:{saved:false,problem:committed?.ok===false?committed.reason:"The campaign change could not be saved."};
+  };
+  const saveSiteVisits=(code:string,accepted:boolean):string|undefined=>{
+    if(!accepted)return;
+    if(!journalCampaign||!journalWritable||campaignIdentity?.id!==journalCampaign.id||campaignIdentity.seed!==journalCampaign.seed){
+      const problem="The journey is session-only; no matching writable campaign history is available.";
+      journalStatus={saved:false,problem};return problem;
+    }
+    const recorded=recordAcceptedSiteVisit(campaignJournal,journalCampaign,code,simulation.savedSiteVisitHistory(),accepted);
+    if(recorded.skipped){
+      const problem="The journey was accepted but its persistence receipt was rejected.";
+      journalStatus={saved:false,problem};return problem;
+    }
+    if(!recorded.added)return;
+    campaignJournal=recorded.journal;
+    journalStatus=commitAcceptedJournal();
+    if(!journalStatus.saved)return journalStatus.problem??"The journey could not be saved.";
   };
   /**
    * Household belongings live in one validated inventory record. SEED decides
@@ -5776,15 +5842,17 @@ async function start() {
         lastSimulationRealSecond = -1;
         // Only now, after Simulation has revalidated every stored journey, may
         // the history be promoted to durable authority.
-        if (journalStorage && journalIsLegacyImport) {
-          const committed = commitJournal(journalStorage, campaignJournal);
-          if (committed.ok) {
-            journalStatus = { saved: true };
-            try { journalStorage.removeItem(LEGACY_SITE_VISITS_KEY); } catch { /* leave it; harmless */ }
-          } else {
-            journalStatus = { saved: false, problem: committed.reason };
+        if(journalStorageTrusted&&(journalIsLegacyImport||journalPendingPromotion)){
+          journalStatus=commitAcceptedJournal();
+          if(journalStatus.saved){
+            if(journalIsLegacyImport&&journalStorage){
+              // Preserve the existing, verified one-time legacy import protocol.
+              try{journalStorage.removeItem(LEGACY_SITE_VISITS_KEY);}catch{/* leave it; harmless */}
+            }
+            if(journalPendingPromotion)journalStatus={saved:true,recovered:"An interrupted save was completed after native replay."};
           }
         }
+        journalWritable=journalStorageTrusted;
       } else if (campaignJournal.events.length > 0) {
         // Stored history exists but the world refuses it. Do not apply it, do not
         // pretend it was saved, and never repair it into something plausible.
@@ -5808,7 +5876,8 @@ async function start() {
   setSiteVisitAdvisor(async code => {
     const result = await simulation.considerAdvisorSiteVisit(code);
     if (result.started) {
-      saveSiteVisits();
+      const problem=saveSiteVisits(code,result.started);
+      if(problem)result.message+=" "+problem;
       residentPhaseTimings.clearPending();
       residentQueries.clear();
       lastSimulationRealSecond = -1;
@@ -5847,7 +5916,8 @@ async function start() {
   adviseExecutor = async (code, options) => {
     const result = await simulation.considerAdvisorSiteVisit(code, options);
     if (result.started) {
-      saveSiteVisits();
+      const problem=saveSiteVisits(code,result.started);
+      if(problem)result.message+=" "+problem;
       residentPhaseTimings.clearPending();
       residentQueries.clear();
       lastSimulationRealSecond = -1;

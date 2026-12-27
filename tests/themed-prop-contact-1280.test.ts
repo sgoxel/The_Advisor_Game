@@ -23,5 +23,13 @@ for(const variant of [0,1] as const){
 }
 test('neighbor market, residence and POI meshes remain byte-exact',()=>{const rows:[ThemedArtKey,string][]=[
  [{family:'market',kind:'striped-awning',variant:0},'bfe47e15c4da9b063dea124f8b1778527dbf68f334f5e163c887958170d8ac89'],[{family:'market',kind:'striped-awning',variant:1},'cc60b63c4e40ce3007e13cada60c79195f2906fc9c13a8159fca62f6fa66757c'],
- [{family:'residence',kind:'food-hutch',variant:0},'c08ad09e03d29aa58279bcf63f2fff9be1eeb98ec6233bc0642922a33ad3f8f5'],[{family:'residence',kind:'food-hutch',variant:1},'6efbcf9b41bd9186b3c089cd4eee989f155191be8662e2e5d006f0661b3cb39e'],
  [{family:'poi',kind:'hanging-lantern',variant:0},'bb1883cd70935c0893b4a0a6056d917fcc9dbcd26ce62e6b0d0cccc14f1311d0'],[{family:'poi',kind:'hanging-lantern',variant:1},'e6160bfc5d6bcaf8e4fc041a2ddde89379ce3c0be5a29e820aac2cb435993845']];for(const [key,h] of rows)assert.equal(createHash('sha256').update(JSON.stringify(themedArtGeometry(key))).digest('hex'),h);});
+
+// #1224 intentionally appends two ceramic objects in this existing host;
+// retain the exact original hutch mesh as an independently pinned prefix.
+test('both stock food-hutch meshes remain byte-exact prefixes',()=>{
+ const hashes=['c08ad09e03d29aa58279bcf63f2fff9be1eeb98ec6233bc0642922a33ad3f8f5','6efbcf9b41bd9186b3c089cd4eee989f155191be8662e2e5d006f0661b3cb39e'];
+ for(const variant of [0,1] as const){const a=themedArtGeometry({family:'residence',kind:'food-hutch',variant})!;
+ const n=240*3,prefix={positions:a.positions.slice(0,n*3),normals:a.normals.slice(0,n*3),colors:a.colors.slice(0,n*4),uvs:a.uvs.slice(0,n*2),triangles:240,sizeM:a.sizeM};
+ assert.equal(createHash('sha256').update(JSON.stringify(prefix)).digest('hex'),hashes[variant]);assert.equal(a.triangles,324);}
+});
