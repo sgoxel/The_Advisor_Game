@@ -49,6 +49,8 @@ import { assetFor, type AssetMesh } from "./asset-meshes.ts";
 import { WORLD_METAL, WORLD_SURFACE, type WorldMaterialAlpha } from "./world-metal.ts";
 
 type Point = [number, number, number];
+// A native doorway trim owns only the front part of one aperture reveal.
+type ApertureRevealCut = Readonly<{side:-1|0|1;bottom:number;top:number;depth:number}>;
 type RGB = readonly [number, number, number, WorldMaterialAlpha?];
 const color = (r: number, g: number, b: number): RGB => [r, g, b];
 const exposed = (r:number, g:number, b:number, metal:"iron"|"brass"="iron"):RGB => [r,g,b,WORLD_METAL[metal]];
@@ -102,12 +104,33 @@ class Builder {
     this.triangleGradient(a, b, c, tintA, tintB, tintC);
     this.triangleGradient(a, c, d, tintA, tintC, tintD);
   }
-  boxYaw(x: number, y: number, z: number, w: number, h: number, d: number, yaw: number, tint: RGB) {
+  boxYaw(x: number, y: number, z: number, w: number, h: number, d: number, yaw: number, tint: RGB, revealCut?: ApertureRevealCut) {
     const cos = Math.cos(yaw), sin = Math.sin(yaw), top = y + h,
       at = (lx: number, lz: number, yy: number): Point => [x + lx * cos + lz * sin, yy, z - lx * sin + lz * cos],
       a = at(-w / 2, -d / 2, y), b = at(w / 2, -d / 2, y), c = at(w / 2, d / 2, y), d0 = at(-w / 2, d / 2, y),
       A = at(-w / 2, -d / 2, top), B = at(w / 2, -d / 2, top), C = at(w / 2, d / 2, top), D = at(-w / 2, d / 2, top);
-    this.quad(a, A, B, b, tint); this.quad(b, B, C, c, tint); this.quad(c, C, D, d0, tint); this.quad(d0, D, A, a, tint); this.quad(A, D, C, B, tint);
+    // Stock boxes stay on their original exact fast path.
+    if(!revealCut){
+      this.quad(a, A, B, b, tint); this.quad(b, B, C, c, tint); this.quad(c, C, D, d0, tint); this.quad(d0, D, A, a, tint); this.quad(A, D, C, B, tint);return;
+    }
+    const reveal=(side:-1|1,a:Point,A:Point,B:Point,b:Point)=>{
+      const cut=revealCut,lo=cut?Math.max(y,cut.bottom):y,hi=cut?Math.min(top,cut.top):top;
+      if(!cut||(cut.side!==0&&cut.side!==side)||!(hi>lo&&cut.depth>0&&cut.depth<d)){
+        this.quad(a,A,B,b,tint);return;
+      }
+      // Subtract the actual mounted trim rectangle on this one vertical
+      // plane. The wood already owns the removed contact, all exposed wall
+      // depths and elevations remain physical. No offset or extra draw.
+      const face=(z0:number,z1:number,y0:number,y1:number)=>{
+        if(!(z1>z0&&y1>y0))return;
+        const xx=side*w*.5,first=side===1?z0:z1,last=side===1?z1:z0;
+        this.quad(at(xx,first,y0),at(xx,first,y1),at(xx,last,y1),at(xx,last,y0),tint);
+      };
+      face(-d*.5,d*.5,y,lo);
+      face(-d*.5,d*.5,hi,top);
+      face(-d*.5,d*.5-cut.depth,lo,hi);
+    };
+    this.quad(a, A, B, b, tint); reveal(1,b,B,C,c); this.quad(c, C, D, d0, tint); reveal(-1,d0,D,A,a); this.quad(A, D, C, B, tint);
   }
   cone(x: number, y: number, z: number, radius: number, h: number, tint: RGB, sides = 6) {
     for (let index = 0; index < sides; index++) {
@@ -246,7 +269,7 @@ function pyramidRoofYaw(builder: Builder, x: number, y: number, z: number, width
   }
 }
 
-function addServiceGeometry(structures: Builder, detail: Builder, service: string | undefined, x: number, y: number, z: number, width: number, depth: number, yaw: number, close = false, hasMarketPlatform = false, farmDoor?:Readonly<{across:number;width:number;height:number;wallYaw:number;halfWidthM:number;halfDepthM:number}>,watchDoor?:Readonly<{across:number;width:number;height:number}>,forgeDoor?:Readonly<{across:number;width:number;height:number}>) {
+function addServiceGeometry(structures: Builder, detail: Builder, service: string | undefined, x: number, y: number, z: number, width: number, depth: number, yaw: number, close = false, hasMarketPlatform = false, farmDoor?:Readonly<{across:number;width:number;height:number;wallYaw:number;halfWidthM:number;halfDepthM:number}>,watchDoor?:Readonly<{across:number;width:number;height:number}>,forgeDoor?:Readonly<{across:number;width:number;height:number}>,butcherDoor?:Readonly<{across:number;width:number;height:number}>) {
   const timber = color(82, 60, 40), plaster = color(201, 183, 143), stone = color(154, 153, 136), roof = color(103, 67, 49), dark = color(75, 72, 64);
   if (service === "market" || service === "merchant") {
     if (!hasMarketPlatform) structures.boxYaw(x, y + .02, z, width, .16, depth, yaw, color(154, 132, 83));
@@ -328,7 +351,21 @@ function addServiceGeometry(structures: Builder, detail: Builder, service: strin
     return;
   }
   if (service === "butcher") {
-    structures.boxYaw(x, y - .05, z, width, 4.15, depth, yaw, plaster);
+    if(butcherDoor){
+      const t=RESIDENCE_OUTER_THICKNESS_M,H=4.15,g=butcherDoor.width,a=butcherDoor.across,doorH=butcherDoor.height,front=depth*.5;
+      const shell=(lx:number,lz:number,w:number,h:number,d:number,bottom=y-.05)=>{
+        const p=offsetLocal(x,z,yaw,lx,lz);structures.boxYaw(p.x,bottom,p.z,w,h,d,yaw,authoredSurface(plaster,"plaster"));
+      };
+      shell(0,-front+t*.5,width,H,t);
+      for(const side of [-1,1])shell(side*(width*.5-t*.5),0,t,H,depth-2*t);
+      const left=a-g*.5,right=a+g*.5;
+      shell((-width*.5+left)*.5,front-t*.5,left+width*.5,H,t);
+      shell((width*.5+right)*.5,front-t*.5,width*.5-right,H,t);
+      shell(a,front-t*.5,g,H-doorH-.05,t,y+doorH);
+      const extension=.34-t;
+      for(const side of [-1,1])shell(a+side*(g*.5+.045),front-t-extension*.5,.09,doorH,extension);
+      shell(a,front-t-extension*.5,g,.10,extension,y+doorH);
+    }else structures.boxYaw(x, y - .05, z, width, 4.15, depth, yaw, plaster);
     structures.boxYaw(x, y + BUTCHER_ROOF.bottomM, z, width * BUTCHER_ROOF.footprintScale, BUTCHER_ROOF.thicknessM, depth * BUTCHER_ROOF.footprintScale, yaw, roof);
     const awning = offsetLocal(x, z, yaw, 0, depth * .56);
     detail.boxYaw(awning.x, y + 2.45, awning.z, width * .72, .16, 2.2, yaw, authoredSurface(color(153, 83, 59), "cloth"));
@@ -1684,21 +1721,24 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       // preserve the wall/roof silhouette, owned position and Simulation.
       const gap = residenceEntranceWidthM(width,depth,feature.house), height = Math.min(2.2, bodyHeight - .3),
         thickness = RESIDENCE_OUTER_THICKNESS_M, sideWidth = (width - gap) / 2;
-      const shell = (lx: number, lz: number, w: number, h: number, d: number, bottom = y - .05) => {
+      const jambWidth=.09,jambTop=.07,jambDepth=.085,jambOutset=.015;
+      const jambReveal=(side:-1|0|1):ApertureRevealCut=>({side,bottom:y,top:y+height+jambTop,depth:jambDepth*.5-jambOutset});
+      const shell = (lx: number, lz: number, w: number, h: number, d: number, bottom = y - .05, revealCut?:ApertureRevealCut) => {
         const p = offsetLocal(x, z, yaw, lx, lz);
-        structures.boxYaw(p.x, bottom, p.z, w, h, d, yaw, authoredSurface(wall,"plaster"));
+        structures.boxYaw(p.x, bottom, p.z, w, h, d, yaw, authoredSurface(wall,"plaster"), revealCut);
       };
       if(windowWalls){
         const wood=authoredSurface(color(98,71,52),"wood");
         for(const surface of windowWalls){
           if(partialUpperLeft&&surface.side!==3)continue;
           const angle=yaw+surface.yaw;
-          const rect=(target:Builder,span:number,bottom:number,normal:number,w:number,h:number,d:number,tint:RGB)=>{
+          const rect=(target:Builder,span:number,bottom:number,normal:number,w:number,h:number,d:number,tint:RGB,revealCut?:ApertureRevealCut)=>{
             const p=offsetLocal(x,z,angle,span,normal);
-            target.boxYaw(p.x,y+bottom,p.z,w,h,d,angle,tint);
+            target.boxYaw(p.x,y+bottom,p.z,w,h,d,angle,tint,revealCut);
           };
           for(const r of surface.bands)
-            rect(structures,(r.left+r.right)*.5,r.bottom,surface.outer-thickness*.5,r.right-r.left,r.top-r.bottom,thickness,authoredSurface(wall,"plaster"));
+            rect(structures,(r.left+r.right)*.5,r.bottom,surface.outer-thickness*.5,r.right-r.left,r.top-r.bottom,thickness,authoredSurface(wall,"plaster"),
+              surface.side===0?(Math.abs(r.right+gap*.5)<1e-8?jambReveal(1):Math.abs(r.left-gap*.5)<1e-8?jambReveal(-1):undefined):undefined);
           for(const r of surface.windows){
             const centre=(r.left+r.right)*.5,w=r.right-r.left,h=r.top-r.bottom,frame=.045;
             const pane=surface.outer-thickness*.58;
@@ -1717,9 +1757,9 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
           // Front/rear slabs own the 30cm corners; side slabs meet their inner edges.
           if(!windowWalls||side!==-1)shell(side * (width / 2 - thickness / 2), 0, thickness, bodyHeight, depth-2*thickness);
           shell(side * (gap / 2 + sideWidth / 2), depth / 2 - thickness / 2,
-            sideWidth, bodyHeight, thickness);
+            sideWidth, bodyHeight, thickness,y-.05,jambReveal(side===-1?1:-1));
         }
-        shell(0, depth / 2 - thickness / 2, gap, bodyHeight - height, thickness, y + height);
+        shell(0, depth / 2 - thickness / 2, gap, bodyHeight - height, thickness, y + height, jambReveal(0));
       }
       // Keep the leaf recessed so the front-wall resident station remains
       // visible. Fit the closed leaf to the reveal (rather than undersizing
@@ -1731,8 +1771,8 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       closedResidenceLeaf?.([closedLeafStart, detail.i.length]);
       const extension = recess - thickness;
       for (const side of [-1, 1]) {
-        const jamb = offsetLocal(x, z, yaw, side * (gap / 2 + .045), front + .015);
-        detail.boxYaw(jamb.x, y, jamb.z, .09, height + .07, .085, yaw, authoredSurface(color(107,75,49),"wood"));
+        const jamb = offsetLocal(x, z, yaw, side * (gap / 2 + jambWidth*.5), front + jambOutset);
+        detail.boxYaw(jamb.x, y, jamb.z, jambWidth, height + jambTop, jambDepth, yaw, authoredSurface(color(107,75,49),"wood"));
         shell(side * (gap / 2 + .045), front - thickness - extension / 2,
           .09, height, extension);
       }
@@ -1877,7 +1917,8 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
     const barn=residence&&farmFrame?{...farmFrame,width:residence.openingWidthM,height:residence.openingHeightM}:undefined;
     const watch=residence?.watchhouseInteriorPilot?{across:residence.entranceAcrossM!,width:residence.openingWidthM,height:residence.openingHeightM}:undefined;
     const forge=residence?.forgeInteriorPilot?{across:residence.entranceAcrossM!,width:residence.openingWidthM,height:residence.openingHeightM}:undefined;
-    addServiceGeometry(structures, detail, feature.service, x, y, z, width, depth, yaw, close, hasMarketPlatform,barn,watch,forge);
+    const butcher=residence?.butcherInteriorPilot?{across:residence.entranceAcrossM!,width:residence.openingWidthM,height:residence.openingHeightM}:undefined;
+    addServiceGeometry(structures, detail, feature.service, x, y, z, width, depth, yaw, close, hasMarketPlatform,barn,watch,forge,butcher);
     if(watch){
       const front=watchhouseFront(watch.across),t=RESIDENCE_OUTER_THICKNESS_M,normal=depth*.5-t*.58,wood=authoredSurface(color(98,71,52),"wood");
       for(const r of front?.windows??[]){
@@ -1891,7 +1932,7 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       }
     }
     const entrance = feature.serviceEntrance;
-    const serviceDoor=barn??watch??forge;if(serviceDoor){
+    const serviceDoor=barn??watch??forge??butcher;if(serviceDoor){
       const wallYaw=yaw+(barn?.wallYaw??0),front=barn?.halfDepthM??depth*.5,back=front-.34,p=offsetLocal(x,z,wallYaw,serviceDoor.across,back),start=detail.i.length;
       detail.boxYaw(p.x,y-.075,p.z,serviceDoor.width+.04,serviceDoor.height+.095,.07,wallYaw,authoredSurface(color(81,53,36),"doorWood"));
       closedResidenceLeaf?.([start,detail.i.length]);

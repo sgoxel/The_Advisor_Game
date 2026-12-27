@@ -1,6 +1,6 @@
 /** Offline exact-build worker certificate; no manual datum. */
 export const atlasProof = Object.freeze({
-  "baseline": "30b193c84b9d04ba76d8d12001548683d248a02d",
+  "baseline": "547c8ac4bd774b6ff07a63e464a91c195d0a2d33",
   "seed": "ADVISOR-0126-ALDERWICK",
   "generation": "v5",
   "cliffId": "ADVISOR-0126-ALDERWICK/COUNTRYSIDE/-192/43/0",

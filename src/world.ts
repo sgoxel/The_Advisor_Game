@@ -1,6 +1,9 @@
+import {frontDoorReservedAcross,frontBenchAcrossCandidates,FRONT_BENCH_WIDTH_M,FRONT_BENCH_DEPTH_M} from "./front-yard-door-clearance.ts";
 import { gateToLocal, SETTLEMENT_GATE_WIDTH_M, settlementGateWallLayout, type GateWallTerminal } from "./settlement-gate-geometry.ts";
 import { mainStreetLampAnchors } from "./street-lighting.ts";
 import { serviceEntranceOnFacade, type ServiceEntrance } from "./settlement-service-entrance.ts";
+import { lampEntranceRectBlocked, lampDoorLandingBlocked, lampGateCorridorBlocked } from "./streetlamp-entrance-clearance.ts";
+import { residenceEntranceWidthM } from "./residence-dimensions.ts";
 import { roadWidthM } from "./road-dimensions.ts";
 export * from "./world-core.ts";
 import { buildingName, familyName, gateName, streetNames, wallName, type BuildingKind } from "./names.ts";
@@ -405,6 +408,79 @@ export function settlementFrontDoorWalkway(
     yawRad: Math.atan2(ux, uz), length: metresToSource(lengthM) };
 }
 
+/** Shared real facade/path derivation: emission and lamp clearance cannot diverge. */
+function settlementPlotFacade(plan:SettlementExteriorPlan,plot:SettlementPlotPlan,point:{x:number;z:number}){
+  const kind: MorphologyKind = plot.kind === "house" ? "residence" : plot.kind === "service" ? "service" : plot.kind,
+    street = settlementStreetAt(plan, point.x, point.z), dx = street ? wrapSourceX(street.x - point.x) : 0, dz = street ? street.z - point.z : 0,
+      distance = Math.hypot(dx, dz),
+      // Open trading areas have no solid facade to receive a door.
+      serviceEntry = kind === "service" && plot.service !== "market" && plot.service !== "merchant"
+        ? serviceEntranceOnFacade(point, plot, street, plot.service) : null,
+      // The door sits on the front wall (half the depth towards the street), never inside the footprint.
+      edgeOffset = Math.min(distance * .9, plot.kind === "field" ? Math.max(metresToSource(2), Math.min(plot.width, plot.depth) * .42) : plot.depth * .5),
+      door = plot.kind === "house" ? settlementFrontWallDoor(point, plot)
+        : serviceEntry ? serviceEntry.door : street && distance > 0 ? { x: wrapSourceX(point.x + dx / distance * edgeOffset), z: point.z + dz / distance * edgeOffset } : point;
+  return {kind,street,dx,dz,distance,edgeOffset,door,serviceEntry};
+}
+function settlementPlotApproach(plan:SettlementExteriorPlan,plot:SettlementPlotPlan,facade:ReturnType<typeof settlementPlotFacade>){
+ const {kind,street,dx,dz,distance,edgeOffset,door,serviceEntry}=facade;
+    // The home path starts at the real front-wall door, not a nearest-road
+    // ray from the house centre. Reject perpendicular/rear streets at junctions.
+    const houseApproach = kind === "residence"
+      ? settlementFrontDoorWalkway(door, plot.yawRad, settlementStreetAt(plan, door.x, door.z)) : null;
+    const pathLength = street ? distance - edgeOffset - street.width * .5 : 0;
+    const serviceApproach = serviceEntry && street
+      ? settlementFrontDoorWalkway(door, plot.yawRad + serviceEntry.entrance.wallYaw, street) : null;
+    const ordinaryApproach = !serviceEntry && kind !== "residence" && street && distance > 0 &&
+      pathLength > metresToSource(1.2) && pathLength < metresToSource(40)
+      ? { x: wrapSourceX(door.x + dx / distance * pathLength * .5),
+        z: door.z + dz / distance * pathLength * .5,
+        yawRad: Math.atan2(dx, dz), length: pathLength } : null;
+    const approach = houseApproach ?? serviceApproach ?? ordinaryApproach;
+ return {approach,serviceApproach};
+}
+type LampEntranceReservation={plot:SettlementPlotPlan;facade:ReturnType<typeof settlementPlotFacade>;approach:ReturnType<typeof settlementPlotApproach>["approach"]};
+/** A bounded lot query per lamp anchor, including displaced guard homes.
+ * 40m maximum native path + 5m maximum home half-depth + 6m candidate
+ * fallback + generous margin for nominal-depth shifts and lamp offsets. */
+function lampEntranceReservations(place:Place,plan:SettlementExteriorPlan,resolution:ResolvedSettlement,candidates:readonly {x:number;z:number}[],cached:Map<string,LampEntranceReservation>){
+ const result:LampEntranceReservation[]=[];
+ const add=(plot:SettlementPlotPlan,point:{x:number;z:number})=>{
+   let entry=cached.get(plot.id);
+   if(!entry){
+     const facade=settlementPlotFacade(plan,plot,point),{approach}=settlementPlotApproach(plan,plot,facade);
+     entry={plot,facade,approach};cached.set(plot.id,entry);
+   }
+   result.push(entry);
+ };
+ // Static service/keep paths are authored by the same bounded plan, not
+ // inferred from an arbitrary road. Open trading plots retain their real path.
+ for(const plot of plan.plots){
+   if(plot.kind!=="service"&&plot.kind!=="keep")continue;
+   const point=resolution.staticAnchors.get(plot.id);if(point)add(plot,point);
+ }
+ const origin=candidates[0];if(!origin)return result;
+ const metric=sourceUnitsPerMetreAt(origin.z),reach=64,
+   dx=candidates.map(p=>wrapSourceX(p.x-origin.x)),zs=candidates.map(p=>p.z),
+   indices=new Set(settlementHomeIndicesNear(place,origin.x+Math.min(...dx)-reach*metric.x,
+     origin.x+Math.max(...dx)+reach*metric.x,Math.min(...zs)-reach*metric.z,Math.max(...zs)+reach*metric.z));
+ for(let i=6;i<6+guardHomeCount(plan);i++)indices.add(i);
+ for(const index of indices){
+   const plot=resolveHome(place,plan,resolution,index),home=resolution.homes.get(plot.id);
+   if(home)add(plot,home);
+ }
+ return result;
+}
+function lampEntranceBlocked(point:{x:number;z:number},entry:LampEntranceReservation){
+ const {plot,facade,approach}=entry;
+ if(approach&&lampEntranceRectBlocked(point,approach,1.2,approach.length/metresToSource(1)))return true;
+ if(facade.kind==="residence"&&plot.widthM!==undefined&&plot.depthM!==undefined)
+   return lampDoorLandingBlocked(point,facade.door,plot.yawRad,residenceEntranceWidthM(plot.widthM,plot.depthM,plot.house));
+ if(facade.serviceEntry)
+   return lampDoorLandingBlocked(point,facade.door,plot.yawRad+facade.serviceEntry.entrance.wallYaw,facade.serviceEntry.entrance.width);
+ return false;
+}
+
 /** Resolve one canonical home against the same legal lot and street frontage as
  * the rendered building. Unlike candidate[0], this may be absent or shifted. */
 export function resolvedSettlementHomeDoorFor(place: Place, index: number): { x: number; z: number } | undefined {
@@ -456,36 +532,15 @@ export function featuresFor(tile: Tile, includeFpsHomes = false): MorphologyFeat
     features.push({ kind, x, z, y: surface.groundHeight, variant, code: `${WORLD_SEED}/${GENERATOR_VERSION}/F/${id}`, ...metadata });
   };
   const emitPlot = (place: Place, plan: SettlementExteriorPlan, plot: SettlementPlotPlan, point: { x: number; z: number }, homeIndex?: number, fpsSupplement?: true) => {
-    const kind: MorphologyKind = plot.kind === "house" ? "residence" : plot.kind === "service" ? "service" : plot.kind,
-      shop = homeIndex === undefined ? undefined : settlementShopFor(place, homeIndex),
-      street = settlementStreetAt(plan, point.x, point.z), dx = street ? wrapSourceX(street.x - point.x) : 0, dz = street ? street.z - point.z : 0,
-      distance = Math.hypot(dx, dz),
-      // Open trading areas have no solid facade to receive a door.
-      serviceEntry = kind === "service" && plot.service !== "market" && plot.service !== "merchant"
-        ? serviceEntranceOnFacade(point, plot, street, plot.service) : null,
-      // The door sits on the front wall (half the depth towards the street), never inside the footprint.
-      edgeOffset = Math.min(distance * .9, plot.kind === "field" ? Math.max(metresToSource(2), Math.min(plot.width, plot.depth) * .42) : plot.depth * .5),
-      door = plot.kind === "house" ? settlementFrontWallDoor(point, plot)
-        : serviceEntry ? serviceEntry.door : street && distance > 0 ? { x: wrapSourceX(point.x + dx / distance * edgeOffset), z: point.z + dz / distance * edgeOffset } : point;
+    const {kind,street,dx,dz,distance,edgeOffset,door,serviceEntry}=settlementPlotFacade(plan,plot,point),
+      shop = homeIndex === undefined ? undefined : settlementShopFor(place, homeIndex);
     const owner = plot.ownerId ? familyName(plot.ownerId, place.continent) : undefined,
       buildingKind = (plot.kind === "service" ? plot.service : plot.kind === "park" ? plot.park : plot.kind) as BuildingKind,
       name = buildingName(shop ?? buildingKind, plot.id, place.name, place.continent, owner, place.kind === "city"),
       label = shop ? (shop === "cafe" ? "Café" : "Restaurant") : plot.service || plot.park || plot.house?.houseType || plot.kind;
     add(kind, point.x, point.z, digest(`${plot.id}/FEATURE`), `${place.id}/${plot.id}`, { name, shop, service: plot.service, ownerId: plot.ownerId, capacity: plot.capacity, residents: plot.residents, label, entranceX: door.x, entranceZ: door.z, ...(serviceEntry ? { serviceEntrance: serviceEntry.entrance } : {}), yawRad: plot.yawRad, footprintWidth: plot.width, footprintDepth: plot.depth, widthM: plot.widthM, depthM: plot.depthM, parkShape: plot.parkShape, house: plot.house, fieldForm: plot.fieldForm, ...(fpsSupplement ? {fpsSupplement} : {}), urban: place.kind === "city" && kind === "residence" });
     if (fpsSupplement) return;
-    // The home path starts at the real front-wall door, not a nearest-road
-    // ray from the house centre. Reject perpendicular/rear streets at junctions.
-    const houseApproach = kind === "residence"
-      ? settlementFrontDoorWalkway(door, plot.yawRad, settlementStreetAt(plan, door.x, door.z)) : null;
-    const pathLength = street ? distance - edgeOffset - street.width * .5 : 0;
-    const serviceApproach = serviceEntry && street
-      ? settlementFrontDoorWalkway(door, plot.yawRad + serviceEntry.entrance.wallYaw, street) : null;
-    const ordinaryApproach = !serviceEntry && kind !== "residence" && street && distance > 0 &&
-      pathLength > metresToSource(1.2) && pathLength < metresToSource(40)
-      ? { x: wrapSourceX(door.x + dx / distance * pathLength * .5),
-        z: door.z + dz / distance * pathLength * .5,
-        yawRad: Math.atan2(dx, dz), length: pathLength } : null;
-    const approach = houseApproach ?? serviceApproach ?? ordinaryApproach;
+    const {approach,serviceApproach}=settlementPlotApproach(plan,plot,{kind,street,dx,dz,distance,edgeOffset,door,serviceEntry});
     if ((kind === "residence" || kind === "service" || kind === "keep") && approach)
       add("path", approach.x, approach.z, digest(`${plot.id}/PATH`), `${place.id}/path/${plot.id}`,
         { ownerId: plot.ownerId, label: "Access path", yawRad: approach.yawRad,
@@ -528,28 +583,74 @@ export function featuresFor(tile: Tile, includeFpsHomes = false): MorphologyFeat
         const w = plot.widthM, d = plot.depthM, metric = sourceUnitsPerMetreAt(home.z), c = Math.cos(plot.yawRad), s = Math.sin(plot.yawRad),
           toSource = (lx: number, lz: number) => ({ x: wrapSourceX(home.x + (lx * c + lz * s) * metric.x), z: home.z + (-lx * s + lz * c) * metric.z }),
           slots = YARD_SLOTS[yardPlace.kind === "city" ? "city" : "village"];
-        const tryPlace = (slot: "front" | "side" | "back") => {
+        const planSlot = (slot: "front" | "side" | "back") => {
           const [chance, kinds] = slots[slot], roll = (digest(`${plot.id}/YARD/${slot}`) % 10_000) / 10_000;
           if (roll >= chance || (slot === "front" && shop)) return;
           let pickRoll = (digest(`${plot.id}/YARD/${slot}/KIND`) % 10_000) / 10_000, kind = kinds[kinds.length - 1][0];
           for (const [candidate, weight] of kinds) { if (pickRoll < weight) { kind = candidate; break; } pickRoll -= weight; }
           const [pw, pd] = YARD_PROP_SIZES[kind], gap = .45;
-          // Local placement in the house frame (+z = towards the street) and the object's own turn.
           const along = (digest(`${plot.id}/YARD/${slot}/ALONG`) % 1000) / 1000 - .5,
             [lx, lz, turn] = slot === "front" ? [(along < 0 ? -1 : 1) * (w / 2 - pw / 2 - .3), d / 2 + pd / 2 + .35, 0]
               : slot === "side" ? [w / 2 + pd / 2 + gap, along * Math.max(0, d - pw), Math.PI / 2]
-                : [along * Math.max(0, w - pw), -(d / 2 + pd / 2 + gap + .4), 0],
-            cos = Math.cos(turn), sin = Math.sin(turn),
-            corners = [[0, 0], [-pw / 2, -pd / 2], [pw / 2, -pd / 2], [pw / 2, pd / 2], [-pw / 2, pd / 2]].map(([a, b]) => toSource(lx + a * cos + b * sin, lz - a * sin + b * cos));
-          for (const p of corners) {
-            const street = settlementStreetAt(yardPlan, p.x, p.z);
-            if (street && street.distance < street.width * .5 + metresToSource(PAVEMENT_WIDTH_M + .3)) return;
-            if (inPark(p.x, p.z, .3) || onStaticPlot(p.x, p.z, .3) || homeFootprintHit(yardPlace, yardPlan, resolution, p.x, p.z, .25) || nearGate(p.x, p.z, metresToSource(8))) return;
-          }
-          const centre = corners[0], id = `${yardPlace.id}/yard/${plot.id}/${slot}`;
-          add("yard-prop", centre.x, centre.z, digest(id), id, { label: kind, name: YARD_PROP_NAMES[kind], ownerId: plot.ownerId, yawRad: plot.yawRad + turn, widthM: pw, depthM: pd });
+                : [along * Math.max(0, w - pw), -(d / 2 + pd / 2 + gap + .4), 0];
+          return {slot,kind,pw,pd,lx,lz,turn};
         };
-        tryPlace("front"); tryPlace("side"); tryPlace("back");
+        type Yard=NonNullable<ReturnType<typeof planSlot>>;
+        const placement=(q:Yard)=>{
+          const {lx,lz,pw,pd,turn}=q,cos=Math.cos(turn),sin=Math.sin(turn),
+            corners=[[0,0],[-pw/2,-pd/2],[pw/2,-pd/2],[pw/2,pd/2],[-pw/2,pd/2]]
+              .map(([a,b])=>toSource(lx+a*cos+b*sin,lz-a*sin+b*cos));
+          for(const p of corners){
+            const street=settlementStreetAt(yardPlan,p.x,p.z);
+            if(street&&street.distance<street.width*.5+metresToSource(PAVEMENT_WIDTH_M+.3))return;
+            if(inPark(p.x,p.z,.3)||onStaticPlot(p.x,p.z,.3)||homeFootprintHit(yardPlace,yardPlan,resolution,p.x,p.z,.25)||nearGate(p.x,p.z,metresToSource(8)))return;
+          }
+          return {q,corners};
+        };
+        const side=planSlot("side"),back=planSlot("back"),plannedPeers=[side&&placement(side),back&&placement(back)].filter(r=>r!==undefined);
+        const front=planSlot("front");
+        let chosenFront:ReturnType<typeof placement>;
+        if(front&&front.kind==="door-bench"){
+          // Exact native house door and its real path, not permission/debug state.
+          const door=settlementFrontWallDoor(home,plot),path=settlementFrontDoorWalkway(door,plot.yawRad,settlementStreetAt(yardPlan,door.x,door.z)),
+            local=(p:{x:number;z:number})=>{const dx=wrapSourceX(p.x-door.x)/metric.x,dz=(p.z-door.z)/metric.z;return {across:dx*c-dz*s,outside:dx*s+dz*c};},
+            approach=path?local({x:path.x,z:path.z}):undefined,
+            route=frontDoorReservedAcross(w,d,plot.house,FRONT_BENCH_DEPTH_M,front.lz-d/2,approach?{across:approach.across*2,outside:approach.outside*2}:undefined);
+          for(const lx of frontBenchAcrossCandidates(front.lx,FRONT_BENCH_WIDTH_M/2,route)){
+            // Keep a bounded facade-adjacent location and both exact original
+            // side/back props. Do not create a new obstruction to another home.
+            if(Math.abs(lx)+FRONT_BENCH_WIDTH_M/2>w/2+.85)continue;
+            const q={...front,lx},candidate=placement(q);if(!candidate)continue;
+            if(plannedPeers.some(({q:r})=>{
+              const hx=Math.abs(Math.cos(r.turn))*r.pw/2+Math.abs(Math.sin(r.turn))*r.pd/2,
+                hz=Math.abs(Math.sin(r.turn))*r.pw/2+Math.abs(Math.cos(r.turn))*r.pd/2;
+              return Math.abs(lx-r.lx)<FRONT_BENCH_WIDTH_M/2+hx+.1&&Math.abs(q.lz-r.lz)<FRONT_BENCH_DEPTH_M/2+hz+.1;
+            }))continue;
+            const centre=candidate.corners[0],anchor=finalSurfaceAt(centre.x,centre.z);
+            if(!anchor.walkable||anchor.water.kind!=="none"||candidate.corners.some(p=>{const v=finalSurfaceAt(p.x,p.z);return !v.walkable||v.water.kind!=="none"||Math.abs(v.groundHeight-anchor.groundHeight)>.12;}))continue;
+            // A nearby canonical home's own door corridor must remain free.
+            const scale=sourceUnitsPerMetreAt(centre.z),rx=16*scale.x,rz=16*scale.z,indices=settlementHomeIndicesNear(yardPlace,centre.x-rx,centre.x+rx,centre.z-rz,centre.z+rz);
+            let foreign=false;
+            for(const index of indices){const peer=resolveHome(yardPlace,yardPlan,resolution,index),at=resolution.homes.get(peer.id);
+              if(!at||peer.id===plot.id||peer.widthM===undefined||peer.depthM===undefined)continue;
+              const origin=settlementFrontWallDoor(at,peer),pm=sourceUnitsPerMetreAt(at.z),pc=Math.cos(peer.yawRad),ps=Math.sin(peer.yawRad),
+                coords=candidate.corners.map(p=>{const dx=wrapSourceX(p.x-origin.x)/pm.x,dz=(p.z-origin.z)/pm.z;return {x:dx*pc-dz*ps,z:dx*ps+dz*pc};}),
+                lowZ=Math.min(...coords.map(p=>p.z)),highZ=Math.max(...coords.map(p=>p.z));
+              if(highZ<=0||lowZ>=2.9)continue;
+              const peerPath=settlementFrontDoorWalkway(origin,peer.yawRad,settlementStreetAt(yardPlan,origin.x,origin.z)),
+                px=peerPath?wrapSourceX(peerPath.x-origin.x)/pm.x:0,pz=peerPath?(peerPath.z-origin.z)/pm.z:0,
+                peerRoute=frontDoorReservedAcross(peer.widthM,peer.depthM,peer.house,highZ-lowZ,(highZ+lowZ)/2,peerPath?{across:2*(px*pc-pz*ps),outside:2*(px*ps+pz*pc)}:undefined);
+              if(Math.min(...coords.map(p=>p.x))<peerRoute.max&&Math.max(...coords.map(p=>p.x))>peerRoute.min){foreign=true;break;}
+            }
+            if(foreign)continue;
+            chosenFront=candidate;break;
+          }
+        }else if(front)chosenFront=placement(front);
+        // Retain original decoration ordering and unchanged side/back identity.
+        for(const r of [chosenFront,...plannedPeers])if(r){const {q,corners}=r,centre=corners[0],id=`${yardPlace.id}/yard/${plot.id}/${q.slot}`;
+          add("yard-prop",centre.x,centre.z,digest(id),id,{label:q.kind,name:YARD_PROP_NAMES[q.kind],ownerId:plot.ownerId,yawRad:plot.yawRad+q.turn,widthM:q.pw,depthM:q.pd});
+        }
+
       },
       within = (x: number, z: number) => x >= tile.minX && x < tile.minX + tile.size && z >= tile.minZ && z < tile.minZ + tile.size;
     // Natural trees and rocks of the core vegetation never stand on a street or its pavement, in a park or plaza, or on a fixed plot or house.
@@ -671,8 +772,10 @@ export function featuresFor(tile: Tile, includeFpsHomes = false): MorphologyFeat
         add("guard-post", post.x, post.z, digest(`${gate.id}/${index}`), `${place.id}/guard-post/${gate.id}/${index}`, { name: `${gateLabel} guard post`, service: "guard-office", capacity: 2, residents: 1, label: "Guard post", entranceX: gate.x, entranceZ: gate.z, yawRad: gateYaw, footprintWidth: metresToSource(GUARD_POST_BUILDING_WIDTH_M), footprintDepth: metresToSource(GUARD_POST_BUILDING_WIDTH_M), widthM: GUARD_POST_BUILDING_WIDTH_M, depthM: GUARD_POST_BUILDING_WIDTH_M });
       }
     }
-    if(tile.size<=8)for(const lamp of mainStreetLampAnchors(plan)){
+    const lampEntranceCache=new Map<string,LampEntranceReservation>();
+    if(tile.size<=8)for(const lamp of lamps){
       if(!lamp.candidates.some(p=>nearTile(tile,p,metresToSource(1))))continue;
+      const entrances=lampEntranceReservations(place,plan,resolution,lamp.candidates,lampEntranceCache);
       const point=lamp.candidates.find(p=>{
         if(!roadsideClear(plan,p.x,p.z,.65))return false;
         if(overlaps(resolution.staticOccupants,p.x,p.z,metresToSource(.3)))return false;
@@ -682,8 +785,10 @@ export function featuresFor(tile: Tile, includeFpsHomes = false): MorphologyFeat
           const dx=wrapSourceX(p.x-home.x)/metric.x,dz=(p.z-home.z)/metric.z,c=Math.cos(plot.yawRad),s=Math.sin(plot.yawRad);
           if(Math.abs(dx*c-dz*s)<plot.widthM!/2+.6&&Math.abs(dx*s+dz*c)<plot.depthM!/2+.6)return false;
         }
+        if(entrances.some(entry=>lampEntranceBlocked(p,entry)))return false;
         const ground=finalSurfaceAt(p.x,p.z);
-        return ground.water.kind==='none'&&ground.walkable&&!plan.gates.some(g=>Math.hypot(wrapSourceX(g.x-p.x),g.z-p.z)<metresToSource(3));
+        return ground.water.kind==='none'&&ground.walkable&&!plan.gates.some(g=>
+          Math.hypot(wrapSourceX(g.x-p.x),g.z-p.z)<metresToSource(3)||lampGateCorridorBlocked(p,g,Math.PI/2-g.bearingRad));
       });
       if(point)add("street-lamp",point.x,point.z,digest(lamp.id),lamp.id,{yawRad:lamp.yaw,widthM:.6,depthM:.6,label:"Street lantern"});
     }
