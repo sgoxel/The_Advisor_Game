@@ -85,7 +85,9 @@ import {createKeepFloorDressing} from "./keep-floor-dressing.ts";
 import {applyResidenceBounce,installResidenceBounce,roomBounce} from "./residence-room-bounce.ts";
 import {createResidenceDressingStream,createResidenceRoomLightSession,residenceDressingRooms,residenceCirculationLightRooms} from "./residence-dressing-stream.ts";
 import {createResidenceRoomLightDeltas} from "./residence-room-light-delta.ts";
-import {residenceDressingRuntime} from "./residence-dressing-runtime.ts";
+import {residenceDressingRuntime,type ResidenceDressingRuntimeReceipt} from "./residence-dressing-runtime.ts";
+import {createHomeResidentPresentation,homeResidentEntryRoom} from "./resident-home-presentation.ts";
+import type {DressingVolume} from "./residence-themed-dressing.ts";
 import {planGenericHomeDressing} from "./residence-dressing-generic.ts";
 import {visibleForestVerge} from "./forest-verge-presentation.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
@@ -139,7 +141,8 @@ import {SETTLEMENT_ICON_FROM_SCALE, settlementSmallDetailsVisible} from "./polit
 import {closeLightingEnabled, closeLightingWeight, eveningLightWeight} from "./street-lighting.ts";
 import {emergencyTerrainRootVisible,nextForegroundTerrainJob,fpsDistantCanopyOwnsFrame, inspectionSceneryFringe} from "./inspection-terrain-streaming.ts";
 import {coverageKey, tileJobKey, progressiveDetailKeys, visibleCoverageKeys, type TileJobKind} from "./streaming-coverage.ts";
-import { terrainProgressText, terrainLoadingMessage, residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus, zoomPreparationLabel } from "./readiness-presentation.ts";
+import { StartupProgressTracker,StartupWorkRate,startupPhase,STARTUP_HISTORY_KEY,STARTUP_TIMING_MARK,STARTUP_HIDDEN_MARK,readStartupHistory,writeStartupHistory,startupTimeText,type StartupState,type StartupProgress,type StartupWorkCount,type StartupPhase } from "./startup-progress.ts";
+import { residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus, zoomPreparationLabel } from "./readiness-presentation.ts";
 import {elevationToRenderY, visibleSurfaceElevation, tiltedGroundPickDistance, firstComposedSurfaceRayHitDistance} from "./render-frame.ts";
 import * as pc from "playcanvas";
 import { loadDefaultCharacter, DEFAULT_CHARACTER_HEIGHT_M } from "./default-character.ts";
@@ -236,6 +239,7 @@ import { LazySimulation, populationOf, guardCoverageAt, dutyGuardCodesNearView, 
 import { FantasyClock } from "./clock.ts";
 import { createRenderer, rendererState } from "./renderer.ts";
 import {mountVrInspection} from "./webxr-inspection.ts";
+import {bootGameplayReady,createBootInputGate} from "./boot-gameplay-gate.ts";
 import { GlobeView } from "./globe-view.ts";
 import { updateRouteOverlay } from "./route-overlay.ts";
 import { inspectRegion, continuityTelemetry, terrainQuery, clearContinuityDetail } from "./continuity-runtime.ts";
@@ -431,7 +435,6 @@ let forestBand: readonly [number, number] = [0, 0];
 let coarseTerrainMaterial: pc.StandardMaterial | undefined;
 let coarseTerrainLayer: pc.Layer, coverageTerrainLayer: pc.Layer;
 let coverageTiles: Tile[] = [], coverageComplete = false, coverageStartedAt = 0, coverageDurationMs = 0;
-let loadPercent = 0;
 let initialWorldComplete = false;
 let staleRecoveryReadyConfirmed = false;
 document.documentElement.dataset.advisorMain="started";
@@ -442,17 +445,65 @@ let readinessHeldSince: number | null = null;
 /** The owner accepts up to two minutes of honest loading rather than a half-built
  * town, so the overlay may hold this long before yielding to the real status line. */
 const LOADING_READINESS_TIMEOUT_MS = 120_000;
-const LOAD_MESSAGES = ["Reading the land from its seed…", "Raising mountains…", "Filling the rivers…", "Paving the roads…", "Building the villages…", "Polishing the castle…", "Waking the advisors…"];
-/** Monotonic, honest progress: worker start is 15 %, the rest is the share of terrain tiles prepared. */
-function setLoadingProgress(percent: number) {
-  const next = Math.max(loadPercent, Math.min(100, Math.round(percent)));
-  if (next === loadPercent && next !== 0) return;
-  loadPercent = next;
-  const bar = $("loading-bar");
-  $("loading-fill").style.width = `${next}%`;
-  $("loading-percent").textContent = terrainProgressText(next);
-  bar.setAttribute("aria-valuenow", String(next));
-  $("loading-text").textContent = terrainLoadingMessage(next, LOAD_MESSAGES[Math.min(LOAD_MESSAGES.length - 1, Math.floor(next / (100 / LOAD_MESSAGES.length)))]);
+// Measure the actual startup work after campaign selection. A previous
+// genuinely playable matching device/profile run calibrates elapsed/total;
+// unknown or overdue estimates never fabricate a percent.
+const startupWorkStartedAt=performance.getEntriesByName(STARTUP_TIMING_MARK,"mark").at(-1)?.startTime??performance.now();
+const startupProgress=new StartupProgressTracker(),startupWorkRate=new StartupWorkRate();
+let startupTimingProfile="",startupProfileCheckAt=0,startupHistoryComparable=!document.hidden&&!location.search&&!performance.getEntriesByName(STARTUP_HIDDEN_MARK,"mark").length;
+let startupDisplayedPercent:number|null=null;
+let startupPresentationStarted=false;
+document.addEventListener("visibilitychange",()=>{if(!initialWorldComplete&&document.hidden){startupHistoryComparable=false;startupProgress.setHistory([]);startupWorkRate.update(performance.now(),undefined);}});
+const startupEarlyClock=setInterval(()=>{
+  if(initialWorldComplete||startupPresentationStarted||$("loading").hidden){clearInterval(startupEarlyClock);return;}
+  setText($("loading-time"),`${Math.floor((performance.now()-startupWorkStartedAt)/1000)}s elapsed · estimate unavailable`);
+},1000);
+function currentStartupTimingProfile(){
+  return JSON.stringify([WORLD_SEED,rendererState.backend,graphicsPreferences.quality,graphicsPreferences.distanceM,
+    generationWorkers,Boolean(inspectionDetail),phoneInspectionSupported||tvEnabled,
+    Math.round(innerWidth/100),Math.round(innerHeight/100),Math.round(devicePixelRatio*10),
+    Boolean((globalThis as Record<string,unknown>).__advisorFoundationHydrated)]);
+}
+function showStartupProgress(p:StartupProgress,message:string){
+  startupPresentationStarted=true;
+  if(p.percent!==startupDisplayedPercent){
+    startupDisplayedPercent=p.percent;
+    const bar=$("loading-bar"),fill=$("loading-fill");
+    if(p.percent===null){bar.removeAttribute("aria-valuenow");fill.style.removeProperty("width");}
+    else{bar.setAttribute("aria-valuenow",String(p.percent));fill.style.width=`${p.percent}%`;}
+  }
+  setText($("loading-percent"),p.percent===null?"Preparing…":`Loading ${p.percent}%`);
+  setText($("loading-time"),startupTimeText(p));
+  setText($("loading-text"),message);
+}
+function startupWorkCount(phase:StartupPhase,coarseKeys:readonly string[],retainCoverage:boolean):StartupWorkCount|undefined{
+  if(phase==="terrain"){
+    const fine=wanted.map(t=>t.key),count=(keys:readonly string[])=>keys.filter(k=>tileCache.has(k)).length;
+    const c=count(coarseKeys),f=count(fine);
+    const coarse=retainCoverage||coarseKeys.length>0&&(!fine.length||c/coarseKeys.length>=f/fine.length);
+    const keys=coarse?coarseKeys:fine;
+    return {phase,key:keys.join("|"),done:coarse?c:f,total:keys.length,unit:coarse?"coverage patches":"detail tiles"};
+  }
+  if(phase==="detail"){
+    const need=inspectionStartupDetail??wanted;
+    return {phase,key:need.map(t=>t.key).join("|"),done:need.filter(t=>activeKeys.includes(t.key)).length,total:need.length,unit:"tiles"};
+  }
+}
+function startupPhaseMessage(p:StartupProgress,work:StartupWorkCount|undefined,
+  startupDetailSettled:boolean,residentRequest:ResidentQuery|undefined,residentFactPending:boolean){
+  switch(p.phase){
+    case "workers":return "Starting terrain workers…";
+    case "terrain":return work?.total?`Preparing terrain · ${work.done}/${work.total} ${work.unit}`:"Preparing terrain selection…";
+    case "detail":return work?.total?`Refining required detail · ${work.done}/${work.total} tiles`:"Refining required detail…";
+    case "residents":{
+      const batch=residentRequest&&[...residentBatches.values()].find(b=>b.job.key===residentRequest.key&&residentQueries.acceptsPreview(b.job.id,residentRequest.tick));
+      if(!batch||batch.unsent.size===batch.count)return "Waiting for resident workers…";
+      const partial=residentQueries.current?.partial?residentQueries.current.residents.length:0;
+      return `Gathering the townsfolk · ${batch.completed.size}/${batch.count} batches${partial?` · ${partial} facts received`:""}`;
+    }
+    case "inspection":return "Preparing first-person view…";
+    default:return startupDetailSettled&&!residentFactPending?"Finalizing the first playable view…":"Preparing the first playable view…";
+  }
 }
 let workerStartedAt = 0, workerStartupMs = 0, lastGenerationTiming: Record<string,number> = {};
 // Fixed-size performance samples; percentile sorting occurs only in the on-demand state getter.
@@ -557,7 +608,7 @@ let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:nu
   mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];geometry:Geometry;openedRooms:Set<string>;
   hinges:Map<string,{entity:pc.Entity;state:RoomHinge;portal:RoomPartition;width:number}>;
   exteriorHinge?:{entity:pc.Entity;state:RoomHinge;left:number;depth:number;width:number;contact:ReturnType<typeof prepareExteriorLeaf>;frame:LocalRenderFrame};
-  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;dressingStream?:{update:(point:{acrossM:number;inwardM:number;aboveFloorM:number},now:number,admit:boolean,night?:boolean)=>readonly ThemedWorldSource["props"][number][];activeRoom:(point:{acrossM:number;inwardM:number;aboveFloorM:number},night?:boolean)=>string|undefined;lightSwitches:()=>readonly {roomKey:string;label:string;enabled:boolean}[];setRoomLight:(key:string,enabled:boolean)=>boolean;hasEnabledLight:()=>boolean;evidence:()=>unknown};roomLightAccess?:boolean;doorSwitchPlans?:readonly DoorLightSwitch[];doorSwitchRetryAt?:number;doorSwitchDraw?:{entity:pc.Entity;mesh:pc.Mesh;geometry:ReturnType<typeof makeDoorSwitchGeometry>;signature:string};saveRoomLight?:(key:string,wasEnabled:boolean,enabled:boolean)=>void;themedPacket?:ResidencePacket}|undefined;
+  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;dressingStream?:{update:(point:{acrossM:number;inwardM:number;aboveFloorM:number},now:number,admit:boolean,night?:boolean)=>readonly ThemedWorldSource["props"][number][];activeRoom:(point:{acrossM:number;inwardM:number;aboveFloorM:number},night?:boolean)=>string|undefined;lightSwitches:()=>readonly {roomKey:string;label:string;enabled:boolean}[];setRoomLight:(key:string,enabled:boolean)=>boolean;hasEnabledLight:()=>boolean;groundFixtureRows?:(roomKey:string)=>readonly ResidenceDressingRuntimeReceipt[]|undefined;evidence:()=>unknown};roomLightAccess?:boolean;doorSwitchPlans?:readonly DoorLightSwitch[];doorSwitchRetryAt?:number;doorSwitchDraw?:{entity:pc.Entity;mesh:pc.Mesh;geometry:ReturnType<typeof makeDoorSwitchGeometry>;signature:string};saveRoomLight?:(key:string,wasEnabled:boolean,enabled:boolean)=>void;themedPacket?:ResidencePacket;homeResidentPacket?:ResidencePacket}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
 let residenceOpenDraw:{key:string;serial:number;id:string;mesh:pc.Mesh;original:Uint32Array;road?:ResidenceRoadDraw;
@@ -922,6 +973,46 @@ let touchInspectionHud:ReturnType<typeof mountTouchInspection>|undefined;
 let touchInspectionRequested=false, inspectionEntryRetryAt=0, touchInspectionFov:number|undefined;
 let startupInspectionPending=false, desktopInspectionFov:number|undefined;
 let vrInspection:ReturnType<typeof mountVrInspection>|undefined,vrPreparationRequested=false;
+let gameplayInputOpen=false,bootOverlayClear=false,clearGameplayMapGesture:(()=>void)|undefined;
+function gameplayHealthy(){
+  return ready&&staleRecoveryReadyConfirmed&&!errorText&&rendererState.phase==="ready"&&
+    document.documentElement.dataset.advisorShell==="ready"&&(!document.hidden||!!vrInspection?.busy);
+}
+// Event handlers may only consume the gate opened by a genuine update;
+// recovery/visibility changes are checked live even between updates.
+function gameplayCanUse(){
+  const loading=$("loading");
+  return gameplayInputOpen&&gameplayHealthy()&&(loading.hidden||loading.classList.contains("done"));
+}
+function syncGameplayGate(){
+  const loading=$("loading"),done=loading.classList.contains("done");
+  if(!done&&!loading.hidden||!gameplayHealthy())bootOverlayClear=false;
+  if(gameplayHealthy()&&!bootOverlayClear){
+    if(loading.hidden)bootOverlayClear=true;
+    else if(done){
+      // Only during the real fade, never an extra timer or a per-frame
+      // layout read after the overlay has fully cleared.
+      const style=getComputedStyle(loading);
+      bootOverlayClear=Number(style.opacity)===0&&style.pointerEvents==="none";
+    }
+  }
+  const next=bootGameplayReady({genuineReady:staleRecoveryReadyConfirmed&&ready,rendererReady:rendererState.phase==="ready"&&!errorText,
+    shellHealthy:document.documentElement.dataset.advisorShell==="ready",pageAvailable:!document.hidden||!!vrInspection?.busy,
+    overlayHidden:loading.hidden,overlayDone:done,
+    overlayOpacity:bootOverlayClear?0:1,overlayPointerEvents:bootOverlayClear?"none":"auto"});
+  if(next===gameplayInputOpen)return;
+  gameplayInputOpen=next;document.documentElement.dataset.advisorGameplay=next?"ready":"blocked";
+  if(!next){
+    pressed.clear();inspectionInput.clear();touchInspectionHud?.show(false);tvRemote.clear();clearGameplayMapGesture?.();
+    residentPickGeneration++;
+    if(vrInspection?.busy)vrInspection.stop("World not available.");
+  }else{
+    touchInspectionHud?.show(!!inspection?.touch&&!tvEnabled&&!vrInspection?.busy);
+    if(tvEnabled&&inspection)canvas.focus({preventScroll:true});
+  }
+  vrInspection?.sync();
+}
+
 const inspectionControlsHint="Inspection mode · WASD / mouse · Shift sprint · Space jump · Alt crouch · P graphics · Scroll out or Esc";
 const inspectionCaptureHint="Click the view to enable mouse look · Scroll out or Esc for the map";
 function touchInspectionBlocked(){
@@ -1071,7 +1162,7 @@ function offerInspection(touch=false, startup=false){
     residentPickGeneration++;pressed.clear();inspectionInput.clear();
     document.body.classList.add("inspection-mode");
     if(touch)document.body.classList.add("inspection-touch-mode");
-    touchInspectionHud?.show(touch&&!tvEnabled);showInspectionHint(touch?"":inspectionCaptureHint);
+    touchInspectionHud?.show(touch&&!tvEnabled&&gameplayCanUse());showInspectionHint(touch?"":inspectionCaptureHint);
     tvControls?.sync();
     updateCamera();return;
   }
@@ -1134,6 +1225,7 @@ function prepareInspectionFrame(dt:number){
     if(result==="unavailable"){startupInspectionPending=false;touchInspectionRequested=false;vrPreparationRequested=false;}
   }
   if(vrInspection?.busy){
+    if(!gameplayCanUse()){vrInspection.stop("World not available.");return;}
     if(!inspection){vrInspection.stop("Native view lost.");return;}
     if(!vrInspection.active)return;
     const seconds=inspectionStepDuration(dt),motion=vrInspection.motion(inspection.pose,seconds);
@@ -1159,7 +1251,7 @@ function prepareInspectionFrame(dt:number){
     activePropsPilot?.pilot.advance(dt);
     return;
   }
-  if(!inspection)return;
+  if(!inspection||!gameplayCanUse())return;
   activePropsPilot?.pilot.advance(dt);
   if(inspection.touch&&touchInspectionBlocked()){touchInspectionHud?.clear();tvRemote.clear();return;}
   if(inspection.touch||(document.activeElement===canvas&&document.pointerLockElement===canvas)){
@@ -1454,6 +1546,7 @@ function updateNavigationHud() {
 
 function fail(message: string) {
   errorText = message;
+  syncGameplayGate();
   // bootstrap.ts listens until the world is ready: a seed that cannot form a world is recovered there.
   try { window.dispatchEvent(new CustomEvent(WORLD_FAILURE_EVENT, { detail: message })); } catch { /* reporting only */ }
   $("loading").hidden = true;
@@ -2832,6 +2925,8 @@ function tryResidenceOpen(){
   hinge.entity.enabled=true;
   if(shell.themedPacket&&owner.workerSeed===WORLD_SEED){
     const packet=shell.themedPacket;
+    // Share the authoritative packet already retained by the dressing closure.
+    shell.homeResidentPacket=packet;
     shell.themedPacket=undefined;
     const installed={tileKey:packet.tileKey,serial:owner.serial,seed:owner.workerSeed,interiorId:shell.id};
     const opened={tileKey:residenceOpenDraw.key,serial:residenceOpenDraw.serial,seed:WORLD_SEED,interiorId:residenceOpenDraw.id};
@@ -3009,6 +3104,7 @@ function clearResidenceDraw() {
   closeResidenceDoor();
   const draw=residenceDraw;
   if(!draw)return;
+  draw.homeResidentPacket=undefined;
   residenceDraw=undefined;
   homeInteriorSurfaceMaterial?.setParameter("sdPartitionRelief",0);
   const owner=tileCache.get(draw.key);
@@ -3742,10 +3838,6 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
   const backgroundKeys = visibleCoverageKeys(coarseKeys,cachedKeys,fineUnion.size,streamingBudget.activePatches);
   coverageComplete = (!retainCoverage && complete) || (coarseReady && backgroundKeys.length===coarseKeys.length);
   if (coverageComplete && coverageDurationMs===0) coverageDurationMs=performance.now()-coverageStartedAt;
-  if (!ready) {
-    const share = (keys: readonly string[]) => keys.length ? keys.filter(key=>cachedKeys.has(key)).length / keys.length : 0;
-    setLoadingProgress(coverageComplete ? 99 : 15 + 83 * Math.max(share(coarseKeys), share(wanted.map(tile=>tile.key))));
-  }
   if (!lodTransition) {
     const bounds = new Map(wanted.map(tile=>[tile.key,tile]));
     for(const key of activeKeys){const record=tileCache.get(key);if(record)bounds.set(key,record.tile);}
@@ -3796,9 +3888,7 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
     // with nobody in it for about seven measured seconds. The dismissal moved to
     // the initialWorldReady block below; readinessHeldSince bounds that wait so an
     // unrecoverable resident failure cannot hold the screen forever.
-    setLoadingProgress(99);
     readinessHeldSince = performance.now();
-    $("loading-text").textContent = "Gathering the townsfolk…";
     // The first rendered resident is player-facing state, not optional scenery.
     // At the exact frame coarse terrain becomes usable, reserve an idle worker
     // for the authoritative snapshot BEFORE filling it with detail/prefetch.
@@ -3965,6 +4055,24 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
   const genuineInitialReady = (!initialWorldComplete || !staleRecoveryReadyConfirmed) && !startupInspectionPending && ready && initialWorldReady(
     coverageComplete, startupDetailSettled, Boolean(residentRequest), !residentFactPending,
   );
+  if(!initialWorldComplete){
+    if(startupHistoryComparable&&startupTimingProfile&&performance.now()>=startupProfileCheckAt){
+      startupProfileCheckAt=performance.now()+1000;
+      if(startupTimingProfile!==currentStartupTimingProfile()){
+        startupHistoryComparable=false;
+        startupProgress.setHistory([]);
+      }
+    }
+    const state:StartupState={workers:readyWorkers>0,terrain:ready&&coverageComplete,
+      detail:ready&&coverageComplete&&startupDetailSettled,
+      residents:ready&&coverageComplete&&!residentFactPending,
+      inspection:ready&&!startupInspectionPending};
+    const work=startupWorkCount(startupPhase(state),coarseKeys,retainCoverage);
+    const liveRate=startupWorkRate.update(performance.now(),document.hidden?undefined:work);
+    const progress=startupProgress.update(performance.now()-startupWorkStartedAt,state,genuineInitialReady,liveRate);
+    showStartupProgress(progress,genuineInitialReady?"Entering the realm…":
+      startupPhaseMessage(progress,work,startupDetailSettled,residentRequest,residentFactPending));
+  }
   // Only the existing genuine readiness contract can rearm a future independent
   // stale-release recovery. The loading honesty timeout below is not readiness.
   if (!staleRecoveryReadyConfirmed && genuineInitialReady) {
@@ -3978,8 +4086,9 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
   }
   if (!initialWorldComplete && genuineInitialReady) {
     initialWorldComplete = true;
-    setLoadingProgress(100);
-    $("loading-text").textContent = "Entering the realm…";
+    const timing=startupProgress.completedTiming();
+    if(startupHistoryComparable&&startupTimingProfile&&timing&&!document.hidden&&startupTimingProfile===currentStartupTimingProfile())
+      try{localStorage.setItem(STARTUP_HISTORY_KEY,writeStartupHistory(localStorage.getItem(STARTUP_HISTORY_KEY),startupTimingProfile,timing));}catch{/* UI-only estimate unavailable */}
     // Now that terrain detail AND the first authoritative resident facts exist there
     // is a real world to show, so the overlay may fade. A short delay lets 100% be
     // seen instead of flashing past.
@@ -3988,11 +4097,11 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
       performance.now() - readinessHeldSince > LOADING_READINESS_TIMEOUT_MS) {
     // Bound the wait without claiming that outstanding terrain or resident
     // work is already complete. Both continue after the overlay fades.
+    const fallback = initialLoadingTimeoutStatus(coverageComplete && currentDetailSettled, residentFactPending,startupInspectionPending);
     startupInspectionPending=false;touchInspectionRequested=false;
     initialWorldComplete = true;
-    const fallback = initialLoadingTimeoutStatus(coverageComplete && currentDetailSettled, residentFactPending);
-    setLoadingProgress(fallback.terrainPercent);
-    $("loading-text").textContent = fallback.message;
+    // Preserve the last truthful estimate (or indeterminate state), never100.
+    setText($("loading-text"),fallback.message);
     setTimeout(() => $("loading").classList.add("done"), 350);
   }
   const detailLabel = terrainDetailLabel(coverageComplete, currentDetailSettled);
@@ -4456,7 +4565,7 @@ function setupGraphicsControls() {
   $<HTMLButtonElement>("graphics-done").onclick = close;
   dialog.addEventListener("cancel", event => { event.preventDefault(); close(); });
   openGraphicsSettings = () => {
-    if (dialog.open||vrInspection?.busy) return;
+    if (!gameplayCanUse()||dialog.open||vrInspection?.busy) return;
     pressed.clear(); inspectionInput.clear(); touchInspectionHud?.clear();
     if (inspectionLock?.phase === "immersive") inspectionLock.pause();
     reflect();
@@ -4467,6 +4576,23 @@ function setupGraphicsControls() {
 }
 
 function setupControls() {
+  // Register before TV remote's capture listeners and all ordinary controls.
+  // Recovery UI remains usable, and an existing XR session can always exit.
+  const bootInputs=createBootInputGate();
+  const guard=(event:Event)=>{
+    const target=event.target instanceof Element?event.target:undefined;
+    const key=event instanceof KeyboardEvent?event:undefined;
+    const recovery=target?.closest("#advisor-critical-recovery,#error,#campaign-panel");
+    if(recovery&&(!key||["Tab","Enter"," ","Escape"].includes(key.key)||target?.matches("input,textarea,[contenteditable=true]")))return;
+    if(vrInspection?.busy&&(target?.closest("#advisor-enter-vr")||key?.key==="Escape"))return;
+    if(!bootInputs.blocks(gameplayCanUse(),event.type,key?.code,key?.repeat))return;
+    event.stopImmediatePropagation();
+    // Do not block browser-level shortcuts; they cannot reach game handlers.
+    if(event.cancelable&&!(key&&(key.ctrlKey||key.metaKey)))event.preventDefault();
+  };
+  for(const type of ["pointerdown","pointermove","pointerup","click","dblclick","contextmenu","wheel","touchstart","touchmove","touchend","keydown","keyup","change","input"])
+    window.addEventListener(type,guard,{capture:true,passive:false});
+  document.addEventListener("visibilitychange",()=>syncGameplayGate());
   setupGraphicsControls();
   {
     const status=document.createElement("div");
@@ -4487,7 +4613,7 @@ function setupControls() {
     document.body.append(action);residenceDoorAction=action;
   }
   tvControls=mountTvRemote(canvas,tvRemote,{
-    enabled:()=>tvEnabled,
+    enabled:()=>tvEnabled,canUse:gameplayCanUse,
     inFps:()=>!!inspection,
     enter:()=>{if(inspectionAtLimit()){touchInspectionRequested=true;inspectionEntryRetryAt=0;selectionDirty=true;}else $("zoom-in").click();},
     interact:()=>offerTvPrompt(residenceDoorAction,offerVisibleResidenceDoor),
@@ -4510,7 +4636,7 @@ function setupControls() {
       request:()=>canvas.requestPointerLock(),
       release:()=>document.exitPointerLock(),
       began(){
-        if(!inspectionPending||!inspectionAtLimit()){
+        if(!gameplayCanUse()||!inspectionPending||!inspectionAtLimit()){
           inspectionLock?.leave("previous-map");return;
         }
         inspection=inspectionPending;inspectionPending=undefined;inspectionArmed=false;inspectionLookSamples=0;residentPickGeneration++;
@@ -4521,6 +4647,7 @@ function setupControls() {
         updateCamera();
       },
       resumed(){
+        if(!gameplayCanUse()){inspectionLock?.leave("previous-map");return;}
         inspectionLookSamples=0;
         pressed.clear();inspectionInput.clear();
         showInspectionHint(inspectionControlsHint);
@@ -4535,7 +4662,7 @@ function setupControls() {
     document.addEventListener("pointerlockchange",()=>inspectionLock?.change());
     document.addEventListener("pointerlockerror",()=>inspectionLock?.error());
     document.addEventListener("mousemove",event=>{
-      if(!vrInspection?.busy&&inspection&&document.pointerLockElement===canvas&&document.activeElement===canvas){
+      if(gameplayCanUse()&&!vrInspection?.busy&&inspection&&document.pointerLockElement===canvas&&document.activeElement===canvas){
         if(event.movementX===0&&event.movementY===0)return;
         if(inspectionRecenterMotion(++inspectionLookSamples,event.movementX,event.movementY))return;
         inspection.pose=lookInspection(inspection.pose,event.movementX,event.movementY);
@@ -4548,7 +4675,7 @@ function setupControls() {
   }
   if(phoneInspectionSupported){
     touchInspectionHud=mountTouchInspection(canvas,touchInspectionInput,
-      ()=>!!inspection?.touch&&!tvEnabled&&!touchInspectionBlocked()&&!vrInspection?.busy,
+      ()=>gameplayCanUse()&&!!inspection?.touch&&!tvEnabled&&!touchInspectionBlocked()&&!vrInspection?.busy,
       (dx,dy)=>{if(inspection?.touch)inspection.pose=lookTouchInspection(inspection.pose,dx,dy);},
       {
         scope:()=>activePropsPilot?.pilot,
@@ -4599,6 +4726,10 @@ function setupControls() {
       panStarted = false;
       moved = true;
     }
+  };
+  clearGameplayMapGesture=()=>{
+    for(const id of pointers.keys())if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);
+    pointers.clear();moved=true;panStarted=false;lastPinch=0;
   };
   canvas.addEventListener("pointerdown", measureInput<PointerEvent>((event) => {
     if(vrInspection?.busy)return;
@@ -4802,6 +4933,7 @@ function setupControls() {
   window.addEventListener("keydown", measureInput<KeyboardEvent>((event) => {
     if(event.defaultPrevented)return;
     if(vrInspection?.busy){if(event.key==="Escape")vrInspection.stop();event.preventDefault();return;}
+    if(!gameplayCanUse())return;
     if ($<HTMLDialogElement>("graphics-settings").open) return;
     if((event.code==="KeyF"||event.code==="KeyG")&&!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&
       document.activeElement===canvas&&document.pointerLockElement===canvas&&interactNearbyPilotProp(event.code==="KeyG"?"toss":"push")){event.preventDefault();return;}
@@ -5357,7 +5489,7 @@ async function start() {
       }
       if(event.data.ready){
         if(++readyWorkers===1){
-          workerStartupMs=performance.now()-workerStartedAt;setLoadingProgress(15);
+          workerStartupMs=performance.now()-workerStartedAt;
           for (let index = 1; index < generationWorkers; index++) startWorker();
         }
         idleWorkers.push(worker);
@@ -5493,22 +5625,28 @@ async function start() {
   if(rendererState.immersiveVrSupport){
     vrInspection=mountVrInspection(app,camera,{
       native:()=>inspection,
-      canEnter:()=>!!inspection?.pose.grounded&&inspectionAtLimit()&&ready&&rendererState.phase==="ready"&&!tvEnabled&&
+      gameplayReady:gameplayCanUse,
+      canEnter:()=>gameplayCanUse()&&!!inspection?.pose.grounded&&inspectionAtLimit()&&ready&&rendererState.phase==="ready"&&!tvEnabled&&
         document.pointerLockElement!==canvas&&!document.querySelector('dialog[open],[aria-modal="true"]:not([hidden])'),
       prepare:()=>{
-        if(tvEnabled||rendererState.phase!=="ready")return false;
+        if(!gameplayCanUse()||tvEnabled||rendererState.phase!=="ready")return false;
         if(inspection)return !!inspection.pose.grounded;
         navigate(view.x,view.z,MIN_HALF_HEIGHT);
         inspectionDetail??=createInspectionDetailCache();vrPreparationRequested=true;inspectionEntryRetryAt=0;selectionDirty=true;updateCamera();return true;
       },
       beforeStart(){pressed.clear();inspectionInput.clear();touchInspectionHud?.clear();touchInspectionHud?.show(false);tvRemote.clear();},
-      afterExit(){pressed.clear();inspectionInput.clear();touchInspectionHud?.clear();touchInspectionHud?.show(!!inspection?.touch&&!tvEnabled);if(rendererState.phase==="ready")updateCamera();},
+      afterExit(){pressed.clear();inspectionInput.clear();touchInspectionHud?.clear();touchInspectionHud?.show(gameplayCanUse()&&!!inspection?.touch&&!tvEnabled);if(rendererState.phase==="ready")updateCamera();},
       nativeAnchor(pose){const p=inspectionViewPoint(inspection!.frame,pose);return renderFrame.sourceToRender(p.x,p.z,pose.feet.y);},
       farM:()=>graphicsPreferences.distanceM,rendererAvailable:()=>rendererState.phase==="ready",canPushProp:()=>!!currentVrPropPilot(),
     });
     app.once("destroy",()=>vrInspection?.dispose());
   }
   startupInspectionPending=!!inspectionDetail;
+  // Bounded, same-browser profile history: no cross-device prediction, no
+  // fixed timing constants, no failed or hidden-session measurement.
+  startupTimingProfile=currentStartupTimingProfile();
+  if(startupHistoryComparable)
+    try{startupProgress.setHistory(readStartupHistory(localStorage.getItem(STARTUP_HISTORY_KEY),startupTimingProfile));}catch{/* UI-only */}
   if(startupInspectionPending){
     view.halfHeight=MIN_HALF_HEIGHT;
     touchInspectionRequested=phoneInspectionSupported||tvEnabled;
@@ -5692,6 +5830,70 @@ async function start() {
   flatRoot.addChild(selectedFootRing);
   selectedFootRing.enabled = false;
   const actors: pc.Entity[] = [];
+  // An independently managed, at-most-one owner visual. It never enters the
+  // exterior pool, terrain rebase, motion, picking or chatter path.
+  const homeResidentPresentation=createHomeResidentPresentation();
+  let homeResidentActor:pc.Entity|undefined,homeResidentCode="",homeResidentEvidence:ReturnType<typeof homeResidentPresentation.resolve>;
+  const homeFootRender=new pc.Vec3(),homeFootWorld=new pc.Vec3(),homeScreen=new pc.Vec3(),homeHeadWorld=new pc.Vec3();
+  function syncHomeResident(){
+    homeResidentEvidence=undefined;
+    updateHomeResident();
+    if(!homeResidentEvidence&&homeResidentActor?.enabled)homeResidentActor.enabled=false;
+  }
+  function updateHomeResident(){
+    const v=inspection,d=residenceDraw,o=residenceOpenDraw,actorCode=getProtagonistCode(),owner=d&&tileCache.get(d.key),packet=d?.homeResidentPacket;
+    if(!ready||!v?.pose.grounded||!d?.entity.enabled||!o||o.debugOnly||o.frame!==v.frame||!owner?.entity.enabled||
+       owner.serial!==d.serial||owner.kind!=="detail"||owner.workerSeed!==WORLD_SEED||!inspectionDetail?.get(d.key,d.serial)||o.serial!==d.serial||o.key!==d.key||o.id!==d.id||!packet||
+       projectionTransition>.001||caveDraw?.open||residentFocusPreview||!actorCode||!d.dressingStream?.groundFixtureRows)return;
+    const source=owner.residenceInteriorSources?.find(s=>s.interiorId===d.id);
+    if(!source||source.ownerId!==actorCode)return;
+    const access=residenceCameraAccess(source);
+    if(!access.ok||access.scope!=="camera-only"||access.actor!==actorCode)return;
+    const feet=inspectionViewPoint(v.frame,v.pose),local=d.placement.fromWorld({...feet,y:v.pose.feet.y});
+    if(local.inwardM<=.28||local.inwardM>=d.room[3]||Math.abs(local.aboveFloorM)>.3)return;
+    const room=homeResidentEntryRoom(packet),rows=room&&d.dressingStream.groundFixtureRows(room.key);if(!rows)return;
+    // Bounded actual current prop roster; fail closed between async mount and
+    // readiness, and for fracture debris whose full solid extent isn't known.
+    const dynamic:DressingVolume[]=[];
+    if(d.physicsProps?.length){
+      const pilot=activePropsPilot;
+      if(!pilot||pilot.id!==d.id||pilot.serial!==d.serial||pilot.pilot.visual.size!==d.physicsProps.length)return;
+      for(const p of pilot.pilot.visual.values()){
+        if(p.damage==="broken")return;
+        const [x,y,z]=p.centreM,r=Math.hypot(p.radiusM,.44);
+        dynamic.push({x0:x-r,x1:x+r,y0:y-r,y1:y+r,z0:z-r,z1:z+r});
+      }
+    }
+    const active=actors.filter(a=>a.enabled),stamp={tileKey:d.key,serial:d.serial,seed:WORLD_SEED,interiorId:d.id};
+    const result=homeResidentPresentation.resolve({stamp,opened:{tileKey:o.key,serial:o.serial,seed:owner.workerSeed,interiorId:o.id},
+      source,packet,tile:owner.tile,current:true,cameraOnly:true,actorCode,tick:simulation.tick,camera:local,
+      receipt:simulation.homeIndoorArrivalByCode(actorCode),rows,dynamic,
+      streetCodes:active.map(a=>actorResidents.get(a)?.code??""),actorLimit:residentQueryLimitForView(true)});
+    if(!result||!camera.camera)return;
+    const {resident,world}=result,height=characterHeightM(CHARACTER_TYPES[resident.character]||CHARACTER_TYPES.default,resident.appearance.silhouette);
+    const p=renderFrame.sourceToRender(world.x,world.z,world.y);
+    homeFootRender.set(p.x,p.y,p.z);
+    flatRoot.getWorldTransform().transformPoint(homeFootRender,homeFootWorld);
+    homeHeadWorld.copy(homeFootWorld);
+    homeHeadWorld.y+=height/CANONICAL_METRES_PER_SOURCE_UNIT*.5;
+    if(camera.camera.viewMatrix.transformPoint(homeHeadWorld,homeScreen).z>=0)return;
+    camera.camera.worldToScreen(homeHeadWorld,homeScreen);
+    const rect=canvas.getBoundingClientRect();
+    if(homeScreen.x<0||homeScreen.y<0||homeScreen.x>rect.width||homeScreen.y>rect.height)return;
+    if(!homeResidentActor){homeResidentActor=characterVisuals.create();flatRoot.addChild(homeResidentActor);}
+    const entity=homeResidentActor;
+    if(homeResidentCode!==resident.code){
+      homeResidentCode=resident.code;
+      const scale=elevationToRenderY(height/DEFAULT_CHARACTER_HEIGHT_M);
+      entity.setLocalScale(scale,scale,scale);
+      characterVisuals.palette(entity,resident.variant);
+      void characterVisuals.character(entity,resident.character,resident.code);
+    }
+    characterVisuals.move(entity,result.pose.phase==="arrived"?0:.55,0,result.pose.phase==="departing"?1:-1);
+    entity.setLocalPosition(homeFootRender);entity.enabled=true;characterVisuals.face(entity,camera,true);
+    homeResidentEvidence=result;
+  }
+
   const selectedResidentMarker = $("selected-resident-marker"),
     selectedResidentName = $("selected-resident-name"),
     selectedResidentWorld = new pc.Vec3(), selectedResidentScreen = new pc.Vec3(),
@@ -6625,6 +6827,7 @@ async function start() {
   app.once("destroy",()=>document.removeEventListener("visibilitychange",dismissWarmBillboards));
   let inspectionNavigationHud:ReturnType<typeof mountInspectionHud>|undefined;
   app.on("update", (dt: number) => {
+    syncGameplayGate();
     if (rendererState.phase === "lost") return;
     prepareInspectionFrame(dt);
     vrInspection?.sync();
@@ -7538,14 +7741,14 @@ async function start() {
     const dz =
       (pressed.has("s") || pressed.has("ArrowDown") ? 1 : 0) -
       (pressed.has("w") || pressed.has("ArrowUp") ? 1 : 0);
-    if (!inspection&&(dx || dz))
+    if (gameplayCanUse()&&!inspection&&(dx || dz))
       panScreen(
         innerWidth / 2,
         innerHeight / 2,
         innerWidth / 2 - dx * speed,
         innerHeight / 2 - dz * speed,
       );
-    if (!inspection&&(pressed.has("q") || pressed.has("e"))) {
+    if (gameplayCanUse()&&!inspection&&(pressed.has("q") || pressed.has("e"))) {
       view.yaw += (pressed.has("e") ? 1 : -1) * dt * 0.7;
       updateCamera();
     }
@@ -7626,6 +7829,7 @@ async function start() {
       if(!deepSurfacePaused)refreshBuildingGlow(simulation.tick,uploadStarted);
     }
     updateThemedWorld();
+    syncHomeResident();
     if (layers.grid && !globeShown)
       for (const key of activeKeys) {
         const t = tileCache.get(key)!.tile;
@@ -8151,6 +8355,16 @@ async function start() {
       /** On-demand current active chatter receipt, not a pairing input or a
        * simulation mutation. The ordinary public witness can check real feet,
        * painted heads and the exact speaker without guessing from a bubble. */
+      /** Read-only independent indoor visual receipt; exterior evidence is unchanged. */
+      homeResidentVisualEvidence(){
+        const result=homeResidentEvidence,actor=homeResidentActor;
+        if(!result||!actor?.enabled||!hasResidentMesh(actor))return null;
+        const actual=actor.getLocalPosition(),expected=renderFrame.sourceToRender(result.world.x,result.world.z,result.world.y);
+        return {code:result.resident.code,roomKey:result.pose.roomKey,floor:result.pose.floor,phase:result.pose.phase,
+          source:result.world,enabled:true,drawable:true,actualRender:{x:actual.x,y:actual.y,z:actual.z},
+          gapM:Math.hypot(actual.x-expected.x,actual.y-expected.y,actual.z-expected.z)*CANONICAL_METRES_PER_SOURCE_UNIT,
+          duplicateStreet:actors.some(a=>a.enabled&&actorResidents.get(a)?.code===result.resident.code)};
+      },
       ambientChatterEvidence(){
         const codes=[...chatter.activeCodes],m=CANONICAL_METRES_PER_SOURCE_UNIT,rect=canvas.getBoundingClientRect();
         const pair=codes.flatMap(code=>{

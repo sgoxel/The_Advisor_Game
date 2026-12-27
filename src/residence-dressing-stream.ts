@@ -1,4 +1,5 @@
 import type {buildResidenceTileShell} from "./residence-tile-shell.ts";
+import type {ResidenceDressingRuntimeReceipt} from "./residence-dressing-runtime.ts";
 import type {ThemedWorldProp} from "./themed-world-scene.ts";
 
 type Packet=NonNullable<ReturnType<typeof buildResidenceTileShell>>;
@@ -90,10 +91,10 @@ type RoomLightSessionLease=ReturnType<ReturnType<typeof createResidenceRoomLight
  * or recreate a room because the camera turned or moved across its boundary. */
 export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,"shell">,interiorId:string,
  generate:(roomKeys?:ReadonlySet<string>)=>readonly T[],toProp:(row:T)=>ThemedWorldProp,roomFixture?:(room:ResidenceDressingStreamRoom)=>ThemedWorldProp|readonly ThemedWorldProp[]|undefined,perRoom=false,lightCirculation=false,lightSession?:RoomLightSessionLease){
- const rooms=residenceDressingRooms(packet,interiorId),independent=perRoom||packet.shell.roomPlan?.layout==="circulation-rects"||(!packet.shell.roomPlan&&packet.shell.storeys===2);
+ const rooms=residenceDressingRooms(packet,interiorId),groundRoomKeys=new Set(rooms.filter(r=>r.storey===0).map(r=>r.key)),independent=perRoom||packet.shell.roomPlan?.layout==="circulation-rects"||(!packet.shell.roomPlan&&packet.shell.storeys===2);
  const halls=lightCirculation&&roomFixture?residenceCirculationLightRooms(packet,interiorId):[],
   circuits=[...rooms,...halls],hallKeys=new Set(halls.map(r=>r.key));
- const generated=new Set<string>(),ids=new Set<string>(),lightsOff=new Set([...lightSession?.initialOff(circuits.map(r=>r.key))??[]].filter(key=>circuits.some(r=>r.key===key)));let legacy:readonly T[]|undefined,props:readonly ThemedWorldProp[]=[],next=0;
+ const generated=new Set<string>(),ids=new Set<string>(),lightsOff=new Set([...lightSession?.initialOff(circuits.map(r=>r.key))??[]].filter(key=>circuits.some(r=>r.key===key)));let groundRows:readonly ResidenceDressingRuntimeReceipt[]=[],groundRowsComplete=true,legacy:readonly T[]|undefined,props:readonly ThemedWorldProp[]=[],next=0;
  let daylightSource:readonly ThemedWorldProp[]|undefined,daylight:readonly ThemedWorldProp[]=[];
  const shown=(night:boolean)=>{
   if(night||!halls.length)return props;
@@ -113,7 +114,7 @@ export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,
   // certified one-room stock fixture; accept only its single actual floor.
   const own=rows.filter(q=>q.storey===r.storey&&(q.roomKey===key||(!independent&&rooms.length===1)));
   const add:ThemedWorldProp[]=[];
-  for(const row of own){if(ids.has(row.id))continue;const prop=toProp(row);if(prop.id!==row.id)continue;ids.add(prop.id);add.push(prop);}
+  for(const row of own){if(ids.has(row.id))continue;const prop=toProp(row);if(prop.id!==row.id)continue;ids.add(prop.id);add.push(prop);if(row.storey===0){if("owner" in row&&"bounds" in row)groundRows=[...groundRows,row as T & ResidenceDressingRuntimeReceipt];else groundRowsComplete=false;}}
   const fixture=roomFixture?.(r),fixtures=fixture?("id" in fixture?[fixture]:fixture):[];for(const f of fixtures)if(!ids.has(f.id)){ids.add(f.id);add.push(f.residenceLight?{...f,residenceLight:{...f.residenceLight,enabled:!lightsOff.has(key)}}:f);}
   generated.add(key);if(add.length)props=[...props,...add];
   return shown(night);
@@ -135,5 +136,5 @@ export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,
   if(props.some(p=>p.residenceLight?.roomKey===key&&p.residenceLight.enabled!==enabled))
     props=props.map(p=>p.residenceLight?.roomKey===key?{...p,residenceLight:{...p.residenceLight,enabled}}:p);
   return true;
- },get props(){return props;},evidence(){return {roomCount:rooms.length,generated:[...generated],renderReceiptIds:[...ids],lightSwitchOff:[...lightsOff],independent};}};
+ },groundFixtureRows(roomKey:string){if(!groundRowsComplete||!groundRoomKeys.has(roomKey)||!generated.has(roomKey))return;return groundRows;},get props(){return props;},evidence(){return {roomCount:rooms.length,generated:[...generated],renderReceiptIds:[...ids],lightSwitchOff:[...lightsOff],independent};}};
 }

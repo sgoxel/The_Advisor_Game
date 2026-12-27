@@ -454,6 +454,14 @@ h2 {
   animation: load-shine 1.6s linear infinite;
   transition: width 0.35s ease-out;
 }
+.load-bar:not([aria-valuenow]) .load-fill {
+  width: 30%;
+  animation: load-indeterminate 1.8s ease-in-out infinite alternate;
+}
+@keyframes load-indeterminate {
+  from { transform: translateX(0); }
+  to { transform: translateX(235%); }
+}
 .load-percent {
   margin-top: 10px;
   font-size: 20px;
@@ -2347,3 +2355,34 @@ body:has(dialog[open],[aria-modal="true"]:not([hidden])) #inspection-touch { vis
 body.tv-remote-mode :focus-visible { outline:3px solid #ffe596; outline-offset:3px; }
 body.tv-remote-mode #world:focus-visible { outline-offset:-4px; }
 body.tv-remote-mode [data-tv-edit="true"] { outline:4px solid #8ce5a8; outline-offset:3px; }
+
+/* Actual game interaction remains closed through the boot picture's fade,
+ * including recovery. Keep the passive canvas and explicit recovery UI. */
+html[data-advisor-main="started"]:not([data-advisor-gameplay="ready"]) body > :not(#world):not(#loading):not(#error):not(#advisor-critical-recovery):not(#campaign-panel):not(#advisor-enter-vr[data-vr-exit="true"]) {
+  visibility: hidden !important; pointer-events: none !important;
+}
+/* Dedicated upper-right control, left of the 44px navigation rail and
+ * away from the lower thumb/action band.
+ * Narrow inspection header's protagonist/build chips use the second-row left. */
+#advisor-enter-vr {
+  position: fixed; top: calc(76px + env(safe-area-inset-top));
+  right: calc(64px + env(safe-area-inset-right)); z-index: 32;
+  min-height: 44px; min-width: 44px; padding: 0 9px; font-size: 12px;
+}
+body.inspection-mode #advisor-enter-vr { top: calc(52px + env(safe-area-inset-top)); }
+#advisor-vr-status {
+  position: fixed; top: calc(126px + env(safe-area-inset-top)); right: calc(64px + env(safe-area-inset-right)); z-index: 32;
+  box-sizing: border-box; max-width: min(280px, calc(100vw - 80px));
+  background: #192826ee; color: white; padding: 8px; border-radius: 6px; pointer-events: none;
+}
+body.inspection-mode #advisor-vr-status { top: calc(102px + env(safe-area-inset-top)); }
+@media (max-width: 330px) {
+  body.inspection-mode #advisor-enter-vr { top: calc(100px + env(safe-area-inset-top)); }
+  body.inspection-mode #advisor-vr-status { top: calc(150px + env(safe-area-inset-top)); }
+}
+
+/* Exit remains reachable even during a critical recovery overlay; it cannot
+ * enter VR, because the session UI and click guard retain the exit phase. */
+html[data-advisor-main="started"] #advisor-enter-vr[data-vr-exit="true"] {
+  visibility: visible !important; pointer-events: auto !important; z-index: 2147483647;
+}

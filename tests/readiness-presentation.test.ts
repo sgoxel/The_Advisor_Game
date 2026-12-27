@@ -53,16 +53,19 @@ test("a bounded resident answer is never labelled as a settled population", () =
 
 test("the startup timeout names only outstanding work and never marks unfinished terrain complete", () => {
   assert.deepEqual(initialLoadingTimeoutStatus(false, false), {
-    terrainPercent: 99,
     message: "Opening the map while terrain detail loads…",
   });
   assert.deepEqual(initialLoadingTimeoutStatus(false, true), {
-    terrainPercent: 99,
     message: "Opening the map while terrain detail and resident information load…",
   });
   assert.deepEqual(initialLoadingTimeoutStatus(true, true), {
-    terrainPercent: 100,
     message: "Opening the map while resident information loads…",
+  });
+  assert.deepEqual(initialLoadingTimeoutStatus(true, false, true), {
+    message: "Opening the map while first-person view loads…",
+  });
+  assert.deepEqual(initialLoadingTimeoutStatus(true, false), {
+    message: "Opening the map while initial readiness is unconfirmed…",
   });
 });
 

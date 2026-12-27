@@ -39,7 +39,7 @@ export function createTvRemoteInput(now=()=>performance.now()){
     sample():InspectionKeys{const v=mode==="move"?vector():{x:0,y:0};return{forward:v.y<0,back:v.y>0,left:v.x<0,right:v.x>0,sprint:false,crouch:false,jumpPressed:false};}
   };
 }
-type Adapter={enabled():boolean;inFps():boolean;enter():void;interact():boolean;pan(key:Direction,down:boolean):void;clear():void;setEnabled(enabled:boolean):void};
+type Adapter={enabled():boolean;canUse?():boolean;inFps():boolean;enter():void;interact():boolean;pan(key:Direction,down:boolean):void;clear():void;setEnabled(enabled:boolean):void};
 const focusable='button:not([disabled]),a[href],select:not([disabled]),input:not([disabled]),textarea:not([disabled]),[contenteditable=true],[tabindex]:not([tabindex="-1"])';
 function visible(el:HTMLElement){return !el.closest("[hidden],[inert],[aria-hidden=true]")&&el.getClientRects().length>0&&getComputedStyle(el).visibility!=="hidden"&&getComputedStyle(el).display!=="none";}
 export function mountTvRemote(canvas:HTMLCanvasElement,input:ReturnType<typeof createTvRemoteInput>,adapter:Adapter){
@@ -78,7 +78,7 @@ export function mountTvRemote(canvas:HTMLCanvasElement,input:ReturnType<typeof c
     (nearest?.el??candidates[(i+sign+candidates.length)%candidates.length]).focus();
   }
   window.addEventListener("keydown",event=>{
-    if(!adapter.enabled()||event.ctrlKey||event.metaKey||event.altKey)return;
+    if(!adapter.enabled()||adapter.canUse?.()===false||event.ctrlKey||event.metaKey||event.altKey)return;
     const consume=()=>{event.preventDefault();event.stopPropagation();};
     const key=remoteKey(event.key,event.keyCode);if(!key)return;
     const target=document.activeElement as HTMLElement|null,dialog=modal();

@@ -20,6 +20,7 @@ import {
   validateSettlementFoundation,
   type SettlementFoundationPayload,
 } from "./foundation-cache.ts";
+import {STARTUP_TIMING_MARK,STARTUP_HIDDEN_MARK} from "./startup-progress.ts";
 import { COARSE_GEOGRAPHY_VERSION, DEFAULT_WORLD_SEED, WORLD_SEED } from "./config.ts";
 import { campaignNeedsChoice, clearCampaign, readCampaign, resolveCampaign, saveNewCampaign } from "./campaign.ts";
 import {
@@ -253,6 +254,18 @@ async function start(): Promise<void> {
   // afterwards would make the first page load use the demo epoch and then jump to
   // the real one on reload — fantasy time must never run backwards.
   resolveCampaign();
+  // Measure real loading after the seed choice, never time spent in a dialog.
+  const startupAt=performance.now();
+  performance.mark(STARTUP_TIMING_MARK);
+  const startupVisibility=()=>{if(document.hidden&&!performance.getEntriesByName(STARTUP_HIDDEN_MARK,"mark").length)performance.mark(STARTUP_HIDDEN_MARK);};
+  startupVisibility();
+  document.addEventListener("visibilitychange",startupVisibility);
+  window.addEventListener("advisor:main-started",()=>document.removeEventListener("visibilitychange",startupVisibility),{once:true});
+  const waitingClock=setInterval(()=>{
+    const overlay=document.getElementById("loading"),time=document.getElementById("loading-time");
+    if(!overlay||overlay.hidden||document.documentElement.dataset.advisorMain==="started"){clearInterval(waitingClock);return;}
+    if(time)time.textContent=`${Math.floor((performance.now()-startupAt)/1000)}s elapsed · estimate unavailable`;
+  },1000);
   const restored = await hydrateSettlementFoundation();
   provideHydratedSettlements(restored);
   if (restored) {

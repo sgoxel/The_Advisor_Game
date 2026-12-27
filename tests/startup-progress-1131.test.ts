@@ -1,0 +1,82 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {StartupProgressTracker,StartupWorkRate,readStartupHistory,writeStartupHistory,startupTimeText,type StartupState,type StartupTiming} from "../src/startup-progress.ts";
+const observed:StartupTiming={totalMs:100_000,ends:{workers:30_000,terrain:70_000,detail:80_000,residents:95_000,inspection:100_000}};
+const all={workers:true,terrain:true,detail:true,residents:true,inspection:true} satisfies StartupState;
+const waiting={workers:false,terrain:false,detail:false,residents:false,inspection:false} satisfies StartupState;
+test("measured 25 seconds of comparable 100 seconds is ~25% and residents reserve real readiness",()=>{
+ const p=new StartupProgressTracker([observed]);
+ const quarter=p.update(25_000,waiting);
+ assert.equal(quarter.percent,25);assert.equal(quarter.estimatedTotalMs,100_000);assert.equal(startupTimeText(quarter),"25s / ~100s total");
+ assert.equal(p.update(30_000,{...waiting,workers:true}).percent,30);
+ const terrain=p.update(70_000,{...all,detail:false,residents:false,inspection:false});
+ assert.equal(terrain.percent,70);assert.equal(terrain.phase,"detail");
+ p.update(80_000,{...all,residents:false,inspection:false});
+ const gathering=p.update(85_000,{...all,residents:false,inspection:false});
+ assert.equal(gathering.phase,"residents");assert.equal(gathering.percent,85);
+ assert.equal(p.completedTiming(),undefined);
+ const wait=p.update(94_000,{...all,residents:false,inspection:false});
+ assert.equal(wait.percent,94);assert(wait.percent!<99);
+ const late=p.update(130_000,{...all,residents:false,inspection:false});
+ assert.equal(late.percent,94);assert.equal(late.estimatedTotalMs,null);assert(late.overrun);
+ assert.match(startupTimeText(late),/130s elapsed · taking longer/);
+ // A timeout or other incomplete signal may not claim first100.
+ assert.notEqual(p.update(190_000,{...all,residents:false},true).percent,100);
+ assert.equal(p.completedTiming(),undefined);
+ const finished=p.update(195_000,all,true);
+ assert.equal(finished.percent,100);assert.equal(p.completedTiming()?.totalMs,195_000);
+});
+test("cold or incomparable history shows elapsed and actual current phase without invented percentage",()=>{
+ const p=new StartupProgressTracker();
+ const cold=p.update(25_000,waiting);
+ assert.equal(cold.percent,null);assert.equal(cold.estimatedTotalMs,null);assert.equal(startupTimeText(cold),"25s elapsed · estimate unavailable");
+ assert.equal(p.update(80_000,{...all,residents:false}).phase,"residents");
+ assert.equal(p.update(80_000,{...all,residents:false}).percent,null);
+ assert.equal(p.update(100_000,all,true).percent,100);
+ const unstable=new StartupProgressTracker([observed,{totalMs:300_000,ends:{workers:60_000,terrain:200_000,detail:220_000,residents:280_000,inspection:300_000}}]);
+ assert.equal(unstable.update(25_000,waiting).estimatedTotalMs,null);
+});
+test("actual earlier phase delay updates estimate, regressed readiness cannot lower displayed progress",()=>{
+ const p=new StartupProgressTracker([observed]);
+ assert.equal(p.update(25_000,waiting).percent,25);
+ const slower=p.update(40_000,{...waiting,workers:true});
+ assert.equal(slower.estimatedTotalMs,110_000);assert.equal(slower.percent,36);
+ const partial=p.update(70_000,{...all,residents:false,inspection:false});
+ assert.equal(partial.percent,63);
+ const invalidated=p.update(60_000,{...waiting,workers:true});
+ assert.equal(invalidated.elapsedMs,70_000);assert(invalidated.percent!>=partial.percent!);
+});
+test("bounded same-profile history retains only valid measured completions",()=>{
+ let raw=writeStartupHistory(null,"actual-phone",observed);
+ for(let k=0;k<6;k++)raw=writeStartupHistory(raw,"actual-phone",{...observed,totalMs:100_000+k});
+ assert.equal(readStartupHistory(raw,"actual-phone").length,3);
+ assert.deepEqual(readStartupHistory(raw,"different-profile"),[]);
+ assert.deepEqual(readStartupHistory("bad json","actual-phone"),[]);
+ assert.equal(writeStartupHistory(raw,"actual-phone",{...observed,totalMs:30_000}),raw);
+ for(let k=0;k<8;k++)raw=writeStartupHistory(raw,"profile"+k,observed);
+ assert.equal(JSON.parse(raw).length,4);assert.deepEqual(readStartupHistory(raw,"actual-phone"),[]);
+});
+test("actual overlay updates are gated on genuine readiness; timeout never runs progress completion",()=>{
+ const main=readFileSync(new URL("../src/main.ts",import.meta.url),"utf8");
+ assert.match(main,/startupProgress\.update\(performance\.now\(\)-startupWorkStartedAt,state,genuineInitialReady,liveRate\)/);
+ assert.match(main,/if \(!initialWorldComplete && genuineInitialReady\) \{[\s\S]{0,650}startupProgress\.completedTiming/);
+ assert.doesNotMatch(main,/setLoadingProgress\(99\)|setLoadingProgress\(100\)|fallback\.terrainPercent/);
+ const timeout=main.slice(main.indexOf("} else if (!initialWorldComplete && readinessHeldSince"),main.indexOf("  const detailLabel = terrainDetailLabel"));
+ assert.doesNotMatch(timeout,/startupProgress\.update|completedTiming|Loading 100%/);
+ assert.match(timeout,/LOADING_READINESS_TIMEOUT_MS/);
+ assert.match(main,/batch\.completed\.size.*batch\.count/);
+});
+test("cold run uses actual stable measured tile rate only for phase ETA unless all other gates ready",()=>{
+ const rate=new StartupWorkRate(),w=(done:number,key="actual-roster")=>({phase:"detail" as const,key,done,total:10,unit:"tiles"});
+ assert.equal(rate.update(1000,w(1)),undefined);assert.equal(rate.update(2000,w(2)),undefined);
+ const measured=rate.update(3000,w(3))!;assert.equal(measured.remainingMs,7000);
+ const p=new StartupProgressTracker();
+ const incomplete=p.update(25_000,{...all,detail:false,residents:false},false,measured);
+ assert.equal(incomplete.percent,null);assert.equal(incomplete.estimatedTotalMs,null);assert.equal(incomplete.phaseRemainingMs,7000);
+ assert.match(startupTimeText(incomplete),/detail ~7s remaining · total unknown/);
+ const last=p.update(25_000,{...all,detail:false},false,measured);
+ assert.equal(last.estimatedTotalMs,32_000);assert.equal(last.percent,78);
+ assert.equal(rate.update(5500,w(3)),undefined,"stalled roster");
+ assert.equal(rate.update(5600,w(3,"new-native-roster")),undefined,"changed roster");
+});

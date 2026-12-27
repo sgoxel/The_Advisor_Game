@@ -5,10 +5,11 @@ import {createVrControls,createVrGripTracker,createVrSessionLifecycle,deferVrRes
 import {gripHandGeometry} from "./webxr-hand-art.ts";
 import {createVrHud} from "./webxr-hud.ts";
 import {createVrPropPushEdge,supportsVrPropPush} from "./webxr-prop-push.ts";
+import {bootVrControlVisible} from "./boot-gameplay-gate.ts";
 import type {VrDoorPrompt} from "./webxr-hud-state.ts";
 type NativeSession=Readonly<{pose:InspectionPose;world:InspectionCollision}>;
 type Port={
- native():NativeSession|undefined;canEnter():boolean;prepare():boolean;beforeStart():void;afterExit():void;
+ native():NativeSession|undefined;gameplayReady():boolean;canEnter():boolean;prepare():boolean;beforeStart():void;afterExit():void;
  nativeAnchor(pose:InspectionPose):Readonly<{x:number;y:number;z:number}>;
  farM():number;rendererAvailable():boolean;canPushProp():boolean;
 };
@@ -41,8 +42,8 @@ export function mountVrInspection(app:pc.AppBase,camera:pc.Entity,port:Port){
  const lens=camera.camera,controls=createVrControls(),tracker=createVrGripTracker(),pushEdge=createVrPropPushEdge(),button=document.createElement("button"),status=document.createElement("span");
  button.type="button";button.id="advisor-enter-vr";button.hidden=true;
  status.id="advisor-vr-status";status.hidden=true;status.setAttribute("role","status");
- Object.assign(button.style,{position:"fixed",right:"12px",bottom:"14px",zIndex:"32",minHeight:"44px"});
- Object.assign(status.style,{position:"fixed",right:"12px",bottom:"66px",zIndex:"32",maxWidth:"300px",background:"#192826ee",color:"white",padding:"8px",borderRadius:"6px",pointerEvents:"none"});
+ // Upper edge, never over the persistent mobile movement/action buttons.
+ // The responsive second-row slot lives in the shared style sheet.
  document.body.append(button,status);
  let rig:pc.Entity|undefined,leftHand:ReturnType<typeof hand>|undefined,rightHand:ReturnType<typeof hand>|undefined,panel:ReturnType<typeof exitPanel>|undefined,hud:ReturnType<typeof createVrHud>,material:pc.StandardMaterial|undefined;
  let oldParent:pc.GraphNode|undefined,oldAutoRender=true,oldEnabled=true,oldNear=0,oldFar=0,oldFov=0,oldProjection=0;
@@ -73,8 +74,9 @@ export function mountVrInspection(app:pc.AppBase,camera:pc.Entity,port:Port){
  };
  const sync=()=>{
   if(disposed)return;
-  const phase=life.phase,visible=restoring||phase!=="idle"||xr.isAvailable(pc.XRTYPE_VR);
-  button.hidden=!visible;
+  const phase=life.phase,exit=restoring||phase!=="idle",visible=bootVrControlVisible(port.gameplayReady(),xr.isAvailable(pc.XRTYPE_VR),exit);
+  if(button.hidden===visible)button.hidden=!visible;
+  if(exit&&button.dataset.vrExit!=="true")button.dataset.vrExit="true";else if(!exit&&button.dataset.vrExit!==undefined)delete button.dataset.vrExit;
   const text=restoring?"Restoring view…":phase==="active"?"Exit VR":phase==="starting"?"Cancel VR":phase==="ending"?"Exiting VR…":port.canEnter()?"Enter VR":"Prepare VR";
   if(button.textContent!==text)button.textContent=text;button.disabled=restoring||phase==="ending";
  };
@@ -135,7 +137,7 @@ export function mountVrInspection(app:pc.AppBase,camera:pc.Entity,port:Port){
  button.onclick=()=>{
   if(disposed||restoring)return;
   if(life.phase!=="idle"){life.stop();sync();return;}
-  if(!xr.isAvailable(pc.XRTYPE_VR))return;
+  if(!port.gameplayReady()||!xr.isAvailable(pc.XRTYPE_VR))return;
   if(!port.canEnter()){notice(port.prepare()?"Preparing native first-person ground. Press Enter VR when ready.":"Select a safe first-person view and turn TV mode off.");sync();return;}
   if(!app.autoRender){notice("Wait for normal rendering to resume before entering VR.");return;}
   notice("Use the headset safety boundary. Keep seated or standing in place. Left stick move; right stick turns, click opens Exit menu.");life.start(true);sync();
