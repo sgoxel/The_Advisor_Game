@@ -1,3 +1,4 @@
+import {frontDoorReservedAcross,frontBenchAcrossCandidates,FRONT_BENCH_WIDTH_M,FRONT_BENCH_DEPTH_M} from "./front-yard-door-clearance.ts";
 import { gateToLocal, SETTLEMENT_GATE_WIDTH_M, settlementGateWallLayout, type GateWallTerminal } from "./settlement-gate-geometry.ts";
 import { mainStreetLampAnchors } from "./street-lighting.ts";
 import { serviceEntranceOnFacade, type ServiceEntrance } from "./settlement-service-entrance.ts";
@@ -528,28 +529,74 @@ export function featuresFor(tile: Tile, includeFpsHomes = false): MorphologyFeat
         const w = plot.widthM, d = plot.depthM, metric = sourceUnitsPerMetreAt(home.z), c = Math.cos(plot.yawRad), s = Math.sin(plot.yawRad),
           toSource = (lx: number, lz: number) => ({ x: wrapSourceX(home.x + (lx * c + lz * s) * metric.x), z: home.z + (-lx * s + lz * c) * metric.z }),
           slots = YARD_SLOTS[yardPlace.kind === "city" ? "city" : "village"];
-        const tryPlace = (slot: "front" | "side" | "back") => {
+        const planSlot = (slot: "front" | "side" | "back") => {
           const [chance, kinds] = slots[slot], roll = (digest(`${plot.id}/YARD/${slot}`) % 10_000) / 10_000;
           if (roll >= chance || (slot === "front" && shop)) return;
           let pickRoll = (digest(`${plot.id}/YARD/${slot}/KIND`) % 10_000) / 10_000, kind = kinds[kinds.length - 1][0];
           for (const [candidate, weight] of kinds) { if (pickRoll < weight) { kind = candidate; break; } pickRoll -= weight; }
           const [pw, pd] = YARD_PROP_SIZES[kind], gap = .45;
-          // Local placement in the house frame (+z = towards the street) and the object's own turn.
           const along = (digest(`${plot.id}/YARD/${slot}/ALONG`) % 1000) / 1000 - .5,
             [lx, lz, turn] = slot === "front" ? [(along < 0 ? -1 : 1) * (w / 2 - pw / 2 - .3), d / 2 + pd / 2 + .35, 0]
               : slot === "side" ? [w / 2 + pd / 2 + gap, along * Math.max(0, d - pw), Math.PI / 2]
-                : [along * Math.max(0, w - pw), -(d / 2 + pd / 2 + gap + .4), 0],
-            cos = Math.cos(turn), sin = Math.sin(turn),
-            corners = [[0, 0], [-pw / 2, -pd / 2], [pw / 2, -pd / 2], [pw / 2, pd / 2], [-pw / 2, pd / 2]].map(([a, b]) => toSource(lx + a * cos + b * sin, lz - a * sin + b * cos));
-          for (const p of corners) {
-            const street = settlementStreetAt(yardPlan, p.x, p.z);
-            if (street && street.distance < street.width * .5 + metresToSource(PAVEMENT_WIDTH_M + .3)) return;
-            if (inPark(p.x, p.z, .3) || onStaticPlot(p.x, p.z, .3) || homeFootprintHit(yardPlace, yardPlan, resolution, p.x, p.z, .25) || nearGate(p.x, p.z, metresToSource(8))) return;
-          }
-          const centre = corners[0], id = `${yardPlace.id}/yard/${plot.id}/${slot}`;
-          add("yard-prop", centre.x, centre.z, digest(id), id, { label: kind, name: YARD_PROP_NAMES[kind], ownerId: plot.ownerId, yawRad: plot.yawRad + turn, widthM: pw, depthM: pd });
+                : [along * Math.max(0, w - pw), -(d / 2 + pd / 2 + gap + .4), 0];
+          return {slot,kind,pw,pd,lx,lz,turn};
         };
-        tryPlace("front"); tryPlace("side"); tryPlace("back");
+        type Yard=NonNullable<ReturnType<typeof planSlot>>;
+        const placement=(q:Yard)=>{
+          const {lx,lz,pw,pd,turn}=q,cos=Math.cos(turn),sin=Math.sin(turn),
+            corners=[[0,0],[-pw/2,-pd/2],[pw/2,-pd/2],[pw/2,pd/2],[-pw/2,pd/2]]
+              .map(([a,b])=>toSource(lx+a*cos+b*sin,lz-a*sin+b*cos));
+          for(const p of corners){
+            const street=settlementStreetAt(yardPlan,p.x,p.z);
+            if(street&&street.distance<street.width*.5+metresToSource(PAVEMENT_WIDTH_M+.3))return;
+            if(inPark(p.x,p.z,.3)||onStaticPlot(p.x,p.z,.3)||homeFootprintHit(yardPlace,yardPlan,resolution,p.x,p.z,.25)||nearGate(p.x,p.z,metresToSource(8)))return;
+          }
+          return {q,corners};
+        };
+        const side=planSlot("side"),back=planSlot("back"),plannedPeers=[side&&placement(side),back&&placement(back)].filter(r=>r!==undefined);
+        const front=planSlot("front");
+        let chosenFront:ReturnType<typeof placement>;
+        if(front&&front.kind==="door-bench"){
+          // Exact native house door and its real path, not permission/debug state.
+          const door=settlementFrontWallDoor(home,plot),path=settlementFrontDoorWalkway(door,plot.yawRad,settlementStreetAt(yardPlan,door.x,door.z)),
+            local=(p:{x:number;z:number})=>{const dx=wrapSourceX(p.x-door.x)/metric.x,dz=(p.z-door.z)/metric.z;return {across:dx*c-dz*s,outside:dx*s+dz*c};},
+            approach=path?local({x:path.x,z:path.z}):undefined,
+            route=frontDoorReservedAcross(w,d,plot.house,FRONT_BENCH_DEPTH_M,front.lz-d/2,approach?{across:approach.across*2,outside:approach.outside*2}:undefined);
+          for(const lx of frontBenchAcrossCandidates(front.lx,FRONT_BENCH_WIDTH_M/2,route)){
+            // Keep a bounded facade-adjacent location and both exact original
+            // side/back props. Do not create a new obstruction to another home.
+            if(Math.abs(lx)+FRONT_BENCH_WIDTH_M/2>w/2+.85)continue;
+            const q={...front,lx},candidate=placement(q);if(!candidate)continue;
+            if(plannedPeers.some(({q:r})=>{
+              const hx=Math.abs(Math.cos(r.turn))*r.pw/2+Math.abs(Math.sin(r.turn))*r.pd/2,
+                hz=Math.abs(Math.sin(r.turn))*r.pw/2+Math.abs(Math.cos(r.turn))*r.pd/2;
+              return Math.abs(lx-r.lx)<FRONT_BENCH_WIDTH_M/2+hx+.1&&Math.abs(q.lz-r.lz)<FRONT_BENCH_DEPTH_M/2+hz+.1;
+            }))continue;
+            const centre=candidate.corners[0],anchor=finalSurfaceAt(centre.x,centre.z);
+            if(!anchor.walkable||anchor.water.kind!=="none"||candidate.corners.some(p=>{const v=finalSurfaceAt(p.x,p.z);return !v.walkable||v.water.kind!=="none"||Math.abs(v.groundHeight-anchor.groundHeight)>.12;}))continue;
+            // A nearby canonical home's own door corridor must remain free.
+            const scale=sourceUnitsPerMetreAt(centre.z),rx=16*scale.x,rz=16*scale.z,indices=settlementHomeIndicesNear(yardPlace,centre.x-rx,centre.x+rx,centre.z-rz,centre.z+rz);
+            let foreign=false;
+            for(const index of indices){const peer=resolveHome(yardPlace,yardPlan,resolution,index),at=resolution.homes.get(peer.id);
+              if(!at||peer.id===plot.id||peer.widthM===undefined||peer.depthM===undefined)continue;
+              const origin=settlementFrontWallDoor(at,peer),pm=sourceUnitsPerMetreAt(at.z),pc=Math.cos(peer.yawRad),ps=Math.sin(peer.yawRad),
+                coords=candidate.corners.map(p=>{const dx=wrapSourceX(p.x-origin.x)/pm.x,dz=(p.z-origin.z)/pm.z;return {x:dx*pc-dz*ps,z:dx*ps+dz*pc};}),
+                lowZ=Math.min(...coords.map(p=>p.z)),highZ=Math.max(...coords.map(p=>p.z));
+              if(highZ<=0||lowZ>=2.9)continue;
+              const peerPath=settlementFrontDoorWalkway(origin,peer.yawRad,settlementStreetAt(yardPlan,origin.x,origin.z)),
+                px=peerPath?wrapSourceX(peerPath.x-origin.x)/pm.x:0,pz=peerPath?(peerPath.z-origin.z)/pm.z:0,
+                peerRoute=frontDoorReservedAcross(peer.widthM,peer.depthM,peer.house,highZ-lowZ,(highZ+lowZ)/2,peerPath?{across:2*(px*pc-pz*ps),outside:2*(px*ps+pz*pc)}:undefined);
+              if(Math.min(...coords.map(p=>p.x))<peerRoute.max&&Math.max(...coords.map(p=>p.x))>peerRoute.min){foreign=true;break;}
+            }
+            if(foreign)continue;
+            chosenFront=candidate;break;
+          }
+        }else if(front)chosenFront=placement(front);
+        // Retain original decoration ordering and unchanged side/back identity.
+        for(const r of [chosenFront,...plannedPeers])if(r){const {q,corners}=r,centre=corners[0],id=`${yardPlace.id}/yard/${plot.id}/${q.slot}`;
+          add("yard-prop",centre.x,centre.z,digest(id),id,{label:q.kind,name:YARD_PROP_NAMES[q.kind],ownerId:plot.ownerId,yawRad:plot.yawRad+q.turn,widthM:q.pw,depthM:q.pd});
+        }
+
       },
       within = (x: number, z: number) => x >= tile.minX && x < tile.minX + tile.size && z >= tile.minZ && z < tile.minZ + tile.size;
     // Natural trees and rocks of the core vegetation never stand on a street or its pavement, in a park or plaza, or on a fixed plot or house.
