@@ -17,6 +17,14 @@ export function remoteKey(key:string,keyCode=0):Direction|"ok"|"back"|undefined{
 export function commitRemoteOk(event:Pick<KeyboardEvent,"preventDefault"|"stopPropagation"|"repeat">,target:{click():void}){
   event.preventDefault();event.stopPropagation();if(!event.repeat)target.click();
 }
+/** A visible but disabled status (locked, preparing, unavailable) is not
+ * an actionable prompt. OK must remain available for the camera mode switch.
+ * An enabled attempt still consumes OK once, even if native authority
+ * changes or an upload is deferred during that attempt. */
+export function offerTvPrompt(prompt:Pick<HTMLButtonElement,"hidden"|"disabled">|undefined,offer:()=>unknown):boolean{
+  if(!prompt||prompt.hidden||prompt.disabled)return false;
+  offer();return true;
+}
 export function createTvRemoteInput(now=()=>performance.now()){
   let mode:TvMode="menu";
   const held=new Map<Direction,number>();
