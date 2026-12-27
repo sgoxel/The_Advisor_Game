@@ -31,3 +31,18 @@ Actual worker GLB assets and native terrain/contact proof:
 Street lamps and other types remain separate follow-ups. No blanket claim.
 Protected world.ts/new helper require original genuine Eagle/Crow capture and
 replay on exact final combined candidate. Certificates untouched.
+
+## Combined tenth source preflight (2df386a9)
+
+The independent streetlamp predicate now coexists with the bench patch. Both
+actual reported Alderwick fixtures passed the combined focused native tests
+(3/3, 14.7s). Hollowford kept its exact corrected bench position and actual
+physical out-and-back door route. Greyford lamp11 kept the exact corrected
+candidate1 position, original door/path and 40-triangle pole, neighboring
+lamp10 unchanged. Combined current native footprint scan found nearest lamp
+to corrected bench at 15.376m clearance and nearest yard to corrected lamp
+at 11.436m clearance. These are the two reported local cases, not all props.
+Independent Kerran original fixture proofs remain documented by their tests.
+The canonical LF protected scope changed only world.ts and the two newly
+imported clearance helpers (197 to 199 records); original certificates remain
+unchanged. Genuine exact final combined official proof is required.
