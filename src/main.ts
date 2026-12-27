@@ -696,7 +696,7 @@ function refreshBuildingGlow(tick: number, uploadStarted: number) {
     &&opened.serial===draw?.serial&&opened.key===draw?.key;
   const occupied=litBuildingCodes(residents,all,visible,code=>simulation.projectedResidentForHomeLight(code,tick));
   const appearance=draw?.roomLightAppearance;
-  if(appearance)appearance.powered=Boolean(activeOpen&&opened.debugOnly&&debugMode.enabled&&appearance.interiorId===activeInterior&&
+  if(appearance)appearance.powered=Boolean(activeOpen&&opened.debugOnly&&appearance.interiorId===activeInterior&&debugMode.enabled&&
     readOnlyResidencePower(appearance,night,occupied,all.some(b=>b.code===appearance.interiorId&&b.ownerId===appearance.ownerId),
       code=>simulation.projectedResidentForHomeLight(code,tick)));
   const stream=activeOpen&&(draw?.roomLightAccess||appearance)?draw?.dressingStream:undefined;
@@ -1012,7 +1012,7 @@ function syncGameplayGate(){
   gameplayInputOpen=next;document.documentElement.dataset.advisorGameplay=next?"ready":"blocked";
   if(!next){
     pressed.clear();inspectionInput.clear();touchInspectionHud?.show(false);tvRemote.clear();clearGameplayMapGesture?.();
-    residentPickGeneration++;
+    residentPickGeneration++;closeDirectResidentTalk?.();
     if(vrInspection?.busy)vrInspection.stop("World not available.");
   }else{
     touchInspectionHud?.show(!!inspection?.touch&&!tvEnabled&&!vrInspection?.busy);
@@ -1300,7 +1300,7 @@ let pickResidentAt: ((clientX: number, clientY: number) => Resident | undefined)
 let pickResidentByKeyboard: (() => { resident: Resident; clientX: number; clientY: number } | undefined) | undefined;
 let verifyResidentAtTap: ((resident: Resident, x: number, y: number) => Promise<boolean>) | undefined;
 let residentPickGeneration = 0;
-let residentTalkAction:HTMLButtonElement|undefined,offerDirectResidentTalk:(()=>boolean)|undefined,syncDirectResidentPrompt:(()=>void)|undefined;
+let residentTalkAction:HTMLButtonElement|undefined,offerDirectResidentTalk:(()=>boolean)|undefined,syncDirectResidentPrompt:(()=>void)|undefined,closeDirectResidentTalk:(()=>void)|undefined;
 let navigationFingerprint = "";
 let rulerState = {
   pixels: 0,
@@ -6250,6 +6250,7 @@ async function start() {
       hour:second/3600,region:countryOf(place),placeKind:place?.kind==="city"?"city":"village",ageGroup:resident.ageGroup,
       guardShift:resident.guardShift,personality:resident.traits.personality,day:localDayIndex(simulation.tick,resident.position.lon)};
   }
+  closeDirectResidentTalk=()=>directDialog?.close();
   offerDirectResidentTalk=()=>{
     if(directPending||directDialog?.open||residenceDoorAction&&!residenceDoorAction.hidden)return false;
     const current=currentDirectTarget();if(!current||displayedDirectCode&&displayedDirectCode!==current.resident.code||directDoorPriority())return false;
