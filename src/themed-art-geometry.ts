@@ -21,7 +21,8 @@ import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
 type XYZ=readonly [number,number,number];
 type Band=0|1|2;
 type Builder={quad(a:XYZ,b:XYZ,c:XYZ,d:XYZ,rgb:XYZ,band?:Band):void;box(x:number,y:number,z:number,w:number,h:number,d:number,rgb:XYZ,band?:Band):void};
-export type ThemedArtKey= WoodTabletopKey|HarborArtKey|RosefenArtKey|AldArtKey|OrchardArtKey|FungalArtKey|HouseholdFrontageArt|
+import type {WorkshopArtKey} from "./leatherworker-workshop-placement.ts";
+export type ThemedArtKey= WorkshopArtKey|WoodTabletopKey|HarborArtKey|RosefenArtKey|AldArtKey|OrchardArtKey|FungalArtKey|HouseholdFrontageArt|
  {family:"cafe";kind:CafeServingKind;variant:0}|
  {family:"market";kind:MarketPropKind;variant:0|1}|
  {family:"medieval";kind:"barrel"|"wash-basin";variant:0|1}|
