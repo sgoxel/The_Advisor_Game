@@ -1,4 +1,5 @@
 import * as pc from "playcanvas";
+import {physicalPickDeclarations,physicalPickOrForwardGLSL,physicalPickOrForwardWGSL} from "./resident-pick-shader.ts";
 import type {BillboardRoot} from "./ground-billboard-data.ts";
 import {billboardRisingAxis,billboardCardDimensions,BILLBOARD_BASE_CARD_LIMIT,BILLBOARD_CARD_CAP,selectBillboardCards} from "./ground-billboard-data.ts";
 import {elevationToRenderY,type LocalRenderFrame} from "./render-frame.ts";
@@ -145,6 +146,7 @@ ${grassModelGLSL}  gl_Position=matrix_viewProjection*vec4(p,1.0);
   spriteUV=vertex_texCoord0;groundColor=vertex_color.rgb;bladeV=y;
  }`;
 const ps=/* glsl */`
+${physicalPickDeclarations}
  uniform sampler2D foliageAtlas;
  uniform vec3 foliageLight;
  varying vec2 spriteUV;
@@ -153,10 +155,11 @@ const ps=/* glsl */`
  void main(){
   vec4 p=texture2D(foliageAtlas,spriteUV);
   if(p.a<.5)discard;
+  ${physicalPickOrForwardGLSL(`
   float rise=smoothstep(.18,.86,bladeV);
   float tips=mix(.70,1.23,p.g);
   vec3 shaded=clamp(groundColor*foliageLight*mix(1.0,tips,rise),0.0,1.0);
-  gl_FragColor=vec4(shaded,1.0);
+  gl_FragColor=vec4(shaded,1.0);`)}
  }`;
 const vwg=/* wgsl */`
  attribute vertex_position: vec3f;
@@ -183,6 +186,7 @@ ${grassModelWGSL}  o.position=uniform.matrix_viewProjection*vec4f(p,1.0);o.sprit
   o.groundColor=i.vertex_color.rgb;o.bladeV=y;return o;
  }`;
 const pwg=/* wgsl */`
+${physicalPickDeclarations}
  var foliageAtlas: texture_2d<f32>;
  var foliageAtlasSampler: sampler;
  uniform foliageLight: vec3f;
@@ -193,12 +197,14 @@ const pwg=/* wgsl */`
   var o:FragmentOutput;
   let p=textureSample(foliageAtlas,foliageAtlasSampler,i.spriteUV);
   if(p.a<.5){discard;}
+  ${physicalPickOrForwardWGSL(`
   let rise=smoothstep(.18,.86,i.bladeV);
   let tips=mix(.70,1.23,p.g);
   let shaded=clamp(i.groundColor*uniform.foliageLight*mix(1.0,tips,rise),vec3f(0.0),vec3f(1.0));
-  o.color=vec4f(shaded,1.0);
+  o.color=vec4f(shaded,1.0);`)}
   return o;
  }`;
+export const physicalPickFragments = Object.freeze({glsl: ps, wgsl: pwg});
 // Match the terrain's directional shadow receiver without adding a draw or
 // sampling a private shadow texture. Sample each blade across its horizontal
 // footprint at ground height so its root cannot light the whole card across a shadow edge.

@@ -92,6 +92,10 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 #### [WP-S006-007-001 — Keep ambient NPC conversations paired with physically present residents](https://github.com/sgoxel/The_Advisor_Game/issues/1349)
 
+### Visible resident admission
+
+#### [WP-S006-008-001 - Admit living residents actually inside the close-up camera viewport](https://github.com/sgoxel/The_Advisor_Game/issues/1388)
+
 ## STAGE S007 — World Visuals, Vegetation & Atmosphere
 
 ### World models & character art

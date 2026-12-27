@@ -61,6 +61,8 @@ export function createGlobeStars(app:pc.AppBase){
  const mat=new pc.ShaderMaterial({uniqueName:"GlobeStarBackdrop",vertexGLSL,vertexWGSL,fragmentGLSL,fragmentWGSL,attributes:{vertex_position:pc.SEMANTIC_POSITION}});
  mat.cull=pc.CULLFACE_NONE;mat.depthTest=false;mat.depthWrite=false;mat.update();
  const draw=new pc.MeshInstance(mesh,mat);draw.cull=false;
+ // Screen-space color-only backdrop, never a physical pick/depth surface.
+ draw.pick=false;
  entity.addComponent("render",{meshInstances:[draw],layers:[layer.id],castShadows:false,receiveShadows:false});app.root.addChild(entity);
  const dirs=[new Float32Array(3),new Float32Array(3),new Float32Array(3)];
  ["forwardRay","rightRay","upRay"].forEach((name,i)=>mat.setParameter(name,dirs[i]));

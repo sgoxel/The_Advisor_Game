@@ -1,4 +1,5 @@
 import * as pc from "playcanvas";
+import {physicalPickDeclarations,physicalPickOrForwardGLSL,physicalPickOrForwardWGSL} from "./resident-pick-shader.ts";
 import {billboardRisingAxis} from "./ground-billboard-data.ts";
 import {fieldCropCards,FIELD_CROP_CARD_LIMIT} from "./field-crop-cards.ts";
 import {elevationToRenderY,type LocalRenderFrame} from "./render-frame.ts";
@@ -51,6 +52,7 @@ const vs=/* glsl */`
   shade=cropShape.w;
  }`;
 const fs=/* glsl */`
+${physicalPickDeclarations}
  uniform sampler2D cropAtlas;
  uniform vec3 cropLight;
  varying vec2 cropUV;
@@ -58,7 +60,7 @@ const fs=/* glsl */`
  void main(){
   vec4 crop=texture2D(cropAtlas,cropUV);
   if(crop.a<.5)discard;
-  gl_FragColor=vec4(clamp(crop.rgb*cropLight*shade,0.,1.),1.);
+  ${physicalPickOrForwardGLSL("gl_FragColor=vec4(clamp(crop.rgb*cropLight*shade,0.,1.),1.);")}
  }`;
 const vw=/* wgsl */`
  attribute vertex_position: vec3f;
@@ -78,6 +80,7 @@ const vw=/* wgsl */`
   o.shade=i.cropShape.w;return o;
  }`;
 const fw=/* wgsl */`
+${physicalPickDeclarations}
  var cropAtlas:texture_2d<f32>;
  var cropAtlasSampler:sampler;
  uniform cropLight: vec3f;
@@ -87,8 +90,9 @@ const fw=/* wgsl */`
   var o:FragmentOutput;
   let crop=textureSample(cropAtlas,cropAtlasSampler,i.cropUV);
   if(crop.a<.5){discard;}
-  o.color=vec4f(clamp(crop.rgb*uniform.cropLight*i.shade,vec3f(0.),vec3f(1.)),1.);return o;
+  ${physicalPickOrForwardWGSL("o.color=vec4f(clamp(crop.rgb*uniform.cropLight*i.shade,vec3f(0.),vec3f(1.)),1.);")}return o;
  }`;
+export const physicalPickFragments = Object.freeze({glsl: fs, wgsl: fw});
 export type CropTile=Readonly<{serial:number;receipts:Float64Array}>;
 export function createFieldCropScene(app:pc.AppBase,parent:pc.Entity,frame:LocalRenderFrame){
  const device=app.graphicsDevice, texture=cropTexture(device), entity=new pc.Entity("Field crops: instanced cutout cards"),
