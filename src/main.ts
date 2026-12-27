@@ -88,7 +88,7 @@ import {createResidenceRoomLightDeltas} from "./residence-room-light-delta.ts";
 import {residenceDressingRuntime,type ResidenceDressingRuntimeReceipt} from "./residence-dressing-runtime.ts";
 import {createHomeResidentPresentation,homeResidentEntryRoom} from "./resident-home-presentation.ts";
 import type {DressingVolume} from "./residence-themed-dressing.ts";
-import {planGenericHomeDressing} from "./residence-dressing-generic.ts";
+import {planGenericHomeDressing,debugHomeDressingView} from "./residence-dressing-generic.ts";
 import {visibleForestVerge} from "./forest-verge-presentation.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {medievalWorldPropRenderCenterY} from "./forest-fern-presentation-art.ts";
@@ -2934,14 +2934,28 @@ function tryResidenceOpen(){
     const installed={tileKey:packet.tileKey,serial:owner.serial,seed:owner.workerSeed,interiorId:shell.id};
     const opened={tileKey:residenceOpenDraw.key,serial:residenceOpenDraw.serial,seed:WORLD_SEED,interiorId:residenceOpenDraw.id};
     const access=residenceCameraAccess(source);
+    // Validate the installed source owner independently; this is NOT an access grant to the viewer.
+    const canonicalHomeOwner=Boolean(source.ownerId&&simulation.residenceCameraAccess(source.ownerId,source).ok);
     // The stock generic renderer emits floor, roof, partitions, windows
     // and stairs only; its known Millwell furnished pack uses its own audit.
     // A new furniture/fixture emitter must supply its real occupancy first.
-    const generate=(roomKeys?:ReadonlySet<string>)=>packet.livedIn?residenceDressingRuntime(packet,installed,opened,roomKeys):
-      source.watchhouseInteriorPilot||source.forgeInteriorPilot||packet.physicsProps?.length||!access.ok||access.scope!=="camera-only"?[]:
-        planGenericHomeDressing({tile:owner.tile,packet,source,installed,opened,access,roomKeys,
-          layoutFacts:packet.shell.storeys===2&&source.ownerId?{identity:simulation.residentIdentityByCode(source.ownerId)}:undefined,
-          inventory:{stamp:installed,complete:true,fixtures:[]}});
+    const generate=(roomKeys?:ReadonlySet<string>)=>{
+      const open=residenceOpenDraw,current=tileCache.get(shell.key);
+      if(residenceDraw!==shell||!shell.entity.enabled||current!==owner||!owner.entity.enabled||
+         owner.workerSeed!==WORLD_SEED||owner.serial!==shell.serial||open?.frame!==inspection?.frame||
+         open?.key!==shell.key||open.serial!==shell.serial||open.id!==shell.id)return [];
+      const currentAccess=residenceCameraAccess(source);
+      const ordinary=currentAccess.ok&&currentAccess.scope==="camera-only"?currentAccess:undefined;
+      // The already-open native Debug view is a distinct read-only renderer
+      // receipt; never substitute its canonical owner for the actual viewer.
+      const debugReadOnly=debugHomeDressingView(installed,opened,open.debugOnly,debugMode.enabled,canonicalHomeOwner);
+      if(!ordinary&&!debugReadOnly)return [];
+      if(packet.livedIn)return residenceDressingRuntime(packet,installed,opened,roomKeys);
+      if(source.watchhouseInteriorPilot||source.forgeInteriorPilot||packet.physicsProps?.length)return [];
+      return planGenericHomeDressing({tile:owner.tile,packet,source,installed,opened,access:ordinary,debugReadOnly,roomKeys,
+        layoutFacts:packet.shell.storeys===2&&source.ownerId?{identity:simulation.residentIdentityByCode(source.ownerId)}:undefined,
+        inventory:{stamp:installed,complete:true,fixtures:[]}});
+    };
     shell.roomLightAccess=access.ok&&access.scope==="camera-only"||Boolean((source.chateauInteriorPilot||source.watchhouseInteriorPilot||source.forgeInteriorPilot)&&residenceOpenDraw.debugOnly);
     const lightCurrent=()=>{
       const open=residenceOpenDraw,active=tileCache.get(shell.key);
@@ -6666,6 +6680,8 @@ async function start() {
        open.serial!==draw.serial||open.id!==draw.id||open.key!==draw.key)return;
     const owner=tileCache.get(draw.key);
     if(!owner?.entity.enabled||owner.serial!==draw.serial||owner.workerSeed!==WORLD_SEED)return;
+    const nativeSource=owner.residenceInteriorSources?.find(s=>s.interiorId===draw.id);
+    if(!nativeSource||(!(open.debugOnly&&debugMode.enabled)&&!residenceCameraAccess(nativeSource).ok))return;
     const feet=inspectionViewPoint(view.frame,view.pose),local=draw.placement.fromWorld({...feet,y:view.pose.feet.y});
     if(local.inwardM<=.12||local.inwardM>=draw.room[3]||local.acrossM<draw.room[0]||local.acrossM>draw.room[2])return;
     const night=isNightSecond(localSecondOfDay(simulation.tick,flatToLonLat(feet.x,feet.z).lon));
