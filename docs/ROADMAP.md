@@ -469,6 +469,8 @@ Proven-negative current residence occupancy skips redundant route reconstruction
 
 #### [WP-S010-005-072 — Render native residential furnishings in loaded lawful room views](https://github.com/sgoxel/The_Advisor_Game/issues/1409)
 
+#### [WP-S010-005-073 — Remove native residence doorway trim depth conflicts](https://github.com/sgoxel/The_Advisor_Game/issues/1414)
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior
