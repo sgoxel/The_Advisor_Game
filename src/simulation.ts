@@ -85,6 +85,7 @@ export type ResidentFoundation = {
   workOffset: { eastM: number; northM: number };
 };
 
+export type HomeIndoorTiming = Readonly<{dayStartTick:number;arrivedTick?:number;departureTick?:number;entryActivity?:ActivityKind}>;
 export type Resident = ResidentFoundation & {
   /** False when no legal house door or scheduled surface exists; never render or claim travel. */
   grounded: boolean;
@@ -96,6 +97,9 @@ export type Resident = ResidentFoundation & {
   /** What the daily routine is doing now, and whether that happens inside a building. */
   activity: ActivityKind;
   indoors: boolean;
+  /** Actual completed outdoor home-entry leg (not the room pose). Initial
+   * daily home intent alone carries no arrival; a lazy query may prove carryover. */
+  homeIndoorTiming?: HomeIndoorTiming;
   mood: Mood;
   /** Current routine step: local start/end second and progress 0-1. */
   activityStart: number;
@@ -107,6 +111,13 @@ export type Resident = ResidentFoundation & {
   /** While walking: source x/z points along the legal street path for the next TIME_SCALE fantasy seconds (the next real second), so the drawn actor follows corners instead of a chord. */
   walkAhead?: { x: number; z: number }[];
 };
+
+export type HomeIndoorArrivalReceipt=Readonly<{resident:Resident;tick:number}>;
+const homeIndoorArrivals=new WeakSet<object>();
+function certifyHomeIndoorArrival(resident:Resident,tick:number):HomeIndoorArrivalReceipt{
+  const value=Object.freeze({resident:Object.freeze({...resident,homeIndoorTiming:Object.freeze({...resident.homeIndoorTiming!})}),tick});homeIndoorArrivals.add(value);return value;
+}
+export function isHomeIndoorArrivalReceipt(receipt:HomeIndoorArrivalReceipt){return homeIndoorArrivals.has(receipt);}
 
 export type CountryState = {
   code: string;
@@ -2138,6 +2149,7 @@ function currentResidentFocusIntent(place: Place, foundation: ResidentFoundation
   };
 }
 type ScheduledResidentState = {
+  homeIndoorTiming?: HomeIndoorTiming;
   task: string; route: string; offset: Offset; activity: ActivityKind; indoors: boolean;
   mood: ReturnType<typeof moodAt>;
   activityStart: number; activityEnd: number; activityProgress: number;
@@ -2235,6 +2247,7 @@ function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, 
   let offset = morning,
     actualAnchor: RoutineAnchor | "en route" = initialAnchor,
     actuallyIndoors = plan[0].indoors;
+  let homeArrivalSecond:number|undefined;
   type Leg = { path: Offset[]; start: number; origin: RoutineAnchor | "en route"; destination: RoutineAnchor; indoorsOnArrival: boolean };
   let leg: Leg | undefined;
   let blocked: { origin: RoutineAnchor | "en route"; destination: RoutineAnchor } | undefined;
@@ -2245,6 +2258,8 @@ function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, 
     if (moved.progress >= 1) {
       actualAnchor = leg.destination;
       actuallyIndoors = leg.indoorsOnArrival;
+      if(leg.destination==="home"&&leg.indoorsOnArrival)homeArrivalSecond=leg.start+moved.durationSeconds;
+      else homeArrivalSecond=undefined;
       leg = undefined;
     } else {
       actualAnchor = "en route";
@@ -2289,6 +2304,8 @@ function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, 
         } } : {}),
       };
     offset = moved.offset;
+    if(leg.destination==="home"&&leg.indoorsOnArrival)homeArrivalSecond=leg.start+moved.durationSeconds;
+    else homeArrivalSecond=undefined;
   }
   if (blocked)
     return {
@@ -2300,7 +2317,17 @@ function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, 
     };
   // A walk that arrived before the next step begins becomes waiting at the destination.
   const arrived = activity.kind === "commute", indoors = indoorsAtDestination(index);
+  let homeIndoorTiming:HomeIndoorTiming|undefined;
+  if(indoors&&activity.anchor==="home"){
+    const dayStartTick=tick-second,nextAway=plan.slice(index+1).find(step=>step.anchor!=="home");
+    let arrivedStep:typeof plan[number]|undefined;
+    if(homeArrivalSecond!==undefined)for(let i=plan.length-1;i>=0;i--)if(plan[i].start<=homeArrivalSecond){arrivedStep=plan[i];break;}
+    homeIndoorTiming={dayStartTick,...(homeArrivalSecond!==undefined&&arrivedStep?{arrivedTick:dayStartTick+homeArrivalSecond,
+      entryActivity:arrivedStep.kind==="commute"?"rest":arrivedStep.kind}:{}),
+      ...(nextAway?{departureTick:dayStartTick+nextAway.start}:{})};
+  }
   return {
+    ...(homeIndoorTiming?{homeIndoorTiming}:{}),
     task: arrived && indoors ? "At home" : arrived ? `Waiting at ${activity.anchor === "work" ? "work" : activity.anchor === "home" ? "home" : `the ${activity.anchor}`}` :
       activity.anchor === "work" && activity.kind === "work" && (foundation.workOffset as ActivitySite).label ? workTask(foundation) : activity.task,
     route: anchorRoute(place, foundation, activity.anchor), offset,
@@ -2495,6 +2522,7 @@ export function residentAt(place: Place, index: number, tick: number, phases?: R
     route: blockedReason ? `BLOCKED: ${blockedReason}` : schedule.route,
     activity: blockedReason ? "rest" : schedule.activity,
     indoors: !blockedReason && schedule.indoors,
+    ...(!blockedReason&&schedule.homeIndoorTiming?{homeIndoorTiming:schedule.homeIndoorTiming}:{}),
     mood: schedule.mood,
     activityStart: schedule.activityStart,
     activityEnd: schedule.activityEnd,
@@ -3532,6 +3560,25 @@ export class LazySimulation {
     if (actual && !this.siteVisitJournal?.eventFor(code)) return actual.projected;
     const resident = this.residentByCode(code, tick);
     return resident && this.siteVisitJournal ? this.siteVisitJournal.project(resident, tick) : resident;
+  }
+
+  /** Resolve only the requested resident's real completed home-entry time.
+   * No room generation, camera state, stored new pose, or route mutation.
+   * Focused walks and accepted journal visits have separate authority and do
+   * not acquire a synthetic arrival from the analytic schedule. */
+  homeIndoorArrivalByCode(code:string,tick=this.tick){
+    if(tick!==this.tick||this.focusedRoutineWalks.has(code)||this.siteVisitJournal?.eventFor(code))return;
+    const resident=this.projectedResidentByCode(code,tick),timing=resident?.homeIndoorTiming;
+    if(!resident||!timing||!resident.grounded||!resident.indoors||resident.route!==resident.homeEntrance)return;
+    if(timing.arrivedTick!==undefined&&timing.arrivedTick<=tick)return certifyHomeIndoorArrival(resident,tick);
+    // The daily initial anchor is not proof. A real prior-day completed
+    // home leg at this exact door, still indoors through midnight, can carry.
+    if(timing.dayStartTick<=0)return;
+    const before=this.projectedResidentByCode(code,timing.dayStartTick-1),prior=before?.homeIndoorTiming;
+    if(!before||!prior||prior.arrivedTick===undefined||prior.arrivedTick>timing.dayStartTick-1||
+      !before.indoors||!before.grounded||before.route!==before.homeEntrance||
+      before.homeBuilding!==resident.homeBuilding||before.x!==resident.x||before.z!==resident.z)return;
+    return certifyHomeIndoorArrival({...resident,homeIndoorTiming:{...timing,arrivedTick:prior.arrivedTick,entryActivity:prior.entryActivity}},tick);
   }
 
   /** Presentation-only residence occupancy resolver. A negative is proven by

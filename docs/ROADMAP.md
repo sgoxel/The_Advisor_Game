@@ -98,6 +98,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 #### [WP-S006-008-001 - Admit living residents actually inside the close-up camera viewport](https://github.com/sgoxel/The_Advisor_Game/issues/1388)
 
+#### [WP-S006-008-002 — Verify and restore visible morning street resident population](https://github.com/sgoxel/The_Advisor_Game/issues/1410)
+
 ## STAGE S007 — World Visuals, Vegetation & Atmosphere
 
 ### World models & character art
@@ -294,6 +296,10 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 - WP-S010-007-002 — Ship accessible local-first offline Advisor dialogue, bounded LLM commands and autonomous refusal ([#507](https://github.com/sgoxel/The_Advisor_Game/issues/507))
 - WP-S010-007-003 — Expand lawful site-visit advice to autonomous accept/refuse→Simulation→persistent visible consequence ([#508](https://github.com/sgoxel/The_Advisor_Game/issues/508))
 
+#### [WP-S010-007-004 — Start lawful direct conversation with a visible nearby FPS resident](https://github.com/sgoxel/The_Advisor_Game/issues/1411)
+
+#### [WP-S010-007-005 — Let nearby residents initiate questions with persistent relationship consequences](https://github.com/sgoxel/The_Advisor_Game/issues/1412)
+
 ### Same-world interiors
 
 #### [WP-S010-005-010 — Open generated room doors with E or a touch button](https://github.com/sgoxel/The_Advisor_Game/issues/994)
@@ -458,6 +464,10 @@ Proven-negative current residence occupancy skips redundant route reconstruction
 #### [WP-S010-005-069 — Add semantic raw mine rock relief without changing timber](https://github.com/sgoxel/The_Advisor_Game/issues/1403)
 
 #### [WP-S010-005-070 — Keep lit exterior window fallback out of the interior view](https://github.com/sgoxel/The_Advisor_Game/issues/1404)
+
+#### [WP-S010-005-071 — Reserve native entrance corridors against yard props and street lamps](https://github.com/sgoxel/The_Advisor_Game/issues/1408)
+
+#### [WP-S010-005-072 — Render native residential furnishings in loaded lawful room views](https://github.com/sgoxel/The_Advisor_Game/issues/1409)
 
 ## STAGE S011 — Living Fauna
 
