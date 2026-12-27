@@ -31,6 +31,8 @@ export type GenericHomeDressingInput=Readonly<{
  tile:NativeTile; packet:Packet; source:ResidenceInteriorSource;
  installed?:GenericHomeStamp; opened?:GenericHomeStamp;
  access?:GenericHomeAccess; inventory?:GenericHomeInventory;
+ /** Presentation only, supplied for the actual already-open native Debug view. Never a resident access or mutation grant. */
+ debugReadOnly?:GenericHomeStamp;
  /** Optional measured rectangular room or stock two-storey open hall. Other historical layouts retain
   * their existing plan dependencies and are admitted by the stream adapter. */
  roomKeys?:ReadonlySet<string>;
@@ -56,6 +58,13 @@ const validVolume=(p:DressingVolume)=>goodRect([p.x0,p.z0,p.x1,p.z1])&&finite(p.
 const equal=(a:GenericHomeStamp,b:GenericHomeStamp)=>
  a.tileKey===b.tileKey&&a.serial===b.serial&&a.seed===b.seed&&a.interiorId===b.interiorId;
 const validStamp=(x:GenericHomeStamp)=>Number.isSafeInteger(x.serial)&&x.serial>0&&!!x.tileKey&&!!x.seed&&!!x.interiorId;
+/** This token describes a current native presentation lease, not a user's
+ * access grant. A disabled, locked/stale or different open view cannot get one. */
+const debugHomeViews=new WeakSet<object>();
+export function debugHomeDressingView(installed:GenericHomeStamp|undefined,opened:GenericHomeStamp|undefined,debugOnly:boolean,debugEnabled:boolean,canonicalOwner:boolean){
+ if(!debugOnly||!debugEnabled||!canonicalOwner||!installed||!opened||!validStamp(installed)||!validStamp(opened)||!equal(installed,opened))return;
+ const view=Object.freeze({...opened});debugHomeViews.add(view);return view;
+}
 export function genericHomeDressingCurrent(row:GenericHomeDressingReceipt,installed:GenericHomeStamp|undefined,opened:GenericHomeStamp|undefined){
  return !!installed&&!!opened&&validStamp(installed)&&validStamp(opened)&&equal(row.owner,installed)&&equal(row.owner,opened);
 }
@@ -139,11 +148,15 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
    if(requested.has(upperPrivate.id))keys.add(source.interiorId+"/FLOOR/1/OPEN-HALL");
    input={...input,roomKeys:keys};
  }
- if(!opened||!installed||!inventory||inventory.complete!==true||!access||access.ok!==true||access.scope!=="camera-only"||
+ const normalOwner=!!access&&access.ok===true&&access.scope==="camera-only"&&access.actor===source.ownerId&&
+   !!access.home&&source.interiorId.endsWith("/"+access.home)&&access.portal===access.home+"/ENTRANCE";
+ const debugView=!source.farmsteadInteriorPilot&&!source.watchhouseInteriorPilot&&!source.forgeInteriorPilot&&!source.keepInteriorPilot&&!source.chateauInteriorPilot&&
+   !!installed&&!!opened&&!!input.debugReadOnly&&debugHomeViews.has(input.debugReadOnly)&&validStamp(input.debugReadOnly)&&
+   equal(input.debugReadOnly,installed)&&equal(input.debugReadOnly,opened);
+ if(!opened||!installed||!inventory||inventory.complete!==true||(!normalOwner&&!debugView)||
    !validStamp(installed)||!validStamp(opened)||!equal(installed,opened)||!equal(installed,inventory.stamp)||
    installed.tileKey!==tile.key||p.tileKey!==tile.key||source.interiorId!==installed.interiorId||source.interiorId===MILLWELL_PILOT_ID||
-   !source.ownerId||access.actor!==source.ownerId||!access.home||!source.interiorId.endsWith("/"+access.home)||
-   !source.interiorId.startsWith(installed.seed+"/")||access.portal!==access.home+"/ENTRANCE"||
+   !source.ownerId||!source.interiorId.startsWith(installed.seed+"/")||
    !finite(tile.minX,tile.minZ,tile.size)||tile.size<=0||tile.size>8||!source.closedLeafDetailRange||
    !source.closedLeafDetailRange.every(Number.isSafeInteger)||source.closedLeafDetailRange[0]<0||
    ![30,36].includes(source.closedLeafDetailRange[1]-source.closedLeafDetailRange[0])||inventory.fixtures.length>64||
@@ -216,7 +229,7 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
  const programme=shell.roomPlan;
  if(programme?.layout==="ironley-compact"){
   if(owner.seed!==IRONLEY_COMPACT_SEED||owner.interiorId!==IRONLEY_COMPACT_HOME||owner.tileKey!==IRONLEY_COMPACT_TILE||
-     access.actor!==IRONLEY_COMPACT_ACTOR||!verifyIronleyCompactHost(p,frame))return [];
+     source.ownerId!==IRONLEY_COMPACT_ACTOR||!verifyIronleyCompactHost(p,frame))return [];
   return ironleyCompactDressing(input,owner,outer,stage[0][0]);
  }
  if(programme?.layout==="circulation-rects"&&upperPlan?.layout==="circulation-rects"&&shell.storeys===2){

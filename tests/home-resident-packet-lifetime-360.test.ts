@@ -8,7 +8,8 @@ import {readFileSync} from "node:fs";
 test("opened native room retains the actual dressing packet until owner disposal",()=>{
  const source=readFileSync(new URL("../src/main.ts",import.meta.url),"utf8");
  const open=source.slice(source.indexOf("function tryResidenceOpen()"),source.indexOf("function clearResidenceDraw()"));
- assert.match(open,/if\(shell\.themedPacket&&owner\.workerSeed===WORLD_SEED\)\{[\s\S]*?const packet=shell\.themedPacket;[\s\S]*?shell\.homeResidentPacket=packet;\s*shell\.themedPacket=undefined;[\s\S]*?const installed=\{tileKey:packet\.tileKey/);
+ assert.match(open,/if\(shell\.themedPacket&&owner\.workerSeed===WORLD_SEED&&\(!shell\.dressingStream\|\|shell\.lightViewActor!==lightActor\|\|shell\.lightViewDebug!==lightDebug\)\)\{[\s\S]*?const packet=shell\.themedPacket;[\s\S]*?shell\.homeResidentPacket=packet;\s*shell\.themedPacket=undefined;[\s\S]*?const installed=\{tileKey:packet\.tileKey/);
+ assert.match(open,/if\(ordinaryResidenceLightOwner\(source\)\)\{\s*shell\.themedPacket=packet;shell\.lightViewActor=lightActor;shell\.lightViewDebug=lightDebug;/);
  const update=source.slice(source.indexOf("function updateHomeResident()"),source.indexOf("const selectedResidentMarker"));
  assert.match(update,/packet=d\?\.homeResidentPacket;/);
  assert.doesNotMatch(update,/packet=d\?\.themedPacket/);

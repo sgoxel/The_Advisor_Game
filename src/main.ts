@@ -80,6 +80,7 @@ import {residenceFrontageCurrent,type ResidenceFrontageReceipt} from "./residenc
 import {streetDressingModelSize} from "./street-themed-dressing.ts";
 import type {createThemedWorldScene,ThemedWorldSource} from "./themed-world-scene.ts";
 import {nativePoiRenderProp} from "./rosefen-original-art.ts";
+import {certifyReadOnlyResidenceLight,ordinaryResidenceLightOwner,readOnlyResidencePower,type ReadOnlyResidenceLightAppearance} from "./residence-light-appearance.ts";
 import {residenceRoomPendant} from "./residence-room-light.ts";
 import {createKeepFloorDressing} from "./keep-floor-dressing.ts";
 import {applyResidenceBounce,installResidenceBounce,roomBounce} from "./residence-room-bounce.ts";
@@ -88,7 +89,7 @@ import {createResidenceRoomLightDeltas} from "./residence-room-light-delta.ts";
 import {residenceDressingRuntime,type ResidenceDressingRuntimeReceipt} from "./residence-dressing-runtime.ts";
 import {createHomeResidentPresentation,homeResidentEntryRoom} from "./resident-home-presentation.ts";
 import type {DressingVolume} from "./residence-themed-dressing.ts";
-import {planGenericHomeDressing} from "./residence-dressing-generic.ts";
+import {planGenericHomeDressing,debugHomeDressingView} from "./residence-dressing-generic.ts";
 import {visibleForestVerge} from "./forest-verge-presentation.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {medievalWorldPropRenderCenterY} from "./forest-fern-presentation-art.ts";
@@ -126,7 +127,7 @@ import { emptyInventory, itemsHeldBy, parseInventory, seededItems, serializeInve
 import { performItemTransfer } from "./item-transfer.ts";
 import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, occupiedWindowGeometry, occupiedWindowCircuitGate, occupiedWindowTileKey } from "./night-lighting.ts";
 import {interiorWindowViewOwner} from "./residence-window-view.ts";
-import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentMayTakeIdleWorker, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentStationaryPartialCarryover, selectedResidentVisibleInView, selectedResidentCurrentCarryover, inspectedResidentSource, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentViewSearchWindow, residentGateWatchFocus, residentSnapshotDisplayTick, RESIDENT_SNAPSHOT_MAX_LAG_TICKS, RESIDENT_ACTOR_SCAN_BUDGET, RESIDENT_ACTOR_FIRST_LOOK_BUDGET, activeResidentWorkers, type ResidentQuery, type ResidentQueryJob, type ResidentQueryResult } from "./resident-query.ts";
+import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentMayTakeIdleWorker, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentStationaryPartialCarryover, selectedResidentVisibleInView, selectedResidentCurrentCarryover, inspectedResidentSource, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentViewSearchWindow, residentFpsViewport, residentGateWatchFocus, residentSnapshotDisplayTick, RESIDENT_SNAPSHOT_MAX_LAG_TICKS, RESIDENT_ACTOR_SCAN_BUDGET, RESIDENT_ACTOR_FIRST_LOOK_BUDGET, activeResidentWorkers, type ResidentQuery, type ResidentQueryJob, type ResidentQueryResult } from "./resident-query.ts";
 import { TIME_SCALE } from "./clock.ts";
 import { createWildernessOverlay } from "./wilderness-overlay.ts";
 import type { createWildDuckScene } from "./wild-duck-scene.ts";
@@ -210,6 +211,8 @@ import { climateSampleAt } from "./climate.ts";
 import { drainageRecipes, hydrologyTelemetry, hydrologyTopology, freshwaterAccessAt, naturalSurfaceAt } from "./hydrology.ts";
 import { forestBodiesVisibleAtScale, roadRepresentationAtScale, roadVisibleAtScale, reliefSceneryVisible, LOD_BLEND_SECONDS, SURFACE_PRESENTATION, createTerrainMaterial, installLodCoverage, installLitSurfaceDetail, installFoliageSway, localDetailWeight } from "./surface-presentation.ts";
 import { AdvisorPanel } from "./advisor-panel.ts";
+import {directResidentPhysicalTarget,mountDirectResidentDialog} from "./resident-direct-talk.ts";
+import type {AdvisorFacts} from "./advisor-dialogue.ts";
 import { getProtagonistCode, restoreProtagonist, setProtagonistCode, subscribeProtagonist } from "./protagonist.ts";
 import { adviceVerdict, eveningAdviceFor, loadCharacter, saveCharacter } from "./character-state.ts";
 import { dailyPlan } from "./routines.ts";
@@ -608,7 +611,7 @@ let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:nu
   mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];geometry:Geometry;openedRooms:Set<string>;
   hinges:Map<string,{entity:pc.Entity;state:RoomHinge;portal:RoomPartition;width:number}>;
   exteriorHinge?:{entity:pc.Entity;state:RoomHinge;left:number;depth:number;width:number;contact:ReturnType<typeof prepareExteriorLeaf>;frame:LocalRenderFrame};
-  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;dressingStream?:{update:(point:{acrossM:number;inwardM:number;aboveFloorM:number},now:number,admit:boolean,night?:boolean)=>readonly ThemedWorldSource["props"][number][];activeRoom:(point:{acrossM:number;inwardM:number;aboveFloorM:number},night?:boolean)=>string|undefined;lightSwitches:()=>readonly {roomKey:string;label:string;enabled:boolean}[];setRoomLight:(key:string,enabled:boolean)=>boolean;hasEnabledLight:()=>boolean;groundFixtureRows?:(roomKey:string)=>readonly ResidenceDressingRuntimeReceipt[]|undefined;evidence:()=>unknown};roomLightAccess?:boolean;doorSwitchPlans?:readonly DoorLightSwitch[];doorSwitchRetryAt?:number;doorSwitchDraw?:{entity:pc.Entity;mesh:pc.Mesh;geometry:ReturnType<typeof makeDoorSwitchGeometry>;signature:string};saveRoomLight?:(key:string,wasEnabled:boolean,enabled:boolean)=>void;themedPacket?:ResidencePacket;homeResidentPacket?:ResidencePacket}|undefined;
+  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;dressingStream?:{update:(point:{acrossM:number;inwardM:number;aboveFloorM:number},now:number,admit:boolean,night?:boolean)=>readonly ThemedWorldSource["props"][number][];activeRoom:(point:{acrossM:number;inwardM:number;aboveFloorM:number},night?:boolean)=>string|undefined;lightSwitches:()=>readonly {roomKey:string;label:string;enabled:boolean}[];setRoomLight:(key:string,enabled:boolean)=>boolean;hasEnabledLight:()=>boolean;groundFixtureRows?:(roomKey:string)=>readonly ResidenceDressingRuntimeReceipt[]|undefined;evidence:()=>unknown};roomLightAccess?:boolean;roomLightAppearance?:ReadOnlyResidenceLightAppearance;lightViewActor?:string;lightViewDebug?:boolean;doorSwitchPlans?:readonly DoorLightSwitch[];doorSwitchRetryAt?:number;doorSwitchDraw?:{entity:pc.Entity;mesh:pc.Mesh;geometry:ReturnType<typeof makeDoorSwitchGeometry>;signature:string};saveRoomLight?:(key:string,wasEnabled:boolean,enabled:boolean)=>void;themedPacket?:ResidencePacket;homeResidentPacket?:ResidencePacket}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
 let residenceOpenDraw:{key:string;serial:number;id:string;mesh:pc.Mesh;original:Uint32Array;road?:ResidenceRoadDraw;
@@ -656,7 +659,7 @@ let buildingGlowKey = "",lastWindowInteriorView="";
  * Unknown occupancy fails dark: no snapshot, no light.
  */
 function refreshBuildingGlow(tick: number, uploadStarted: number) {
-  if (!buildingGlowTiles.size) return;
+  if (!buildingGlowTiles.size&&!residenceDraw?.roomLightAppearance) return;
   const now = performance.now();
   // Detect an actual eye crossing the native opened shell before the normal
   // occupancy cadence. No new worker/geometry request and no extra draw.
@@ -689,10 +692,15 @@ function refreshBuildingGlow(tick: number, uploadStarted: number) {
   }
   // The actor query prioritizes people outside. Resolve each visible house’s
   // owner at the current Simulation tick, including accepted journeys.
-  const stream=opened&&opened.frame===inspection?.frame&&opened.id===activeInterior
-    &&opened.serial===draw?.serial&&opened.key===draw?.key&&draw?.roomLightAccess?draw.dressingStream:undefined;
-  const lit=occupiedWindowCircuitGate(litBuildingCodes(residents,all,visible,code=>simulation.projectedResidentForHomeLight(code,tick)),
-    activeInterior,stream?.hasEnabledLight()??null,night),
+  const activeOpen=opened&&opened.frame===inspection?.frame&&opened.id===activeInterior
+    &&opened.serial===draw?.serial&&opened.key===draw?.key;
+  const occupied=litBuildingCodes(residents,all,visible,code=>simulation.projectedResidentForHomeLight(code,tick));
+  const appearance=draw?.roomLightAppearance;
+  if(appearance)appearance.powered=Boolean(activeOpen&&opened.debugOnly&&appearance.interiorId===activeInterior&&debugMode.enabled&&
+    readOnlyResidencePower(appearance,night,occupied,all.some(b=>b.code===appearance.interiorId&&b.ownerId===appearance.ownerId),
+      code=>simulation.projectedResidentForHomeLight(code,tick)));
+  const stream=activeOpen&&(draw?.roomLightAccess||appearance)?draw?.dressingStream:undefined;
+  const lit=occupiedWindowCircuitGate(occupied,activeInterior,stream?.hasEnabledLight()??null,night),
     key = `${night ? "n" : "d"}/${visible ? "v" : "h"}/${buildingGlowTiles.size}/${visibleTileKeys.join(",")}/${litSetKey(lit)}/${activeInterior ?? ""}/${interiorViewKey}`;
   if (key === buildingGlowKey) return;
   let rendered = 0, pendingUpload = false;
@@ -851,22 +859,24 @@ function residentInspectorIsOpen(): boolean {
 }
 
 function residentRequestForView(tick: number, limit: number, actors: boolean): ResidentQuery | undefined {
-  const place = nearestPlace(view.x, view.z);
+  // A FPS session owns its physical pose independently of the last map camera
+  // anchor. Keep all resident queries on the same true source as terrain/props.
+  const point=inspection?inspectionViewPoint(inspection.frame,inspection.pose):view;
+  const place = nearestPlace(point.x,point.z);
   if (!place) return;
-  const bounds = viewBounds(view), lonScale = Math.max(.02, Math.abs(Math.cos(flatToLonLat(view.x, view.z).lat))),
-    // This is the normal close-up orthographic ground footprint, without the
-    // broad prefetch margin. Preserve the existing perspective/FPS policy.
-    viewport = actors && !inspection ? { x: view.x, z: view.z,
-      halfWidth: view.halfHeight * view.aspect,
-      halfDepth: view.halfHeight / Math.sin(view.elevationAngle ?? cameraElevationForHalfHeight(view.halfHeight)),
-      yaw: view.yaw } : undefined,
-    viewportRadius = Math.hypot(view.halfHeight * view.aspect,
-      view.halfHeight / Math.sin(view.elevationAngle ?? cameraElevationForHalfHeight(view.halfHeight))) / lonScale * 1.1,
-    radius = Math.hypot(bounds.rx / lonScale, bounds.rz) * 1.1;
-  // Keep the existing broad prefetch window and its margins; a distinct
-  // narrower footprint changes the actor admission key even at a frozen tick.
+  const bounds = viewBounds(view), lonScale = Math.max(.02, Math.abs(Math.cos(flatToLonLat(point.x,point.z).lat))),
+    radius = Math.hypot(bounds.rx / lonScale, bounds.rz) * 1.1,
+    // Retain the existing native close-actor radius (not the 1000m terrain
+    // setting), but prioritize the actual FPS horizontal lens and physical yaw.
+    viewport = actors ? inspection
+      ? residentFpsViewport(point,inspection.pose.yaw,radius,inspectionVerticalFov(inspection.touch,view.aspect),view.aspect)
+      : { x:view.x,z:view.z,halfWidth:view.halfHeight*view.aspect,
+          halfDepth:view.halfHeight/Math.sin(view.elevationAngle??cameraElevationForHalfHeight(view.halfHeight)),yaw:view.yaw }
+      : undefined,
+    viewportRadius = inspection?radius*.95:Math.hypot(view.halfHeight * view.aspect,
+      view.halfHeight / Math.sin(view.elevationAngle ?? cameraElevationForHalfHeight(view.halfHeight))) / lonScale * 1.1;
   residentSearchWindow = residentViewSearchWindow(residentSearchWindow,
-    { placeCode: place.code, x: view.x, z: view.z, radius, limit, actors, viewport }, viewportRadius);
+    { placeCode:place.code,x:point.x,z:point.z,radius,limit,actors,viewport },viewportRadius);
   return { ...residentSearchWindow, tick };
 }
 function offerResidentQuery(query: ResidentQuery) {
@@ -1004,7 +1014,7 @@ function syncGameplayGate(){
   gameplayInputOpen=next;document.documentElement.dataset.advisorGameplay=next?"ready":"blocked";
   if(!next){
     pressed.clear();inspectionInput.clear();touchInspectionHud?.show(false);tvRemote.clear();clearGameplayMapGesture?.();
-    residentPickGeneration++;
+    residentPickGeneration++;closeDirectResidentTalk?.();
     if(vrInspection?.busy)vrInspection.stop("World not available.");
   }else{
     touchInspectionHud?.show(!!inspection?.touch&&!tvEnabled&&!vrInspection?.busy);
@@ -1292,6 +1302,7 @@ let pickResidentAt: ((clientX: number, clientY: number) => Resident | undefined)
 let pickResidentByKeyboard: (() => { resident: Resident; clientX: number; clientY: number } | undefined) | undefined;
 let verifyResidentAtTap: ((resident: Resident, x: number, y: number) => Promise<boolean>) | undefined;
 let residentPickGeneration = 0;
+let residentTalkAction:HTMLButtonElement|undefined,offerDirectResidentTalk:(()=>boolean)|undefined,syncDirectResidentPrompt:(()=>void)|undefined,closeDirectResidentTalk:(()=>void)|undefined;
 let navigationFingerprint = "";
 let rulerState = {
   pixels: 0,
@@ -2402,6 +2413,7 @@ function closeResidenceDoor(){
   if(!open)return;
   residenceOpenDraw=undefined;visibleDoorLightSwitch=undefined;
   if(residenceDraw?.doorSwitchDraw)residenceDraw.doorSwitchDraw.entity.enabled=false;
+  if(residenceDraw?.roomLightAppearance)residenceDraw.roomLightAppearance.powered=false;
   const h=residenceDraw?.exteriorHinge;
   if(h&&residenceDraw?.serial===open.serial&&residenceDraw.id===open.id){
     h.entity.enabled=false;
@@ -2610,6 +2622,7 @@ let visibleDoorLightSwitch:{draw:NonNullable<typeof residenceDraw>;value:DoorLig
 function currentDoorLightOwner(){
   const view=inspection,draw=residenceDraw,open=residenceOpenDraw;
   if(!view||!draw?.dressingStream||!draw.roomLightAccess||!draw.entity.enabled||open?.debugOnly||
+     draw.lightViewActor!==undefined&&draw.lightViewActor!==getProtagonistCode()||
      open?.frame!==view.frame||open.key!==draw.key||open.id!==draw.id||open.serial!==draw.serial)return;
   const owner=tileCache.get(draw.key),source=owner?.residenceInteriorSources?.find(s=>s.interiorId===draw.id);
   if(!owner?.entity.enabled||owner.serial!==draw.serial||owner.workerSeed!==WORLD_SEED||!source)return;
@@ -2696,6 +2709,7 @@ function currentResidenceLightBoard(){
   const view=inspection,draw=residenceDraw,open=residenceOpenDraw;
   if(!view?.pose.grounded||!draw?.dressingStream||!draw.roomLightAccess||!draw.entity.enabled||
      open?.frame!==view.frame||open.key!==draw.key||open.id!==draw.id||open.serial!==draw.serial)return;
+  if(draw.lightViewActor!==undefined&&draw.lightViewActor!==getProtagonistCode())return;
   const owner=tileCache.get(draw.key);if(!owner?.entity.enabled||owner.serial!==draw.serial||owner.workerSeed!==WORLD_SEED)return;
   const pt=inspectionViewPoint(view.frame,view.pose),local=draw.placement.fromWorld({...pt,y:view.pose.feet.y});
   // Central switch board is usable only inside the actual entrance hall at
@@ -2923,34 +2937,62 @@ function tryResidenceOpen(){
   shell.road=undefined; // transferred, not another retained copy
   residenceOpenDraw={key:shell.key,serial:shell.serial,id:shell.id,mesh,original,road,walk,frame:view.frame,debugOnly:residenceDoorMode(source)==="debug"};
   hinge.entity.enabled=true;
-  if(shell.themedPacket&&owner.workerSeed===WORLD_SEED){
+  const lightActor=getProtagonistCode(),lightDebug=residenceOpenDraw.debugOnly;
+  if(shell.themedPacket&&owner.workerSeed===WORLD_SEED&&(!shell.dressingStream||shell.lightViewActor!==lightActor||shell.lightViewDebug!==lightDebug)){
     const packet=shell.themedPacket;
     // Share the authoritative packet already retained by the dressing closure.
     shell.homeResidentPacket=packet;
     shell.themedPacket=undefined;
+    shell.saveRoomLight=undefined;
+    shell.themed=undefined;
+    // Existing stream closures already retain this exact packet. Preserve the
+    // pointer for authority-changing ordinary reentry only; same actor/mode
+    // retains admitted props, and special pilots keep their old lifecycle.
+    if(ordinaryResidenceLightOwner(source)){
+      shell.themedPacket=packet;shell.lightViewActor=lightActor;shell.lightViewDebug=lightDebug;
+    }
     const installed={tileKey:packet.tileKey,serial:owner.serial,seed:owner.workerSeed,interiorId:shell.id};
     const opened={tileKey:residenceOpenDraw.key,serial:residenceOpenDraw.serial,seed:WORLD_SEED,interiorId:residenceOpenDraw.id};
     const access=residenceCameraAccess(source);
+    // Validate the installed source owner independently; this is NOT an access grant to the viewer.
+    const canonicalHomeOwner=Boolean(source.ownerId&&simulation.residenceCameraAccess(source.ownerId,source).ok);
     // The stock generic renderer emits floor, roof, partitions, windows
     // and stairs only; its known Millwell furnished pack uses its own audit.
     // A new furniture/fixture emitter must supply its real occupancy first.
-    const generate=(roomKeys?:ReadonlySet<string>)=>packet.livedIn?residenceDressingRuntime(packet,installed,opened,roomKeys):
-      source.watchhouseInteriorPilot||source.forgeInteriorPilot||packet.physicsProps?.length||!access.ok||access.scope!=="camera-only"?[]:
-        planGenericHomeDressing({tile:owner.tile,packet,source,installed,opened,access,roomKeys,
-          layoutFacts:packet.shell.storeys===2&&source.ownerId?{identity:simulation.residentIdentityByCode(source.ownerId)}:undefined,
-          inventory:{stamp:installed,complete:true,fixtures:[]}});
+    const generate=(roomKeys?:ReadonlySet<string>)=>{
+      const open=residenceOpenDraw,current=tileCache.get(shell.key);
+      if(residenceDraw!==shell||!shell.entity.enabled||current!==owner||!owner.entity.enabled||
+         owner.workerSeed!==WORLD_SEED||owner.serial!==shell.serial||open?.frame!==inspection?.frame||
+         open?.key!==shell.key||open.serial!==shell.serial||open.id!==shell.id)return [];
+      const currentAccess=residenceCameraAccess(source);
+      const ordinary=currentAccess.ok&&currentAccess.scope==="camera-only"?currentAccess:undefined;
+      // The already-open native Debug view is a distinct read-only renderer
+      // receipt; never substitute its canonical owner for the actual viewer.
+      const debugReadOnly=debugHomeDressingView(installed,opened,open.debugOnly,debugMode.enabled,canonicalHomeOwner);
+      if(!ordinary&&!debugReadOnly)return [];
+      if(packet.livedIn)return residenceDressingRuntime(packet,installed,opened,roomKeys);
+      if(source.watchhouseInteriorPilot||source.forgeInteriorPilot||packet.physicsProps?.length)return [];
+      return planGenericHomeDressing({tile:owner.tile,packet,source,installed,opened,access:ordinary,debugReadOnly,roomKeys,
+        layoutFacts:packet.shell.storeys===2&&source.ownerId?{identity:simulation.residentIdentityByCode(source.ownerId)}:undefined,
+        inventory:{stamp:installed,complete:true,fixtures:[]}});
+    };
     shell.roomLightAccess=access.ok&&access.scope==="camera-only"||Boolean((source.chateauInteriorPilot||source.watchhouseInteriorPilot||source.forgeInteriorPilot)&&residenceOpenDraw.debugOnly);
+    const appearance=!shell.roomLightAccess&&residenceOpenDraw.debugOnly&&source.ownerId?
+      certifyReadOnlyResidenceLight(source,installed,opened,true,false,simulation.residenceCameraAccess(source.ownerId,source)):undefined;
+    shell.roomLightAppearance=appearance;
     const lightCurrent=()=>{
       const open=residenceOpenDraw,active=tileCache.get(shell.key);
       return residenceDraw===shell&&shell.entity.enabled&&shell.roomLightAccess===true&&
+        (!ordinaryResidenceLightOwner(source)||getProtagonistCode()===lightActor)&&
         open?.id===shell.id&&open.key===shell.key&&open.serial===shell.serial&&open.frame===inspection?.frame&&
         active===owner&&active.entity.enabled&&active.workerSeed===WORLD_SEED&&active.serial===shell.serial;
     };
     const lightCirculation=!source.keepInteriorPilot&&!source.watchhouseInteriorPilot&&!source.forgeInteriorPilot&&!source.chateauInteriorPilot;
     const lightCampaign=campaignIdentity?.seed===WORLD_SEED?campaignIdentity:undefined;
-    const durableLight=lightCampaign&&access.ok&&access.scope==="camera-only"&&!residenceOpenDraw.debugOnly&&lightCirculation
+    const lightDeltas=lightCampaign&&lightCirculation&&(appearance||access.ok&&access.scope==="camera-only"&&!residenceOpenDraw.debugOnly)
       ?createResidenceRoomLightDeltas((()=>{try{return globalThis.localStorage;}catch{return undefined;}})(),
         {campaign:lightCampaign.id,seed:lightCampaign.seed,owner:shell.id}):undefined;
+    const durableLight=appearance?undefined:lightDeltas;
     if(durableLight)shell.saveRoomLight=(key,wasEnabled,enabled)=>{
       if(!lightCurrent()||residenceOpenDraw?.debugOnly||campaignIdentity?.id!==lightCampaign!.id||
         campaignIdentity?.seed!==lightCampaign!.seed)return;
@@ -2972,12 +3014,12 @@ function tryResidenceOpen(){
         ? {family:"residence",kind:"low-stool",variant,visual:d.visual} as const
         : {family:"residence" as const,kind:d.recipe.key,variant};
       return {id:d.id,art,x:c.x,z:c.z,y:c.y,yaw:Math.atan2(wrapX(q.x-c.x)/u.x,(q.z-c.z)/u.z)};
-    },room=>shell.roomLightAccess?residenceRoomPendant(packet,owner.tile,room,shell.id):undefined,false,
-      lightCirculation,shell.roomLightAccess?residenceRoomLightSession.bind(shell.id,lightCurrent,
-        durableLight?keys=>durableLight.initialOff(keys):undefined):undefined);
+    },room=>shell.roomLightAccess||appearance?residenceRoomPendant(packet,owner.tile,room,shell.id):undefined,false,
+      lightCirculation,shell.roomLightAccess||appearance?residenceRoomLightSession.bind(shell.id,appearance?()=>false:lightCurrent,
+        lightDeltas?keys=>lightDeltas.initialOff(keys):undefined):undefined,appearance?()=>appearance.powered:undefined);
     // Only native room-side plates with an actual supported lamp circuit;
     // planning does not admit furniture or manufacture lamp state.
-    if(access.ok&&access.scope==="camera-only"&&!residenceOpenDraw.debugOnly)
+    if(access.ok&&access.scope==="camera-only"&&!residenceOpenDraw.debugOnly&&!shell.doorSwitchDraw)
       shell.doorSwitchPlans=planDoorLightSwitches(packet,shell.id,room=>residenceRoomPendant(packet,owner.tile,room,shell.id)?.residenceLight?.roomKey===room.key);
     // The player just opened the near native leaf; prewarm only the entrance
     // room while outside, not every rear room. The actual source still obeys
@@ -4611,12 +4653,15 @@ function setupControls() {
       if(offerVisibleResidenceDoor()&&!inspection?.touch)canvas.focus({preventScroll:true});
     });
     document.body.append(action);residenceDoorAction=action;
+    const talk=document.createElement("button");talk.id="resident-talk-action";talk.type="button";talk.hidden=true;
+    Object.assign(talk.style,{position:"fixed",bottom:"148px",left:"50%",transform:"translateX(-50%)",zIndex:"31",minHeight:"44px"});
+    talk.addEventListener("click",event=>{event.stopPropagation();offerDirectResidentTalk?.();});document.body.append(talk);residentTalkAction=talk;
   }
   tvControls=mountTvRemote(canvas,tvRemote,{
     enabled:()=>tvEnabled,canUse:gameplayCanUse,
     inFps:()=>!!inspection,
     enter:()=>{if(inspectionAtLimit()){touchInspectionRequested=true;inspectionEntryRetryAt=0;selectionDirty=true;}else $("zoom-in").click();},
-    interact:()=>offerTvPrompt(residenceDoorAction,offerVisibleResidenceDoor),
+    interact:()=>offerTvPrompt(residenceDoorAction,offerVisibleResidenceDoor)||offerTvPrompt(residentTalkAction,()=>offerDirectResidentTalk?.()),
     pan:(key,down)=>{if(down)pressed.add(key);else pressed.delete(key);},
     clear:()=>pressed.clear(),
     setEnabled(enabled){
@@ -4934,7 +4979,7 @@ function setupControls() {
     if(event.defaultPrevented)return;
     if(vrInspection?.busy){if(event.key==="Escape")vrInspection.stop();event.preventDefault();return;}
     if(!gameplayCanUse())return;
-    if ($<HTMLDialogElement>("graphics-settings").open) return;
+    if ($<HTMLDialogElement>("graphics-settings").open||document.querySelector("#direct-resident-dialog[open]")) return;
     if((event.code==="KeyF"||event.code==="KeyG")&&!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&
       document.activeElement===canvas&&document.pointerLockElement===canvas&&interactNearbyPilotProp(event.code==="KeyG"?"toss":"push")){event.preventDefault();return;}
     if(!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&document.activeElement===canvas&&document.pointerLockElement===canvas&&
@@ -4944,6 +4989,7 @@ function setupControls() {
       const offer=currentDoorLightSwitchOffer();
       if(offer){offerPhysicalDoorLight(offer);event.preventDefault();return;}
       if(offerResidenceDoor()){event.preventDefault();return;}
+      if(offerDirectResidentTalk?.()){event.preventDefault();return;}
     }
     if (event.code === "KeyP" && document.activeElement === canvas &&
         !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat) {
@@ -6145,6 +6191,94 @@ async function start() {
     pendingResidentPick = result.then(() => {}, () => {});
     return result;
   };
+  // Direct nearby conversation (WP-S010-007-004). Existing GPU/structural
+  // picker authority is reused unchanged, only on actual player actions.
+  let directCode="",directPending=false,directDialog:ReturnType<typeof mountDirectResidentDialog>|undefined,nextDirectPrompt=0,displayedDirectCode="";
+  const directDoorPriority=()=>{
+    const v=inspection;
+    return Boolean(residenceDoorAction&&!residenceDoorAction.hidden||currentDoorLightSwitchOffer()||
+      v&&(reachableInteriorDoor(v)||reachableResidenceDoor(v)||pendingResidenceDoor||pendingCaveDoor||
+        !residenceOpenDraw&&!caveDraw?.open&&reachableCaveDoor(v,false)));
+  };
+  function currentDirectTarget(allowOwnDialog=false){
+    const v=inspection,lens=camera.camera;
+    if(!gameplayCanUse()||!v?.pose.grounded||!lens||vrInspection?.busy||deepSurfacePaused||
+       projectionTransition>.001||document.hidden||!allowOwnDialog&&touchInspectionBlocked())return;
+    const rect=canvas.getBoundingClientRect(),cx=rect.width*.5,cy=rect.height*.5,x=rect.left+cx,y=rect.top+cy;
+    if(!rect.width||!rect.height||!allowOwnDialog&&document.elementFromPoint(x,y)!==canvas)return;
+    const picked=pickResidentAt?.(x,y);if(!picked)return;
+    const actor=actors.find(a=>a.enabled&&actorResidents.get(a)?.code===picked.code&&actorSources.has(a)&&hasResidentMesh(a));
+    if(!actor||!residentInFrontOfCamera(actor))return;
+    const current=simulation.projectedResidentByCode(picked.code);
+    if(!current||!current.grounded||current.indoors)return;
+    const m=CANONICAL_METRES_PER_SOURCE_UNIT,p=actor.getLocalPosition(),at=renderFrame.renderToSource(p.x,p.z),
+      r=v.frame.sourceToRender(at.x,at.z),a=v.frame.sourceToRender(current.x,current.z);
+    const rendered={x:r.x*m,y:p.y*m,z:r.z*m},authority={x:a.x*m,y:finalSurfaceAt(current.x,current.z).surfaceHeight,z:a.z*m};
+    const near={current,code:picked.code,rendered,authority,camera:v.pose.feet,drawable:true,grounded:true,faced:true,
+      nativeClear:true,structuralClear:true,selfCode:residentFocusPreview?getProtagonistCode():undefined};
+    if(!directResidentPhysicalTarget(near))return;
+    const head=new pc.Vec3(),footScreen=new pc.Vec3(),headScreen=new pc.Vec3(),tap=new pc.Vec3(),depthPoint=new pc.Vec3();
+    const foot=actor.getPosition();characterVisuals.headPoint(actor,head);lens.worldToScreen(foot,footScreen);lens.worldToScreen(head,headScreen);
+    const fraction=residentActorPaintedTapFraction(cx,cy,footScreen,headScreen);if(fraction===null)return;
+    tap.lerp(foot,head,fraction);
+    const depth=residentOcclusionReachDepth(lens.viewMatrix.transformPoint(tap,depthPoint).z,lens.viewMatrix.transformPoint(foot,depthPoint).z);
+    const nativeClear=v.native.clear({...v.pose.feet,y:v.pose.feet.y+(v.pose.crouched?1.06:1.25)},
+      {...rendered,y:rendered.y+1.25},{radiusM:.035,heightM:.08})===true;
+    const structuralClear=nativeClear&&!solidWorldBlocksTap(cx,cy,depth,lens);
+    if(!directResidentPhysicalTarget({...near,nativeClear,structuralClear}))return;
+    return {resident:current,actor,v,pose:v.pose,x,y,rendered};
+  }
+  async function verifyDirectTarget(code:string,allowDialog=false){
+    const before=currentDirectTarget(allowDialog);
+    if(!before||before.resident.code!==code||!verifyResidentAtTap)return;
+    const gen=++residentPickGeneration;
+    if(!await verifyResidentAtTap(before.resident,before.x,before.y)||gen!==residentPickGeneration)return;
+    const after=currentDirectTarget(allowDialog);
+    if(!after||after.resident.code!==code||after.actor!==before.actor||after.v!==before.v||
+       Math.hypot(after.pose.feet.x-before.pose.feet.x,after.pose.feet.y-before.pose.feet.y,after.pose.feet.z-before.pose.feet.z)>.10||
+       Math.abs(Math.atan2(Math.sin(after.pose.yaw-before.pose.yaw),Math.cos(after.pose.yaw-before.pose.yaw)))>.035||
+       Math.abs(after.pose.pitch-before.pose.pitch)>.035||
+       Math.hypot(after.rendered.x-before.rendered.x,after.rendered.y-before.rendered.y,after.rendered.z-before.rendered.z)>.35)return;
+    return after.resident;
+  }
+  function directFacts(resident:Resident):AdvisorFacts{
+    const second=localSecondOfDay(simulation.tick,resident.position.lon),names=anchorNames(resident),place=places.find(p=>p.id===resident.settlement);
+    const readable=(s:string)=>s.startsWith("ADVISOR-")||s.includes("/")?"":s.replaceAll("_"," ").replaceAll("-"," ");
+    return {name:resident.name,role:String(resident.role),settlement:names.settlement??place?.name??"the settlement",
+      homeName:names.home||"my house",workName:names.work||"my workplace",task:readable(resident.task??""),
+      activity:readable(String(resident.activity)),activityKey:String(resident.activity),indoors:false,mood:resident.mood.label,moodValue:resident.mood.value,
+      clockLabel:clockLabel(second),daylightPhase:daylightAt(second).phase,travelling:resident.travelProgress!==undefined,
+      knownPlaces:place?[{id:place.id,name:place.name}]:[],knownPeople:[],
+      hour:second/3600,region:countryOf(place),placeKind:place?.kind==="city"?"city":"village",ageGroup:resident.ageGroup,
+      guardShift:resident.guardShift,personality:resident.traits.personality,day:localDayIndex(simulation.tick,resident.position.lon)};
+  }
+  closeDirectResidentTalk=()=>directDialog?.close();
+  offerDirectResidentTalk=()=>{
+    if(directPending||directDialog?.open||residenceDoorAction&&!residenceDoorAction.hidden)return false;
+    const current=currentDirectTarget();if(!current||displayedDirectCode&&displayedDirectCode!==current.resident.code||directDoorPriority())return false;
+    const code=current.resident.code;directPending=true;if(residentTalkAction)residentTalkAction.disabled=true;
+    void verifyDirectTarget(code).then(resident=>{
+      if(!resident||!gameplayCanUse()||directDoorPriority())return;
+      directCode=resident.code;
+      directDialog??=mountDirectResidentDialog({
+        async readFacts(){const candidate=await verifyDirectTarget(directCode,true);return candidate?directFacts(candidate):undefined;},
+        beforeOpen(){pressed.clear();inspectionInput.clear();touchInspectionHud?.clear();tvRemote.clear();if(inspectionLock?.phase==="immersive")inspectionLock.pause();},
+        afterClose(){directCode="";residentPickGeneration++;if(!gameplayCanUse()){if(inspectionLock?.phase==="paused")inspectionLock.leave("inspect-location");return;}canvas.focus({preventScroll:true});if(inspectionLock?.phase==="paused"&&!inspectionLock.resume())inspectionLock.leave("inspect-location");}
+      });
+      directDialog.show(resident.name);
+    }).catch(()=>{}).finally(()=>{directPending=false;if(residentTalkAction)residentTalkAction.disabled=false;});
+    return true;
+  };
+  syncDirectResidentPrompt=()=>{
+    const button=residentTalkAction;if(!button)return;
+    if(!gameplayCanUse()||!inspection||directDialog?.open||residenceDoorAction&&!residenceDoorAction.hidden){button.hidden=true;displayedDirectCode="";return;}
+    const now=performance.now();if(now<nextDirectPrompt)return;nextDirectPrompt=now+200;
+    const target=currentDirectTarget();
+    if(target&&directDoorPriority()){button.hidden=true;displayedDirectCode="";return;}
+    displayedDirectCode=target?.resident.code??"";
+    button.hidden=!target;button.disabled=directPending;
+    if(target){const text="Talk to "+target.resident.name+(inspection.touch?"":" (E)");if(button.textContent!==text)button.textContent=text;}
+  };
   pickResidentByKeyboard = () => {
     // Enter inspects only an actually rendered, canvas-visible SEED resident;
     // the same hit test accepts both pointer and touch taps on its illustration.
@@ -6572,6 +6706,8 @@ async function start() {
        open.serial!==draw.serial||open.id!==draw.id||open.key!==draw.key)return;
     const owner=tileCache.get(draw.key);
     if(!owner?.entity.enabled||owner.serial!==draw.serial||owner.workerSeed!==WORLD_SEED)return;
+    const nativeSource=owner.residenceInteriorSources?.find(s=>s.interiorId===draw.id);
+    if(!nativeSource||(!(open.debugOnly&&debugMode.enabled)&&!residenceCameraAccess(nativeSource).ok))return;
     const feet=inspectionViewPoint(view.frame,view.pose),local=draw.placement.fromWorld({...feet,y:view.pose.feet.y});
     if(local.inwardM<=.12||local.inwardM>=draw.room[3]||local.acrossM<draw.room[0]||local.acrossM>draw.room[2])return;
     const night=isNightSecond(localSecondOfDay(simulation.tick,flatToLonLat(feet.x,feet.z).lon));
@@ -7106,8 +7242,10 @@ async function start() {
       lastHeroScale = heroScale;
       lastNpcListOpen = npcListOpen;
       lastResidentInspectorOpen = residentInspectorOpen;
-      if (view.halfHeight < 900)
-        simulation.setFocus(nearestPlace(view.x, view.z));
+      if (view.halfHeight < 900){
+        const residentPoint=inspection?inspectionViewPoint(inspection.frame,inspection.pose):view;
+        simulation.setFocus(nearestPlace(residentPoint.x,residentPoint.z));
+      }
       simulation.advance(Math.max(simulation.tick, simulationTick));
       lastSimulationRealSecond = realSecond;
       if (inspectedResidence?.ownerId && buildingPopupCode() === inspectedResidence.code) {
@@ -7216,7 +7354,7 @@ async function start() {
       // the actual close camera, with the authoritative Simulation validator.
       const dutyGuards: Resident[] = [];
       if (residentMode.actors && query) {
-        const place = nearestPlace(view.x, view.z);
+        const place = inspection?nearestPlace(query.x,query.z):nearestPlace(view.x,view.z);
         if (place) for (const code of dutyGuardCodesNearView(place, simulation.tick,
             query.x, query.z, query.radius)) {
           const guard = simulation.projectedResidentByCode(code);
@@ -7257,7 +7395,8 @@ async function start() {
         // A fresh snapshot may omit the clicked resident from its first eight.
         // Append only its actual current Simulation state when still in view.
         const visible = residentMode.actors
-          ? residents.filter((resident) => resident.grounded && !resident.indoors) : [];
+          ? residents.filter((resident) => resident.grounded && !resident.indoors &&
+              (!inspection||selectedResidentVisibleInView(resident,query))) : [];
         if (residentMode.actors && query) {
           // The real active watch is independent of resident-worker latency.
           // Reuse the same canonical actor pool, with no fake guards or routes.
@@ -7825,6 +7964,7 @@ async function start() {
       if(!deepSurfacePaused)syncCaveDoor();
       syncSunkenSkirtPresentation();
       if(!earlyDoor)syncResidenceDoorAction();
+      syncDirectResidentPrompt?.();
       if(vrInspection?.active)vrInspection.syncHud(residenceDoorAction);
       if(!deepSurfacePaused)refreshBuildingGlow(simulation.tick,uploadStarted);
     }

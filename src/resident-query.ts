@@ -1,5 +1,5 @@
 import { compareText } from "./compare-text.ts";
-import { greatCircleDistance, sourceToLonLat, wrapSourceX } from "./planet.ts";
+import { CANONICAL_METRES_PER_SOURCE_UNIT, greatCircleDistance, sourceToLonLat, wrapSourceX } from "./planet.ts";
 import type { Resident, QueryStats } from "./simulation.ts";
 
 /** Camera frame rate must never advance a SEED actor ahead of Simulation time.
@@ -49,17 +49,44 @@ export function residentWalkingHeadingDelta(
 
 /** Margin-free orthographic ground footprint. A priority hint, never a visibility
  * or occlusion certificate; the native renderer and picking still own those. */
-export type ResidentViewport = { x: number; z: number; halfWidth: number; halfDepth: number; yaw: number };
+export type ResidentViewport = { x: number; z: number; halfWidth: number; halfDepth: number; yaw: number; perspectiveFovRad?:number };
+/** Existing close actor radius, not the far terrain render distance. A
+ * perspective hint is a horizontal sector in the true pose frame; only
+ * validated Simulation facts can become actors. Renderer owns occlusion. */
+export function residentFpsViewport(point:{x:number;z:number},yaw:number,radius:number,verticalFovDeg:number,aspect:number):ResidentViewport|undefined{
+ if(![point.x,point.z,yaw,radius,verticalFovDeg,aspect].every(Number.isFinite)||radius<=0||aspect<=0||verticalFovDeg<=0||verticalFovDeg>=180)return;
+ const horizontal=2*Math.atan(Math.tan(verticalFovDeg*Math.PI/360)*aspect);
+ if(!(horizontal>0&&horizontal<Math.PI))return;
+ const lonScale=Math.max(.02,Math.abs(Math.cos(sourceToLonLat(point.x,point.z).lat))),
+   halfDepth=radius*lonScale*.95;
+ return {...point,yaw,halfWidth:halfDepth*Math.tan(horizontal/2),halfDepth,perspectiveFovRad:horizontal};
+}
 export function residentViewportDistance(view: ResidentViewport, x: number, z: number): number {
   const lonScale = Math.max(.02, Math.abs(Math.cos(sourceToLonLat(view.x, view.z).lat))),
     dx = wrapSourceX(x - view.x) * lonScale, dz = z - view.z,
     c = Math.cos(view.yaw), s = Math.sin(view.yaw);
+  if(view.perspectiveFovRad!==undefined){
+    const length=Math.hypot(dx,dz);if(length<1e-12)return 0;
+    const forward=dx*s-dz*c,across=dx*c+dz*s;
+    if(forward<=0||view.perspectiveFovRad<=0||view.halfDepth<=0)return Infinity;
+    return Math.max(length/view.halfDepth,Math.abs(Math.atan2(across,forward))/(view.perspectiveFovRad/2));
+  }
   return Math.max(Math.abs(dx * c - dz * s) / view.halfWidth, Math.abs(dx * s + dz * c) / view.halfDepth);
 }
 /** Reuse small pans within the priority margin only; a broad prefetch window is no longer proof
  * that this very different close-up viewport has received its priority scan. */
 export function residentViewportCanReuse(previous: ResidentViewport | undefined, next: ResidentViewport | undefined): boolean {
   if (!previous || !next) return previous === next;
+  if(previous.perspectiveFovRad!==undefined||next.perspectiveFovRad!==undefined){
+    if(previous.perspectiveFovRad!==next.perspectiveFovRad||previous.perspectiveFovRad===undefined||
+       Math.abs(previous.halfDepth-next.halfDepth)>1e-3)return false;
+    const scale=Math.max(.02,Math.abs(Math.cos(sourceToLonLat(previous.x,previous.z).lat))),
+      distance=Math.hypot(wrapSourceX(next.x-previous.x)*scale,next.z-previous.z),
+      angle=Math.abs(Math.atan2(Math.sin(next.yaw-previous.yaw),Math.cos(next.yaw-previous.yaw)));
+    // Small, physically bounded camera movement avoids continuously discarding
+    // the current worker. A materially new bearing or pose needs fresh priority.
+    return distance<=Math.min(.04*previous.halfDepth,2.5/CANONICAL_METRES_PER_SOURCE_UNIT)&&angle<=Math.PI/36;
+  }
   return previous.halfWidth === next.halfWidth && previous.halfDepth === next.halfDepth &&
     previous.yaw === next.yaw && residentViewportDistance(previous, next.x, next.z) <= .1;
 }
@@ -75,10 +102,10 @@ export function residentViewSearchWindow(
     covered = previous && previous.placeCode === next.placeCode && previous.actors === next.actors &&
       previous.limit === next.limit && displacement + viewportRadius <= previous.radius;
   if (covered && residentViewportCanReuse(previous.viewport, next.viewport)) return previous;
-  const { x, z, radius } = covered ? previous : next,
+  const { x, z, radius } = covered && next.viewport?.perspectiveFovRad===undefined ? previous : next,
     viewport = next.viewport;
   return { ...next, x, z, radius,
-    key: `${next.placeCode}|${x}|${z}|${radius}|${next.limit}|${next.actors}${viewport ? `|${viewport.x}|${viewport.z}|${viewport.halfWidth}|${viewport.halfDepth}|${viewport.yaw}` : ""}` };
+    key: `${next.placeCode}|${x}|${z}|${radius}|${next.limit}|${next.actors}${viewport ? `|${viewport.x}|${viewport.z}|${viewport.halfWidth}|${viewport.halfDepth}|${viewport.yaw}${viewport.perspectiveFovRad===undefined?"":`|fps|${viewport.perspectiveFovRad}`}` : ""}` };
 }
 export type ResidentQueryJob = ResidentQuery & { kind: "residents"; id: number; shard?: { index: number; count: number }; mainSentEpochMs?: number; routeProbes?: boolean };
 export type ResidentQueryResult = { residents: Resident[]; query: QueryStats };
