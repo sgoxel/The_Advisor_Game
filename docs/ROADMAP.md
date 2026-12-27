@@ -225,6 +225,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-003-030 - Play the ordinary browser game with an Android TV remote](https://github.com/sgoxel/The_Advisor_Game/issues/1380)
 
+#### [WP-S010-003-031 — Add immersive WebXR VR gameplay with translucent controller hands](https://github.com/sgoxel/The_Advisor_Game/issues/1398)
+
 ## STAGE S009 — Performance, Stability & Release Verification
 
 ### Device performance & runtime reliability

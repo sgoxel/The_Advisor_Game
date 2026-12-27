@@ -56,22 +56,28 @@ export function residenceCirculationLightRooms(packet:Pick<Packet,"shell">,inter
  return out;
 }
 
-/** Manual switch choices live in this game session, not in the disposable
- * geometry stream and not in durable saves. Native interior IDs include the
- * world seed; only changed OFF keys need retention because ON is the default.
- * A newer stream or an uninstalled owner cannot write through an old lease. */
+/** Manual switch choices live in the session, not the disposable geometry
+ * stream. Hydration may supply durable OFF keys for the exact native owner;
+ * explicit session overrides also survive a failed/blocked durable write.
+ * A newer stream or uninstalled owner cannot write through an old lease. */
 export function createResidenceRoomLightSession(){
- const off=new Map<string,Set<string>>();
+ const choices=new Map<string,Map<string,boolean>>();
  let latest:object|undefined;
- return {bind(interiorId:string,current:()=>boolean){
+ return {bind(interiorId:string,current:()=>boolean,hydrate?:(keys:readonly string[])=>ReadonlySet<string>){
   const token={};latest=token;
   return {
-   initialOff:()=>new Set(off.get(interiorId)),
+   initialOff:(keys:readonly string[]=[])=>{
+    const off=new Set(hydrate?.(keys));
+    for(const [key,enabled] of choices.get(interiorId)??[]){
+     if(enabled)off.delete(key);else off.add(key);
+    }
+    return off;
+   },
    write(key:string,enabled:boolean){
     if(latest!==token||!current())return false;
-    const keys=off.get(interiorId);
-    if(enabled){keys?.delete(key);if(keys?.size===0)off.delete(interiorId);}
-    else if(keys)keys.add(key);else off.set(interiorId,new Set([key]));
+    let own=choices.get(interiorId);
+    if(!own){own=new Map();choices.set(interiorId,own);}
+    own.set(key,enabled);
     return true;
    }
   };
@@ -87,7 +93,7 @@ export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,
  const rooms=residenceDressingRooms(packet,interiorId),independent=perRoom||packet.shell.roomPlan?.layout==="circulation-rects"||(!packet.shell.roomPlan&&packet.shell.storeys===2);
  const halls=lightCirculation&&roomFixture?residenceCirculationLightRooms(packet,interiorId):[],
   circuits=[...rooms,...halls],hallKeys=new Set(halls.map(r=>r.key));
- const generated=new Set<string>(),ids=new Set<string>(),lightsOff=new Set([...lightSession?.initialOff()??[]].filter(key=>circuits.some(r=>r.key===key)));let legacy:readonly T[]|undefined,props:readonly ThemedWorldProp[]=[],next=0;
+ const generated=new Set<string>(),ids=new Set<string>(),lightsOff=new Set([...lightSession?.initialOff(circuits.map(r=>r.key))??[]].filter(key=>circuits.some(r=>r.key===key)));let legacy:readonly T[]|undefined,props:readonly ThemedWorldProp[]=[],next=0;
  let daylightSource:readonly ThemedWorldProp[]|undefined,daylight:readonly ThemedWorldProp[]=[];
  const shown=(night:boolean)=>{
   if(night||!halls.length)return props;
@@ -123,7 +129,8 @@ export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,
    const label=hallKeys.has(r.key)?`Floor ${r.storey+1} hall ${i-rooms.length+1}`:purpose?purpose.replaceAll("-"," "):`Floor ${r.storey+1} room ${i+1}`;
    return {roomKey:r.key,label,enabled:!lightsOff.has(r.key)};
   });},setRoomLight(key:string,enabled:boolean){
-  if(!circuits.some(r=>r.key===key)||lightSession&&!lightSession.write(key,enabled))return false;
+  if(!circuits.some(r=>r.key===key)||typeof enabled!=="boolean"||enabled===!lightsOff.has(key)||
+     lightSession&&!lightSession.write(key,enabled))return false;
   if(enabled)lightsOff.delete(key);else lightsOff.add(key);
   if(props.some(p=>p.residenceLight?.roomKey===key&&p.residenceLight.enabled!==enabled))
     props=props.map(p=>p.residenceLight?.roomKey===key?{...p,residenceLight:{...p.residenceLight,enabled}}:p);

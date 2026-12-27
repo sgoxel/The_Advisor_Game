@@ -16,6 +16,7 @@ import {
   loadJournal,
   parseJournal,
   projectSiteVisits,
+  recordAcceptedSiteVisit,
   serializeJournal,
   validateCampaignEvent,
   type CampaignEvent,
@@ -23,6 +24,8 @@ import {
   type JournalStorage,
 } from "../src/campaign-journal.ts";
 import { DEFAULT_WORLD_SEED, WORLD_FOUNDATION_VERSION } from "../src/config.ts";
+import {createCampaign,resolveCampaign,writeCampaign} from "../src/campaign.ts";
+import {applyEvidencePin,runEvidenceSafeSave} from "../src/evidence-clock.ts";
 
 const CAMPAIGN = "545b780a579db8d4";
 const OTHER = "9f8e7d6c5b4a3210";
@@ -286,4 +289,116 @@ test("the default seed keeps its original save keys; another seed gets its own",
 test("each campaign owns its inventory key", () => {
   assert.notEqual(inventoryStorageKey(CAMPAIGN), inventoryStorageKey(OTHER));
   assert.ok(inventoryStorageKey(CAMPAIGN).endsWith(CAMPAIGN));
+});
+
+const seedA="ADVISOR-0126-ALDERWICK",seedK="ADVISOR-0126-KERRAN",creation=1791362909000;
+const owner=(seed:string,n:number)=>seed+"/v4/CONT/0/COUNTRY/0/SETTLEMENT/v2/CITY/0/VILLAGE/0/RESIDENT/"+n;
+const visit=(code:string,seed=seedA,decidedTick=120)=>({residentCode:code,decidedTick,
+ from:seed+"/TRANSPORT/HOME",to:seed+"/TRANSPORT/SITE",edgeCodes:[seed+"/ROAD/1",seed+"/ROAD/2"]});
+const history=(seed:string,visits:readonly unknown[])=>({version:1,seed,foundation:WORLD_FOUNDATION_VERSION,visits});
+function countedStorage(){
+ const dump=new Map<string,string>();let writes=0,removes=0;
+ return {dump,get writes(){return writes;},get removes(){return removes;},
+  getItem:(k:string)=>dump.get(k)??null,setItem(k:string,v:string){writes++;dump.set(k,v);},
+  removeItem(k:string){removes++;dump.delete(k);}};
+}
+
+test("accepted actor-only journal boundary excludes observation, denied, foreign and conflicting receipts",()=>{
+ // Previously verified canonical native identities; synthetic history is a
+ // format/authority boundary fixture, not an independently proven route.
+ const campaign=createCampaign(creation,seedA),code=owner(seedA,0),other=owner(seedA,1);
+ const first=visit(code),second=visit(other),base=emptyJournal(campaign.id),all=history(seedA,[first,second]);
+ const store=countedStorage();
+ for(const [identity,receipt,accepted] of [
+  [code,all,false],[owner(seedK,1),history(seedK,[visit(owner(seedK,1),seedK)]),true],
+  [code,history(seedK,[first]),true],[code,history(seedA,[second]),true],
+  [code,history(seedA,[first,first]),true],
+  [code,history(seedA,[{...first,decidedTick:"120"}]),true],
+  [code,history(seedA,[{...first,homeReturnTick:99}]),true],
+ ] as const){
+  const r=recordAcceptedSiteVisit(base,campaign,identity,receipt,accepted);
+  assert.equal(r.added,0);assert.equal(r.journal,base);
+ }
+ assert.equal(store.writes,0);
+ const accepted=recordAcceptedSiteVisit(base,campaign,code,all,true);
+ assert.equal(accepted.added,1);assert.deepEqual(projectSiteVisits(accepted.journal),[first]);
+ const blocked=runEvidenceSafeSave(applyEvidencePin({used:false},12),()=>commitJournal(store,accepted.journal).ok?"saved":"refused");
+ assert.equal(blocked.result,"blocked");assert.equal(store.writes,0);
+ assert.equal(commitJournal(store,accepted.journal).ok,true);
+ assert.equal(store.writes,2); // one pending and one exact live receipt
+ const same=recordAcceptedSiteVisit(accepted.journal,campaign,code,all,true);
+ assert.equal(same.added,0);assert.equal(same.skipped,0);
+ assert.deepEqual(commitJournal(store,same.journal),{ok:true,unchanged:true});assert.equal(store.writes,2);
+ const changed=recordAcceptedSiteVisit(accepted.journal,campaign,code,history(seedA,[{...first,decidedTick:121}]),true);
+ assert.equal(changed.skipped,1);assert.equal(changed.journal,accepted.journal);
+ const returned={...first,homeReturnTick:480};
+ const home=recordAcceptedSiteVisit(accepted.journal,campaign,code,history(seedA,[returned,second]),true);
+ assert.equal(home.added,1);assert.deepEqual(projectSiteVisits(home.journal),[returned]);
+ assert.equal(commitJournal(store,home.journal).ok,true);
+ assert.equal(store.writes,4);
+ assert.equal(recordAcceptedSiteVisit(home.journal,campaign,code,history(seedA,[returned]),true).added,0);
+ assert.equal(recordAcceptedSiteVisit(home.journal,campaign,code,history(seedA,[{...returned,homeReturnTick:481}]),true).skipped,1);
+ assert.equal(commitJournal(store,accepted.journal).ok,false,"stale writer cannot remove the committed return");
+ assert.equal(store.writes,4);
+});
+
+test("same-SEED campaign reboot retains exact pending accepted superset; defer until replay, no cross-campaign writes",()=>{
+ const campaign=createCampaign(creation,seedA),store=countedStorage(),code=owner(seedA,0);
+ const first=visit(code),returned={...first,homeReturnTick:480};
+ const outbound=recordAcceptedSiteVisit(emptyJournal(campaign.id),campaign,code,history(seedA,[first]),true).journal;
+ const home=recordAcceptedSiteVisit(outbound,campaign,code,history(seedA,[returned]),true).journal;
+ const previous=Object.getOwnPropertyDescriptor(globalThis,"localStorage");
+ Object.defineProperty(globalThis,"localStorage",{configurable:true,value:store});
+ try{
+  assert(writeCampaign(campaign));assert(commitJournal(store,outbound).ok);
+  const failing={...store,setItem(key:string,value:string){if(key===journalStorageKey(campaign.id))throw Error("interrupted");store.setItem(key,value);}};
+  assert.equal(commitJournal(failing,home).ok,false);
+  const liveBefore=store.getItem(journalStorageKey(campaign.id)),pendingBefore=store.getItem(journalPendingKey(campaign.id));
+  assert(liveBefore&&pendingBefore);
+  const writes=store.writes,removes=store.removes,cache=new Map([[code,{draw:true}]]);cache.clear();
+  const reboot=resolveCampaign(creation+60_000);assert.equal(reboot.state,"resumed");
+  assert("record" in reboot&&reboot.record.id===campaign.id&&reboot.record.seed===seedA);
+  const deferred=loadJournal(store,campaign.id,true);
+  assert(deferred.journal&&deferred.pendingPromotion);
+  assert.deepEqual(projectSiteVisits(deferred.journal),[returned]);
+  assert.equal(store.writes,writes);assert.equal(store.removes,removes);
+  const blocked=runEvidenceSafeSave(applyEvidencePin({used:false},12),()=>commitJournal(store,deferred.journal!).ok?"saved":"refused");
+  assert.equal(blocked.result,"blocked");assert.equal(store.getItem(journalStorageKey(campaign.id)),liveBefore);
+  assert.equal(store.getItem(journalPendingKey(campaign.id)),pendingBefore);
+  assert.equal(store.writes,writes);
+  // Replay approval belongs to Simulation; the actual native route test runs
+  // that authority. Here we test the storage protocol after approval.
+  const promoted=runEvidenceSafeSave({used:false},()=>commitJournal(store,deferred.journal!).ok?"saved":"refused");
+  assert.equal(promoted.result,"saved");assert.equal(promoted.state.durableWrite,true);
+  assert.equal(store.writes,writes+1,"reuse the verified pending receipt; only promote live");
+  assert.equal(store.getItem(journalPendingKey(campaign.id)),null);
+  const savedBytes=store.getItem(journalStorageKey(campaign.id));
+  const after=loadJournal(store,campaign.id,true);assert(after.journal);
+  assert.deepEqual(projectSiteVisits(after.journal),[returned]);assert.equal(store.writes,writes+1);
+  const newerSame=createCampaign(creation+1,seedA),different=createCampaign(creation+1,seedK);
+  for(const newCampaign of [newerSame,different]){
+   assert(writeCampaign(newCampaign));assert.equal(resolveCampaign(creation+60_000).state,"resumed");
+   assert.equal(loadJournal(store,newCampaign.id,true).journal?.events.length,0);
+   assert.equal(store.getItem(journalStorageKey(campaign.id)),savedBytes,"explicit new retains previous old journal intact");
+  }
+  assert.deepEqual(projectSiteVisits(loadJournal(store,campaign.id,true).journal!),[returned]);
+ }finally{
+  if(previous)Object.defineProperty(globalThis,"localStorage",previous);
+  else Reflect.deleteProperty(globalThis,"localStorage");
+ }
+});
+
+test("incomparable pending and live records remain intact; identical-length readback cannot claim success",()=>{
+ const store=countedStorage(),a=journalWith([event(120)]),b=journalWith([event(300,"resident/two")]);
+ assert(commitJournal(store,a).ok);
+ const bRaw=serializeJournal(b);assert(bRaw.ok);store.setItem(journalPendingKey(CAMPAIGN),bRaw.payload);
+ const before=[...store.dump],writes=store.writes;
+ assert.equal(loadJournal(store,CAMPAIGN,true).journal,undefined);
+ assert.equal(commitJournal(store,b).ok,false);
+ assert.deepEqual([...store.dump],before);assert.equal(store.writes,writes);
+ const fresh=countedStorage();
+ const tamper={...fresh,setItem(key:string,value:string){fresh.setItem(key,key===journalPendingKey(CAMPAIGN)?bRaw.payload:value);}};
+ assert.equal(commitJournal(tamper,a).ok,false);
+ assert.equal(fresh.getItem(journalStorageKey(CAMPAIGN)),null);
+ assert.equal(fresh.getItem(journalPendingKey(CAMPAIGN)),bRaw.payload,"unexpected stored bytes are preserved, not erased");
 });

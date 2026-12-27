@@ -106,7 +106,35 @@ if(!seed){
   const d=make(31);
   assert(d.lightSwitches().find(r=>r.roomKey===target.key)?.enabled);
   assert(d.lightSwitches().find(r=>r.roomKey===sibling.key)?.enabled);
-  assert(make(31,createResidenceRoomLightSession()).lightSwitches().every(r=>r.enabled),"new page session starts defaults");
+  assert(make(31,createResidenceRoomLightSession()).lightSwitches().every(r=>r.enabled),"new page session starts defaults without durable authority");
+
+  // Same real native fixture/current owner, now with a separate sparse campaign
+  // store. The actual controlled lamp must be supported by the installed room.
+  const {createCampaign}=await import("../src/campaign.ts");
+  const {createResidenceRoomLightDeltas}=await import("../src/residence-room-light-delta.ts");
+  const campaign=createCampaign(1791362909000,seed),records=new Map<string,string>();
+  let writes=0,removes=0;
+  const storage={getItem:(key:string)=>records.get(key)??null,setItem(key:string,value:string){writes++;records.set(key,value);},removeItem(key:string){removes++;records.delete(key);}};
+  const deltaScope={campaign:campaign.id,seed,owner:source.interiorId};
+  const durable=(serial:number,store=createResidenceRoomLightSession())=>{
+   const deltas=createResidenceRoomLightDeltas(storage,deltaScope);
+   const stream=createResidenceDressingStream(p,source.interiorId,()=>[],()=>{throw Error("fixture-only");},
+    r=>residenceRoomPendant(p,tile,r,source.interiorId),false,true,store.bind(source.interiorId,()=>currentSerial===serial,keys=>deltas.initialOff(keys)));
+   return {stream,deltas};
+  };
+  assert(residenceRoomPendant(p,tile,target,source.interiorId)?.residenceLight?.roomKey===target.key,"existing native lamp support, not a fabricated circuit");
+  const virgin=durable(31);assert.equal(writes,0);assert(virgin.stream.setRoomLight(target.key,false));
+  assert.equal(virgin.stream.props.length,0,"native switch does not load a room");
+  assert.equal(virgin.deltas.set(target.key,true,false,true),"saved");assert.equal(writes,1);
+  currentSerial=32;assert(!virgin.stream.setRoomLight(target.key,true));
+  const reopened=durable(32);assert.equal(reopened.stream.lightSwitches().find(r=>r.roomKey===target.key)?.enabled,false);
+  assert(reopened.stream.lightSwitches().find(r=>r.roomKey===sibling.key)?.enabled);
+  for(let i=0;i<8;i++)reopened.stream.update(point(target),250*i,true,true);
+  assert(reopened.stream.props.some(q=>q.residenceLight?.roomKey===target.key&&q.residenceLight.enabled===false));
+  assert.equal(writes,1,"new page/room admission retained durable OFF without another write");
+  assert(reopened.stream.setRoomLight(target.key,true));assert.equal(reopened.deltas.set(target.key,false,true,true),"saved");
+  assert.equal(removes,1);assert.equal(records.size,0);
+  currentSerial=33;assert(durable(33).stream.lightSwitches().every(r=>r.enabled));
 
   const sameStamp={...stamp,serial:29};
   assert.deepEqual(planGenericHomeDressing({...input,installed:sameStamp,opened:sameStamp,

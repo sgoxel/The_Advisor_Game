@@ -1,10 +1,11 @@
 /** Permanent sparse player changes (WP-S010-008-005).
- * Never a tile/cache entry. One independently validated terminal state per
+ * Never a tile/cache entry. One independently validated sparse state per
  * campaign, seed, owner, entity and mutation kind. No write on observation.
  * Domain callers own authority; this store cannot authorize gameplay.
  */
 import {isValidSeedCode} from "./config.ts";
 export type DeltaStorage=Pick<Storage,"getItem"|"setItem">;
+export type MutableDeltaStorage=DeltaStorage&Pick<Storage,"removeItem">;
 export type WorldDeltaScope=Readonly<{campaign:string;seed:string;owner:string;entity:string}>;
 export type DeltaCodec<T>=Readonly<{kind:string;decode(value:unknown):T|undefined}>;
 export type DeltaRead<T>={state:"missing"}|{state:"invalid"}|{state:"present";value:T};
@@ -65,5 +66,31 @@ export function commitTerminalWorldDelta<T>(storage:DeltaStorage|undefined,scope
   if(before.state==="present")return payload(scope,codec,before.value)===raw?"unchanged":"refused";
   storage.setItem(k,raw);
   return storage.getItem(k)===raw?"saved":"refused";
+ }catch{return "refused";}
+}
+
+/** A reversible state relative to its procedural default (undefined).
+ * Compare the actual current state before changing the one exact entity.
+ * Restoring the default removes only the verified existing record, never an
+ * owner's other changes. Synchronous storage is not a multi-tab transaction.
+ */
+export function commitDefaultRelativeWorldDelta<T>(storage:MutableDeltaStorage|undefined,scope:WorldDeltaScope,
+ codec:DeltaCodec<T>,expected:T|undefined,next:T|undefined,accepted:boolean):DeltaWrite{
+ if(!accepted||!storage)return "refused";
+ const k=key(scope,codec);if(!k)return "refused";
+ try{
+  const before=expected===undefined?undefined:codec.decode(expected);
+  const after=next===undefined?undefined:codec.decode(next);
+  if(expected!==undefined&&before===undefined||next!==undefined&&after===undefined)return "refused";
+  const oldRaw=before===undefined?null:payload(scope,codec,before),newRaw=after===undefined?null:payload(scope,codec,after);
+  if((oldRaw?.length??0)>MAX_BYTES||(newRaw?.length??0)>MAX_BYTES)return "refused";
+  if(oldRaw===newRaw)return "unchanged";
+  const current=readWorldDelta(storage,scope,codec);
+  if(current.state==="invalid")return "refused";
+  const currentRaw=current.state==="missing"?null:payload(scope,codec,current.value);
+  if(currentRaw===newRaw)return "unchanged";
+  if(currentRaw!==oldRaw||storage.getItem(k)!==currentRaw)return "refused";
+  if(newRaw===null)storage.removeItem(k);else storage.setItem(k,newRaw);
+  return storage.getItem(k)===newRaw?"saved":"refused";
  }catch{return "refused";}
 }
