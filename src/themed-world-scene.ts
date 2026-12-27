@@ -6,7 +6,7 @@ import {createDeferredAldOriginalArt,selectAldOriginalCandidates} from "./ald-or
 import {ALD_ART_RECIPES,aldArtSlot,aldStockGroup,aldArtGroup,aldArtReplacement,type AldSlot,type AldArtKind} from "./ald-original-art-metadata.ts";
 import {orchardArtTriangles} from "./orchard-art-metadata.ts";
 import {createDeferredOrchardArt,orchardReadyCandidates} from "./orchard-art-loader.ts";
-import {isLuminousFungalCap,FUNGAL_CAP_EMISSION_GLSL,FUNGAL_CAP_EMISSION_WGSL,FUNGAL_OMNI_GAIN} from "./fungal-light-tone.ts";
+import {isLuminousFungalCap,FUNGAL_CAP_EMISSION_GLSL,FUNGAL_CAP_EMISSION_WGSL,FUNGAL_OMNI_GAIN,CAVE_ROUTE_OMNI_GAIN} from "./fungal-light-tone.ts";
 import {EMPTY_FUNGAL_GROUND,type FungalGroundSource} from "./fungal-ground-light.ts";
 import * as pc from "playcanvas";
 import {selectResidenceLight,type ResidenceLight} from "./residence-room-light.ts";
@@ -301,7 +301,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   for(let i=0;i<combined.length;i++){
    const l=combined[i];let e=fungalLights[i];
    if(!e){e=new pc.Entity("Shared native themed light",app);e.addComponent("light",{type:"omni",castShadows:false,layers:[pc.LAYERID_WORLD],range:elevationToRenderY(l.rangeM)});root.addChild(e);fungalLights[i]=e;}
-   const p=frame.sourceToRender(l.x,l.z,l.y);e.setLocalPosition(p.x,p.y,p.z);e.light!.range=elevationToRenderY(l.rangeM);e.light!.color=new pc.Color(l.color[0]/255,l.color[1]/255,l.color[2]/255);e.light!.intensity=l.intensity*("domain" in l?FUNGAL_OMNI_GAIN:1);e.enabled=true;
+   const p=frame.sourceToRender(l.x,l.z,l.y);e.setLocalPosition(p.x,p.y,p.z);e.light!.range=elevationToRenderY(l.rangeM);e.light!.color=new pc.Color(l.color[0]/255,l.color[1]/255,l.color[2]/255);e.light!.intensity="domain" in l?l.intensity*FUNGAL_OMNI_GAIN:l.intensity*CAVE_ROUTE_OMNI_GAIN;e.enabled=true;
   }
   for(let i=combined.length;i<fungalLights.length;i++)fungalLights[i].enabled=false;fungalLightIds=lights.map(l=>l.id);
   if(lights.length||groundLights.length){
