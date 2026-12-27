@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {observeStartupVisibility,STARTUP_HIDDEN_MARK,StartupProgressTracker,StartupWorkRate,readStartupHistory,writeStartupHistory,startupTimeText,type StartupState,type StartupTiming} from "../src/startup-progress.ts";
+import {observeStartupVisibility,STARTUP_HIDDEN_MARK,StartupProgressTracker,StartupWorkRate,readStartupHistory,readComparableStartupHistory,writeStartupHistory,startupTimeText,startupDisplay,type StartupState,type StartupTiming} from "../src/startup-progress.ts";
 const observed:StartupTiming={totalMs:100_000,ends:{workers:30_000,terrain:70_000,detail:80_000,residents:95_000,inspection:100_000}};
 const all={workers:true,terrain:true,detail:true,residents:true,inspection:true} satisfies StartupState;
 const waiting={workers:false,terrain:false,detail:false,residents:false,inspection:false} satisfies StartupState;
@@ -92,4 +92,56 @@ test("startup visibility telemetry marks hidden once and unsubscribes, without r
  assert.deepEqual(marks,[STARTUP_HIDDEN_MARK]);stop();marks.length=0;
  target.dispatchEvent(new Event("visibilitychange"));assert.deepEqual(marks,[]);
  const stopInitiallyHidden=observeStartupVisibility(target,timing);assert.deepEqual(marks,[STARTUP_HIDDEN_MARK]);stopInitiallyHidden();
+});
+// Measured EVPC portrait startup receipt, e68 actual successful cold/warm
+// runs. Only this test uses their observed numbers; production has no baked
+// timing or cross-device estimate.
+const coldMeasured:StartupTiming={totalMs:45961.5,ends:{workers:8467.1,terrain:22117.5,detail:22475.1,residents:45961.5,inspection:20126.9}};
+const warmMeasured:StartupTiming={totalMs:44135.1,ends:{workers:4573.2,terrain:19223.6,detail:19491.1,residents:44135.1,inspection:17412.1}};
+const profile=["ADVISOR-0126-ALDERWICK","webgpu","auto",1000,11,true,true,4,9,26,false];
+const coldProfile=JSON.stringify(profile),warmProfile=JSON.stringify([...profile.slice(0,10),true]);
+test("first reload may use measured alternate cache only with exact other profile fields; exact wins",()=>{
+ const raw=writeStartupHistory(null,coldProfile,coldMeasured);
+ const fallback=readComparableStartupHistory(raw,warmProfile);
+ assert.equal(fallback.basis,"alternate-cache");assert.deepEqual(fallback.samples,[coldMeasured]);
+ for(const [field,value] of [[0,"ADVISOR-0126-KERRAN"],[1,"webgl2"],[2,"low"],[3,1500],[4,10],[5,false],[6,false],[7,5],[8,8],[9,20]] as const){
+  const other=JSON.stringify(profile.map((v,i)=>i===field?value:i===10?true:v));
+  assert.deepEqual(readComparableStartupHistory(raw,other).samples,[]);
+ }
+ assert.deepEqual(readComparableStartupHistory(raw,"old arbitrary profile").samples,[]);
+ assert.deepEqual(readComparableStartupHistory(raw,JSON.stringify([...profile.slice(0,10),"true"])).samples,[]);
+ const both=writeStartupHistory(raw,warmProfile,warmMeasured);
+ assert.deepEqual(readComparableStartupHistory(both,warmProfile),{basis:"same-profile",samples:[warmMeasured]});
+ assert.deepEqual(readStartupHistory(raw,warmProfile),[],"historical exact lookup remains exact");
+});
+test("actual cold measured timing gives smooth monotone approximate first-reload progress through genuine warm gates",()=>{
+ const prior=readComparableStartupHistory(writeStartupHistory(null,coldProfile,coldMeasured),warmProfile),p=new StartupProgressTracker();
+ p.setHistory(prior.samples,prior.basis);
+ let prev=0,nonzero=0;
+ // Replay observed real milestone times, not a browser or claimed new measurement.
+ for(let t=0;t<warmMeasured.totalMs;t+=200){
+  const state=Object.fromEntries(Object.entries(warmMeasured.ends).map(([k,end])=>[k,t>=end])) as StartupState;
+  const r=p.update(t,state,false);assert(r.percent!==null&&r.percent<100);
+  assert(r.percent>=prev&&r.percent-prev<=1,"only measured time drives intermediate progress");
+  if(r.percent>0)nonzero++;
+  assert.equal(r.estimateBasis,"alternate-cache");assert.match(startupTimeText(r),/other cache, rough estimate/);
+  prev=r.percent;
+ }
+ assert(nonzero>100);assert(prev>=90);assert.equal(p.completedTiming(),undefined);
+ assert.equal(p.update(warmMeasured.totalMs,all,true).percent,100);
+ assert.equal(p.completedTiming()?.totalMs,warmMeasured.totalMs);
+});
+test("unmeasured first-ever startup labels actual phase work instead of a fictitious total",()=>{
+ const p=new StartupProgressTracker(),terrain={...waiting,workers:true};
+ const r=p.update(18_000,terrain);
+ assert.equal(r.estimatedTotalMs,null);assert.equal(r.percent,null);
+ assert.deepEqual(startupDisplay(r,terrain,{phase:"terrain",done:10,total:12,unit:"patches"}),{kind:"phase",percent:83,label:"Terrain work 83% - 1/5 readiness checks",ariaLabel:"Terrain phase progress only"});
+ assert.equal(startupDisplay(r,terrain,{phase:"terrain",done:12,total:12,unit:"patches"}).percent,null);
+ assert.equal(startupDisplay(r,terrain,{phase:"detail",done:2,total:12,unit:"tiles"}).percent,null);
+ const resident={...all,residents:false},pending=p.update(25_000,resident);
+ assert.deepEqual(startupDisplay(pending,resident,{phase:"residents",done:0,total:1,unit:"batches"}),
+  {kind:"checks",percent:null,label:"4/5 readiness checks",ariaLabel:"Startup preparation; overall percent unavailable"});
+ assert.equal(startupDisplay(pending,resident,{phase:"residents",done:1,total:1,unit:"batches"}).percent,null);
+ assert.equal(startupDisplay(p.update(44_000,all,false),all).percent,null,"all checks alone do not create playable completion");
+ assert.equal(startupDisplay(p.update(45_000,all,true),all).percent,100);
 });
