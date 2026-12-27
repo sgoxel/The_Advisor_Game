@@ -9,6 +9,11 @@
  */
 
 import type { ActivityKind } from "./routines.ts";
+import {Conversation,type AmbientEncounterPlan} from "./advisor-dialogue.ts";
+import type {EncounterParticipant,EncounterProvider} from "./dialogue-topics.ts";
+import {CANONICAL_METRES_PER_SOURCE_UNIT as M,lonLatToSource,type CanonicalPosition} from "./planet.ts";
+import type {LocalRenderFrame} from "./render-frame.ts";
+import type {AmbientSpeechLine} from "./ambient-local-speech.ts";
 
 export type ChatterActor = {
   readonly code: string;
@@ -25,6 +30,9 @@ export type ChatterActor = {
   readonly visible?: () => boolean;
   /** Resolve simulation facts only for the pair that will actually speak. */
   readonly context?: () => ChatterContext | undefined;
+  /** Full current canonical facts from the existing renderer/Simulation host.
+   * Optional while old presentation-only callers continue unchanged. */
+  readonly encounterParticipant?:()=>EncounterParticipant|undefined;
 };
 
 export type ChatterLine = {
@@ -109,7 +117,7 @@ export type ChatterContext = {
   readonly mood: number;
 };
 
-type ChatterPerson = Pick<ChatterActor, "code" | "name" | "role" | "context">;
+type ChatterPerson = Pick<ChatterActor, "code" | "name" | "role" | "context" | "encounterParticipant">;
 const DAYPARTS = {
   morning: [["What do you like best about an early start?", "Having time to get ready without rushing."],
     ["Do you open the shutters before breakfast?", "Only a little. I like the room to warm up slowly."],
@@ -195,6 +203,9 @@ export type ChatterPlan = {
   readonly window: number;
   readonly line: ChatterLine;
   readonly reply: ChatterLine;
+  readonly continuation?:Readonly<{line:ChatterLine;reply:ChatterLine}>;
+  /** The exact authored first choice/next node, not a fresh random plan. */
+  readonly encounter?:AmbientEncounterPlan;
 };
 
 /**
@@ -205,6 +216,7 @@ export function chatterPlanFor(
   first: ChatterPerson,
   second: ChatterPerson,
   tick: number,
+  provider?:EncounterProvider,
 ): ChatterPlan {
   // Canonical pair order makes the exchange independent of who was listed first.
   const [one, two] = first.code <= second.code ? [first, second] : [second, first];
@@ -213,8 +225,14 @@ export function chatterPlanFor(
   const seed = chatterHash(`${key}/${window}`),
     firstSpeaks = (seed >>> 24) % 2 === 0,
     speaker = firstSpeaks ? one : two,
-    listener = firstSpeaks ? two : one,
-    [openerText, replyText] = contextualExchange(speaker, listener, seed);
+    listener = firstSpeaks ? two : one;
+  const a=provider&&speaker.encounterParticipant?.(),b=provider&&listener.encounterParticipant?.(),
+    shared=provider&&a?.code===speaker.code&&b?.code===listener.code?Conversation.planAmbient(a,b,provider,seed):undefined;
+  if(shared)return {window,encounter:shared,line:{speaker:speaker.name,speakerCode:speaker.code,text:shared.questionText},
+    reply:{speaker:listener.name,speakerCode:listener.code,text:shared.answerText},
+    ...(shared.continuation?{continuation:{line:{speaker:speaker.name,speakerCode:speaker.code,text:shared.continuation.questionText},
+      reply:{speaker:listener.name,speakerCode:listener.code,text:shared.continuation.answerText}}}:{})};
+  const [openerText, replyText] = contextualExchange(speaker, listener, seed);
   return {
     window,
     line: { speaker: speaker.name, speakerCode: speaker.code, text: openerText },
@@ -229,8 +247,31 @@ export type AmbientChatterOptions = {
   readonly readClock?: () => number;
   /** Optional current shared line of sight; evaluated for chosen pair only. */
   readonly pairVisible?: (a: ChatterActor,b: ChatterActor)=>boolean;
+  /** Same shared catalog provider the existing Conversation uses. */
+  readonly encounterProvider?:EncounterProvider;
+  /** Optional actual FPS audience. This gates subtitle presentation only,
+   * not the existing canonical NPC pair's conversation clock or identity.
+   * Undefined from an installed reader means no current listener. */
+  readonly listener?:()=>ChatterListener|undefined;
 };
 
+/** Separate player↔active speaker range, not the NPC↔NPC pair distance.
+ * Host supplies actual grounded current FPS pose, converted to the SAME
+ * presentation frame/metres as ChatterActor; no map-camera proxy. */
+export type ChatterListener=Readonly<{x:number;y:number;z:number}>;
+export const CHATTER_MAX_LISTENER_DISTANCE_M=5;
+export const CHATTER_MAX_LISTENER_HEIGHT_DELTA_M=1.25;
+export function projectChatterListener(frame:Pick<LocalRenderFrame,"sourceToRender">,player:CanonicalPosition):ChatterListener|undefined{
+ if(![player.lon,player.lat,player.elevation].every(Number.isFinite)||Math.abs(player.lat)>Math.PI/2)return;
+ try{const s=lonLatToSource(player.lon,player.lat),p=frame.sourceToRender(s.x,s.z,player.elevation);
+  const listener={x:p.x*M,y:p.y*M,z:p.z*M};return Object.values(listener).every(Number.isFinite)?listener:undefined;
+ }catch{return;}
+}
+export function chatterListenerNear(speaker:Pick<ChatterActor,"x"|"y"|"z">,listener:ChatterListener|undefined):boolean{
+ if(!listener||speaker.y===undefined||![speaker.x,speaker.y,speaker.z,listener.x,listener.y,listener.z].every(Number.isFinite))return false;
+ return Math.abs(speaker.y-listener.y)<=CHATTER_MAX_LISTENER_HEIGHT_DELTA_M&&
+  Math.hypot(speaker.x-listener.x,speaker.y-listener.y,speaker.z-listener.z)<=CHATTER_MAX_LISTENER_DISTANCE_M;
+}
 export const CHATTER_MAX_PAIR_DISTANCE_M = 5;
 /** Strict bound on fresh candidate-pair visibility/LOS checks in one scan. */
 export const CHATTER_PAIR_SCAN_LIMIT = 4;
@@ -265,8 +306,12 @@ type LiveBubble = {
   plan: ChatterPlan;
   deadline: number;
   phase: "opening" | "beat" | "reply";
+  turn:0|1;
+  beatNext?:"opening"|"reply";
   suspended?: {since:number;remaining:number};
   suspendedMs:number;
+  listenerDistanceM?:number;
+  speech?:{turn:0|1;phase:"opening"|"reply";receipt:{key:string;window:number;speakerCode:string;text:string;audible:boolean;distanceM?:number}};
 };
 
 export type AmbientChatter = {
@@ -278,6 +323,8 @@ export type AmbientChatter = {
   readonly activeCodes: readonly string[];
   /** On-demand read-only proof of the current presentation phase. */
   readonly presentation: Readonly<{phase:LiveBubble["phase"]|null;suspended:boolean;suspendedMs:number}>;
+  /** Exact current line receipt, including an ineligible/suspended turn for audio deduplication. */
+  readonly speechLine:AmbientSpeechLine|undefined;
   destroy(): void;
 };
 
@@ -304,7 +351,7 @@ export function createAmbientChatter(
   const afterPaintWork = (now: number) => options.readClock?.() ?? now;
 
   const mount = (pair: [ChatterActor, ChatterActor], tick: number, now: number) => {
-    const plan = chatterPlanFor(pair[0], pair[1], tick);
+    const plan = chatterPlanFor(pair[0], pair[1], tick,options.encounterProvider);
     const element = root.ownerDocument.createElement("div");
     element.className = "chat-bubble";
     element.dataset.bubbleKey = `${pair[0].code}|${pair[1].code}|${plan.window}`;
@@ -317,7 +364,7 @@ export function createAmbientChatter(
     element.append(who, body);
     root.append(element);
     return { element, who, body, plan, actors: [pair[0].code, pair[1].code],
-      phase: "opening", deadline: now + chatterReadMs(plan.line.text), suspendedMs:0 } satisfies LiveBubble;
+      phase: "opening", turn:0, deadline: now + chatterReadMs(plan.line.text), suspendedMs:0 } satisfies LiveBubble;
   };
 
   const currentPair=(bubble:LiveBubble):[ChatterActor,ChatterActor]|undefined=>{
@@ -328,8 +375,15 @@ export function createAmbientChatter(
     a.visible?.()!==false&&b.visible?.()!==false&&(pairAlreadyChecked||options.pairVisible?.(a,b)!==false);
   const paint=(bubble:LiveBubble)=>{
     if(bubble.phase==="beat")return;
-    const speech=bubble.phase==="opening"?bubble.plan.line:bubble.plan.reply;
+    const exchange=bubble.turn===1?bubble.plan.continuation!:bubble.plan;
+    const speech=bubble.phase==="opening"?exchange.line:exchange.reply;
     const actor=byCode.get(speech.speakerCode)!;
+    if(options.listener){
+      let listener:ChatterListener|undefined;try{listener=options.listener();}catch{}
+      bubble.element.hidden=!chatterListenerNear(actor,listener);
+      bubble.listenerDistanceM=bubble.element.hidden?undefined:Math.hypot(actor.x-listener!.x,actor.y!-listener!.y,actor.z-listener!.z);
+      if(bubble.element.hidden)return;
+    }
     const {x,y,tail}=chatterAnchor(bubble.element.offsetWidth,bubble.element.offsetHeight,root.clientWidth,actor.screenX,actor.screenY);
     bubble.element.style.setProperty("--chat-tail-x", `${Math.round(tail)}px`);
     bubble.element.style.transform=`translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
@@ -340,6 +394,21 @@ export function createAmbientChatter(
     get mounted() { return live && !live.element.hidden ? 1 : 0; },
     get activeCodes() { return live?.actors??[]; },
     get presentation(){return {phase:live?.phase??null,suspended:live?.suspended!==undefined,suspendedMs:live?.suspendedMs??0};},
+    get speechLine(){
+      if(!live||live.phase==="beat")return;
+      // Stable actual plan window, pair and turn/phase; never use the current
+      // wall/tick bucket or reconstruct text from the DOM.
+      if(!live.speech||live.speech.turn!==live.turn||live.speech.phase!==live.phase){
+        const exchange=live.turn===1?live.plan.continuation!:live.plan;
+        const speech=live.phase==="opening"?exchange.line:exchange.reply;
+        live.speech={turn:live.turn,phase:live.phase,receipt:{key:live.element.dataset.bubbleKey+":"+live.turn+":"+live.phase,
+          window:live.plan.window,speakerCode:speech.speakerCode,text:speech.text,audible:false}};
+      }
+      const receipt=live.speech.receipt;
+      receipt.audible=!!options.listener&&!live.suspended&&!live.element.hidden&&live.listenerDistanceM!==undefined;
+      receipt.distanceM=receipt.audible?live.listenerDistanceM:undefined;
+      return receipt;
+    },
     update(now, tick, actors) {
       byCode.clear();duplicateCodes.clear();
       for (const actor of actors) {
@@ -367,15 +436,33 @@ export function createAmbientChatter(
           live.suspended={since:time,remaining:Math.max(0,live.deadline-time)};
           live.element.hidden=true;return;
         }
-        if(live.phase==="reply"&&now>=live.deadline){cancel(now);return;}
+        if(live.phase==="reply"&&now>=live.deadline){
+          if(live.turn===0&&live.plan.continuation&&live.plan.encounter){
+            // Resolve ONLY the exact previously spoken choice's authored
+            // edge against the same current actual pair. Do not choose a new
+            // random opening or substitute a different listener.
+            const owner=pair.find(a=>a.code===live!.plan.line.speakerCode)?.encounterParticipant?.(),
+              listener=pair.find(a=>a.code===live!.plan.reply.speakerCode)?.encounterParticipant?.();
+            const seed=chatterHash([pair[0].code,pair[1].code].sort().join("|")+"/"+live.plan.window),
+              checked=owner?.code===live.plan.line.speakerCode&&listener?.code===live.plan.reply.speakerCode&&options.encounterProvider?
+                Conversation.continueAmbient(live.plan.encounter,owner,listener,options.encounterProvider,seed):undefined;
+            if(!checked){cancel(now);return;}
+            live.plan={...live.plan,continuation:{line:{...live.plan.continuation.line,text:checked.questionText},
+              reply:{...live.plan.continuation.reply,text:checked.answerText}}};
+            live.turn=1;live.phase="beat";live.beatNext="opening";live.element.hidden=true;live.deadline=afterPaintWork(now)+CHATTER_REPLY_BEAT_MS;return;
+          }
+          cancel(now);return;
+        }
         paint(live);
         if(now>=live.deadline){
           if(live.phase==="opening"){
-            live.phase="beat";live.element.hidden=true;live.deadline=afterPaintWork(now)+CHATTER_REPLY_BEAT_MS;
+            live.phase="beat";live.beatNext="reply";live.element.hidden=true;live.deadline=afterPaintWork(now)+CHATTER_REPLY_BEAT_MS;
           }else{
-            live.phase="reply";live.who.textContent=live.plan.reply.speaker;live.body.textContent=live.plan.reply.text;
-            live.element.dataset.speakerCode=live.plan.reply.speakerCode;live.element.hidden=false;
-            paint(live);live.deadline=afterPaintWork(now)+chatterReadMs(live.plan.reply.text);
+            live.phase=live.beatNext??"reply";const exchange=live.turn===1?live.plan.continuation!:live.plan,
+              line=live.phase==="opening"?exchange.line:exchange.reply;
+            live.who.textContent=line.speaker;live.body.textContent=line.text;
+            live.element.dataset.speakerCode=line.speakerCode;live.element.hidden=false;
+            paint(live);live.deadline=afterPaintWork(now)+chatterReadMs(line.text);
           }
         }
         return;

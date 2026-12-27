@@ -33,7 +33,11 @@ import {
   type DialogueContextFacts,
   type TopicAnswer,
   type TopicId,
+  chooseEncounterQuestion,followEncounterQuestion,encounterHash,freezeEncounterQuestion,validEncounterQuestion,
+  type EncounterProvider,type EncounterParticipant,type EncounterQuestion,type EncounterAnswer,type EncounterRequest,
 } from "./dialogue-topics.ts";
+import {ResidentInvitations,invitationAffinities,scoreInvitationAnswer,type InvitationAuthority,type InvitationConsequence,type InvitationObservation,type PendingInvitation} from "./resident-invitation.ts";
+import type {Resident} from "./simulation.ts";
 import { FOLLOWUP_BY_ID, type FollowUpId } from "./dialogue-followups.ts";
 import { adviceVerdict, effectiveMoodValue, trustShortfall, type CharacterState } from "./character-state.ts";
 
@@ -661,10 +665,123 @@ export function respond(message: string, facts: AdvisorFacts, seed = 0): Dialogu
  * A conversation with memory. Each `ask` may use the previous answer, which is
  * how "how do you feel" → "miserable" → "why?" → cause chains work.
  */
+/** The same local dialogue system's peer channel. Canonical peer mood is not
+ * Advisor trust or its saved mood offset. Only the host's actual Simulation
+ * and current renderer receipt authorize a local invitation. */
+export type PeerConversationOptions=Readonly<{
+ authority:InvitationAuthority;provider:EncounterProvider;
+ factsFor:(resident:Resident,tick:number)=>AdvisorFacts|undefined;
+}>;
+export type PeerConversationAnswer =
+ Readonly<{state:"terminal";consequence:InvitationConsequence}>|
+ Readonly<{state:"followup";pending:PendingInvitation;reaction:"warm"|"neutral"|"displeased";reactionText?:string}>;
+export function peerDialogueParticipant(resident:Resident,facts:AdvisorFacts|undefined):EncounterParticipant|undefined{
+ if(!facts||facts.characterCode!==resident.code||facts.unavailableReason||!resident.grounded)return;
+ const context=contextFromFacts({...facts,character:undefined,name:resident.name,role:resident.role,
+  indoors:resident.indoors,mood:resident.mood.label,moodValue:resident.mood.value,
+  activityKey:resident.activity,personality:resident.traits.personality,ageGroup:resident.ageGroup,guardShift:resident.guardShift,
+  travelling:resident.travelProgress!==undefined});
+ return {code:resident.code,name:resident.name,context,profile:resident};
+}
+export type AmbientEncounterPlan=Readonly<{question:EncounterQuestion;answer:EncounterAnswer;questionText:string;answerText:string;
+ continuation?:Readonly<{question:EncounterQuestion;answer:EncounterAnswer;questionText:string;answerText:string}>}>;
+function rankPeerAnswers(question:EncounterQuestion,listener:EncounterParticipant,seed:number):EncounterAnswer[]{
+ return [...question.answers].sort((a,b)=>scoreInvitationAnswer(listener.profile,b)-scoreInvitationAnswer(listener.profile,a)||
+  encounterHash(seed+"/"+a.id)-encounterHash(seed+"/"+b.id)||a.id.localeCompare(b.id));
+}
+function peerRequest(speaker:EncounterParticipant,listener:EncounterParticipant,seed:number):EncounterRequest{
+ return {speaker,listener,seed};
+}
 export class Conversation {
   private state: ConversationContext = { last: undefined, asked: new Set(), opened: false };
   private turns = 0;
+  private readonly peer?:PeerConversationOptions;
+  private readonly questions?:ResidentInvitations;
+  constructor(peer?:PeerConversationOptions){this.peer=peer;this.questions=peer&&new ResidentInvitations(peer.authority);}
+  /** Existing Conversation owns the presentation-facing question lifecycle.
+   * This authority gate supplies one pending question; never a second log,
+   * another UI, another relationship store or an Advisor advice executor. */
+  get pendingNpcQuestion(){return this.questions?.pending;}
+  private encounterRequest(r:Resident,o:InvitationObservation,openedTick=o.tick):EncounterRequest|undefined{
+    const p=this.peer;if(!p)return;
+    const speaker=peerDialogueParticipant(r,p.factsFor(r,o.tick));if(!speaker)return;
+    const seed=encounterHash(JSON.stringify([o.pair,openedTick]));
+    if(o.pair.actorKind==="campaign-player")return {speaker,actorPrincipal:{kind:"campaign-player",code:o.pair.actor},seed};
+    const other=p.authority.resident(o.pair.actor,o.tick);
+    if(!other||other.code!==o.pair.actor)return;
+    const listener=peerDialogueParticipant(other,p.factsFor(other,o.tick));
+    return listener?peerRequest(speaker,listener,seed):undefined;
+  }
+  private currentEncounterContent(r:Resident,o:InvitationObservation,p:PendingInvitation):boolean{
+    const request=this.encounterRequest(r,o,p.openedTick);if(!request)return false;
+    const candidates=this.peer!.provider.questions({...request,previous:p.previous});
+    if(!Array.isArray(candidates)||candidates.length>1024)return false;
+    const exact=candidates.filter(q=>validEncounterQuestion(q)&&q.id===p.question.id&&q.chainId===p.question.chainId&&q.topic===p.question.topic);
+    return exact.length===1&&JSON.stringify(freezeEncounterQuestion(exact[0]))===JSON.stringify(p.question);
+  }
+  offerNpcQuestion(o:InvitationObservation):PendingInvitation|undefined{
+    return this.questions?.offer(o,r=>{const request=this.encounterRequest(r,o);return request?this.peer!.provider.questions(request):[];});
+  }
+  answerNpcQuestion(o:InvitationObservation,key:string,answerId:string):PeerConversationAnswer|undefined{
+    const pending=this.questions?.pending;if(!pending||pending.key!==key)return;
+    const answer=pending.question.answers.find(a=>a.id===answerId);
+    if(answer?.nextId){
+      const continued=this.questions!.continue(o,key,answerId,(r,q,a)=>{
+        const request=this.encounterRequest(r,o,pending.openedTick);return request&&this.currentEncounterContent(r,o,pending)?followEncounterQuestion(this.peer!.provider,request,q,a):undefined;
+      });
+      return continued&&{state:"followup",...continued};
+    }
+    const consequence=this.questions?.answer(o,key,answerId,(r,p)=>this.currentEncounterContent(r,o,p));return consequence&&{state:"terminal",consequence};
+  }
+  observeNpcQuestion(o:InvitationObservation,allowTimeout=true){return this.questions?.observe(o,(r,p)=>this.currentEncounterContent(r,o,p),allowTimeout);}
+  ignoreNpcQuestion(o:InvitationObservation,key:string){return this.questions?.ignore(o,key,(r,p)=>this.currentEncounterContent(r,o,p));}
+  cancelNpcQuestion(now:number){this.questions?.cancel(now);}
+  /** Ambient exchanges use the SAME provider and explicit authored response
+   * options. The actual listener's profile chooses the reply; no Advisor
+   * trust, no relation write and no world command. Only the exact selected
+   * node may continue; unavailable branch uses another valid terminal choice. */
+  static planAmbient(speaker:EncounterParticipant,listener:EncounterParticipant,provider:EncounterProvider,seed:number):AmbientEncounterPlan|undefined{
+    if(speaker.code===listener.code)return;
+    const request=peerRequest(speaker,listener,seed);
+    try{
+      const question=chooseEncounterQuestion(provider.questions(request),invitationAffinities(speaker.profile.traits),
+       speaker.profile.activity==="work"||speaker.profile.activity==="guard",JSON.stringify([speaker.code,listener.code,seed]));
+      if(!question)return;
+      for(const answer of rankPeerAnswers(question,listener,seed)){
+        if(answer.nextId){
+          const next=followEncounterQuestion(provider,request,question,answer);
+          if(!next)continue;
+          const response=rankPeerAnswers(next,listener,seed)[0];
+          if(!response)continue;
+          const score=scoreInvitationAnswer(speaker.profile,answer),reaction=answer.reactions?.[score>0?"warm":score<0?"displeased":"neutral"];
+          return {question,answer,questionText:question.question,answerText:answer.text,
+            continuation:{question:next,answer:response,questionText:reaction?reaction+" "+next.question:next.question,answerText:response.text}};
+        }
+        return {question,answer,questionText:question.question,answerText:answer.text};
+      }
+    }catch{return;}
+  }
 
+  /** The existing bubble may continue only the already-spoken choice. Re-read
+   * the exact linked node with current participant facts, never choose a new
+   * opening from the catalog after the first answer was spoken. */
+  static continueAmbient(plan:AmbientEncounterPlan,speaker:EncounterParticipant,listener:EncounterParticipant,provider:EncounterProvider,seed:number):AmbientEncounterPlan["continuation"]{
+    if(!plan.answer.nextId||!plan.continuation||speaker.code===listener.code)return;
+    const request=peerRequest(speaker,listener,seed);
+    try{
+      const candidates=provider.questions(request);
+      if(!Array.isArray(candidates)||candidates.length>1024)return;
+      const exact=(candidates as readonly EncounterQuestion[]).filter(q=>validEncounterQuestion(q)&&q.id===plan.question.id&&q.chainId===plan.question.chainId&&q.topic===plan.question.topic);
+      if(exact.length!==1)return;
+      const q=freezeEncounterQuestion(exact[0]);
+      const a=q.answers.find(x=>x.id===plan.answer.id&&x.nextId===plan.answer.nextId&&x.text===plan.answer.text);
+      if(q.question!==plan.questionText||!a)return;
+      const next=followEncounterQuestion(provider,request,q,a);if(!next||next.id!==plan.continuation.question.id)return;
+      const response=rankPeerAnswers(next,listener,seed)[0];if(!response)return;
+      const score=scoreInvitationAnswer(speaker.profile,a),reaction=a.reactions?.[score>0?"warm":score<0?"displeased":"neutral"];
+      return {question:next,answer:response,questionText:reaction?reaction+" "+next.question:next.question,answerText:response.text};
+    }catch{return;}
+  }
   ask(message: string, facts: AdvisorFacts, seed = 0): DialogueReply {
     const reply = replyFor(message, facts, seed + this.turns, this.state);
     this.turns += 1;
@@ -676,9 +793,12 @@ export class Conversation {
     return this.state.last?.topic;
   }
 
+  resetAnswerHistory():void{
+    this.state={last:undefined,asked:new Set(),opened:false};this.turns=0;
+  }
   reset(): void {
-    this.state = { last: undefined, asked: new Set(), opened: false };
-    this.turns = 0;
+    if(this.questions?.pending)this.questions.cancel(0);
+    this.resetAnswerHistory();
   }
 }
 

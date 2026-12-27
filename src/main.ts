@@ -119,7 +119,8 @@ import {CHIMNEY_SMOKE_LIMITS,chimneyMouthsInView,type ChimneyMouth} from "./chim
 import type {createChimneySmokeScene} from "./chimney-smoke-scene.ts";
 import { residentFootRingGeometry } from "./resident-foot-ring.ts";
 import { separateVisibleActors } from "./actor-separation.ts";
-import { createAmbientChatter, type ChatterActor } from "./ambient-chatter.ts";
+import {mountAmbientLocalSpeech} from "./ambient-local-speech.ts";
+import { createAmbientChatter,projectChatterListener,chatterListenerNear,type ChatterActor,type ChatterListener } from "./ambient-chatter.ts";
 import { setupUiShell } from "./ui-shell.ts";
 import { debugLog } from "./debug-log.ts";
 import { debugMode, inspectDoorMode, holdTemporaryDoor } from "./debug-mode.ts";
@@ -212,11 +213,14 @@ import { drainageRecipes, hydrologyTelemetry, hydrologyTopology, freshwaterAcces
 import { forestBodiesVisibleAtScale, roadRepresentationAtScale, roadVisibleAtScale, reliefSceneryVisible, LOD_BLEND_SECONDS, SURFACE_PRESENTATION, createTerrainMaterial, installLodCoverage, installLitSurfaceDetail, installFoliageSway, localDetailWeight } from "./surface-presentation.ts";
 import { AdvisorPanel } from "./advisor-panel.ts";
 import {directResidentPhysicalTarget,mountDirectResidentDialog} from "./resident-direct-talk.ts";
-import type {AdvisorFacts} from "./advisor-dialogue.ts";
+import {Conversation,peerDialogueParticipant,type AdvisorFacts} from "./advisor-dialogue.ts";
+import {createLocalEncounterProvider,type EncounterProvider,type EncounterRequest,type EncounterBinding} from "./dialogue-topics.ts";
+import {createCampaignPlayerInvitationAuthority,type InvitationVerifiedFrame} from "./campaign-player-invitation.ts";
+import {INVITATION_OBSERVED_MS,INVITATION_REACH_M,type InvitationObservation,type InvitationConsequence} from "./resident-invitation.ts";
 import { getProtagonistCode, restoreProtagonist, setProtagonistCode, subscribeProtagonist } from "./protagonist.ts";
 import { adviceVerdict, eveningAdviceFor, loadCharacter, saveCharacter } from "./character-state.ts";
 import { dailyPlan } from "./routines.ts";
-import { resolveCampaign, type CampaignRecord } from "./campaign.ts";
+import { resolveCampaign,readCampaign, type CampaignRecord } from "./campaign.ts";
 import { WORLD_FOUNDATION_VERSION, workerNameForSeed } from "./config.ts";
 import { WORLD_FAILURE_EVENT } from "./seed-recovery.ts";
 import { finishStaleChunkRecovery } from "./stale-chunk-recovery.ts";
@@ -4664,7 +4668,7 @@ function setupControls() {
     });
     document.body.append(action);residenceDoorAction=action;
     const talk=document.createElement("button");talk.id="resident-talk-action";talk.type="button";talk.hidden=true;
-    Object.assign(talk.style,{position:"fixed",bottom:"148px",left:"50%",transform:"translateX(-50%)",zIndex:"31",minHeight:"44px"});
+    Object.assign(talk.style,{position:"fixed",bottom:"148px",left:"50%",transform:"translateX(-50%)",zIndex:"31",minHeight:"44px",maxWidth:"min(36rem,calc(100vw - 32px))",whiteSpace:"normal"});
     talk.addEventListener("click",event=>{event.stopPropagation();offerDirectResidentTalk?.();});document.body.append(talk);residentTalkAction=talk;
   }
   tvControls=mountTvRemote(canvas,tvRemote,{
@@ -6204,6 +6208,75 @@ async function start() {
   // Direct nearby conversation (WP-S010-007-004). Existing GPU/structural
   // picker authority is reused unchanged, only on actual player actions.
   let directCode="",directPending=false,directDialog:ReturnType<typeof mountDirectResidentDialog>|undefined,nextDirectPrompt=0,displayedDirectCode="";
+  // Same existing Conversation and catalog for the direct NPC panel and
+  // existing ambient pair bubble. Content is a lazy local hashed chunk only
+  // after actual nearby play; no cloud request or startup population work.
+  let localCatalog:EncounterProvider|undefined,catalogLoading=false,
+    invitationFrame:InvitationVerifiedFrame|undefined,invitationCurrent:{resident:Resident;tick:number}|undefined,
+    displayedInviteKey="",nextNpcOfferAt=0,npcOfferInFlight=false,npcIgnoreInFlight=false,
+    chatterPlayer:ChatterListener|undefined;
+  const sharedEncounterProvider:EncounterProvider={questions:request=>localCatalog?.questions(request)??[]};
+  function liveResidentFor(code:string,tick:number){
+    if(invitationCurrent?.tick===tick&&invitationCurrent.resident.code===code)return invitationCurrent.resident;
+    return tick===simulation.tick?simulation.projectedResidentByCode(code,tick):undefined;
+  }
+  const campaignInvitation=createCampaignPlayerInvitationAuthority({
+    worldSeed:WORLD_SEED,activeCampaign:()=>campaignIdentity,persistedCampaign:()=>readCampaign().record,
+    tick:()=>simulation.tick,nowMs:()=>performance.now(),resident:liveResidentFor,
+    storage:()=>{try{return globalThis.localStorage;}catch{return undefined;}},frame:()=>invitationFrame,
+    evidence:()=>evidenceClock,setEvidence:state=>{evidenceClock=state;}
+  });
+  function actualCurrentPlace(resident:Resident){
+    const place=places.find(p=>p.id===resident.settlement);
+    return place&&greatCircleDistance(resident.position,place.canonicalPosition)<=(place.kind==="city"?760:300)?place:undefined;
+  }
+  function peerFacts(resident:Resident){
+    const facts=directFacts(resident),place=actualCurrentPlace(resident);
+    return {...facts,characterCode:resident.code,placeKind:place?.kind??"wilds" as const,
+      settlement:place?.name??"this area",region:place?countryOf(place):"these lands"};
+  }
+  function exactSpeaker(request:EncounterRequest){
+    const r=liveResidentFor(request.speaker.code,simulation.tick);
+    return r?.grounded&&!r.indoors?r:undefined;
+  }
+  function catalogBindings(request:EncounterRequest):Partial<Record<EncounterBinding,string>>{
+    const r=exactSpeaker(request);if(!r)return {};
+    const place=actualCurrentPlace(r),near=nearbyCriticalSites(r.x,r.z,metresToSource(150),2)
+      .find(site=>greatCircleDistance(r.position,site.canonicalPosition)<=150);
+    return {gameDate:clock.labelForLocalTick(simulation.tick,r.position.lon),...(place?{settlementName:place.name,placeName:place.name,
+      ...(place.kind==="village"?{villageName:place.name}:{}),regionName:countryOf(place)}:{}),...(near?{nearbyPoiName:near.name}:{})};
+  }
+  function catalogAuthority(request:EncounterRequest,id:string){
+    const r=exactSpeaker(request);if(!r)return false;
+    if(id==="current-native-guard")return r.role==="guard"||r.role==="guard-officer";
+    if(id==="actual-current-duty-area")return (r.role==="guard"||r.role==="guard-officer")&&r.activity==="guard"&&r.route===r.workplace;
+    // No seller stock, price, access/danger fact or remembered relationship
+    // is inferred from a role or a decorative stall.
+    if(!["recognition-lookup-complete","actual-positive-relationship","recognized-exact-player-from-saved-campaign-relationship","actual-campaign-player-not-recognized"].includes(id))return false;
+    const p=campaignInvitation.pairFor(r.code);if(!p||request.actorPrincipal?.code!==p.actor)return false;
+    const state=campaignInvitation.authority.relation(p);
+    if(id==="recognition-lookup-complete")return state.state!=="invalid";
+    if(id==="actual-campaign-player-not-recognized")return state.state==="missing";
+    return state.state==="present"&&state.value.score>0;
+  }
+  function ensureEncounterCatalog(){
+    if(catalogLoading)return;catalogLoading=true;
+    void import("./resident-dialogue-catalog.generated.ts").then(({residentDialoguePacks})=>{
+      localCatalog=createLocalEncounterProvider(residentDialoguePacks,{bindings:catalogBindings,hasAuthority:catalogAuthority});
+    }).catch(error=>console.warn("Resident local conversation catalog unavailable",error));
+  }
+  const peerConversation=new Conversation({provider:sharedEncounterProvider,factsFor:peerFacts,
+    authority:{...campaignInvitation.authority,relation:pair=>{
+      const actual=campaignInvitation.authority.relation(pair);
+      // An unavailable/corrupt relation may not be overwritten. A currently
+      // verified conversation is still readable; commit uses native relation
+      // directly and can refuse, which the existing dialog reports as unsaved.
+      return actual.state==="invalid"?{state:"missing"}:actual;
+    }}});
+  function cancelNpcOffer(now=performance.now()){
+    if(peerConversation.pendingNpcQuestion){peerConversation.cancelNpcQuestion(now);nextNpcOfferAt=Math.max(nextNpcOfferAt,now+45_000);}
+    invitationFrame=undefined;invitationCurrent=undefined;displayedInviteKey="";
+  }
   const directDoorPriority=()=>{
     const v=inspection;
     return Boolean(residenceDoorAction&&!residenceDoorAction.hidden||currentDoorLightSwitchOffer()||
@@ -6262,6 +6335,30 @@ async function start() {
       hour:second/3600,region:countryOf(place),placeKind:place?.kind==="city"?"city":"village",ageGroup:resident.ageGroup,
       guardShift:resident.guardShift,personality:resident.traits.personality,day:localDayIndex(simulation.tick,resident.position.lon)};
   }
+  function issueInvitationObservation(target:NonNullable<ReturnType<typeof currentDirectTarget>>,presentedKey:string|undefined,terminalVerified:boolean):InvitationObservation|undefined{
+    if(residenceOpenDraw||caveDraw?.open||!gameplayCanUse()||document.hidden||evidenceTickPinned!==undefined)return;
+    const tick=simulation.tick,now=performance.now(),r=target.resident,p=target.v.pose.feet;
+    invitationCurrent={resident:r,tick};
+    const pair=campaignInvitation.pairFor(r.code);if(!pair){invitationFrame=undefined;return;}
+    const observation:InvitationObservation=Object.freeze({pair,tick,snapshotTick:tick,nowMs:now,sampleAtMs:now,
+      playable:true,foreground:true,paused:false,rendered:true,visible:true,reachable:true,groundedPlayer:target.v.pose.grounded,
+      distanceM:Math.hypot(p.x-target.rendered.x,p.y-target.rendered.y,p.z-target.rendered.z),levelGapM:p.y-target.rendered.y,presentedKey});
+    invitationFrame=Object.freeze({observation,terminalVerified});return observation;
+  }
+  function acceptNpcConsequence(event:InvitationConsequence){
+    nextNpcOfferAt=performance.now()+45_000;displayedInviteKey="";
+    const before=campaignInvitation.authority.relation(event.pair),write=campaignInvitation.commit(event),
+      after=write==="saved"?campaignInvitation.authority.relation(event.pair):undefined;
+    const delta=after?.state==="present"&&before.state!=="invalid"?after.value.score-(before.state==="present"?before.value.score:0):undefined;
+    invitationFrame=undefined;invitationCurrent=undefined;return {write,delta};
+  }
+  async function verifyNpcObservation(code:string,promptKey:string|undefined,allowDialog=false){
+    const proved=await verifyDirectTarget(code,allowDialog),target=currentDirectTarget(allowDialog);
+    if(!proved||!target||target.resident.code!==code||!gameplayCanUse()||directDoorPriority()&&!allowDialog)return;
+    if(promptKey!==undefined&&(!peerConversation.pendingNpcQuestion||peerConversation.pendingNpcQuestion.promptKey!==promptKey||
+      (allowDialog?directDialog?.shownPromptKey!==promptKey:displayedInviteKey!==promptKey||residentTalkAction?.hidden)))return;
+    return issueInvitationObservation(target,promptKey,true);
+  }
   closeDirectResidentTalk=()=>directDialog?.close();
   offerDirectResidentTalk=()=>{
     if(directPending||directDialog?.open||residenceDoorAction&&!residenceDoorAction.hidden)return false;
@@ -6272,22 +6369,87 @@ async function start() {
       directCode=resident.code;
       directDialog??=mountDirectResidentDialog({
         async readFacts(){const candidate=await verifyDirectTarget(directCode,true);return candidate?directFacts(candidate):undefined;},
+        async readInvitationObservation(promptKey){return verifyNpcObservation(directCode,promptKey,true);},
+        acceptInvitation:acceptNpcConsequence,
         beforeOpen(){pressed.clear();inspectionInput.clear();touchInspectionHud?.clear();tvRemote.clear();if(inspectionLock?.phase==="immersive")inspectionLock.pause();},
-        afterClose(){directCode="";residentPickGeneration++;if(!gameplayCanUse()){if(inspectionLock?.phase==="paused")inspectionLock.leave("inspect-location");return;}canvas.focus({preventScroll:true});if(inspectionLock?.phase==="paused"&&!inspectionLock.resume())inspectionLock.leave("inspect-location");}
+        afterClose(){cancelNpcOffer();directCode="";residentPickGeneration++;if(!gameplayCanUse()){if(inspectionLock?.phase==="paused")inspectionLock.leave("inspect-location");return;}canvas.focus({preventScroll:true});if(inspectionLock?.phase==="paused"&&!inspectionLock.resume())inspectionLock.leave("inspect-location");}
       });
-      directDialog.show(resident.name);
+      if(peerConversation.pendingNpcQuestion&&peerConversation.pendingNpcQuestion.pair.resident!==resident.code)cancelNpcOffer();
+      directDialog.show(resident.name,peerConversation);
     }).catch(()=>{}).finally(()=>{directPending=false;if(residentTalkAction)residentTalkAction.disabled=false;});
     return true;
   };
   syncDirectResidentPrompt=()=>{
     const button=residentTalkAction;if(!button)return;
-    if(!gameplayCanUse()||!inspection||directDialog?.open||residenceDoorAction&&!residenceDoorAction.hidden){button.hidden=true;displayedDirectCode="";return;}
+    if(directDialog?.open){
+      button.hidden=true;displayedDirectCode="";
+      // Keep exact same-speaker evidence current while the player reads the
+      // existing modal. Input pause is not an ignored reply; never resolve a
+      // timeout from this modal. Explicit clicks still run fresh GPU proof.
+      const now=performance.now(),pending=peerConversation.pendingNpcQuestion;
+      if(pending&&now>=nextDirectPrompt){
+        nextDirectPrompt=now+200;const current=currentDirectTarget(true);
+        const o=current&&current.resident.code===pending.pair.resident&&directDialog.shownPromptKey===pending.promptKey?
+          issueInvitationObservation(current,pending.promptKey,false):undefined;
+        if(o)peerConversation.observeNpcQuestion(o,false);else cancelNpcOffer(now);
+      }
+      return;
+    }
+    if(!gameplayCanUse()||!inspection||document.hidden||evidenceTickPinned!==undefined||residenceDoorAction&&!residenceDoorAction.hidden){
+      // A pinned evidence clock can still use existing direct factual talk;
+      // it cannot accrue an ignored-question penalty.
+      cancelNpcOffer();button.hidden=true;displayedDirectCode="";
+      if(evidenceTickPinned!==undefined&&gameplayCanUse()&&inspection&&!document.hidden){
+        const now=performance.now();if(now<nextDirectPrompt)return;nextDirectPrompt=now+200;
+        const target=currentDirectTarget();if(target&&!directDoorPriority()){displayedDirectCode=target.resident.code;button.hidden=false;button.disabled=directPending;button.textContent="Talk to "+target.resident.name+(inspection.touch?"":" (E)");}
+      }
+      return;
+    }
     const now=performance.now();if(now<nextDirectPrompt)return;nextDirectPrompt=now+200;
     const target=currentDirectTarget();
-    if(target&&directDoorPriority()){button.hidden=true;displayedDirectCode="";return;}
-    displayedDirectCode=target?.resident.code??"";
-    button.hidden=!target;button.disabled=directPending;
-    if(target){const text="Talk to "+target.resident.name+(inspection.touch?"":" (E)");if(button.textContent!==text)button.textContent=text;}
+    if(!target||directDoorPriority()){cancelNpcOffer(now);button.hidden=true;displayedDirectCode="";return;}
+    if(peerConversation.pendingNpcQuestion?.pair.resident!==target.resident.code&&peerConversation.pendingNpcQuestion)cancelNpcOffer(now);
+    const pending=peerConversation.pendingNpcQuestion;
+    displayedDirectCode=target.resident.code;button.hidden=false;button.disabled=directPending;
+    if(pending){
+      const text=target.resident.name+" asks: "+pending.question.question+(inspection.touch?"":" (E to reply)");
+      if(button.textContent!==text)button.textContent=text;
+      // Presentation acknowledgment only after the actual visible button was
+      // set in an earlier current frame. No ignored time while opening a
+      // modal, a door interaction wins, or a GPU confirmation is outstanding.
+      const shown=displayedInviteKey===pending.promptKey&&button.getClientRects().length>0&&!button.hidden?pending.promptKey:undefined;
+      if(!directPending&&!npcIgnoreInFlight){
+        const o=issueInvitationObservation(target,shown,false);
+        if(!o){cancelNpcOffer(now);return;}
+        peerConversation.observeNpcQuestion(o,false);
+        const current=peerConversation.pendingNpcQuestion;
+        if(current&&current.noticedMs>=INVITATION_OBSERVED_MS&&shown===current.promptKey){
+          npcIgnoreInFlight=true;const key=current.promptKey,code=current.pair.resident;
+          void verifyNpcObservation(code,key).then(verified=>{
+            if(!verified||directDialog?.open||directPending){if(!directDialog?.open)cancelNpcOffer();return;}
+            const event=peerConversation.observeNpcQuestion(verified,true);
+            if(event){const written=acceptNpcConsequence(event);
+              button.textContent=(event.reactionText??target.resident.name+" leaves the question unanswered.")+
+                (written.write==="saved"?(written.delta===undefined?" (conversation saved)":written.delta?" ("+(written.delta>0?"+":"")+written.delta+" relationship)":" (relationship unchanged)"):" (conversation only)");
+              nextDirectPrompt=performance.now()+1800;
+            }
+          }).catch(()=>cancelNpcOffer()).finally(()=>{npcIgnoreInFlight=false;});
+        }
+      }
+      displayedInviteKey=peerConversation.pendingNpcQuestion?.promptKey??"";
+      return;
+    }
+    displayedInviteKey="";const text="Talk to "+target.resident.name+(inspection.touch?"":" (E)");
+    if(button.textContent!==text)button.textContent=text;
+    ensureEncounterCatalog();
+    if(!localCatalog||directPending||npcOfferInFlight||npcIgnoreInFlight||now<nextNpcOfferAt||residenceOpenDraw||caveDraw?.open||
+      Math.hypot(target.pose.feet.x-target.rendered.x,target.pose.feet.y-target.rendered.y,target.pose.feet.z-target.rendered.z)>INVITATION_REACH_M||!campaignInvitation.principal())return;
+    // At most one bounded GPU-initial admission, never a whole-population
+    // scan and never an every-frame player-visible promise.
+    npcOfferInFlight=true;nextNpcOfferAt=now+45_000;const code=target.resident.code;
+    void verifyNpcObservation(code,undefined).then(o=>{
+      if(o&&!directPending&&!directDialog?.open&&displayedDirectCode===code)peerConversation.offerNpcQuestion(o);
+    }).catch(()=>{}).finally(()=>{npcOfferInFlight=false;});
   };
   pickResidentByKeyboard = () => {
     // Enter inspects only an actually rendered, canvas-visible SEED resident;
@@ -6542,8 +6704,10 @@ async function start() {
   const chatterOcclusion=new Map<pc.Entity,{code:string;x:number;y:number;z:number;screenX:number;screenY:number;camera:pc.Vec3;visible:boolean}>();
   const chatterBodyOcclusion=new Map<string,boolean>();
   let chatterPairMemo:{key:string;clear:boolean}|undefined,lastChatterScan=-Infinity,chatterScanDue=false;
+  const npcVoice=mountAmbientLocalSpeech($("graphics-settings"));app.once("destroy",()=>npcVoice.dispose());
   const chatter = createAmbientChatter($("ambient-chatter"), {
     readClock: () => performance.now(),
+    encounterProvider:sharedEncounterProvider,listener:()=>chatterPlayer,
     pairVisible:(a,b)=>{
       const key=[a.code,b.code].sort().join("|");
       if(chatterPairMemo?.key===key)return chatterPairMemo.clear;
@@ -6974,7 +7138,7 @@ async function start() {
   let inspectionNavigationHud:ReturnType<typeof mountInspectionHud>|undefined;
   app.on("update", (dt: number) => {
     syncGameplayGate();
-    if (rendererState.phase === "lost") return;
+    if (rendererState.phase === "lost") {npcVoice.pause();cancelNpcOffer();return;}
     prepareInspectionFrame(dt);
     vrInspection?.sync();
     if(inspection){
@@ -7555,6 +7719,8 @@ async function start() {
     // Full candidate/depth scans remain throttled. Once paired, refresh only
     // the two actual drawn actors every frame: identity, feet, and screen head.
     const chatterNow = performance.now();
+    chatterPlayer=gameplayCanUse()&&proximity&&!vrInspection?.busy&&!touchInspectionBlocked()&&
+      (inspection?.touch||inspectionLock?.phase==="immersive")?projectChatterListener(renderFrame,proximity.player):undefined;
     if (projectionTransition <= 0.001 && camera.camera && visibleActors.length > 1) {
       chatterScanDue=chatterNow-lastChatterScan>400;
       if(chatterScanDue){lastChatterScan=chatterNow;chatterOcclusion.clear();chatterBodyOcclusion.clear();chatterPairMemo=undefined;}
@@ -7574,6 +7740,10 @@ async function start() {
         const pos=actor.getPosition(),x=pos.x*m,y=pos.y*m,z=pos.z*m,depth=lens.viewMatrix.transformPoint(chatterHead,chatterScreen).z;
         chatterSpeakers.push({
           code:resident.code,name:resident.name,role:String(resident.role),x,y,z,screenX,screenY,
+          encounterParticipant:()=>{
+            const current=simulation.projectedResidentByCode(resident.code,simulation.tick);
+            return current&&actor.enabled&&actorResidents.get(actor)?.code===current.code&&current.grounded&&!current.indoors?peerDialogueParticipant(current,peerFacts(current)):undefined;
+          },
           context:()=>{
             const place=places.find(entry=>(entry.kind==="city"||entry.kind==="village")&&
               Math.hypot(wrapSourceX(entry.x-source.x),entry.z-source.z)<(entry.kind==="city"?metresToSource(760):metresToSource(300)));
@@ -7598,11 +7768,13 @@ async function start() {
           },
         });
       }
+      if(chatterPlayer&&chatterSpeakers.some(speaker=>chatterListenerNear(speaker,chatterPlayer)))ensureEncounterCatalog();
       chatter.update(chatterNow,simulationTick,chatterSpeakers);
     } else {
       chatterOcclusion.clear();chatterBodyOcclusion.clear();chatterPairMemo=undefined;
       chatter.update(chatterNow,simulationTick,[]);
     }
+    npcVoice.update(chatter.speechLine,gameplayCanUse()&&!!chatterPlayer&&!directDialog?.open&&!vrInspection?.busy&&!deepSurfacePaused&&projectionTransition<=.001);
     // Keep one screen-space marker attached to the actual enabled 3D-world actor.
     // A popup with no rendered, onscreen resident gets no invented world anchor.
     const inspectedCode = npcPopupCode();
