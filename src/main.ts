@@ -22,7 +22,7 @@ import {undergroundEntranceEnd,pauseSurfacePresentation} from "./underground-sur
 import {prepareMineLookoutScope,mineLookoutNearHall,mineLookoutExterior,mineLookoutUniforms,type MineLookoutScope} from "./mine-portal-lookout.ts";
 import {installMossCaveMaterial,installNaturalCaveSurfaceMaterial,plainNaturalCaveSurface} from "./moss-cave-material.ts";
 import {mineSurfaceSeedPhase} from "./mine-surface-encoding.ts";
-import {installMineSurfaceMaterial} from "./mine-surface-material.ts";
+import {installMineSurfaceMaterial,installRawMineSurfaceMaterial} from "./mine-surface-material.ts";
 import {isMossVisualPilot} from "./moss-cave-visual.ts";
 import { holdLeafyForestHalo } from "./fps-leafy-lod.ts";
 import { installFpsLeafyWind } from "./fps-leafy-wind-material.ts";
@@ -41,11 +41,12 @@ import { sunkenSkirtUniforms } from "./sunken-stair-skirts.ts";
 import {sunkenApertureUniforms} from "./sunken-stair-aperture.ts";
 import { buildSunkenStairShell,planSunkenStairInterior } from "./sunken-stair-plan.ts";
 import type { UndergroundMouthKind } from "./cave-open-packet.ts";
-import { caveMouthFootprint,cavePortalFrame,prepareCaveMouthPacket } from "./cave-runtime-packet.ts";
+import { caveMouthFootprint,cavePortalFrame,prepareCaveMouthPacket,rawMineRenderGeometry } from "./cave-runtime-packet.ts";
 import { cavePhysicalMovement } from "./cave-physical-movement.ts";
 import { splitResidenceDetailLeaf,retainResidenceLeaf,prepareExteriorLeaf } from './residence-detail-leaf.ts';
 import { residenceDoorReach, residencePrewarmCandidate, residenceFacadeWallOwnership, type ResidenceInteriorSource } from "./residence-interior-source.ts";
 import { buildResidenceEntryPlan, type ResidenceEntryPlan } from "./residence-entry-plan.ts";
+import {residencePartitionRelief} from "./residence-partition-relief.ts";
 import { residenceDoorPartitions,residenceDoorFloorYM,residenceDoorsOnFloor } from "./residence-shell.ts";
 import { buildResidenceTileShell,residenceRuntimeLayoutFactsNeeded,planResidencePrewarmShell } from "./residence-tile-shell.ts";
 import { clipResidenceRoadGeometry } from "./residence-road-overlay-geometry.ts";
@@ -387,8 +388,9 @@ let homeInteriorSurfaceMaterial:pc.StandardMaterial|undefined;
 let mossCaveMaterial:pc.StandardMaterial|undefined;
 let ordinaryCaveRockMaterial:pc.StandardMaterial|undefined;
 let kerranCaveTorchMaterial:pc.StandardMaterial|undefined;
+let rawMineSurfaceMaterial:pc.StandardMaterial|undefined;
 let shallowMineLanternMaterial:pc.StandardMaterial|undefined,dungeonStoneMaterial:pc.StandardMaterial|undefined;
-const ordinaryCaveOrigin=new Float32Array(3);
+const ordinaryCaveOrigin=new Float32Array(3),rawMineOrigin=new Float32Array(3);
 const mossStoneOrigin=new Float32Array(3),mineStoneOrigin=new Float32Array(3),dungeonStoneOrigin=new Float32Array(3);
 let worldMaterial: pc.StandardMaterial | undefined;
 let foliageCardMaterial: pc.StandardMaterial | undefined;
@@ -625,7 +627,7 @@ function refreshBuildingGlow(tick: number, uploadStarted: number) {
     owner.serial === draw.serial && owner.workerSeed === WORLD_SEED ? draw.id : undefined;
   const opened=residenceOpenDraw,stream=opened&&opened.frame===inspection?.frame&&opened.id===activeInterior
     &&opened.serial===draw?.serial&&opened.key===draw?.key&&draw?.roomLightAccess?draw.dressingStream:undefined;
-  const lit=occupiedWindowCircuitGate(litBuildingCodes(residents,all,visible,code=>simulation.projectedResidentByCode(code,tick)),
+  const lit=occupiedWindowCircuitGate(litBuildingCodes(residents,all,visible,code=>simulation.projectedResidentForHomeLight(code,tick)),
     activeInterior,stream?.hasEnabledLight()??null,night),
     key = `${night ? "n" : "d"}/${visible ? "v" : "h"}/${buildingGlowTiles.size}/${visibleTileKeys.join(",")}/${litSetKey(lit)}/${activeInterior ?? ""}`;
   if (key === buildingGlowKey) return;
@@ -2875,6 +2877,7 @@ function clearResidenceDraw() {
   const draw=residenceDraw;
   if(!draw)return;
   residenceDraw=undefined;
+  homeInteriorSurfaceMaterial?.setParameter("sdPartitionRelief",0);
   const owner=tileCache.get(draw.key);
   // If the old owner was evicted, it already disposed its children and charge.
   if(owner?.serial!==draw.serial)return;
@@ -2955,6 +2958,7 @@ function syncResidenceDraw() {
   const memory=terrainAdmissionEstimate();
   if(!streamingMemoryReservationFits(memory.cpuBytes,memory.gpuBytes,bytes,streamingBudget))return;
   const name="residenceInterior";
+  material.setParameter("sdPartitionRelief",residencePartitionRelief(WORLD_SEED,owner.tile,source,packet)?1:0);
   const mesh=uploadGeometry(packet.mesh.geometry,owner.entity,name,material);
   const entity=owner.entity.findByName(name) as pc.Entity|null;
   if(!mesh||!entity?.render)return;
@@ -3092,6 +3096,16 @@ function caveDidUpload(){
   uploadsThisFrame++;
   maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
 }
+function prepareRawMineMaterial(template:pc.StandardMaterial,owner:string){
+  if(!rawMineSurfaceMaterial){
+    rawMineSurfaceMaterial=template.clone();
+    installRawMineSurfaceMaterial(rawMineSurfaceMaterial,owner);
+    rawMineSurfaceMaterial.update();
+  }
+  rawMineSurfaceMaterial.setParameter("mineStonePhase",new Float32Array(mineSurfaceSeedPhase(owner)));
+  rawMineSurfaceMaterial.setParameter("mineStoneOrigin",rawMineOrigin);
+  return rawMineSurfaceMaterial;
+}
 function syncSunkenSkirtPresentation(){
   const current=currentCaveDraw(inspection?.frame);
   if(current?.shell?.parent&&ordinaryCaveRockMaterial&&plainNaturalCaveSurface(current.target.kind,current.themedSection)){
@@ -3105,6 +3119,13 @@ function syncSunkenSkirtPresentation(){
     if(mossStoneOrigin[0]!==Math.fround(p.x)||mossStoneOrigin[1]!==Math.fround(p.y)||mossStoneOrigin[2]!==Math.fround(p.z)){
       mossStoneOrigin.set([p.x,p.y,p.z]);
       mossCaveMaterial.setParameter("mossStoneOrigin",mossStoneOrigin);
+    }
+  }
+  if(current?.shell?.parent&&rawMineSurfaceMaterial&&current.target.kind==="mine"&&
+    current.shell.render?.meshInstances[0]?.material===rawMineSurfaceMaterial){
+    const p=current.shell.getPosition();
+    if(rawMineOrigin[0]!==Math.fround(p.x)||rawMineOrigin[1]!==Math.fround(p.y)||rawMineOrigin[2]!==Math.fround(p.z)){
+      rawMineOrigin.set([p.x,p.y,p.z]);rawMineSurfaceMaterial.setParameter("mineStoneOrigin",rawMineOrigin);
     }
   }
   if(current?.shell?.parent&&shallowMineLanternMaterial&&current.themedSection.hasMineLanternMaterial){
@@ -3222,14 +3243,17 @@ function syncCaveDoor(){
     // The same existing baked material decodes native expansion fixtures in
     // every actual seed; no new shader, light or texture resource per mine.
     let mineMaterial:pc.StandardMaterial|undefined;
+    const rawMineGeometry=d.target.kind==="mine"?rawMineRenderGeometry(next):undefined;
     if(d.target.kind==="mine"&&next.hasMineLanternMaterial){
       if(!shallowMineLanternMaterial){
         const baked=material.clone();installMineSurfaceMaterial(baked,d.plan.interiorId);baked.update();shallowMineLanternMaterial=baked;
       }
       shallowMineLanternMaterial.setParameter("mineStonePhase",new Float32Array(mineSurfaceSeedPhase(d.plan.interiorId)));
       mineMaterial=shallowMineLanternMaterial;
-    }else if(d.target.kind==="mine"&&d.themedSection.hasMineLanternMaterial)mineMaterial=material;
-    const replacement=makeGeometryMesh(next.geometry);
+    }else if(d.target.kind==="mine"){
+      mineMaterial=rawMineGeometry?prepareRawMineMaterial(material,d.plan.interiorId):material;
+    }
+    const replacement=makeGeometryMesh(rawMineGeometry??next.geometry);
     if(!replacement)return;
     const delta=bytes-d.sectionBytes;
     // All preconditions are checked above. The single instance mesh and the
@@ -3308,6 +3332,7 @@ function syncCaveDoor(){
   if(!d.shell){
     const bytes=estimateGeometryBytes({mesh:d.packet.first.geometry});
     if(!caveUploadBudget(bytes))return;
+    const rawMineGeometry=pending.kind==="mine"?rawMineRenderGeometry(d.packet.first):undefined;
     let caveMaterial=pending.kind==="sunken-stair"&&isMossVisualPilot(d.plan.interiorId,true)?mossCaveMaterial??material:material;
     if(pending.kind==="sunken-stair"&&!isMossVisualPilot(d.plan.interiorId,true)){
       // Reuse the existing deterministic stone-only diffuse/normal shader;
@@ -3325,6 +3350,8 @@ function syncCaveDoor(){
       }
       shallowMineLanternMaterial.setParameter("mineStonePhase",new Float32Array(mineSurfaceSeedPhase(d.plan.interiorId)));
       caveMaterial=shallowMineLanternMaterial;
+    }else if(rawMineGeometry){
+      caveMaterial=prepareRawMineMaterial(material,d.plan.interiorId);
     }else if(d.packet.first.hasBakedTorchMaterial){
       // This stock template is created only for the exact admitted pilot.
       // Vertex alpha drives local emission without shader overrides or lamps.
@@ -3348,7 +3375,7 @@ function syncCaveDoor(){
       ordinaryCaveRockMaterial.setParameter("mossStoneOrigin",ordinaryCaveOrigin);
       caveMaterial=ordinaryCaveRockMaterial;
     }
-    const mesh=uploadGeometry(d.packet.first.geometry,owner.entity,"caveInterior",caveMaterial);
+    const mesh=uploadGeometry(rawMineGeometry??d.packet.first.geometry,owner.entity,"caveInterior",caveMaterial);
     const shell=owner.entity.findByName("caveInterior") as pc.Entity|null;
     if(!mesh||!shell?.render){if(shell)shell.destroy();fail();return;}
     shell.enabled=false;shell.render.castShadows=false;
@@ -5097,6 +5124,7 @@ async function start() {
   // not share the opaque home material flags or procedural response.
   if(inspectionDetail){
     homeInteriorSurfaceMaterial=makeWorldMaterial();
+    installLodCoverage(homeInteriorSurfaceMaterial,"lit",false,true);
     homeInteriorSurfaceMaterial.name="Authored residence procedural surfaces";
     homeInteriorSurfaceMaterial.setParameter("sdTime",0);
     installResidenceBounce(homeInteriorSurfaceMaterial);

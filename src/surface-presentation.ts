@@ -91,8 +91,9 @@ export function localDetailWeight(halfHeight: number): number {
  * Complementary pixel coverage avoids translucent overlapping skirts/duplicate props.
  * With `detail`, the procedural surface detail (surface-detail.ts) is evaluated first in the same hook.
  */
-export function installLodCoverage(material: pc.StandardMaterial, detail?: SurfaceDetailMode, coarseAperture=false) {
-  const sd = detail ? surfaceDetailChunks(detail) : undefined;
+export function installLodCoverage(material: pc.StandardMaterial, detail?: SurfaceDetailMode, coarseAperture=false,residencePartition=false) {
+  const sd = detail ? surfaceDetailChunks(detail,residencePartition) : undefined;
+  if(detail==="lit"&&residencePartition)material.setParameter("sdPartitionRelief",0);
   material.setParameter("lodCoverage", 1);
   material.setParameter("flatCoverage", 1);
   if (sd) {

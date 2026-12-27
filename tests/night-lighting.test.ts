@@ -9,7 +9,8 @@ import {
 } from "../src/night-lighting.ts";
 import { daylightAt } from "../src/daylight.ts";
 import { eveningLightWeight } from "../src/street-lighting.ts";
-import { residentInsideRenderedService, residentOccupiesBuilding } from "../src/simulation.ts";
+import { residentInsideRenderedService, residentOccupiesBuilding, LazySimulation, residentFoundationAt, beginResidentRouteProbes, endResidentRouteProbes } from "../src/simulation.ts";
+import { tickAtLocalTime } from "../src/clock.ts";
 import { sourceUnitsPerMetreAt } from "../src/physical-scale.ts";
 import { buildTile } from "../src/geometry.ts";
 import { villages } from "../src/geography.ts";
@@ -222,4 +223,94 @@ test("stable occupancy invalidates only the tile whose house gains or loses a bu
   assert.notEqual(occupiedWindowTileKey([a],lit,"a"),aBefore);
   assert.equal(occupiedWindowTileKey([b],lit,"a"),bBefore);
   assert.equal(occupiedWindowTileKey([a],lit),aBefore);
+});
+
+test("WP-S010-005-068 exact Edaston owner home-light parity at real daily boundaries and home workshop", () => {
+  const place=villages[0];
+  assert.equal(place.name,"Alderwick");
+  assert.equal(residentFoundationAt(place,1).name,"Edaston Moss");
+  // Day 1 canonical daily plan: merchant #1 returns from inn at 80698;
+  // night watch #7, service blacksmith #2, home artisan #17.
+  const cases=[
+    {index:1,second:2*H,skip:false,label:"sleep at own home"},
+    {index:1,second:26614-1,skip:false,label:"one tick before work departure"},
+    {index:1,second:26614,skip:true,label:"exact outdoor work boundary"},
+    {index:2,second:12*H,skip:true,label:"indoors in nonhome service"},
+    {index:17,second:10*H,skip:false,label:"possible own home workshop"},
+    {index:1,second:21*H+50*60,skip:true,label:"twilight inn social activity"},
+    {index:7,second:23*H,skip:true,label:"night watch away from home"},
+    {index:1,second:80698-1,skip:true,label:"before homeward commute"},
+    {index:1,second:80698,skip:false,label:"homeward commute may arrive indoors"},
+    {index:1,second:83260,skip:false,label:"planned sleep still requires actual arrival"},
+  ];
+  const sim=new LazySimulation();
+  const project=sim.projectedResidentByCode.bind(sim);
+  let delegated=0, negatives=0, positives=0, blocked=0;
+  sim.projectedResidentByCode=(code,tick)=>{delegated++;return project(code,tick);};
+  for(const c of cases){
+    const tick=tickAtLocalTime(1,c.second,place.canonicalPosition.lon);
+    sim.tick=tick;
+    const f=residentFoundationAt(place,c.index),building:LitBuilding={
+      code:`WORLD/PLOT/${f.homeBuilding}`,ownerId:f.code,kind:"residence",x:place.x,z:place.z
+    };
+    const probes=beginResidentRouteProbes();
+    let optimized;
+    delegated=0;
+    try{optimized=sim.projectedResidentForHomeLight(f.code,tick);}finally{endResidentRouteProbes();}
+    const full=project(f.code,tick);
+    assert.ok(full,c.label);
+    const expected=residentLightsBuilding(full,building);
+    // Compare original exact window decision independently of full geometry
+    // lookup. Daytime visibility remains controlled by litBuildingCodes.
+    assert.equal(optimized?residentLightsBuilding(optimized,building):false,expected,c.label);
+    if(c.skip){
+      assert.equal(delegated,0,c.label+" must not invoke full projection");
+      assert.equal(optimized,undefined,c.label);
+      assert.equal(probes.streetPathSearches,0,c.label);
+      assert.equal(probes.segmentRequests,0,c.label);
+      negatives++;
+    }else{
+      assert.equal(delegated,1,c.label+" must preserve full projection");
+      assert.deepEqual(optimized,full,c.label+" exact authority");
+    }
+    if(expected)positives++;
+    if(full.route.startsWith("BLOCKED:"))blocked++;
+    const hour=c.second/H;
+    assert.deepEqual(litBuildingCodes([], [building], localLightsVisible(hour),()=>optimized),
+      litBuildingCodes([], [building], localLightsVisible(hour),()=>full),c.label+" actual light gate");
+    assert.equal(litBuildingCodes([], [building], false,()=>optimized).size,0,c.label+" hidden remains dark");
+  }
+  assert.equal(negatives,5);
+  assert.ok(positives>0,"must preserve an actual occupied home");
+  assert.ok(blocked>0,"must include an actually blocked native route");
+  console.log("native 1392 parity:",{cases:cases.length,negatives,positives,blocked});
+});
+
+test("WP-S010-005-068 actual-override, historical and unknown cases delegate unchanged",()=>{
+  const place=villages[0],f=residentFoundationAt(place,1),tick=tickAtLocalTime(1,12*H,place.canonicalPosition.lon);
+  const sim=new LazySimulation();sim.tick=tick;
+  const original=sim.projectedResidentByCode(f.code,tick);assert.ok(original);
+  assert.equal(sim.projectedResidentForHomeLight(f.code,tick),undefined,"ordinary native negative");
+  // Test the override dispatch boundary, not fabricated native travel:
+  // replace only the full projection method with its observed native result and
+  // inject an event-presence/route-presence marker; do not create a false light.
+  let calls: {code:string;tick:number|undefined}[]=[];
+  sim.projectedResidentByCode=(code,atTick)=>{calls.push({code,tick:atTick});return original;};
+  const privateState=sim as unknown as {
+    focusedRoutineWalks:Map<string,unknown>;siteVisitJournal?:{eventFor:(code:string)=>unknown}
+  };
+  const savedWalks=privateState.focusedRoutineWalks,savedJournal=privateState.siteVisitJournal;
+  try{
+    privateState.focusedRoutineWalks=new Map([[f.code,{}]]);
+    assert.equal(sim.projectedResidentForHomeLight(f.code,tick),original);
+    privateState.focusedRoutineWalks=savedWalks;
+    privateState.siteVisitJournal={eventFor:code=>code===f.code?{}:undefined};
+    assert.equal(sim.projectedResidentForHomeLight(f.code,tick),original);
+    privateState.siteVisitJournal=savedJournal;
+    assert.equal(sim.projectedResidentForHomeLight(f.code,tick-1),original);
+    assert.equal(sim.projectedResidentForHomeLight("unknown-resident",tick),original);
+  }finally{
+    privateState.focusedRoutineWalks=savedWalks;privateState.siteVisitJournal=savedJournal;
+  }
+  assert.deepEqual(calls,[{code:f.code,tick},{code:f.code,tick},{code:f.code,tick:tick-1},{code:"unknown-resident",tick}]);
 });

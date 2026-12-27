@@ -2,7 +2,7 @@ import {ASH_DUNGEON_ID,planAshDungeonDressing} from "./ash-dungeon-dressing.ts";
 import {planDungeonLighting,installedDungeonLamp,bakeDungeonLighting} from "./dungeon-lighting.ts";
 import {makeSunkenShaftCoping,appendSunkenShaftCoping} from "./sunken-shaft-coping.ts";
 import {buildSunkenStairShell} from "./sunken-stair-plan.ts";
-import type {TileGeometry} from "./geometry-core.ts";
+import type {Geometry,TileGeometry} from "./geometry-core.ts";
 import type {Tile} from "./world.ts";
 import {LocalRenderFrame} from "./render-frame.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE,wrapSourceX} from "./planet.ts";
@@ -17,6 +17,7 @@ import {caveFungalWorld,ordinaryCaveFungalAdmitted} from "./cave-fungal-runtime.
 import {KERRAN_CAVE_TORCH_ID,bakeKerranCaveTorches,kerranTorchKeepout,planKerranCaveTorches} from "./kerran-cave-torch-pilot.ts";
 import type {buildMineShell} from "./mine-shell-geometry.ts";
 import {readStockMineTimber} from "./mine-shell-geometry.ts";
+import {mineNativeSurfaceKinds,MINE_SURFACE_KIND,packedMineSurface} from "./mine-surface-encoding.ts";
 import {streamedMineSections} from "./mine-route-plan.ts";
 import {shallowMineLanternRoute,planShallowMineLanterns,bakeShallowMineLanterns,mineWorkPropLightTier} from "./mine-lantern-pilot.ts";
 import {isMossVisualPilot,MOSS_TORCH,mossTorchDecoration} from "./moss-cave-visual.ts";
@@ -29,6 +30,22 @@ import {planUndergroundThemedDressing} from "./underground-themed-dressing.ts";
 import {MEDIEVAL_WORLD_PROP_RECIPES} from "./medieval-world-prop-recipes.ts";
 import {caveNativeDressingKeepouts,caveDressingToWorld,certifyCaveDressingNativeFixtures,matchesCaveDressingCommit,
   noCaveDressingReceipts,type CaveDressingCommit,type CaveDressingNativeFixtures} from "./cave-dressing-runtime-source.ts";
+
+// A private receipt for exact unbaked native mine sections only. The source
+// geometry, contact shell and packed lantern sections remain untouched.
+const rawMineRenderKinds=new WeakMap<object,{source:Geometry;kinds:Uint8Array}>();
+export function rawMineRenderGeometry(section:{geometry:Geometry}):Geometry|undefined{
+  const receipt=rawMineRenderKinds.get(section);
+  if(!receipt||receipt.source!==section.geometry)return;
+  const colors=new Uint8Array(receipt.source.colors);
+  if(colors.length!==receipt.kinds.length*4)return;
+  for(let v=0;v<receipt.kinds.length;v++){
+    const kind=receipt.kinds[v];
+    if(colors[v*4+3]!==255||kind===MINE_SURFACE_KIND.fixture)return;
+    colors[v*4+3]=packedMineSurface(kind as 0|1|2,0);
+  }
+  return {...receipt.source,colors};
+}
 
 export function cavePortalFrame(mouth:CaveMouthReceipt,frame:LocalRenderFrame){
   const {sourceX,sourceZ,yawRad,thresholdHeightM}=mouth;
@@ -176,6 +193,11 @@ export function prepareCaveMouthPacket(
         timber??[],pilotTorches.length?"kerran-baked":mineLanterns?.length?"mine-baked":"none",Boolean(mineLanterns?.some(l=>l.wallCell))):undefined;
     const result={contact,geometry:{...source,positions:pos,normals:norm},localGround:shell.ground,localWall:shell.loadedNativeWall,
       loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|"),nativeFixtures,pilotTorches,mineLanterns:actualMineLanterns??[],extensionId:expansion?.chunkId,extensionIds:expansion?.chunkIds??[],dungeonLights,dungeonLightMaxRouteGapM:dungeonLighting?.maxRouteGapM??null,hasBakedTorchMaterial:!!lighting,hasMineLanternMaterial:mineBake};
+    if(kind==="mine"&&!mineBake&&timber&&authenticIds&&source===shell.geometry){
+      const kinds=mineNativeSurfaceKinds(shell.geometry,shell.supports,timber.length);
+      if(kinds&&source.colors.length===kinds.length*4&&kinds.every(k=>k<=MINE_SURFACE_KIND.timber))
+        rawMineRenderKinds.set(result,{source:result.geometry,kinds});
+    }
     if(nativeFixtures)authoredSections.set(result,nativeFixtures);
     if(kind==="sunken-stair"&&createSection===buildSunkenStairShell&&
        plan.recipeVersion===SUNKEN_STAIR_VERSION&&mouth.interiorId===ASH_DUNGEON_ID&&!torchGround&&
