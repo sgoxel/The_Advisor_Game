@@ -7,7 +7,7 @@ import {isLuminousFungalCap,FUNGAL_CAP_EMISSION_GLSL,FUNGAL_CAP_EMISSION_WGSL,FU
 import {EMPTY_FUNGAL_GROUND,type FungalGroundSource} from "./fungal-ground-light.ts";
 import * as pc from "playcanvas";
 import {selectResidenceLight,type ResidenceLight} from "./residence-room-light.ts";
-import {activeForestFungalLights,type ForestFungalWorldLight} from "./forest-fungal-runtime.ts";
+import {activeNativeFungalLights,type CaveFungalWorldLight} from "./cave-fungal-runtime.ts";
 import {CAFE_SERVING_RADIUS_M} from "./cafe-table-dressing.ts";
 import {createMedievalPropSurface} from "./medieval-prop-art.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
@@ -22,7 +22,7 @@ export type ThemedWorldProp=Readonly<{
  aldOriginal?:AldArtKind;
  marshReplacement?:Readonly<{y:number;owner:string;serial:number;wetness:number}>;
 }>;
-export type ThemedWorldSource=Readonly<{id:string;serial:number;props:readonly ThemedWorldProp[];residenceLightRoom?:string;fungalLights?:readonly ForestFungalWorldLight[]}>;
+export type ThemedWorldSource=Readonly<{id:string;serial:number;props:readonly ThemedWorldProp[];residenceLightRoom?:string;fungalLights?:readonly CaveFungalWorldLight[]}>;
 type Location=Readonly<{x:number;z:number}>;
 type VisibleProp={row:ThemedWorldProp;point:RenderPoint;group:string;triangles:number;ald?:AldSlot;rosefen?:RosefenSlot};
 type Batch={entity:pc.Entity;mesh:pc.Mesh;instance:pc.MeshInstance;capacity:number;data:Float32Array;buffer:pc.VertexBuffer;rows:readonly VisibleProp[]};
@@ -54,7 +54,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  const mineMaterials=new Map<number,pc.StandardMaterial>();
  let luminousCapMaterial:pc.StandardMaterial|undefined;
  let pendantMaterial:pc.StandardMaterial|undefined,pendantLight:pc.Entity|undefined,pendantId:string|undefined;
- const fungalLights:pc.Entity[]=[];let fungalLightIds:string[]=[],fungalCandidates:readonly ForestFungalWorldLight[]=[];
+ const fungalLights:pc.Entity[]=[];let fungalLightIds:string[]=[],fungalCandidates:readonly CaveFungalWorldLight[]=[];
  let groundLights=EMPTY_FUNGAL_GROUND,groundKey="";
  let sources=new Map<string,ThemedWorldSource>(),active=new Set<string>(),nextOwned=0,duplicates=0;
  const buckets=new Map<number,Map<number,VisibleProp[]>>(),groups=new Map<string,Batch>();
@@ -262,7 +262,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    pendantLight.light!.outerConeAngle=l.outerConeDeg;pendantLight.light!.innerConeAngle=l.outerConeDeg*.82;
    pendantLight.light!.color=new pc.Color(...l.color);pendantLight.enabled=true;pendantId=lamp.id;
   }else{if(pendantLight)pendantLight.enabled=false;pendantId=undefined;}
-  const lights=activeForestFungalLights(fungalCandidates,active,l=>{const p=frame.sourceToRender(l.x,l.z,l.y);return Math.hypot(p.x-at.x,p.z-at.z)/UNIT;});
+  const lights=activeNativeFungalLights(fungalCandidates,active,l=>{const p=frame.sourceToRender(l.x,l.z,l.y);return Math.hypot(p.x-at.x,p.z-at.z)/UNIT;});
   for(let i=0;i<lights.length;i++){
    const l=lights[i];let e=fungalLights[i];
    if(!e){e=new pc.Entity("Shared fungal light",app);e.addComponent("light",{type:"omni",castShadows:false,layers:[pc.LAYERID_WORLD],range:elevationToRenderY(l.rangeM)});root.addChild(e);fungalLights[i]=e;}
@@ -273,6 +273,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    const key=lights.map(l=>l.id+":"+l.x+":"+l.y+":"+l.z+":"+l.color.join(",")).join("|")+":"+frame.stats.rebases;
    if(key!==groundKey){groundKey=key;
     groundLights=lights.length?lights.flatMap((l,i):FungalGroundSource[]=>{
+     if(l.domain!=="forest")return []; // Outdoor terrain shader never receives cave light.
      const e=fungalLights[i];if(!e?.enabled||!e.light?.enabled||!active.has(l.propId))return [];
      const p=e.getPosition();return [{id:l.id,x:l.x,z:l.z,world:[p.x,p.y,p.z],color:l.color,rangeM:l.rangeM,intensity:l.intensity}];
     }):EMPTY_FUNGAL_GROUND;

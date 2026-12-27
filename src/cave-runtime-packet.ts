@@ -13,6 +13,7 @@ import {buildInspectionNativeIndex} from "./inspection-native-index.ts";
 import {buildCaveTerrainVariant} from "./cave-terrain-variant.ts";
 import {withoutCaveLeaf,type UndergroundMouthKind} from "./cave-open-packet.ts";
 import {buildCaveShell,CAVE_CELL_M} from "./cave-shell-mesh.ts";
+import {caveFungalWorld,ordinaryCaveFungalAdmitted} from "./cave-fungal-runtime.ts";
 import {KERRAN_CAVE_TORCH_ID,bakeKerranCaveTorches,kerranTorchKeepout,planKerranCaveTorches} from "./kerran-cave-torch-pilot.ts";
 import type {buildMineShell} from "./mine-shell-geometry.ts";
 import {readStockMineTimber} from "./mine-shell-geometry.ts";
@@ -173,7 +174,7 @@ export function prepareCaveMouthPacket(
     const nativeFixtures=shellKind&&nativeKeepouts&&!torchGround&&authenticIds&&(!canMineLantern||mineLanterns!==undefined)?
       certifyCaveDressingNativeFixtures(shellKind,loadedSectionIds,[...nativeKeepouts,...pilotTorches.map(kerranTorchKeepout),...(mineLanterns??[]).map(l=>l.keepout)],
         timber??[],pilotTorches.length?"kerran-baked":mineLanterns?.length?"mine-baked":"none",Boolean(mineLanterns?.some(l=>l.wallCell))):undefined;
-    const result={contact,geometry:{...source,positions:pos,normals:norm},localGround:shell.ground,
+    const result={contact,geometry:{...source,positions:pos,normals:norm},localGround:shell.ground,localWall:shell.loadedNativeWall,
       loadedSectionIds,loadedSectionKey:loadedSectionIds.join("|"),nativeFixtures,pilotTorches,mineLanterns:actualMineLanterns??[],extensionId:expansion?.chunkId,dungeonLights,dungeonLightMaxRouteGapM:dungeonLighting?.maxRouteGapM??null,hasBakedTorchMaterial:!!lighting,hasMineLanternMaterial:mineBake};
     if(nativeFixtures)authoredSections.set(result,nativeFixtures);
     if(kind==="sunken-stair"&&createSection===buildSunkenStairShell&&
@@ -201,6 +202,14 @@ export function prepareCaveMouthPacket(
       return mineLightTier?{...world,mineLightTier}:world;
     }):noCaveDressingReceipts();
   }
+  function fungalDressing(seed:string,installed:NonNullable<ReturnType<typeof section>>,commit:CaveDressingCommit){
+    const fixtures=authoredSections.get(installed);
+    // Only the previously certified ordinary Kerran pilot is admitted; no
+    // mineral/city/dungeon source is activated by this independent slice.
+    if(kind!=="cave"||createSection!==buildCaveShell||!fixtures||!ordinaryCaveFungalAdmitted(seed,mouth.interiorId)||
+       !matchesCaveDressingCommit(mouth,commit,installed.loadedSectionKey,installed.loadedSectionIds))return {props:[],lights:[]};
+    return caveFungalWorld(seed,mouth,plan,installed,fixtures,commit,toDressingSource);
+  }
   function ashDressing(seed:string,installed:NonNullable<ReturnType<typeof section>>,commit:CaveDressingCommit){
     if(!stockAshSections.has(installed))return [];
     return planAshDungeonDressing(seed,mouth,{stockShell:SUNKEN_STAIR_VERSION,
@@ -216,6 +225,6 @@ export function prepareCaveMouthPacket(
       const stock=collision.obstacles(bounds),shoulder=rim.contact?.solids(bounds,mouth.interiorId);
       return stock&&shoulder?[...stock,...shoulder]:undefined;
     }}:collision;
-  return {collision:pairedCollision,terrain:opened.terrain,structures:opened.structures,opening:Object.freeze(opening),first,section,local,movement,initial,dressing,ashDressing,
+  return {collision:pairedCollision,terrain:opened.terrain,structures:opened.structures,opening:Object.freeze(opening),first,section,local,movement,initial,dressing,ashDressing,fungalDressing,
     indexBytes:pairedCollision.estimatedBytes};
 }
