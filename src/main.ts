@@ -90,6 +90,7 @@ import {residenceDressingRuntime,type ResidenceDressingRuntimeReceipt} from "./r
 import {createHomeResidentPresentation,homeResidentEntryRoom} from "./resident-home-presentation.ts";
 import type {DressingVolume} from "./residence-themed-dressing.ts";
 import {planGenericHomeDressing,debugHomeDressingView} from "./residence-dressing-generic.ts";
+import {workshopReplacement} from "./leatherworker-workshop-placement.ts";
 import {visibleForestVerge} from "./forest-verge-presentation.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {medievalWorldPropRenderCenterY} from "./forest-fern-presentation-art.ts";
@@ -3027,7 +3028,10 @@ function tryResidenceOpen(){
       const art="visual" in d&&d.visual==="briar-round-stool"&&d.recipe.key==="low-stool"
         ? {family:"residence",kind:"low-stool",variant,visual:d.visual} as const
         : {family:"residence" as const,kind:d.recipe.key,variant};
-      return {id:d.id,art,x:c.x,z:c.z,y:c.y,yaw:Math.atan2(wrapX(q.x-c.x)/u.x,(q.z-c.z)/u.z)};
+      const workshopAccess=source.ownerId&&!residenceOpenDraw?.debugOnly&&d.recipe.key==="hearth-tool-basket"?residenceCameraAccess(source):undefined;
+      const workshop=source.ownerId&&workshopAccess?.ok&&workshopAccess.scope==="camera-only"
+        ?workshopReplacement(packet,source,d,installed,opened,workshopAccess,simulation.residentIdentityByCode(source.ownerId)):undefined;
+      return {id:d.id,art,x:c.x,z:c.z,y:c.y,yaw:Math.atan2(wrapX(q.x-c.x)/u.x,(q.z-c.z)/u.z),...(workshop?{workshopReplacement:workshop}:{})};
     },room=>shell.roomLightAccess||appearance?residenceRoomPendant(packet,owner.tile,room,shell.id):undefined,false,
       lightCirculation,shell.roomLightAccess||appearance?residenceRoomLightSession.bind(shell.id,appearance?()=>false:lightCurrent,
         lightDeltas?keys=>lightDeltas.initialOff(keys):undefined):undefined,appearance?()=>appearance.powered:undefined);

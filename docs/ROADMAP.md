@@ -353,7 +353,9 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-024 ΓÇö Pilot shared object physics for moving and breakable props](https://github.com/sgoxel/The_Advisor_Game/issues/1220)
 
-#### [WP-S010-005-025 ΓÇö Stream SEED-driven props by location theme](https://github.com/sgoxel/The_Advisor_Game/issues/1224)
+#### [WP-S010-005-025 — Stream SEED-driven props by location theme](https://github.com/sgoxel/The_Advisor_Game/issues/1224)
+
+- Candidate: one retained leatherworker artisan tool-storage basket may use a 168-triangle original wooden shoe-last/tray with shared 128px albedo/normal maps; global SEED ownership, existing count/route and stock fallback are preserved. Native ALDERWICK and KERRAN CPU checks passed; browser/GPU and release validation pending.
 
 #### [WP-S010-005-026 — Make the existing market platform aisle walkable](https://github.com/sgoxel/The_Advisor_Game/issues/1227)
 
