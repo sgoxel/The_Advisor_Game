@@ -49,6 +49,8 @@ import { assetFor, type AssetMesh } from "./asset-meshes.ts";
 import { WORLD_METAL, WORLD_SURFACE, type WorldMaterialAlpha } from "./world-metal.ts";
 
 type Point = [number, number, number];
+// A native doorway trim owns only the front part of one aperture reveal.
+type ApertureRevealCut = Readonly<{side:-1|0|1;bottom:number;top:number;depth:number}>;
 type RGB = readonly [number, number, number, WorldMaterialAlpha?];
 const color = (r: number, g: number, b: number): RGB => [r, g, b];
 const exposed = (r:number, g:number, b:number, metal:"iron"|"brass"="iron"):RGB => [r,g,b,WORLD_METAL[metal]];
@@ -102,12 +104,33 @@ class Builder {
     this.triangleGradient(a, b, c, tintA, tintB, tintC);
     this.triangleGradient(a, c, d, tintA, tintC, tintD);
   }
-  boxYaw(x: number, y: number, z: number, w: number, h: number, d: number, yaw: number, tint: RGB) {
+  boxYaw(x: number, y: number, z: number, w: number, h: number, d: number, yaw: number, tint: RGB, revealCut?: ApertureRevealCut) {
     const cos = Math.cos(yaw), sin = Math.sin(yaw), top = y + h,
       at = (lx: number, lz: number, yy: number): Point => [x + lx * cos + lz * sin, yy, z - lx * sin + lz * cos],
       a = at(-w / 2, -d / 2, y), b = at(w / 2, -d / 2, y), c = at(w / 2, d / 2, y), d0 = at(-w / 2, d / 2, y),
       A = at(-w / 2, -d / 2, top), B = at(w / 2, -d / 2, top), C = at(w / 2, d / 2, top), D = at(-w / 2, d / 2, top);
-    this.quad(a, A, B, b, tint); this.quad(b, B, C, c, tint); this.quad(c, C, D, d0, tint); this.quad(d0, D, A, a, tint); this.quad(A, D, C, B, tint);
+    // Stock boxes stay on their original exact fast path.
+    if(!revealCut){
+      this.quad(a, A, B, b, tint); this.quad(b, B, C, c, tint); this.quad(c, C, D, d0, tint); this.quad(d0, D, A, a, tint); this.quad(A, D, C, B, tint);return;
+    }
+    const reveal=(side:-1|1,a:Point,A:Point,B:Point,b:Point)=>{
+      const cut=revealCut,lo=cut?Math.max(y,cut.bottom):y,hi=cut?Math.min(top,cut.top):top;
+      if(!cut||(cut.side!==0&&cut.side!==side)||!(hi>lo&&cut.depth>0&&cut.depth<d)){
+        this.quad(a,A,B,b,tint);return;
+      }
+      // Subtract the actual mounted trim rectangle on this one vertical
+      // plane. The wood already owns the removed contact, all exposed wall
+      // depths and elevations remain physical. No offset or extra draw.
+      const face=(z0:number,z1:number,y0:number,y1:number)=>{
+        if(!(z1>z0&&y1>y0))return;
+        const xx=side*w*.5,first=side===1?z0:z1,last=side===1?z1:z0;
+        this.quad(at(xx,first,y0),at(xx,first,y1),at(xx,last,y1),at(xx,last,y0),tint);
+      };
+      face(-d*.5,d*.5,y,lo);
+      face(-d*.5,d*.5,hi,top);
+      face(-d*.5,d*.5-cut.depth,lo,hi);
+    };
+    this.quad(a, A, B, b, tint); reveal(1,b,B,C,c); this.quad(c, C, D, d0, tint); reveal(-1,d0,D,A,a); this.quad(A, D, C, B, tint);
   }
   cone(x: number, y: number, z: number, radius: number, h: number, tint: RGB, sides = 6) {
     for (let index = 0; index < sides; index++) {
@@ -1684,21 +1707,24 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       // preserve the wall/roof silhouette, owned position and Simulation.
       const gap = residenceEntranceWidthM(width,depth,feature.house), height = Math.min(2.2, bodyHeight - .3),
         thickness = RESIDENCE_OUTER_THICKNESS_M, sideWidth = (width - gap) / 2;
-      const shell = (lx: number, lz: number, w: number, h: number, d: number, bottom = y - .05) => {
+      const jambWidth=.09,jambTop=.07,jambDepth=.085,jambOutset=.015;
+      const jambReveal=(side:-1|0|1):ApertureRevealCut=>({side,bottom:y,top:y+height+jambTop,depth:jambDepth*.5-jambOutset});
+      const shell = (lx: number, lz: number, w: number, h: number, d: number, bottom = y - .05, revealCut?:ApertureRevealCut) => {
         const p = offsetLocal(x, z, yaw, lx, lz);
-        structures.boxYaw(p.x, bottom, p.z, w, h, d, yaw, authoredSurface(wall,"plaster"));
+        structures.boxYaw(p.x, bottom, p.z, w, h, d, yaw, authoredSurface(wall,"plaster"), revealCut);
       };
       if(windowWalls){
         const wood=authoredSurface(color(98,71,52),"wood");
         for(const surface of windowWalls){
           if(partialUpperLeft&&surface.side!==3)continue;
           const angle=yaw+surface.yaw;
-          const rect=(target:Builder,span:number,bottom:number,normal:number,w:number,h:number,d:number,tint:RGB)=>{
+          const rect=(target:Builder,span:number,bottom:number,normal:number,w:number,h:number,d:number,tint:RGB,revealCut?:ApertureRevealCut)=>{
             const p=offsetLocal(x,z,angle,span,normal);
-            target.boxYaw(p.x,y+bottom,p.z,w,h,d,angle,tint);
+            target.boxYaw(p.x,y+bottom,p.z,w,h,d,angle,tint,revealCut);
           };
           for(const r of surface.bands)
-            rect(structures,(r.left+r.right)*.5,r.bottom,surface.outer-thickness*.5,r.right-r.left,r.top-r.bottom,thickness,authoredSurface(wall,"plaster"));
+            rect(structures,(r.left+r.right)*.5,r.bottom,surface.outer-thickness*.5,r.right-r.left,r.top-r.bottom,thickness,authoredSurface(wall,"plaster"),
+              surface.side===0?(Math.abs(r.right+gap*.5)<1e-8?jambReveal(1):Math.abs(r.left-gap*.5)<1e-8?jambReveal(-1):undefined):undefined);
           for(const r of surface.windows){
             const centre=(r.left+r.right)*.5,w=r.right-r.left,h=r.top-r.bottom,frame=.045;
             const pane=surface.outer-thickness*.58;
@@ -1717,9 +1743,9 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
           // Front/rear slabs own the 30cm corners; side slabs meet their inner edges.
           if(!windowWalls||side!==-1)shell(side * (width / 2 - thickness / 2), 0, thickness, bodyHeight, depth-2*thickness);
           shell(side * (gap / 2 + sideWidth / 2), depth / 2 - thickness / 2,
-            sideWidth, bodyHeight, thickness);
+            sideWidth, bodyHeight, thickness,y-.05,jambReveal(side===-1?1:-1));
         }
-        shell(0, depth / 2 - thickness / 2, gap, bodyHeight - height, thickness, y + height);
+        shell(0, depth / 2 - thickness / 2, gap, bodyHeight - height, thickness, y + height, jambReveal(0));
       }
       // Keep the leaf recessed so the front-wall resident station remains
       // visible. Fit the closed leaf to the reveal (rather than undersizing
@@ -1731,8 +1757,8 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       closedResidenceLeaf?.([closedLeafStart, detail.i.length]);
       const extension = recess - thickness;
       for (const side of [-1, 1]) {
-        const jamb = offsetLocal(x, z, yaw, side * (gap / 2 + .045), front + .015);
-        detail.boxYaw(jamb.x, y, jamb.z, .09, height + .07, .085, yaw, authoredSurface(color(107,75,49),"wood"));
+        const jamb = offsetLocal(x, z, yaw, side * (gap / 2 + jambWidth*.5), front + jambOutset);
+        detail.boxYaw(jamb.x, y, jamb.z, jambWidth, height + jambTop, jambDepth, yaw, authoredSurface(color(107,75,49),"wood"));
         shell(side * (gap / 2 + .045), front - thickness - extension / 2,
           .09, height, extension);
       }
