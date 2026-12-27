@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { lampDoorLandingBlocked, lampEntranceRectBlocked, lampGateCorridorBlocked } from "../src/streetlamp-entrance-clearance.ts";
-import { metresToSource, sourceUnitsPerMetreAt } from "../src/physical-scale.ts";
 
 const seed=process.env.ADVISOR_LAMP_FIXTURE_SEED??"ADVISOR-0126-ALDERWICK";
 Object.assign(globalThis,{__ADVISOR_SEED__:seed});
-const {featuresFor,tileForPosition,finalSurfaceAt}=await import("../src/world.ts"),
+const { lampDoorLandingBlocked, lampEntranceRectBlocked, lampGateCorridorBlocked }=await import("../src/streetlamp-entrance-clearance.ts"),
+ {metresToSource,sourceUnitsPerMetreAt}=await import("../src/physical-scale.ts"),
+ {featuresFor,tileForPosition,finalSurfaceAt,WORLD_SEED}=await import("../src/world.ts"),
  {villages}=await import("../src/geography.ts"),
  {settlementExteriorFor}=await import("../src/settlement-exterior.ts"),
  {mainStreetLampAnchors}=await import("../src/street-lighting.ts"),
  {buildPropForTest}=await import("../src/geometry.ts");
+assert.equal(WORLD_SEED,seed,"seed must be installed before all world-dependent modules");
 type Feature=ReturnType<typeof featuresFor>[number];
 const outsidePath=(lamp:Feature,path:Feature)=>
  !lampEntranceRectBlocked(lamp,{x:path.x,z:path.z,yawRad:path.yawRad!},1.2,path.length!/metresToSource(1));
