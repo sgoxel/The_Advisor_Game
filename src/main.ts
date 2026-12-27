@@ -127,7 +127,7 @@ import { emptyInventory, itemsHeldBy, parseInventory, seededItems, serializeInve
 import { performItemTransfer } from "./item-transfer.ts";
 import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, occupiedWindowGeometry, occupiedWindowCircuitGate, occupiedWindowTileKey } from "./night-lighting.ts";
 import {interiorWindowViewOwner} from "./residence-window-view.ts";
-import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentMayTakeIdleWorker, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentStationaryPartialCarryover, selectedResidentVisibleInView, selectedResidentCurrentCarryover, inspectedResidentSource, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentViewSearchWindow, residentGateWatchFocus, residentSnapshotDisplayTick, RESIDENT_SNAPSHOT_MAX_LAG_TICKS, RESIDENT_ACTOR_SCAN_BUDGET, RESIDENT_ACTOR_FIRST_LOOK_BUDGET, activeResidentWorkers, type ResidentQuery, type ResidentQueryJob, type ResidentQueryResult } from "./resident-query.ts";
+import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentMayTakeIdleWorker, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentStationaryPartialCarryover, selectedResidentVisibleInView, selectedResidentCurrentCarryover, inspectedResidentSource, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentViewSearchWindow, residentFpsViewport, residentGateWatchFocus, residentSnapshotDisplayTick, RESIDENT_SNAPSHOT_MAX_LAG_TICKS, RESIDENT_ACTOR_SCAN_BUDGET, RESIDENT_ACTOR_FIRST_LOOK_BUDGET, activeResidentWorkers, type ResidentQuery, type ResidentQueryJob, type ResidentQueryResult } from "./resident-query.ts";
 import { TIME_SCALE } from "./clock.ts";
 import { createWildernessOverlay } from "./wilderness-overlay.ts";
 import type { createWildDuckScene } from "./wild-duck-scene.ts";
@@ -859,22 +859,24 @@ function residentInspectorIsOpen(): boolean {
 }
 
 function residentRequestForView(tick: number, limit: number, actors: boolean): ResidentQuery | undefined {
-  const place = nearestPlace(view.x, view.z);
+  // A FPS session owns its physical pose independently of the last map camera
+  // anchor. Keep all resident queries on the same true source as terrain/props.
+  const point=inspection?inspectionViewPoint(inspection.frame,inspection.pose):view;
+  const place = nearestPlace(point.x,point.z);
   if (!place) return;
-  const bounds = viewBounds(view), lonScale = Math.max(.02, Math.abs(Math.cos(flatToLonLat(view.x, view.z).lat))),
-    // This is the normal close-up orthographic ground footprint, without the
-    // broad prefetch margin. Preserve the existing perspective/FPS policy.
-    viewport = actors && !inspection ? { x: view.x, z: view.z,
-      halfWidth: view.halfHeight * view.aspect,
-      halfDepth: view.halfHeight / Math.sin(view.elevationAngle ?? cameraElevationForHalfHeight(view.halfHeight)),
-      yaw: view.yaw } : undefined,
-    viewportRadius = Math.hypot(view.halfHeight * view.aspect,
-      view.halfHeight / Math.sin(view.elevationAngle ?? cameraElevationForHalfHeight(view.halfHeight))) / lonScale * 1.1,
-    radius = Math.hypot(bounds.rx / lonScale, bounds.rz) * 1.1;
-  // Keep the existing broad prefetch window and its margins; a distinct
-  // narrower footprint changes the actor admission key even at a frozen tick.
+  const bounds = viewBounds(view), lonScale = Math.max(.02, Math.abs(Math.cos(flatToLonLat(point.x,point.z).lat))),
+    radius = Math.hypot(bounds.rx / lonScale, bounds.rz) * 1.1,
+    // Retain the existing native close-actor radius (not the 1000m terrain
+    // setting), but prioritize the actual FPS horizontal lens and physical yaw.
+    viewport = actors ? inspection
+      ? residentFpsViewport(point,inspection.pose.yaw,radius,inspectionVerticalFov(inspection.touch,view.aspect),view.aspect)
+      : { x:view.x,z:view.z,halfWidth:view.halfHeight*view.aspect,
+          halfDepth:view.halfHeight/Math.sin(view.elevationAngle??cameraElevationForHalfHeight(view.halfHeight)),yaw:view.yaw }
+      : undefined,
+    viewportRadius = inspection?radius*.95:Math.hypot(view.halfHeight * view.aspect,
+      view.halfHeight / Math.sin(view.elevationAngle ?? cameraElevationForHalfHeight(view.halfHeight))) / lonScale * 1.1;
   residentSearchWindow = residentViewSearchWindow(residentSearchWindow,
-    { placeCode: place.code, x: view.x, z: view.z, radius, limit, actors, viewport }, viewportRadius);
+    { placeCode:place.code,x:point.x,z:point.z,radius,limit,actors,viewport },viewportRadius);
   return { ...residentSearchWindow, tick };
 }
 function offerResidentQuery(query: ResidentQuery) {
@@ -7240,8 +7242,10 @@ async function start() {
       lastHeroScale = heroScale;
       lastNpcListOpen = npcListOpen;
       lastResidentInspectorOpen = residentInspectorOpen;
-      if (view.halfHeight < 900)
-        simulation.setFocus(nearestPlace(view.x, view.z));
+      if (view.halfHeight < 900){
+        const residentPoint=inspection?inspectionViewPoint(inspection.frame,inspection.pose):view;
+        simulation.setFocus(nearestPlace(residentPoint.x,residentPoint.z));
+      }
       simulation.advance(Math.max(simulation.tick, simulationTick));
       lastSimulationRealSecond = realSecond;
       if (inspectedResidence?.ownerId && buildingPopupCode() === inspectedResidence.code) {
@@ -7350,7 +7354,7 @@ async function start() {
       // the actual close camera, with the authoritative Simulation validator.
       const dutyGuards: Resident[] = [];
       if (residentMode.actors && query) {
-        const place = nearestPlace(view.x, view.z);
+        const place = inspection?nearestPlace(query.x,query.z):nearestPlace(view.x,view.z);
         if (place) for (const code of dutyGuardCodesNearView(place, simulation.tick,
             query.x, query.z, query.radius)) {
           const guard = simulation.projectedResidentByCode(code);
@@ -7391,7 +7395,8 @@ async function start() {
         // A fresh snapshot may omit the clicked resident from its first eight.
         // Append only its actual current Simulation state when still in view.
         const visible = residentMode.actors
-          ? residents.filter((resident) => resident.grounded && !resident.indoors) : [];
+          ? residents.filter((resident) => resident.grounded && !resident.indoors &&
+              (!inspection||selectedResidentVisibleInView(resident,query))) : [];
         if (residentMode.actors && query) {
           // The real active watch is independent of resident-worker latency.
           // Reuse the same canonical actor pool, with no fake guards or routes.
