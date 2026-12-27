@@ -9,6 +9,8 @@ import {createDeferredOrchardArt,orchardReadyCandidates} from "./orchard-art-loa
 import {isLuminousFungalCap,FUNGAL_CAP_EMISSION_GLSL,FUNGAL_CAP_EMISSION_WGSL,FUNGAL_OMNI_GAIN} from "./fungal-light-tone.ts";
 import {EMPTY_FUNGAL_GROUND,type FungalGroundSource} from "./fungal-ground-light.ts";
 import * as pc from "playcanvas";
+import {applyResidenceBounce,type RoomBounce} from "./residence-room-bounce.ts";
+import {installResidencePropBounce,residencePropBounceBatch,residencePropBounceSource} from "./residence-prop-bounce.ts";
 import {selectResidenceLight,type ResidenceLight} from "./residence-room-light.ts";
 import {activeNativeFungalLights,type CaveFungalWorldLight} from "./cave-fungal-runtime.ts";
 import {CAFE_SERVING_RADIUS_M} from "./cafe-table-dressing.ts";
@@ -58,6 +60,8 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  let surface:ReturnType<typeof createMedievalPropSurface>|undefined;
  const mineMaterials=new Map<number,pc.StandardMaterial>();
  let luminousCapMaterial:pc.StandardMaterial|undefined;
+ let residencePropMaterial:pc.StandardMaterial|undefined,propBounceSource:ThemedWorldSource|undefined,propBounceFill:RoomBounce|undefined;
+ let groupRevision=0,propBounceRevision=-1;
  let pendantMaterial:pc.StandardMaterial|undefined,pendantLight:pc.Entity|undefined,pendantId:string|undefined;
  const fungalLights:pc.Entity[]=[];let fungalLightIds:string[]=[],fungalCandidates:readonly CaveFungalWorldLight[]=[],routeCandidates:readonly MountedCaveRouteLight[]=[];
  let groundLights=EMPTY_FUNGAL_GROUND,groundKey="";
@@ -155,7 +159,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   return {entity,mesh,instance,buffer,capacity:1,data:new Float32Array(16),rows:[],scale:s};
  }
  function release(group:string,batch:Batch){
-  batch.entity.destroy();batch.buffer.destroy();batch.mesh.destroy();groups.delete(group);
+  batch.entity.destroy();batch.buffer.destroy();batch.mesh.destroy();groups.delete(group);groupRevision++;
  }
  const dimensions=new Map<string,readonly [number,number,number]>();
  function update(roster:readonly ThemedWorldSource[],focus:Location,quality:ThemedPropQuality,uploadAvailable=true){
@@ -261,7 +265,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
     deferred=true;
     // A moved root cannot display old transforms, and withdrawn IDs must
     // disappear even when this frame has no upload slot.
-    if(old&&(moved||old.rows.some(p=>!rows.some(r=>sameRow(p,r))))){old.rows=[];old.entity.enabled=false;old.instance.instancingCount=0;}
+    if(old&&(moved||old.rows.some(p=>!rows.some(r=>sameRow(p,r))))){old.rows=[];old.entity.enabled=false;old.instance.instancingCount=0;groupRevision++;}
     continue;
    }
    if(!old){const b=make(rows[0]);old=b;dimensions.set(key,b.scale);groups.set(key,b);}
@@ -275,7 +279,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
     old.data.set(transform.setTRS(position,rotation,scale).data,i*16);
    }
    if(!old.buffer.setData(old.data))throw new Error("Themed instance buffer upload failed");
-   uploads++;old.rows=rows;old.instance.instancingCount=rows.length;old.entity.enabled=true;
+   uploads++;groupRevision++;old.rows=rows;old.instance.instancingCount=rows.length;old.entity.enabled=true;
   }
   active=new Set([...groups.values()].flatMap(b=>b.rows.map(p=>p.row.id)));
   root.enabled=active.size>0||routeCandidates.length>0;
@@ -315,14 +319,34 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    }
   }
  }
+ /** One shared clone only; use existing group/instance/draw count. Restore
+  * stock material on every revoked authority and skip unchanged admission. */
+ function setResidencePropBounce(source:ThemedWorldSource|undefined,b:RoomBounce|undefined){
+  const allowed=residencePropBounceSource(source,source&&sources.get(source.id),pendantId,!!(root.enabled&&pendantLight?.enabled&&pendantLight.light?.enabled),b);
+  const current=allowed?source:undefined,fill=allowed?b:undefined;
+  if(current===propBounceSource&&fill===propBounceFill&&propBounceRevision===groupRevision)return;
+  const changed=fill!==propBounceFill;
+  propBounceSource=current;propBounceFill=fill;propBounceRevision=groupRevision;
+  if(!surface)return;
+  const owned=new Set(current?.props);
+  if(changed&&residencePropMaterial)applyResidenceBounce(residencePropMaterial,fill);
+  for(const group of groups.values()){
+   const eligible=fill&&group.entity.enabled&&residencePropBounceBatch(group.rows.map(({row,point})=>({row,point:[point.x,point.y,point.z]})),owned,fill);
+   if(eligible){
+    if(!residencePropMaterial){residencePropMaterial=surface.material.clone();residencePropMaterial.name="Shared residence reflected furnishings";
+     installResidencePropBounce(residencePropMaterial);applyResidenceBounce(residencePropMaterial,fill);residencePropMaterial.update();}
+    if(group.instance.material!==residencePropMaterial)group.instance.material=residencePropMaterial;
+   }else if(residencePropMaterial&&group.instance.material===residencePropMaterial)group.instance.material=surface.material;
+  }
+ }
  function dispose(){
   if(disposed)return;disposed=true;orchardArt.dispose();aldArt.dispose();harborArt.dispose();harborNetArt.dispose();rosefenArt.dispose();app.off("destroy",dispose);
   for(const [key,b] of groups)release(key,b);
-  root.destroy();luminousCapMaterial?.destroy();pendantMaterial?.destroy();for(const m of mineMaterials.values())m.destroy();mineMaterials.clear();surface?.dispose();surface=undefined;
+  root.destroy();residencePropMaterial?.destroy();luminousCapMaterial?.destroy();pendantMaterial?.destroy();for(const m of mineMaterials.values())m.destroy();mineMaterials.clear();surface?.dispose();surface=undefined;
   dimensions.clear();sources.clear();active.clear();stats.clear();buckets.clear();nextOwned=0;
  }
  app.once("destroy",dispose);
- return {update,dispose,activeFungalGround:()=>groundLights,activeResidenceLightId:()=>pendantId,hasDeferredUploads:()=>deferred,fungalPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="fungal").map(p=>p.row):[]),marshPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="marsh").map(p=>p.row):[]),evidence(){
+ return {update,dispose,setResidencePropBounce,activeFungalGround:()=>groundLights,activeResidenceLightId:()=>pendantId,hasDeferredUploads:()=>deferred,fungalPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="fungal").map(p=>p.row):[]),marshPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="marsh").map(p=>p.row):[]),evidence(){
   let triangles=0,instanceBytes=0;
   for(const b of groups.values()){
    triangles+=b.rows.length*(b.rows[0]?.triangles??0);instanceBytes+=b.data.byteLength;
