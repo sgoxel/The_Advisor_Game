@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
+import {WORLD_SEED} from "../src/config.ts";
 import {criticalSites,siteAccessRoads} from "../src/sites.ts";
 import {tileForPosition,finalSurfaceAt,finalSurfaceLocalSlopeAt} from "../src/world-core.ts";
 import {appendCriticalSiteGeometry} from "../src/site-geometry.ts";
@@ -10,11 +11,21 @@ import {CANONICAL_METRES_PER_SOURCE_UNIT as M} from "../src/planet.ts";
 import type {Geometry,TileGeometry} from "../src/geometry-core.ts";
 import {themedArtGeometry} from "../src/themed-art-geometry.ts";
 import {selectThemedRenderProps} from "../src/themed-render-budget.ts";
-import {ROSEFEN_SOURCE,ROSEFEN_DISH_ID,ROSEFEN_ART,ROSEFEN_SIZE,ROSEFEN_GROUP,ROSEFEN_TRIANGLES,createDeferredRosefenArt,rosefenStockSlot,selectRosefenOriginal} from "../src/rosefen-original-art.ts";
+import {nativePoiRenderProp,ROSEFEN_ART,ROSEFEN_SIZE,ROSEFEN_GROUP,ROSEFEN_TRIANGLES,createDeferredRosefenArt,rosefenStockSlot,selectRosefenOriginal} from "../src/rosefen-original-art.ts";
 import {buildRosefenOriginalArt,validateRosefenArt} from "../src/rosefen-original-art-body.ts";
+// Named witnesses are TEST FIXTURES only; the renderer accepts no such list.
+const reference = WORLD_SEED==="ADVISOR-0126-KERRAN" ? {
+  name:"Greyvale Pilgrim Ring",owner:"ADVISOR-0126-KERRAN/v4/CONT/0/COUNTRY/2/SITE/1",
+  tile:"ADVISOR-0126-KERRAN/PLANET/v5/F1/L21/1091451/830580/PATCH",anchor:"support/landmark/10/exposed-top/1"
+} : {
+  name:"Rosefen Wayfarer Shrine",owner:"ADVISOR-0126-ALDERWICK/v4/CONT/1/COUNTRY/2/SITE/1",
+  tile:"ADVISOR-0126-ALDERWICK/PLANET/v5/F4/L21/1298950/1272350/PATCH",anchor:"support/landmark/10/exposed-top/2"
+};
+const ROSEFEN_SOURCE="exterior/"+reference.tile;
+const ROSEFEN_DISH_ID=JSON.stringify([reference.owner,"poi-themed-dressing-v1",reference.anchor]);
 const empty=():Geometry=>({positions:new Float32Array(0),normals:new Float32Array(0),colors:new Uint8Array(0),indices:new Uint32Array(0)});
-test("#1224 actual Rosefen singleton tagged plinth and unchanged foot/size/stock receipt",()=>{
- const s=criticalSites.find(s=>s.name==="Rosefen Wayfarer Shrine");assert(s);
+test("#1393 actual seeded singleton tagged plinth and unchanged foot/size/stock receipt",()=>{
+ const s=criticalSites.find(s=>s.code===reference.owner);assert(s);assert.equal(s.name,reference.name);assert.equal(s.archetype,"way-shrine");
  const t=tileForPosition(s.x,s.z);assert.equal("exterior/"+t.key,ROSEFEN_SOURCE);
  let owner:TileGeometry|undefined;
  const all:NonNullable<TileGeometry["poiDressing"]>[number][]=[];
@@ -26,7 +37,20 @@ test("#1224 actual Rosefen singleton tagged plinth and unchanged foot/size/stock
  assert(owner?.poiDressing);assert.equal(all.length,4);
  const r=all.find(r=>r.id===ROSEFEN_DISH_ID);assert(r);assert.equal(all.filter(row=>row.id===r.id).length,1);
  assert.equal(owner.poiDressing.filter(row=>row.model===r.model&&row.variant===r.variant).length,1);
- const row={id:r.id,art:{family:"poi" as const,kind:r.model,variant:r.variant},x:r.x,y:r.y,z:r.z,yaw:r.yaw};
+ const row=nativePoiRenderProp(r,WORLD_SEED,t.key,7);
+ assert.deepEqual(row,nativePoiRenderProp(r,WORLD_SEED,t.key,7),"deterministic projected receipt");
+ assert.deepEqual(nativePoiRenderProp(r,WORLD_SEED,t.key,7).art,{family:"poi",kind:r.model,variant:r.variant});
+ // Exactly the same known rendered stock pose, no art-only or forged admission.
+ assert.equal(row.x,r.x);assert.equal(row.y,r.y);assert.equal(row.z,r.z);assert.equal(row.yaw,r.yaw);
+ assert.equal(rosefenStockSlot({id:ROSEFEN_SOURCE,serial:8},row),undefined,"stale tile serial");
+ assert.equal(rosefenStockSlot({id:ROSEFEN_SOURCE,serial:7},{...row,shrineOffering:undefined}),undefined,"unproven stock art");
+ assert.equal(rosefenStockSlot({id:ROSEFEN_SOURCE,serial:7},{...row,shrineOffering:{...row.shrineOffering!,owner:reference.owner+"/wrong"}}),undefined,"mismatched owner");
+ assert.equal(rosefenStockSlot({id:ROSEFEN_SOURCE,serial:7},{...row,y:row.y+.01}),undefined,"changed support pose");
+ for(const invalid of [{...r,owner:r.owner+"/wrong"},{...r,id:JSON.stringify([r.owner,"poi-themed-dressing-v1","rim/landmark/10/face/0"])},{...r,theme:"poi-ruin" as const}]){
+  assert.equal(nativePoiRenderProp(invalid,WORLD_SEED,t.key,7).shrineOffering,undefined);
+ }
+ assert.equal(nativePoiRenderProp(r,WORLD_SEED==="ADVISOR-0126-KERRAN"?"ADVISOR-0126-ALDERWICK":"ADVISOR-0126-KERRAN",t.key,7).shrineOffering,undefined);
+
  assert.deepEqual(rosefenStockSlot({id:ROSEFEN_SOURCE,serial:7},row),{serial:7});
  assert.equal(rosefenStockSlot({id:ROSEFEN_SOURCE,serial:0},row),undefined);
  assert.equal(rosefenStockSlot({id:ROSEFEN_SOURCE+"/wrong",serial:7},row),undefined);
@@ -38,7 +62,8 @@ test("#1224 actual Rosefen singleton tagged plinth and unchanged foot/size/stock
  const input={seed:s.code.split("/")[0],tile:t,site:s,accessRoad:road,structures:{mesh:owner.structures,start:0,count:owner.structures.indices.length},detail:{mesh:owner.detail,start:0,count:owner.detail.indices.length},readSurface:(x:number,z:number)=>({...finalSurfaceAt(x,z),slope:finalSurfaceLocalSlopeAt(x,z)})};
  assert(!planNativePoiDressing(input).some(p=>p.id===row.id));
  assert.deepEqual(planNativePoiDressing({...input,offeringSurfaceStart:topIndex}),owner.poiDressing);
- const stock=themedArtGeometry(row.art),next=themedArtGeometry(ROSEFEN_ART,undefined,undefined,buildRosefenOriginalArt);
+ console.log("native offering",WORLD_SEED,reference.owner,reference.tile,r.id);
+ const stock=themedArtGeometry(row.art),next=themedArtGeometry(ROSEFEN_ART,undefined,undefined,undefined,buildRosefenOriginalArt);
  assert(stock&&next);assert.equal(stock.triangles,276);assert.equal(next.triangles,144);assert.deepEqual(stock.sizeM,next.sizeM);
  assert(next.positions.every(v=>Math.abs(v)<=.500001));assert.equal(Math.min(...next.positions.filter((_,i)=>i%3===1)),-.5);
  assert(next.normals.every(Number.isFinite)&&next.uvs.every(Number.isFinite));

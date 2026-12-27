@@ -1,3 +1,4 @@
+import {HARBOR_ART_SIZE,HARBOR_ART_TRIANGLES,HARBOR_NET_SIZE,HARBOR_NET_TRIANGLES,type HarborArtKey,type HarborArtEmitter} from "./harbor-art-metadata.ts";
 import {ROSEFEN_SIZE,ROSEFEN_TRIANGLES,type RosefenArtKey,type RosefenEmitter} from "./rosefen-original-art.ts";
 import {ALD_ART_RECIPES,type AldArtKey,type AldArtEmitter} from "./ald-original-art-metadata.ts";
 import {ORCHARD_ART_RECIPES,type OrchardArtKey,type OrchardArtEmitter} from "./orchard-art-metadata.ts";
@@ -8,6 +9,7 @@ import {buildCafeServingArt,CAFE_SERVING_LIMITS,type CafeServingKind} from "./ca
 import {buildHouseholdFrontageArt,HOUSEHOLD_FRONTAGE_ART,type HouseholdFrontageArt} from "./household-frontage-art.ts";
 import {buildMarketProp,marketPropRecipe,MARKET_PROP_KINDS,type MarketPropKind} from "./market-prop-art.ts";
 import {buildResidenceDressing,residenceDressingRecipe,RESIDENCE_DRESSING_KINDS,type ResidenceDressingKind} from "./residence-dressing-art.ts";
+import {compoundFern,medievalWorldPropRenderHeightM} from "./forest-fern-presentation-art.ts";
 import {buildMedievalWorldProp,MEDIEVAL_WORLD_PROP_RECIPES,type MedievalWorldPropKind} from "./medieval-world-prop-recipes.ts";
 import {buildMedievalPoiDressingArt,MEDIEVAL_POI_DRESSING_ART,type MedievalPoiDressingKind} from "./medieval-poi-dressing-art.ts";
 import {buildMedievalVesselVariant} from "./medieval-prop-vessel-variants.ts";
@@ -17,7 +19,7 @@ import {PROP_PHYSICS_PROFILES} from "./prop-physics-profile.ts";
 type XYZ=readonly [number,number,number];
 type Band=0|1|2;
 type Builder={quad(a:XYZ,b:XYZ,c:XYZ,d:XYZ,rgb:XYZ,band?:Band):void;box(x:number,y:number,z:number,w:number,h:number,d:number,rgb:XYZ,band?:Band):void};
-export type ThemedArtKey= RosefenArtKey|AldArtKey|OrchardArtKey|FungalArtKey|HouseholdFrontageArt|
+export type ThemedArtKey= HarborArtKey|RosefenArtKey|AldArtKey|OrchardArtKey|FungalArtKey|HouseholdFrontageArt|
  {family:"cafe";kind:CafeServingKind;variant:0}|
  {family:"market";kind:MarketPropKind;variant:0|1}|
  {family:"medieval";kind:"barrel"|"wash-basin";variant:0|1}|
@@ -30,7 +32,7 @@ export type ThemedArtKey= RosefenArtKey|AldArtKey|OrchardArtKey|FungalArtKey|Hou
 const WORLD_MAX_TRIANGLES=384;
 export {GLAZED_BASIN_ART_SIZE_M} from "./themed-art-metadata.ts";
 export const themedArtId=(art:ThemedArtKey)=>art.family+"/"+art.kind+"/"+art.variant+(art.family==="residence"&&art.visual?"/"+art.visual:"");
-export function themedArtGeometry(art:ThemedArtKey,orchardEmitter?:OrchardArtEmitter,aldEmitter?:AldArtEmitter,rosefenEmitter?:RosefenEmitter){
+export function themedArtGeometry(art:ThemedArtKey,orchardEmitter?:OrchardArtEmitter,aldEmitter?:AldArtEmitter,harborEmitter?:HarborArtEmitter,rosefenEmitter?:RosefenEmitter){
  const {variant}=art;
  if(!Number.isInteger(variant)||variant<0)return undefined;
  let sizeM:XYZ,maxTriangles:number,emit:(b:Builder)=>void;
@@ -79,6 +81,13 @@ export function themedArtGeometry(art:ThemedArtKey,orchardEmitter?:OrchardArtEmi
   const r=HOUSEHOLD_FRONTAGE_ART[art.kind];
   sizeM=r.sizeM;maxTriangles=r.maxTriangles;emit=b=>buildHouseholdFrontageArt(b,art.kind,art.variant);break;
  }
+ case "harbor":{
+  if(!harborEmitter||variant!==0)return undefined;
+  if(art.kind==="fish-sorting-table"){sizeM=HARBOR_ART_SIZE;maxTriangles=HARBOR_ART_TRIANGLES;}
+  else if(art.kind==="net-mending-stand"){sizeM=HARBOR_NET_SIZE;maxTriangles=HARBOR_NET_TRIANGLES;}
+  else return undefined;
+  emit=harborEmitter;break;
+ }
  case "rosefen-shrine":{
   if(!rosefenEmitter||variant!==0||art.kind!=="glazed-bronze-collar-incense-dish")return undefined;
   sizeM=ROSEFEN_SIZE;maxTriangles=ROSEFEN_TRIANGLES;emit=rosefenEmitter;break;
@@ -100,8 +109,8 @@ export function themedArtGeometry(art:ThemedArtKey,orchardEmitter?:OrchardArtEmi
   if(!Object.hasOwn(MEDIEVAL_WORLD_PROP_RECIPES,art.kind))return undefined;
   const r=MEDIEVAL_WORLD_PROP_RECIPES[art.kind];
   if(variant>=r.variants)return undefined;
-  sizeM=[r.footprintM[0],r.heightM,r.footprintM[1]];maxTriangles=WORLD_MAX_TRIANGLES;
-  emit=b=>buildMedievalWorldProp(b,art.kind,variant);break;
+  sizeM=[r.footprintM[0],medievalWorldPropRenderHeightM(art.kind,variant),r.footprintM[1]];maxTriangles=WORLD_MAX_TRIANGLES;
+  emit=art.kind==="forest-fern"&&variant===2?compoundFern:b=>buildMedievalWorldProp(b,art.kind,variant);break;
  }
  case "marsh":{
   if(art.kind!=="marsh-driftwood-102"||variant!==0)return undefined;
@@ -147,7 +156,7 @@ export function themedArtGeometry(art:ThemedArtKey,orchardEmitter?:OrchardArtEmi
  };
  emit({quad,box});
  const triangles=positions.length/9;
- if((art.family==="orchard"||art.family==="ald-gallery"||art.family==="rosefen-shrine")&&triangles!==maxTriangles)throw new RangeError(themedArtId(art)+": mismatched exact deferred geometry count");
+ if((art.family==="orchard"||art.family==="ald-gallery"||art.family==="harbor"||art.family==="rosefen-shrine")&&triangles!==maxTriangles)throw new RangeError(themedArtId(art)+": mismatched exact deferred geometry count");
  if(!triangles||triangles>maxTriangles)throw new RangeError(themedArtId(art)+": "+triangles+" triangles exceeds "+maxTriangles);
  return {positions,normals,colors,uvs,triangles,sizeM};
 }

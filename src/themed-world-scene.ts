@@ -1,4 +1,6 @@
-import {ROSEFEN_ART,ROSEFEN_GROUP,ROSEFEN_TRIANGLES,createDeferredRosefenArt,rosefenStockSlot,selectRosefenOriginal,type RosefenSlot} from "./rosefen-original-art.ts";
+import {createDeferredHarborArt,selectHarborCandidates} from "./harbor-art-loader.ts";
+import {HARBOR_ART,HARBOR_ART_GROUP,HARBOR_ART_TRIANGLES,harborArtSlot,HARBOR_NET_ART,HARBOR_NET_GROUP,HARBOR_NET_TRIANGLES,harborNetSlot,type NativeHarborReceipt} from "./harbor-art-metadata.ts";
+import {ROSEFEN_ART,ROSEFEN_GROUP,ROSEFEN_TRIANGLES,createDeferredRosefenArt,rosefenStockSlot,selectRosefenOriginal,type RosefenSlot,type NativeShrineOffering} from "./rosefen-original-art.ts";
 import {createDeferredAldOriginalArt,selectAldOriginalCandidates} from "./ald-original-art-loader.ts";
 import {ALD_ART_RECIPES,aldArtSlot,aldStockGroup,aldArtGroup,aldArtReplacement,type AldSlot,type AldArtKind} from "./ald-original-art-metadata.ts";
 import {orchardArtTriangles} from "./orchard-art-metadata.ts";
@@ -7,7 +9,7 @@ import {isLuminousFungalCap,FUNGAL_CAP_EMISSION_GLSL,FUNGAL_CAP_EMISSION_WGSL,FU
 import {EMPTY_FUNGAL_GROUND,type FungalGroundSource} from "./fungal-ground-light.ts";
 import * as pc from "playcanvas";
 import {selectResidenceLight,type ResidenceLight} from "./residence-room-light.ts";
-import {activeForestFungalLights,type ForestFungalWorldLight} from "./forest-fungal-runtime.ts";
+import {activeNativeFungalLights,type CaveFungalWorldLight} from "./cave-fungal-runtime.ts";
 import {CAFE_SERVING_RADIUS_M} from "./cafe-table-dressing.ts";
 import {createMedievalPropSurface} from "./medieval-prop-art.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
@@ -19,12 +21,13 @@ export type ThemedWorldProp=Readonly<{
  id:string;art:ThemedArtKey;x:number;z:number;
  /** Absolute elevation of the mesh centre, not of its support. */ y:number; yaw:number;mineLightTier?:number;residenceLight?:ResidenceLight;scale?:number;heightScale?:number;
  /** Certified alternate art; same owner/id/position, stock remains fallback. */
- aldOriginal?:AldArtKind;
+ aldOriginal?:AldArtKind;harborReceipt?:NativeHarborReceipt;
+ shrineOffering?:NativeShrineOffering;
  marshReplacement?:Readonly<{y:number;owner:string;serial:number;wetness:number}>;
 }>;
-export type ThemedWorldSource=Readonly<{id:string;serial:number;props:readonly ThemedWorldProp[];residenceLightRoom?:string;fungalLights?:readonly ForestFungalWorldLight[]}>;
+export type ThemedWorldSource=Readonly<{id:string;serial:number;props:readonly ThemedWorldProp[];residenceLightRoom?:string;fungalLights?:readonly CaveFungalWorldLight[]}>;
 type Location=Readonly<{x:number;z:number}>;
-type VisibleProp={row:ThemedWorldProp;point:RenderPoint;group:string;triangles:number;ald?:AldSlot;rosefen?:RosefenSlot};
+type VisibleProp={row:ThemedWorldProp;point:RenderPoint;group:string;triangles:number;ald?:AldSlot;harbor?:number;harborNet?:number;rosefen?:RosefenSlot};
 type Batch={entity:pc.Entity;mesh:pc.Mesh;instance:pc.MeshInstance;capacity:number;data:Float32Array;buffer:pc.VertexBuffer;rows:readonly VisibleProp[]};
 const CELL=elevationToRenderY(16),UNIT=elevationToRenderY(1),ATLAS_BASE_BYTES=24576;
 const order=(a:string,b:string)=>a<b?-1:a>b?1:0;
@@ -40,7 +43,7 @@ function fungalScale(row:ThemedWorldProp):readonly[number,number]{
 }
 function sameRow(a:VisibleProp,b:VisibleProp){
  const x=a.row,y=b.row;
- if(a.ald?.serial!==b.ald?.serial||a.rosefen?.serial!==b.rosefen?.serial)return false;
+ if(a.harborNet!==b.harborNet||a.harbor!==b.harbor||a.ald?.serial!==b.ald?.serial||a.rosefen?.serial!==b.rosefen?.serial)return false;
  return x===y||(x.id===y.id&&x.x===y.x&&x.y===y.y&&x.z===y.z&&x.yaw===y.yaw&&x.scale===y.scale&&x.heightScale===y.heightScale&&themedMineLightTier(x)===themedMineLightTier(y)&&x.residenceLight?.enabled===y.residenceLight?.enabled);
 }
 /** The caller passes only the active game's authoritative, current sources.
@@ -54,7 +57,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  const mineMaterials=new Map<number,pc.StandardMaterial>();
  let luminousCapMaterial:pc.StandardMaterial|undefined;
  let pendantMaterial:pc.StandardMaterial|undefined,pendantLight:pc.Entity|undefined,pendantId:string|undefined;
- const fungalLights:pc.Entity[]=[];let fungalLightIds:string[]=[],fungalCandidates:readonly ForestFungalWorldLight[]=[];
+ const fungalLights:pc.Entity[]=[];let fungalLightIds:string[]=[],fungalCandidates:readonly CaveFungalWorldLight[]=[];
  let groundLights=EMPTY_FUNGAL_GROUND,groundKey="";
  let sources=new Map<string,ThemedWorldSource>(),active=new Set<string>(),nextOwned=0,duplicates=0;
  const buckets=new Map<number,Map<number,VisibleProp[]>>(),groups=new Map<string,Batch>();
@@ -67,7 +70,9 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   error=>{console.warn("Orchard detail art unavailable",error);});
  const aldArt=createDeferredAldOriginalArt(()=>{if(!disposed)deferred=true;},error=>{console.warn("Ald gallery original art unavailable",error);},undefined,emitter=>(Object.keys(ALD_ART_RECIPES) as AldArtKind[]).every(kind=>themedArtGeometry({family:"ald-gallery",kind,variant:0},undefined,emitter)?.triangles===ALD_ART_RECIPES[kind].triangles));
 
- const rosefenArt=createDeferredRosefenArt(()=>{if(!disposed)deferred=true;},error=>{console.warn("Rosefen shrine art unavailable",error);},undefined,emitter=>themedArtGeometry(ROSEFEN_ART,undefined,undefined,emitter)?.triangles===ROSEFEN_TRIANGLES);
+ const harborArt=createDeferredHarborArt(()=>{if(!disposed)deferred=true;},error=>console.warn("Harbor original art unavailable",error),emitter=>themedArtGeometry(HARBOR_ART,undefined,undefined,emitter)?.triangles===HARBOR_ART_TRIANGLES);
+ const harborNetArt=createDeferredHarborArt(()=>{if(!disposed)deferred=true;},error=>console.warn("Harbor net art unavailable",error),emitter=>themedArtGeometry(HARBOR_NET_ART,undefined,undefined,emitter)?.triangles===HARBOR_NET_TRIANGLES,()=>import("./harbor-net-art-body.ts"));
+ const rosefenArt=createDeferredRosefenArt(()=>{if(!disposed)deferred=true;},error=>{console.warn("Rosefen shrine art unavailable",error);},undefined,emitter=>themedArtGeometry(ROSEFEN_ART,undefined,undefined,undefined,emitter)?.triangles===ROSEFEN_TRIANGLES);
  function index(){
   const ids=new Set<string>();buckets.clear();duplicates=0;
   for(const source of [...sources.values()].sort((a,b)=>b.serial-a.serial||order(a.id,b.id))){
@@ -83,7 +88,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
     const x=Math.floor(point.x/CELL),z=Math.floor(point.z/CELL);
     let byX=buckets.get(z);if(!byX){byX=new Map();buckets.set(z,byX);}
     let rows=byX.get(x);if(!rows){rows=[];byX.set(x,rows);}
-    rows.push({point,row,group,triangles,ald,rosefen:rosefenStockSlot(source,row)});
+    rows.push({point,row,group,triangles,ald,harbor:harborArtSlot(source,row),harborNet:harborNetSlot(source,row),rosefen:rosefenStockSlot(source,row)});
    }
   }
   nextOwned=ids.size;
@@ -97,7 +102,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   batch.instance.setInstancing(batch.buffer,false);previous.destroy();
  }
  function make(first:VisibleProp){
-  const geometry=themedArtGeometry(first.row.art,orchardArt.emitter,aldArt.emitter,rosefenArt.emitter);
+  const geometry=themedArtGeometry(first.row.art,orchardArt.emitter,aldArt.emitter,first.row.art.family==="harbor"&&first.row.art.kind==="net-mending-stand"?harborNetArt.emitter:harborArt.emitter,rosefenArt.emitter);
   if(!geometry)throw new Error("Missing admitted themed mesh "+first.group);
   const mesh=new pc.Mesh(device);
   mesh.setPositions(geometry.positions);mesh.setNormals(geometry.normals);
@@ -189,8 +194,20 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    const request=(old?0:p.triangles*3*36+(surface?0:ATLAS_BASE_BYTES*2))+128;
    if(!uploadAvailable||!admit(request))return false;aldReserved.add(p.group);return true;
   });
+  let harborReserved=false;
+  const harbor=selectHarborCandidates(ald.rows,quality,active,harborArt,p=>({...p,row:{...p.row,art:HARBOR_ART},group:HARBOR_ART_GROUP,triangles:HARBOR_ART_TRIANGLES}),p=>{
+   const old=groups.get(p.group);if(old&&!moved&&old.rows.length===1&&sameRow(p,old.rows[0]))return true;
+   const request=(old?0:p.triangles*3*36+(surface?0:ATLAS_BASE_BYTES*2))+128;
+   if(!uploadAvailable||!admit(request))return false;harborReserved=true;return true;
+  });
+  let harborNetReserved=false;
+  const harborNet=selectHarborCandidates(harbor.rows,quality,active,harborNetArt,p=>({...p,row:{...p.row,art:HARBOR_NET_ART},group:HARBOR_NET_GROUP,triangles:HARBOR_NET_TRIANGLES}),p=>{
+   const old=groups.get(p.group);if(old&&!moved&&old.rows.length===1&&sameRow(p,old.rows[0]))return true;
+   const request=(old?0:p.triangles*3*36+(surface?0:ATLAS_BASE_BYTES*2))+128;
+   if(!uploadAvailable||!admit(request))return false;harborNetReserved=true;return true;
+  },p=>p.harborNet!==undefined);
   const rosefenReserved=new Set<string>();
-  const rosefen=selectRosefenOriginal(ald.rows,quality,active,rosefenArt,p=>({...p,row:{...p.row,art:ROSEFEN_ART},group:ROSEFEN_GROUP,triangles:ROSEFEN_TRIANGLES}),p=>{
+  const rosefen=selectRosefenOriginal(harborNet.rows,quality,active,rosefenArt,p=>({...p,row:{...p.row,art:ROSEFEN_ART},group:ROSEFEN_GROUP,triangles:ROSEFEN_TRIANGLES}),p=>{
    const old=groups.get(p.group);if(old&&!moved&&old.rows.length===1&&sameRow(p,old.rows[0]))return true;
    const request=(old?0:p.triangles*3*36+(surface?0:ATLAS_BASE_BYTES*2))+128;
    if(!uploadAvailable||!admit(request))return false;rosefenReserved.add(p.group);return true;
@@ -215,7 +232,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    return false;
   });
   const wanted=new Map<string,VisibleProp[]>();
-  deferred=marshRetry||ald.retry||rosefen.retry;
+  deferred=marshRetry||ald.retry||harbor.retry||harborNet.retry||rosefen.retry;
   for(const p of selected){
    let list=wanted.get(p.group);if(!list){list=[];wanted.set(p.group,list);}
    list.push(p);
@@ -227,7 +244,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    rows.sort((a,b)=>order(a.row.id,b.row.id));
    if(old&&!moved&&old.rows.length===rows.length&&rows.every((p,i)=>sameRow(p,old!.rows[i])))continue;
    const request=(old?0:rows[0].triangles*3*36+(surface?0:ATLAS_BASE_BYTES*2))+rows.length*128;
-   if(!(key===marshKey&&marshReserved)&&!aldReserved.has(key)&&!rosefenReserved.has(key)&&!admit(request)){
+   if(!(key===marshKey&&marshReserved)&&!aldReserved.has(key)&&!(key===HARBOR_ART_GROUP&&harborReserved)&&!(key===HARBOR_NET_GROUP&&harborNetReserved)&&!rosefenReserved.has(key)&&!admit(request)){
     deferred=true;
     // A moved root cannot display old transforms, and withdrawn IDs must
     // disappear even when this frame has no upload slot.
@@ -262,7 +279,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    pendantLight.light!.outerConeAngle=l.outerConeDeg;pendantLight.light!.innerConeAngle=l.outerConeDeg*.82;
    pendantLight.light!.color=new pc.Color(...l.color);pendantLight.enabled=true;pendantId=lamp.id;
   }else{if(pendantLight)pendantLight.enabled=false;pendantId=undefined;}
-  const lights=activeForestFungalLights(fungalCandidates,active,l=>{const p=frame.sourceToRender(l.x,l.z,l.y);return Math.hypot(p.x-at.x,p.z-at.z)/UNIT;});
+  const lights=activeNativeFungalLights(fungalCandidates,active,l=>{const p=frame.sourceToRender(l.x,l.z,l.y);return Math.hypot(p.x-at.x,p.z-at.z)/UNIT;});
   for(let i=0;i<lights.length;i++){
    const l=lights[i];let e=fungalLights[i];
    if(!e){e=new pc.Entity("Shared fungal light",app);e.addComponent("light",{type:"omni",castShadows:false,layers:[pc.LAYERID_WORLD],range:elevationToRenderY(l.rangeM)});root.addChild(e);fungalLights[i]=e;}
@@ -273,6 +290,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    const key=lights.map(l=>l.id+":"+l.x+":"+l.y+":"+l.z+":"+l.color.join(",")).join("|")+":"+frame.stats.rebases;
    if(key!==groundKey){groundKey=key;
     groundLights=lights.length?lights.flatMap((l,i):FungalGroundSource[]=>{
+     if(l.domain!=="forest")return []; // Outdoor terrain shader never receives cave light.
      const e=fungalLights[i];if(!e?.enabled||!e.light?.enabled||!active.has(l.propId))return [];
      const p=e.getPosition();return [{id:l.id,x:l.x,z:l.z,world:[p.x,p.y,p.z],color:l.color,rangeM:l.rangeM,intensity:l.intensity}];
     }):EMPTY_FUNGAL_GROUND;
@@ -280,7 +298,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   }
  }
  function dispose(){
-  if(disposed)return;disposed=true;orchardArt.dispose();aldArt.dispose();rosefenArt.dispose();app.off("destroy",dispose);
+  if(disposed)return;disposed=true;orchardArt.dispose();aldArt.dispose();harborArt.dispose();harborNetArt.dispose();rosefenArt.dispose();app.off("destroy",dispose);
   for(const [key,b] of groups)release(key,b);
   root.destroy();luminousCapMaterial?.destroy();pendantMaterial?.destroy();for(const m of mineMaterials.values())m.destroy();mineMaterials.clear();surface?.dispose();surface=undefined;
   dimensions.clear();sources.clear();active.clear();stats.clear();buckets.clear();nextOwned=0;

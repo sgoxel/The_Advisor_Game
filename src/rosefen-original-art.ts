@@ -1,17 +1,37 @@
+import type {PoiDressingStreamReceipt} from "./poi-dressing-native-adapter.ts";
 import type {OrchardBuilder} from "./orchard-art-metadata.ts";
 import type {ThemedWorldProp,ThemedWorldSource} from "./themed-world-scene.ts";
 import {selectThemedRenderProps,type ThemedRenderCandidate,type ThemedPropQuality} from "./themed-render-budget.ts";
-export const ROSEFEN_SOURCE="exterior/ADVISOR-0126-ALDERWICK/PLANET/v5/F4/L21/1298950/1272350/PATCH";
-export const ROSEFEN_DISH_ID=JSON.stringify(["ADVISOR-0126-ALDERWICK/v4/CONT/1/COUNTRY/2/SITE/1","poi-themed-dressing-v1","support/landmark/10/exposed-top/2"]);
 export const ROSEFEN_ART={family:"rosefen-shrine",kind:"glazed-bronze-collar-incense-dish",variant:0} as const;
 export type RosefenArtKey=typeof ROSEFEN_ART;
 export const ROSEFEN_GROUP="rosefen-shrine/glazed-bronze-collar-incense-dish/0";
 export const ROSEFEN_SIZE=[.24,.13,.23] as const,ROSEFEN_TRIANGLES=144,ROSEFEN_RADIUS=12;
 export type RosefenEmitter=(builder:OrchardBuilder)=>void;
 export type RosefenSlot=Readonly<{serial:number}>;
+export type NativeShrineOffering=Readonly<{id:string;owner:string;sourceId:string;serial:number;x:number;y:number;z:number;yaw:number}>;
+function supportedOfferingID(id:string,owner:string){
+ let identity:unknown;try{identity=JSON.parse(id);}catch{return false;}
+ return Array.isArray(identity)&&identity.length===3&&identity[0]===owner&&identity[1]==="poi-themed-dressing-v1"&&
+  typeof identity[2]==="string"&&/^support\/landmark\/\d+\/exposed-top\/[0-3]$/.test(identity[2])&&
+  JSON.stringify(identity)===id;
+}
+/** The native adapter emits only an authored, collision-checked plinth support.
+ * Its stream ID retains the canonical owner and support key. Preserve this
+ * receipt when projecting the currently installed tile into presentation;
+ * never infer a support from the camera, a named shrine or model art alone. */
+export function nativePoiRenderProp(r:PoiDressingStreamReceipt,seed:string,tileKey:string,serial:number):ThemedWorldProp{
+ const base={id:r.id,art:{family:"poi" as const,kind:r.model,variant:r.variant},x:r.x,y:r.y,z:r.z,yaw:r.yaw};
+ if(r.theme!=="poi-shrine"||r.model!=="votive-incense-dish"||r.variant!==1||
+  !/^[A-Za-z0-9-]{1,96}$/.test(seed)||!tileKey.startsWith(seed+"/PLANET/")||!r.owner.startsWith(seed+"/")||
+  !Number.isSafeInteger(serial)||serial<=0||![r.x,r.y,r.z,r.yaw].every(Number.isFinite))return base;
+ if(!supportedOfferingID(r.id,r.owner))return base;
+ return {...base,shrineOffering:{id:r.id,owner:r.owner,sourceId:"exterior/"+tileKey,serial,x:r.x,y:r.y,z:r.z,yaw:r.yaw}};
+}
 export function rosefenStockSlot(source:Pick<ThemedWorldSource,"id"|"serial">,row:ThemedWorldProp):RosefenSlot|undefined{
- if(source.id===ROSEFEN_SOURCE&&Number.isSafeInteger(source.serial)&&source.serial>0&&row.id===ROSEFEN_DISH_ID&&
-  row.art.family==="poi"&&row.art.kind==="votive-incense-dish"&&row.art.variant===1&&
+ const native=row.shrineOffering;
+ if(native&&source.id===native.sourceId&&Number.isSafeInteger(source.serial)&&source.serial>0&&native.serial===source.serial&&
+  row.id===native.id&&supportedOfferingID(native.id,native.owner)&&source.id.startsWith("exterior/"+native.owner.split("/")[0]+"/PLANET/")&&
+  row.x===native.x&&row.y===native.y&&row.z===native.z&&row.yaw===native.yaw&&row.art.family==="poi"&&row.art.kind==="votive-incense-dish"&&row.art.variant===1&&
   [row.x,row.y,row.z,row.yaw].every(Number.isFinite)&&!row.residenceLight&&!row.scale&&!row.heightScale)return {serial:source.serial};
 }
 type State="idle"|"loading"|"ready"|"failed"|"disposed";

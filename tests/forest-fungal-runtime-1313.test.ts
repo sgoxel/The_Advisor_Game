@@ -1,3 +1,4 @@
+import {activeNativeFungalLights} from "../src/cave-fungal-runtime.ts";
 import {marshReleaseOwner,fungalForestReleaseOwner} from "../src/forest-biome-release.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -50,6 +51,8 @@ test("native forest worker candidates and real refined ground, visible true trun
  }
  assert(dark>=4&&wet>=1&&vines>=2,"expected both dark and native wet forest art");
  assert(activeForestFungalLights(lights,ids,()=>1).length<=3);
+ assert.deepEqual(activeNativeFungalLights(lights,ids,()=>1),activeForestFungalLights(lights,ids,()=>1));
+ assert.equal(activeNativeFungalLights(lights,new Set(),()=>1).length,0);
  assert.equal(activeForestFungalLights(lights,new Set(),()=>1).length,0);assert.equal(activeForestFungalLights(lights,ids,()=>20).length,0);
  t.diagnostic(JSON.stringify({dark,wet,vines,lights:lights.length,diagnostics}));
 });
