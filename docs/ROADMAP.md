@@ -496,6 +496,10 @@ Candidate: the actual Lake House night room had an enabled 2.41 m ceiling lamp a
 
 #### [WP-S010-005-073 — Remove native residence doorway trim depth conflicts](https://github.com/sgoxel/The_Advisor_Game/issues/1414)
 
+#### [WP-S010-005-074 — Add bounded window-directed furniture shadows indoors](https://github.com/sgoxel/The_Advisor_Game/issues/1442)
+
+Use only admitted near indoor furniture with actual floor support and current native room/SEED ownership. Subtle contact shadow under diffuse window light; actual directional shadow where a window admits the direct ray. Keep room and object state, collision, mobile limits and lighting intact. Exact owner screenshot and criteria in #1442.
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior
