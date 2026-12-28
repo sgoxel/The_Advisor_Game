@@ -6,6 +6,9 @@ import type {buildResidenceTileShell} from "./residence-tile-shell.ts";
 import {residenceDressingRooms,type ResidenceDressingStreamRoom} from "./residence-dressing-stream.ts";
 import {buildWindowWallFaces,residenceWindowPlan,stockUpperLeftResidenceWindowPlan,type ResidenceWindow} from "./residence-window-plan.ts";
 import {planNativeChateau,nativeChateauSource,chateauRuntimeShell} from "./chateau-native-plan.ts";
+import {planNativeKeepInterior,nativeKeepInteriorSource} from "./keep-native-plan.ts";
+import {buildResidenceEntryPlan} from "./residence-entry-plan.ts";
+import {planResidencePrewarmShell} from "./residence-tile-shell.ts";
 import {featuresFor,type Tile} from "./world.ts";
 import type {ThemedWorldSource,ThemedWorldProp} from "./themed-world-scene.ts";
 type Packet=NonNullable<ReturnType<typeof buildResidenceTileShell>>;
@@ -89,14 +92,65 @@ export function nativeChateauSkyPanes(draw:Readonly<{plan:Packet["shell"];floorY
  }
  return out.sort((a,b)=>a.side-b.side||a.id.localeCompare(b.id)).slice(0,WINDOW_SKY_MAX_APERTURES);
 }
+/** Generic native keep: real rear/side glazing only. Front turrets and the
+ * inter-storey stair apertures are not certified direct-sun paths. This uses
+ * the existing bounded diffuse shader, never a new caster or render pass. */
+export function nativeKeepSkyPanes(draw:Readonly<{plan:Packet["shell"];placement:Packet["placement"];floorYM:number}>,source:ResidenceInteriorSource,room:ResidenceDressingStreamRoom,roof:number,proof:ChateauSkyOwner|undefined):readonly NativeSkyPane[]{
+ const range=source.closedLeafDetailRange;
+ if(!proof?.glassVisible||!Number.isSafeInteger(proof.serial)||proof.serial<1||proof.serial!==proof.drawSerial||
+  !source.keepInteriorPilot||source.ownerId||source.chateauInteriorPilot||!source.hasWindowOpenings||!range||
+  !range.every(Number.isSafeInteger)||range[0]<0||range[1]-range[0]!==30||proof.tile.size!==2||
+  draw.plan.storeys!==3||!Number.isSafeInteger(room.storey)||room.storey<0||room.storey>=3||
+  room.key!==source.interiorId+"/FLOOR/"+room.storey+"/OPEN-HALL")return [];
+ const f=featuresFor(proof.tile).find(q=>q.code===source.interiorId),plan=f&&planNativeKeepInterior(proof.seed,proof.tile,f),canonical=plan&&f&&nativeKeepInteriorSource(plan,f);
+ if(!plan?.projected||!canonical||Object.entries(canonical).some(([k,v])=>source[k as keyof ResidenceInteriorSource]!==v))return [];
+ const entry=buildResidenceEntryPlan(proof.seed,source),shell=entry&&planResidencePrewarmShell(proof.tile,proof.seed,source,entry);
+ if(!shell||draw.plan.portalKey!==shell.portalKey||draw.placement.portalKey!==shell.portalKey||
+  draw.plan.slabThicknessM!==shell.slabThicknessM||draw.plan.ceiling.yM!==shell.ceiling.yM||draw.plan.floors.length!==shell.floors.length||
+  draw.plan.floors.some((v,i)=>v.level!==shell.floors[i].level||v.yM!==shell.floors[i].yM||JSON.stringify(v.panels)!==JSON.stringify(shell.floors[i].panels)))return [];
+ const expected=residenceDressingRooms({shell},source.interiorId).find(q=>q.key===room.key);
+ if(!expected||expected.storey!==room.storey||expected.floorYM!==room.floorYM||expected.rect.some((v,i)=>v!==room.rect[i])||
+  roof!==(shell.floors[room.storey+1]?.yM!==undefined?shell.floors[room.storey+1].yM-shell.slabThicknessM:shell.ceiling.yM))return [];
+ const [l,n,r,b]=room.rect,dy=source.centreY-draw.floorYM,t=plan.wallThicknessM,out:NativeSkyPane[]=[];
+ if(!Number.isFinite(dy)||plan.glass.length!==plan.windows.length)return [];
+ for(const [i,p] of plan.windows.entries()){
+  if(p.storey!==room.storey||p.side===0)continue;
+  const g=plan.glass[i];
+  // Conservative: never use glazing whose pane intersects an opaque turret,
+  // or lies outside the actual retained hall. Verify world -> current draw
+  // placement rather than assuming the projected door is centered.
+  if(plan.turrets.some(q=>g[3]>q[0]&&g[0]<q[3]&&g[4]>q[1]&&g[1]<q[4]&&g[5]>q[2]&&g[2]<q[5]))continue;
+  const corners=[g[0],g[3]].flatMap(x=>[g[2],g[5]].flatMap(z=>[g[1],g[4]].map(y=>{
+   const local=draw.placement.fromWorld(plan.toWorld(x,z,y));
+   if(Math.abs(local.acrossM-(x-plan.projected!.across))>.002||Math.abs(local.inwardM-z)>.002||Math.abs(local.aboveFloorM-(y+dy))>.002)return undefined;
+   return local;
+  })));
+  if(corners.some(q=>!q))continue;
+  const x0=Math.min(...corners.map(q=>q!.acrossM)),x1=Math.max(...corners.map(q=>q!.acrossM)),
+   z0=Math.min(...corners.map(q=>q!.inwardM)),z1=Math.max(...corners.map(q=>q!.inwardM)),
+   y0=Math.min(...corners.map(q=>q!.aboveFloorM)),y1=Math.max(...corners.map(q=>q!.aboveFloorM));
+  if(![x0,x1,z0,z1,y0,y1].every(Number.isFinite)||y0<room.floorYM+.02||y1>roof-.02)continue;
+  const x=(x0+x1)/2,z=(z0+z1)/2,side=p.side===1||p.side===3,face=p.side===1?r:p.side===3?l:b;
+  // Native keep box producer insets glass by t/2 from the outside edge,
+  // then extends .018m inward; actual center is t/2-.009 outside the face.
+  const outer=side?x:z,delta=p.side===3?face-outer:outer-face;
+  if(Math.abs(delta-(t*.5-.009))>.002)continue;
+  if(side?(z0<Math.max(n,3.2)+.015||z1>b-.015):(x0<l+.015||x1>r-.015))continue;
+  const width=side?z1-z0:x1-x0,height=y1-y0,area=(width-.09)*(height-.09);if(area<=.08)continue;
+  out.push({id:source.interiorId+"/FLOOR/"+p.storey+"/PANE/"+i,side:p.side as ResidenceWindow["side"],center:[side?face:x,(y0+y1)/2,side?z:face],area,width,height,thickness:t});
+ }
+ const cx=(l+r)/2,cz=(n+b)/2;
+ out.sort((a,b)=>Math.hypot(a.center[0]-cx,a.center[2]-cz)-Math.hypot(b.center[0]-cx,b.center[2]-cz)||a.id.localeCompare(b.id));
+ const first=out[0],second=first&&(out.find(p=>p.side!==first.side)??out[1]);return first?(second?[first,second]:[first]):[];
+}
 export function residenceWindowSky(draw:Readonly<{plan:Packet["shell"];placement:Packet["placement"];floorYM:number}>,source:ResidenceInteriorSource,roomKey:string|undefined,frame:LocalRenderFrame,daylight:number,sky:V,active:boolean,chateau?:ChateauSkyOwner):ResidenceWindowSky|undefined{
  if(!active||!roomKey||!Number.isFinite(daylight)||daylight<=0||sky.some(v=>!Number.isFinite(v)||v<0||v>1))return;
  const room=residenceDressingRooms({shell:draw.plan},source.interiorId).find(r=>r.key===roomKey);if(!room)return;
  const [l,n,r,f]=room.rect,upper=draw.plan.floors[room.storey+1],roof=upper?upper.yM-draw.plan.slabThicknessM:draw.plan.ceiling.yM;
- const panes=source.chateauInteriorPilot?nativeChateauSkyPanes(draw,source,room,roof,chateau):nativeWindowSkyPanes(source,room,roof,draw.floorYM);if(!panes.length)return;
+ const panes=source.keepInteriorPilot?nativeKeepSkyPanes(draw,source,room,roof,chateau):source.chateauInteriorPilot?nativeChateauSkyPanes(draw,source,room,roof,chateau):nativeWindowSkyPanes(source,room,roof,draw.floorYM);if(!panes.length)return;
  const a=(l+r)/2,b=(n+f)/2,y=(roof+room.floorYM)/2,project=(x:number,z:number,h:number)=>{const q=draw.placement.toWorld(x,z,h);return frame.sourceToRender(q.x,q.z,q.y);};
  const o=project(a,b,y),X=project(a+1,b,y),Z=project(a,b+1,y),ax=X.x-o.x,az=X.z-o.z,bx=Z.x-o.x,bz=Z.z-o.z,d=ax*bz-az*bx;
- const half:V=[(r-l)/2,(roof-room.floorYM)/2,(f-n)/2];if(!Number.isFinite(d)||Math.abs(d)<1e-12||half.some(v=>!Number.isFinite(v)||v<=0||v>5))return;
+ const half:V=[(r-l)/2,(roof-room.floorYM)/2,(f-n)/2];if(!Number.isFinite(d)||Math.abs(d)<1e-12||half.some((v,i)=>!Number.isFinite(v)||v<=0||v>(source.keepInteriorPilot?[7.051,1.57,6.276][i]:5)))return;
  const k=.48*Math.min(1,daylight); // Bounded diffuse sky proxy; never a direct beam.
  // Explicit installed native draw stamp is necessary for CPU direct admission;
  // diffuse-only callers without it retain exactly their prior shader values.
@@ -105,7 +159,7 @@ export function residenceWindowSky(draw:Readonly<{plan:Packet["shell"];placement
  // for a direct ray; château panes already include their native door shift.
  const centre=draw.placement.fromWorld({x:source.centreX,z:source.centreZ,y:source.centreY});
  const shiftX=source.chateauInteriorPilot?0:centre.acrossM,shiftZ=source.chateauInteriorPilot?0:centre.inwardM-source.halfDepthM;
- const authority=Number.isFinite(shiftX+shiftZ)&&Math.abs(shiftX)<=.031&&Math.abs(shiftZ)<=.031&&chateau&&chateau.glassVisible&&chateau.serial===chateau.drawSerial&&Number.isSafeInteger(chateau.serial)&&chateau.serial>0&&source.interiorId.startsWith(chateau.seed+"/")&&chateau.tile.key.startsWith(chateau.seed+"/PLANET/")&&chateau.tile.size===2?
+ const authority=!source.keepInteriorPilot&&Number.isFinite(shiftX+shiftZ)&&Math.abs(shiftX)<=.031&&Math.abs(shiftZ)<=.031&&chateau&&chateau.glassVisible&&chateau.serial===chateau.drawSerial&&Number.isSafeInteger(chateau.serial)&&chateau.serial>0&&source.interiorId.startsWith(chateau.seed+"/")&&chateau.tile.key.startsWith(chateau.seed+"/PLANET/")&&chateau.tile.size===2?
   {tileKey:chateau.tile.key,serial:chateau.serial}:undefined;
  return {owner:source.interiorId,room:room.key,origin:[o.x,o.y,o.z],across:[bz/d,0,-bx/d],inward:[-az/d,0,ax/d],half,
   panes:panes.map(p=>[p.center[0]-a,p.center[1]-y,p.center[2]-b,p.area]),ids:panes.map(p=>p.id),gain:[sky[0]*k,sky[1]*k,sky[2]*k],
