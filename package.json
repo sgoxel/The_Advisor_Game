@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test:enclosed:1451": "node --experimental-strip-types --test tests/enclosed-contact-cues-1451.test.ts tests/enclosed-light-tone-1451.test.ts tests/interior-material-role-1451.test.ts tests/underground-ash-contact-cues-1451.test.ts tests/underground-contact-cues-1451.test.ts tests/residence-directional-caster-budget-1442.test.ts tests/residence-window-contact-shadow-1442.test.ts tests/residence-window-direct-shadow-1442.test.ts",
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && npm run dialogue-map && node tools/build-with-rabbit-native.mjs",
     "dialogue-map": "node --experimental-strip-types tools/dialogue-map.mjs",

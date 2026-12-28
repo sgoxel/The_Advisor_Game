@@ -87,6 +87,8 @@ import {createKeepFloorDressing} from "./keep-floor-dressing.ts";
 import {applyResidenceWindowSky,residenceWindowSky,chateauInstalledGlassVisible,type ResidenceWindowSky} from "./residence-window-skylight.ts";
 import {applyWindowContact,windowContactShadows,type WindowContactShadow} from "./residence-window-contact-shadow.ts";
 import {windowDirectShadowIds} from "./residence-window-direct-shadow.ts";
+import {createEnclosedContactScene} from "./enclosed-contact-cue-scene.ts";
+import {residenceContactPatches,type InteriorContactPatch} from "./enclosed-contact-cues.ts";
 import {applyResidenceBounce,installResidenceBounce,roomBounce,type RoomBounce} from "./residence-room-bounce.ts";
 import {createResidenceDressingStream,createResidenceRoomLightSession,residenceDressingRooms,residenceCirculationLightRooms} from "./residence-dressing-stream.ts";
 import {createResidenceRoomLightDeltas} from "./residence-room-light-delta.ts";
@@ -6847,7 +6849,9 @@ async function start() {
   let windowContactSlots:readonly WindowContactShadow[]=[],windowDirectionKey="",windowDirectionSource:ThemedWorldSource|undefined,windowDirectIds:readonly string[]=[]; let windowContactKey="",windowContactSource:ThemedWorldSource|undefined,windowContactReceipt:{owner:string;room:string;ids:readonly string[]}|undefined; let bounceKey="",propRoomBounce:RoomBounce|undefined,windowSkyKey="",propWindowSky:ResidenceWindowSky|undefined,bounceReceipt:{id:string;roomKey:string;owner:string}|undefined;
   let residenceSourceRoster:readonly ThemedWorldSource[]=[];
   let caveThemedSerial=0;
-  let cachedCaveThemed:{draw:CaveDraw;section:CavePacket["first"];id:string;source:ThemedWorldSource|undefined}|undefined;
+  let cachedCaveThemed:{draw:CaveDraw;section:CavePacket["first"];id:string;source:ThemedWorldSource|undefined;stamp:Parameters<CavePacket["contactCues"]>[2]}|undefined;
+  let contactScene:ReturnType<typeof createEnclosedContactScene>|undefined;
+  let contactCueSource:ThemedWorldSource|undefined,contactCueKey="",contactCueRows:readonly InteriorContactPatch[]=[];
   function verifiedOpenUndergroundSource(draw:ReturnType<typeof currentCaveDraw>){
     if(!draw?.open||draw.motion?.currentSide()!=="underground"||draw.contact!==draw.themedSection.contact){
       cachedCaveThemed=undefined;return;
@@ -6883,7 +6887,7 @@ async function start() {
     const routeLights=draw.routeFixtureDraw&&draw.shell?.enabled&&draw.mesh===draw.shell.render?.meshInstances[0]?.mesh?
       draw.packet.routeLights(section,stamp):[];
     const source:ThemedWorldSource|undefined=props.length||routeLights.length?{id:draw.target.kind+"/"+receipt.interiorId,serial:nativeSerial,props,fungalLights:fungal.lights,routeLights}:undefined;
-    cachedCaveThemed={draw,section,id,source};return source;
+    cachedCaveThemed={draw,section,id,source,stamp};return source;
   }
 
   function verifiedOpenResidenceSource(){
@@ -7163,6 +7167,31 @@ async function start() {
       windowDirectionKey=directionKey;windowDirectionSource=directSource;
       windowDirectIds=directSource&&propWindowSky&&towardSun&&house?.homeResidentPacket&&themedScene?windowDirectShadowIds(house.homeResidentPacket,directSource,directSource,propWindowSky,windowContactSlots,themedScene.residenceShadowRows(directSource),towardSun,true):[];
     }
+    // Cheap contact depth only for the currently admitted native enclosed props.
+    // Diffuse window-contact shadows already cover their IDs, so do not double darken them.
+    const cueLocal=viewer&&source&&themedScene&&projectionTransition<=.001?
+      (underground&&draw&&cachedCaveThemed?.source===source?draw.packet.local(viewer.pose.feet):
+       !underground&&house?.themed===source&&house.homeResidentPacket&&tile&&source.residenceLightRoom?
+       house.placement.fromWorld({...inspectionViewPoint(viewer.frame,viewer.pose),y:viewer.pose.feet.y}):undefined):undefined;
+    if(cueLocal&&source&&themedScene){
+      const excluded=new Set(windowContactSlots.map(s=>s.id));
+      const grid=(n:number)=>Math.floor(n*2),cueKey=[source.id,source.serial,source.residenceLightRoom??cachedCaveThemed?.id,
+        themedScene.residenceShadowRevision(),grid(cueLocal.acrossM),grid(cueLocal.inwardM),grid("aboveFloorM" in cueLocal?cueLocal.aboveFloorM:cueLocal.feetHeightM),[...excluded].sort().join(","),renderFrame.stats.rebases].join(":");
+      if(contactCueSource!==source||contactCueKey!==cueKey){
+        contactCueSource=source;contactCueKey=cueKey;const selected=themedScene.presentedIds();
+        contactCueRows=underground&&draw&&cachedCaveThemed?.source===source?
+          draw.packet.contactCues(WORLD_SEED,draw.themedSection,cachedCaveThemed.stamp,source,selected,draw.packet.local(viewer!.pose.feet),excluded):
+          !underground&&"aboveFloorM" in cueLocal&&house?.themed===source&&house.homeResidentPacket&&tile&&source.residenceLightRoom?
+          residenceContactPatches(house.homeResidentPacket,tile.tile,source,{owner:house.id,tileKey:house.key,serial:house.serial,open:true,roomKey:source.residenceLightRoom,presentedIds:selected,excludeIds:excluded},cueLocal):[];
+      }
+      if(contactCueRows.length&&!contactScene)contactScene=createEnclosedContactScene(app,flatRoot,bytes=>{
+        if(uploadsThisFrame>=streamingBudget.maxUploadsPerFrame)return false;
+        const m=terrainAdmissionEstimate();
+        if(!streamingMemoryReservationFits(m.cpuBytes,m.gpuBytes,bytes,streamingBudget))return false;
+        caveDidUpload();return true;
+      },delta=>{cachedGeometryBytes=Math.max(0,cachedGeometryBytes+delta);});
+      contactScene?.update(contactCueRows,renderFrame,contactCueKey);
+    }else{contactCueSource=undefined;contactCueKey="";contactCueRows=[];contactScene?.hide();}
     themedScene?.setResidenceDirectionalShadows(directSource,windowDirectIds);
     themedScene?.setResidencePropBounce(lamp||propWindowSky?source:undefined,propRoomBounce,propWindowSky);
   }
@@ -8310,7 +8339,7 @@ async function start() {
       seed: WORLD_SEED,
       ...(residenceLocalEvidence ? {forestFungalEvidence:()=>({activation:forestFungalActivation,presented:themedScene?.fungalPresented()??[],sources:exteriorThemedSources.flatMap(s=>s.props.filter(p=>p.art.family==="fungal")),lights:themedScene?.evidence().fungalLightIds??[]})}:{}),
       ...(residenceLocalEvidence ? {marshDriftwoodEvidence:()=>({activation:marshNativeActivation,presented:themedScene?.marshPresented()??[],sources:exteriorThemedSources.flatMap(s=>s.props.filter(p=>p.marshReplacement).map(p=>({id:p.id,x:p.x,z:p.z,receipt:p.marshReplacement,stock:p.art})))})}:{}),
-      ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:exteriorThemedSources.length,graphics:themedScene?.evidence()}),themedDressingEvidence:()=>({owners:[...residenceSourceRoster,...exteriorThemedSources].map(t=>t.id),graphics:themedScene?.evidence(),residenceBounce:bounceReceipt,residenceWindowContact:windowContactReceipt})}:{}),
+      ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:exteriorThemedSources.length,graphics:themedScene?.evidence()}),themedDressingEvidence:()=>({owners:[...residenceSourceRoster,...exteriorThemedSources].map(t=>t.id),graphics:themedScene?.evidence(),residenceBounce:bounceReceipt,residenceWindowContact:windowContactReceipt,enclosedContact:contactScene?.evidence()})}:{}),
       ...(residenceLocalEvidence ? { residencePrewarmEvidence: () => ({
         completed: residencePrewarmCompleted, last: lastResidencePrewarm ?? null,
         intentPending:Boolean(pendingResidenceDoor), roadPrepared:residenceDraw?.road!==undefined,

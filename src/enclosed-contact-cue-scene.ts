@@ -4,7 +4,7 @@ import {CONTACT_LIMIT,CONTACT_SECTORS,type InteriorContactPatch} from "./enclose
 /** One depth-tested, non-casting transparent mesh. Black alpha only attenuates
  * existing visible light; no sky, sun, extra lamp, scene-wide SSAO or readback.
  * The owner calls this only on an exact changed admitted contact receipt. */
-export function createEnclosedContactScene(app:pc.AppBase,root:pc.Entity,admit:(bytes:number)=>boolean){
+export function createEnclosedContactScene(app:pc.AppBase,root:pc.Entity,admit:(bytes:number)=>boolean,charge:(delta:number)=>void=()=>{}){
  const material=new pc.StandardMaterial();material.name="Native interior contact cues";
  material.diffuse.set(0,0,0);material.emissive.set(0,0,0);material.specular.set(0,0,0);
  material.useLighting=false;material.useSkybox=false;material.opacity=1;
@@ -28,12 +28,12 @@ export function createEnclosedContactScene(app:pc.AppBase,root:pc.Entity,admit:(
    for(const v of row.vertices){const p=frame.sourceToRender(v.x,v.z,v.y);positions.push(p.x,p.y,p.z);colors.push(0,0,0,Math.round(v.alpha*255));}
    indices.push(...row.indices.map(i=>i+k));
   }
-  if(!mesh){mesh=new pc.Mesh(app.graphicsDevice);}
+  if(!mesh){mesh=new pc.Mesh(app.graphicsDevice);charge(bytes);}
   mesh.setPositions(positions);mesh.setColors32(colors);mesh.setIndices(indices);mesh.update(pc.PRIMITIVE_TRIANGLES);
   if(!instance){instance=new pc.MeshInstance(mesh,material);entity.addComponent("render",{meshInstances:[instance],layers:[pc.LAYERID_WORLD],castShadows:false,receiveShadows:false});}
   signature=next;lastRows=rows;lastKey=receiptKey;lastEpoch=frame.stats.rebases;uploads++;active=rows.length;entity.enabled=true;
  }
- function dispose(){if(disposed)return;disposed=true;entity.destroy();mesh?.destroy();material.destroy();app.off("destroy",dispose);}
+ function dispose(){if(disposed)return;disposed=true;entity.destroy();if(mesh){mesh.destroy();charge(-bytes);}material.destroy();app.off("destroy",dispose);}
  app.once("destroy",dispose);
  return {update,hide,dispose,evidence:()=>({active,uploads,draws:entity.enabled?1:0,triangles:active*CONTACT_SECTORS*3,bytes:mesh?bytes:0})};
 }
