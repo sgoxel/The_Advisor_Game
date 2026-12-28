@@ -13,10 +13,10 @@ if(isMainThread){
 }else{
  const sample=workerData as typeof cases[number];(globalThis as {__ADVISOR_SEED__?:string}).__ADVISOR_SEED__=sample.seed;
  const [{featuresFor,finalSurfaceAt,WORLD_SEED},{inspectionTile,inspectionHalo},{inspectionEntryPlanAt,beginDoorInspection},
-  {planNativeKeepInterior,genericKeepDoorProjection,KEEP_PILOT},{certifiedChateauOwner},{buildResidenceTileShell},{buildResidenceWalkContact},
+  {planNativeKeepInterior,genericKeepDoorProjection,KEEP_PILOT},{certifiedChateauOwner},{buildResidenceTileShell,planResidencePrewarmShell},{buildResidenceWalkContact},
   {captureInspectionTileSource},{buildInspectionNativeIndex},{createInspectionNativeWorld},{inspectDoorMode},{LazySimulation},
-  {INSPECTION_BODY,stepInspection},{LocalRenderFrame},{CANONICAL_METRES_PER_SOURCE_UNIT:M},{createKeepFloorDressing},{retainResidenceLeaf,prepareExteriorLeaf},{sourceUnitsPerMetreAt,metresToSource}]=await Promise.all([
-   import("../src/world.ts"),import("../src/inspection-view.ts"),import("../src/inspection-entry-target.ts"),import("../src/keep-native-plan.ts"),import("../src/chateau-native-plan.ts"),import("../src/residence-tile-shell.ts"),import("../src/residence-walk-contact.ts"),import("../src/inspection-detail-cache.ts"),import("../src/inspection-native-index.ts"),import("../src/inspection-native-world.ts"),import("../src/debug-mode.ts"),import("../src/simulation.ts"),import("../src/inspection-locomotion.ts"),import("../src/render-frame.ts"),import("../src/planet.ts"),import("../src/keep-floor-dressing.ts"),import("../src/residence-detail-leaf.ts"),import("../src/physical-scale.ts")]);
+  {INSPECTION_BODY,stepInspection},{LocalRenderFrame},{CANONICAL_METRES_PER_SOURCE_UNIT:M},{createKeepFloorDressing},{retainResidenceLeaf,prepareExteriorLeaf},{sourceUnitsPerMetreAt,metresToSource},{buildResidenceEntryPlan}]=await Promise.all([
+   import("../src/world.ts"),import("../src/inspection-view.ts"),import("../src/inspection-entry-target.ts"),import("../src/keep-native-plan.ts"),import("../src/chateau-native-plan.ts"),import("../src/residence-tile-shell.ts"),import("../src/residence-walk-contact.ts"),import("../src/inspection-detail-cache.ts"),import("../src/inspection-native-index.ts"),import("../src/inspection-native-world.ts"),import("../src/debug-mode.ts"),import("../src/simulation.ts"),import("../src/inspection-locomotion.ts"),import("../src/render-frame.ts"),import("../src/planet.ts"),import("../src/keep-floor-dressing.ts"),import("../src/residence-detail-leaf.ts"),import("../src/physical-scale.ts"),import("../src/residence-entry-plan.ts")]);
  assert.equal(WORLD_SEED,sample.seed);const tile=inspectionTile(sample.x,sample.z)!,feature=featuresFor(tile).find(f=>f.kind==="keep"&&f.name===sample.name);assert(feature);
  assert(feature.code!==KEEP_PILOT.id&&!certifiedChateauOwner(feature.code));
  const generic=genericKeepDoorProjection(WORLD_SEED,feature);assert(generic);assert(!genericKeepDoorProjection(WORLD_SEED,{...feature,entranceX:feature.x,entranceZ:feature.z}));assert(!genericKeepDoorProjection(WORLD_SEED,{...feature,ownerId:feature.code+"/RESIDENT/0"}));assert(!genericKeepDoorProjection("OTHER-SEED",feature));
@@ -44,7 +44,14 @@ if(isMainThread){
  const seam=(b:number)=>{const p=project(keep.toWorld(doorX,b,0));return world.portalSurfacePoint(p.x,p.z)?.heightM;};const outsideY=seam(-.2),insideY=seam(.2);assert(outsideY!==undefined&&insideY!==undefined);
  const nativeExterior={tile,serial:1,sourceId:source.interiorId,geometry:leaf};
  assert(!buildResidenceTileShell(tile,WORLD_SEED,source,{outsideY,insideY}));assert(!buildResidenceTileShell(tile,WORLD_SEED,{...source,entranceAcrossM:doorX+.1},{outsideY,insideY},{nativeExterior}));
+ const descriptor=buildResidenceEntryPlan(WORLD_SEED,source);assert(descriptor);
+ const warm=planResidencePrewarmShell(tile,WORLD_SEED,source,descriptor);assert(warm?.storeys===3&&warm.stairs.length===2,"ordinary prewarm must admit the same native keep before final installation");
+ assert(!planResidencePrewarmShell(tile,WORLD_SEED,{...source,entranceAcrossM:doorX+.1},descriptor));
+ assert(!planResidencePrewarmShell(tile,WORLD_SEED,{...source,closedLeafDetailRange:undefined},descriptor));
+ assert(!planResidencePrewarmShell(tile,WORLD_SEED,{...source,closedLeafDetailRange:[-1,29]},descriptor));
+ assert(!planResidencePrewarmShell(tile,"OTHER-SEED",source,descriptor));
  const p=buildResidenceTileShell(tile,WORLD_SEED,source,{outsideY,insideY},{groundFloorRenderLiftM:.035,nativeExterior,requireNativeExterior:true});assert(p?.shell.storeys===3);
+ assert.deepEqual(warm,p.shell,"prewarm and actual native shell must be identical");
  const tf=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2),pivot=p.placement.toWorld(-p.placement.closedLeaf.widthM/2,.34,0);exterior=prepareExteriorLeaf(leaf,tf.sourceToRender(pivot.x,pivot.z,pivot.y),frame.patchTransform(tile));assert(exterior);
  const point=(a:number,b:number,y=0)=>project(p.placement.toWorld(a,b,y)),local=()=>p.placement.fromWorld({...frame.renderToSource(pose.feet.x/M,pose.feet.z/M),y:pose.feet.y});
  const move=(a:number,b:number,max=900)=>{const end=point(a,b),distance=()=>Math.hypot(pose.feet.x-end.x,pose.feet.z-end.z);for(let k=0;k<max&&distance()>.075;k++){pose=stepInspection({...pose,yaw:Math.atan2(end.x-pose.feet.x,pose.feet.z-end.z)},{forward:true,back:false,left:false,right:false},1/60,world);assert(pose.feet.y>=p.floor.floorY-.05);}for(let k=0;k<60&&!pose.grounded;k++)pose=stepInspection(pose,{forward:false,back:false,left:false,right:false},1/60,world);return distance();};
