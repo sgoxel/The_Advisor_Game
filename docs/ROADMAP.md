@@ -493,6 +493,10 @@ Proven-negative current residence occupancy skips redundant route reconstruction
 
 #### [WP-S010-005-073 — Remove native residence doorway trim depth conflicts](https://github.com/sgoxel/The_Advisor_Game/issues/1414)
 
+#### [WP-S010-005-075 — Seeded city wayfinding and public-building name signs](https://github.com/sgoxel/The_Advisor_Game/issues/1445)
+
+First slice: native public wall name plates; street-junction directions and open-market/awning-mounted signs require a distinct native route/support receipt. Global SEED names come from the existing canonical building identity.
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior
