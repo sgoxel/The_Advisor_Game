@@ -56,7 +56,7 @@ export function litSurfaceKind(rgb: readonly [number, number, number], ny: numbe
   // Recipe identity wins over heuristics; old untagged/metal geometry is unchanged.
   if (alpha === WORLD_SURFACE.wood || alpha === WORLD_SURFACE.doorWood) return SURFACE_KIND.wood;
   if (alpha === WORLD_SURFACE.plaster) return SURFACE_KIND.plaster;
-  if (alpha === WORLD_SURFACE.stone) return SURFACE_KIND.ashlar;
+  if (alpha === WORLD_SURFACE.stone || alpha === WORLD_SURFACE.interiorMasonry) return SURFACE_KIND.ashlar;
   if (alpha === WORLD_SURFACE.cloth) return SURFACE_KIND.cloth;
   if (alpha === WORLD_SURFACE.flagstone) return SURFACE_KIND.flagstone;
   if (alpha === WORLD_SURFACE.ceilingStone) return SURFACE_KIND.ceilingStone;
@@ -850,6 +850,7 @@ const WGSL_INDOOR_PATTERN=`
   }
 `;
 const GLSL_INDOOR_TAGS=`
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.interiorMasonry}.0) < 0.5) return 13.0;
   if (abs(tag * 255.0 - ${WORLD_SURFACE.flagstone}.0) < 0.5) return 23.0;
   if (abs(tag * 255.0 - ${WORLD_SURFACE.ceilingStone}.0) < 0.5) return 24.0;
   if (abs(tag * 255.0 - ${WORLD_SURFACE.ceilingPlaster}.0) < 0.5) return 25.0;
@@ -857,6 +858,7 @@ const GLSL_INDOOR_TAGS=`
   if (abs(tag * 255.0 - ${WORLD_SURFACE.floorPlank}.0) < 0.5) return 27.0;
 `;
 const WGSL_INDOOR_TAGS=`
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.interiorMasonry}.0) < 0.5) { return 13.0; }
   if (abs(tag * 255.0 - ${WORLD_SURFACE.flagstone}.0) < 0.5) { return 23.0; }
   if (abs(tag * 255.0 - ${WORLD_SURFACE.ceilingStone}.0) < 0.5) { return 24.0; }
   if (abs(tag * 255.0 - ${WORLD_SURFACE.ceilingPlaster}.0) < 0.5) { return 25.0; }

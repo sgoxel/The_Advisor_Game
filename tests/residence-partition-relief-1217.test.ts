@@ -11,7 +11,7 @@ if(isMainThread){
   const {surfaceDetailChunks}=await import("../src/surface-detail.ts");
   const hash=(s:unknown)=>createHash("sha256").update(JSON.stringify(s)).digest("hex");
   const lit=surfaceDetailChunks("lit"),terrain=surfaceDetailChunks("terrain");
-  assert.equal(hash(lit),"ddc9272014de9ab8a03527d6ed17f70f33d3b92fd6d6199614836c88314786e8");
+  assert.equal(hash(lit),"76db19bb04a1a2e55665272af02aa8e194f4f19995f1451b3cc8daeff0e722ca");
   assert.equal(hash(terrain),"5f416557876734da993287f5b60191f87e6e20bdb2ccab98019d8ab43b7dd0fd");
   assert.deepEqual(surfaceDetailChunks("terrain",true),terrain);
   const profile=surfaceDetailChunks("lit",true);

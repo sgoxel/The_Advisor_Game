@@ -48,6 +48,27 @@ if(isMainThread){
  const g=packet.mesh.geometry,flags=new Set(g.colors.filter((_,i)=>i%4===3)),triTag=(i:number)=>g.colors[g.indices[i]*4+3];
  assert(flags.has(WORLD_SURFACE.flagstone)&&flags.has(WORLD_SURFACE.ceilingStone)&&flags.has(WORLD_SURFACE.wood));
  assert(native.structures.colors.some((v,i)=>i%4===3&&v===WORLD_SURFACE.stone));
+ // Every tagged native worker face must be one exact inward wall quad of
+ // this owner, not its exterior/reveal/turret/window/roof.
+ const {nativeMasonryInteriorFaces}=await import("../src/native-masonry-faces.ts"),{CANONICAL_METRES_PER_SOURCE_UNIT:M,wrapSourceX}=await import("../src/planet.ts");
+ const ownerPlan=keep??chateau!;assert(ownerPlan);
+ const nativeFaces=ownerPlan.walls.flatMap(box=>nativeMasonryInteriorFaces(box,ownerPlan.wallThicknessM).map(face=>({box,face})));
+ const sg=native.structures,ox=tile.minX+tile.size/2,oz=tile.minZ+tile.size/2;
+ let insideWallVerts=0;
+ for(let v=0;v<sg.colors.length/4;v++)if(sg.colors[v*4+3]===WORLD_SURFACE.interiorMasonry){
+  insideWallVerts++;
+  const x=wrapSourceX(ox+sg.positions[v*3]-source.centreX)/source.unitsPerMetreX,z=(oz+sg.positions[v*3+2]-source.centreZ)/source.unitsPerMetreZ;
+  const a=x*source.cosYaw-z*source.sinYaw,n=source.halfDepthM-x*source.sinYaw-z*source.cosYaw,y=sg.positions[v*3+1]*M-source.centreY;
+  const nx=sg.normals[v*3]*source.unitsPerMetreX,nz=sg.normals[v*3+2]*source.unitsPerMetreZ,
+   normalAcross=nx*source.cosYaw-nz*source.sinYaw,normalIn=-nx*source.sinYaw-nz*source.cosYaw;
+  const eps=.004;
+  assert(Math.abs(sg.normals[v*3+1])<.001);
+  assert(nativeFaces.some(({box:[l,b,q,r,t,f],face})=>a>=l-eps&&a<=r+eps&&n>=q-eps&&n<=f+eps&&y>=b-eps&&y<=t+eps&&
+    (face===0?Math.abs(n-f)<eps&&normalIn>0:face===1?Math.abs(a-r)<eps&&normalAcross>0:face===2?Math.abs(n-q)<eps&&normalIn<0:Math.abs(a-l)<eps&&normalAcross<0)));
+ }
+ assert.equal(insideWallVerts,nativeFaces.length*6);
+ assert(insideWallVerts>0);
+
  assert(native.residenceGlass.colors.every((v,i)=>i%4!==3||v===255));
  for(const [i,j] of packet.mesh.supports)for(let n=i;n<j;n++)assert([WORLD_SURFACE.flagstone,WORLD_SURFACE.wood].includes(triTag(n) as 244|224));
  let roof=0;for(let i=0;i<g.indices.length;i+=3)if(triTag(i)===WORLD_SURFACE.ceilingStone&&g.normals[g.indices[i]*3+1]<-.99)roof+=1;

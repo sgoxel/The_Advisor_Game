@@ -4,7 +4,7 @@
 export const WORLD_METAL = Object.freeze({ iron: 64, brass: 128, none: 255 });
 /** Opaque native recipe identity tags. These are above the metal-tag interval
  * and below the untagged 255. Never put them on terrain/glow/foliage. */
-export const WORLD_SURFACE = Object.freeze({ wood: 224, doorWood: 228, plaster: 232, stone: 236, cloth: 240, floorPlank: 242, flagstone: 244, ceilingPlaster: 246, ceilingStone: 248, ceilingWood: 252 });
+export const WORLD_SURFACE = Object.freeze({ wood: 224, doorWood: 228, plaster: 232, stone: 236, cloth: 240, floorPlank: 242, flagstone: 244, ceilingPlaster: 246, ceilingStone: 248, interiorMasonry: 250, ceilingWood: 252 });
 export type WorldMaterialAlpha = (typeof WORLD_METAL)[keyof typeof WORLD_METAL] |
   (typeof WORLD_SURFACE)[keyof typeof WORLD_SURFACE];
 
