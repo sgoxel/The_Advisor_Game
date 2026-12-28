@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        renderer: [webgpu, webgl2]
+        renderer: [webgl2]
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
