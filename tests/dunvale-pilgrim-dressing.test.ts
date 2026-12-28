@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {WORLD_SEED} from "../src/config.ts";
+import {CANONICAL_METRES_PER_SOURCE_UNIT} from "../src/planet.ts";
 import type {Geometry,TileGeometry} from "../src/geometry-core.ts";
 import {MEDIEVAL_POI_DRESSING_ART as ART} from "../src/medieval-poi-dressing-art.ts";
 import {sourceUnitsPerMetreAt} from "../src/physical-scale.ts";
@@ -54,11 +55,24 @@ test("Dunvale native assembly reuses a certified low plinth in one duplicate gro
   }
   assert(Math.abs(base.y-ART["shrine-plinth"].heightM/2-surface.groundHeight)<1e-10);
   assert(Math.abs(raised.y-ART["votive-incense-dish"].heightM/2-surface.groundHeight-1.02)<1e-5);
+  assert.equal(raised.variant,1);
+  // Exact original tagged landmark box top, not underlying sloping ground.
+  const host=data.structures.positions.slice(300*3,330*3),axis=(j:number)=>Array.from(host).filter((_,i)=>i%3===j),
+    xs=axis(0),ys=axis(1),zs=axis(2);
+  const top=Math.max(...ys)*CANONICAL_METRES_PER_SOURCE_UNIT;
+  assert(Math.abs(top-(raised.y-.065))<1e-5);
+  const [W,D]=ART["votive-incense-dish"].footprintM,m=sourceUnitsPerMetreAt(input.site.z),c=Math.cos(raised.yaw),s=Math.sin(raised.yaw);
+  for(const x of [-W/2,0,W/2])for(const z of [-D/2,0,D/2]){
+    const X=raised.x-input.tile.minX-input.tile.size/2+(x*c+z*s)*m.x,Z=raised.z-input.tile.minZ-input.tile.size/2+(-x*s+z*c)*m.z;
+    assert(X>=Math.min(...xs)&&X<=Math.max(...xs)&&Z>=Math.min(...zs)&&Z<=Math.max(...zs),"full native plinth footprint");
+  }
+  t.diagnostic(JSON.stringify({raised,top,hostTopSlope:0}));
+
   assert(ART["shrine-plinth"].heightM<ART["marked-votive-stone"].heightM);
   for(const r of [base,raised]){
     const g=themedArtGeometry({family:"poi",kind:r.model,variant:r.variant});
     assert.ok(g&&g.uvs.some((u,i)=>i%2===0&&u>2/3));
-    assert.equal(g.triangles,r===base?64:276); // the replacement equals the old 64-triangle marker budget
+    assert.equal(g.triangles,r===base?64:144); // the replacement equals the old 64-triangle marker budget
     t.diagnostic(JSON.stringify({model:r.model,variant:r.variant,triangles:g.triangles,sizeM:g.sizeM}));
   }
 });

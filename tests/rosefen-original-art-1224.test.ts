@@ -64,9 +64,19 @@ test("#1393 actual seeded singleton tagged plinth and unchanged foot/size/stock 
  assert.deepEqual(planNativePoiDressing({...input,offeringSurfaceStart:topIndex}),owner.poiDressing);
  console.log("native offering",WORLD_SEED,reference.owner,reference.tile,r.id);
  const stock=themedArtGeometry(row.art),next=themedArtGeometry(ROSEFEN_ART,undefined,undefined,undefined,buildRosefenOriginalArt);
- assert(stock&&next);assert.equal(stock.triangles,276);assert.equal(next.triangles,144);assert.deepEqual(stock.sizeM,next.sizeM);
- assert(next.positions.every(v=>Math.abs(v)<=.500001));assert.equal(Math.min(...next.positions.filter((_,i)=>i%3===1)),-.5);
- assert(next.normals.every(Number.isFinite)&&next.uvs.every(Number.isFinite));
+ assert(stock&&next);
+ // #1224 revises only the normal V1 renderer: 276 -> 144 actual
+ // triangles. Preserve the original #1393 invariant that replacing the
+ // admitted stock slot with its existing alternate cannot cost more.
+ assert.equal(stock.triangles,144);assert.equal(next.triangles,ROSEFEN_TRIANGLES);
+ assert.equal(next.triangles,144);assert(next.triangles<=stock.triangles);
+ assert.deepEqual(stock.sizeM,ROSEFEN_SIZE);assert.deepEqual(next.sizeM,ROSEFEN_SIZE);
+ for(const g of [stock,next]){
+  assert(g.positions.every(v=>Number.isFinite(v)&&Math.abs(v)<=.500001));
+  assert.equal(Math.min(...g.positions.filter((_,i)=>i%3===1)),-.5);
+  assert(g.normals.every(Number.isFinite)&&g.uvs.every(Number.isFinite));
+ }
+ assert.deepEqual([...new Set(stock.uvs.filter((_,i)=>i%2===0).map(u=>Math.floor(u*3)))].sort(),[1,2]);
 });
 test("#1224 exact original bytes and bounded inert renderer",()=>{
  const bytes=readFileSync(new URL("../src/generated/rosefen-shrine/shrine-glazed-bronze-collar-incense-dish-144.json",import.meta.url));
@@ -80,7 +90,8 @@ test("#1224 near-only singleton deferred fetch, atomic stock fallback, no additi
  let loads=0,ready=0;
  const loader=createDeferredRosefenArt(()=>ready++,()=>{throw Error("unexpected failure");},async()=>{loads++;return {buildRosefenOriginalArt};});
  type Item={id:string;group:string;distanceM:number;triangles:number;rosefen?:{serial:number}};
- const stock:Item={id:ROSEFEN_DISH_ID,group:"poi/votive-incense-dish/1",distanceM:14,triangles:276,rosefen:{serial:7}};
+ const stock:Item={id:ROSEFEN_DISH_ID,group:"poi/votive-incense-dish/1",distanceM:14,triangles:themedArtGeometry({family:"poi",kind:"votive-incense-dish",variant:1})!.triangles,rosefen:{serial:7}};
+ assert.equal(stock.triangles,144);
  const peer:Item={id:"other",group:"poi/offering-vessel/1",distanceM:2,triangles:260},active=new Set<string>();
  const alternate=(r:Item)=>({...r,group:ROSEFEN_GROUP,triangles:ROSEFEN_TRIANGLES});
  const choose=(rows:Item[],allow=true)=>selectRosefenOriginal(rows,"low",active,loader,alternate,()=>allow);
@@ -92,6 +103,14 @@ test("#1224 near-only singleton deferred fetch, atomic stock fallback, no additi
  const visible=(r:readonly Item[])=>selectThemedRenderProps(r,"low",active).selected;
  assert.deepEqual(visible(next).map(r=>r.id),visible([near,peer]).map(r=>r.id));
  assert.equal(new Set(visible(next).map(r=>r.group)).size,new Set(visible([near,peer]).map(r=>r.group)).size);
+ // Near-only ornate 144-tri alternative still uses the native singleton
+ // including the exact 24k low cap: it is the same triangle count as
+ // revised stock and cannot displace an already selected unrelated item.
+ const crowded=Array.from({length:68},(_,i)=>({id:"stock-"+i,group:"stock",distanceM:1,triangles:350}));
+ crowded.push({id:"stock-last",group:"stock",distanceM:1,triangles:56});
+ const saturated=[...crowded,near];assert.equal(visible(saturated).length,70);
+ assert.deepEqual(choose(saturated).rows,[...crowded,alternate(near)]);
+
  const other={...peer,group:stock.group};assert.deepEqual(choose([near,other]).rows,[near,other],"a shared stock group cannot turn into additional draw");
  assert.deepEqual(choose([stock,peer]).rows,[stock,peer]);assert.deepEqual(choose([peer]).rows,[peer]);
  assert.deepEqual(selectRosefenOriginal([stock,peer],"low",active,loader,alternate,()=>false,()=>true),{rows:[alternate(stock),peer],retry:true},"existing alternate survives only until stock upload is possible");
