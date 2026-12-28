@@ -1,3 +1,5 @@
+import {stockKeepFrontProjection,type KeepFrontFeature} from "./keep-front-portal.ts";
+import {certifiedChateauOwner} from "./chateau-native-plan.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {wrapSourceX} from "./planet.ts";
 import {residenceWallBands,type WallRect} from "./residence-window-plan.ts";
@@ -14,26 +16,33 @@ type Rect=readonly [number,number,number,number];
 export type KeepBox=readonly [left:number,bottom:number,near:number,right:number,top:number,far:number];
 type Shell=NonNullable<ReturnType<typeof planResidenceShell>>;
 function panels(w:number,d:number,hole?:Rect):readonly Rect[]{if(!hole)return [[-w,0,w,d]];const [l,n,r,f]=hole;return [[-w,0,w,n],[-w,f,w,d],[-w,n,l,f],[r,n,w,f]];}
-/** Only the measured pre-existing keep owner, not a new settlement or proxy.
+/** The existing special profiles retain their exact prior source rules. */
+export function genericKeepDoorProjection(seed:string,f:KeepFrontFeature){
+ if(f.code===KEEP_PILOT.id||certifiedChateauOwner(f.code))return;
+ return stockKeepFrontProjection(seed,f);
+}
+/** Native stock keep or the measured legacy owner, never a new settlement or proxy.
  * This produces native candidate geometry specifications, not an installed portal. */
 export function planNativeKeepInterior(seed:string,tile:Pick<Tile,"key"|"size">,feature:MorphologyFeature,storeys=3){
- if(seed!==KEEP_PILOT.seed||tile.key!==KEEP_PILOT.tile||tile.size!==2||feature.code!==KEEP_PILOT.id||feature.kind!=="keep"||feature.fpsSupplement||
+ const legacy=seed===KEEP_PILOT.seed&&tile.key===KEEP_PILOT.tile&&feature.code===KEEP_PILOT.id;
+ const projected=legacy?undefined:genericKeepDoorProjection(seed,feature);
+ if(!legacy&&!projected||tile.size!==2||!tile.key.startsWith(seed+"/PLANET/")||feature.kind!=="keep"||feature.fpsSupplement||
     !Number.isSafeInteger(storeys)||storeys<2||storeys>MAX_STOREYS||feature.widthM!==15||feature.depthM!==13||
     ![feature.x,feature.z,feature.y,feature.yawRad,feature.entranceX,feature.entranceZ].every(Number.isFinite))return;
  const u=sourceUnitsPerMetreAt(feature.z),s=Math.sin(feature.yawRad!),c=Math.cos(feature.yawRad!), ex=wrapSourceX(feature.entranceX!-feature.x)/u.x,ez=(feature.entranceZ!-feature.z)/u.z;
- if(Math.abs(ex*c-ez*s)>.025||Math.abs(ex*s+ez*c-6.5)>.025)return;
+ if(legacy&&(Math.abs(ex*c-ez*s)>.025||Math.abs(ex*s+ez*c-6.5)>.025)||!legacy&&storeys!==3)return;
  const w=7.5-THICK,d=13-THICK,h=HEIGHT/storeys;if(h-SLAB<1.95)return;
  // Keep the existing solid corner turrets; move stairs behind their rear face.
  // Alternating sides leave the next lower stair-hole clear and preserve travel.
- const stairs:ResidenceStairFlight[]=[],floors:ResidenceFloorSection[]=[];
+ const stairs:ResidenceStairFlight[]=[],floors:ResidenceFloorSection[]=[],start=projected?4.30:START;
  for(let level=0;level<storeys-1;level++){
-  const risers=Math.ceil(h/.19),rise=h/risers,run=(risers-1)*TREAD,end=START+run,x=(level%2? -1:1)*(w-.35-WIDTH/2),opening:Rect=[x-WIDTH/2,START,x+WIDTH/2,end];
+  const risers=Math.ceil(h/.19),rise=h/risers,run=(risers-1)*TREAD,end=start+run,x=(level%2? -1:1)*(w-.35-WIDTH/2),opening:Rect=[x-WIDTH/2,start,x+WIDTH/2,end];
   if(end+1.15>d)return;
-  stairs.push({fromLevel:level,toLevel:level+1,opening,startZM:START,endZM:end,clearWidthM:WIDTH,riseM:rise,treadM:TREAD,steps:Array.from({length:risers-1},(_,i)=>({yM:level*h+(i+1)*rise,tread:[opening[0],START+i*TREAD,opening[2],START+(i+1)*TREAD] as Rect}))});
+  stairs.push({fromLevel:level,toLevel:level+1,opening,startZM:start,endZM:end,clearWidthM:WIDTH,riseM:rise,treadM:TREAD,steps:Array.from({length:risers-1},(_,i)=>({yM:level*h+(i+1)*rise,tread:[opening[0],start+i*TREAD,opening[2],start+(i+1)*TREAD] as Rect}))});
  }
  for(let level=0;level<storeys;level++){const opening=stairs[level-1]?.opening;floors.push({level,yM:level*h,panels:panels(w,d,opening),...(opening?{stairOpening:opening}:{})});}
  const walls:KeepBox[]=[],glass:KeepBox[]=[],windows:{side:number;storey:number;rect:WallRect}[]=[];
- const doorCentre=ex*c-ez*s;
+ const doorCentre=projected?.across??ex*c-ez*s;
  const door={left:doorCentre-.87,right:doorCentre+.87,bottom:-.1,top:2.35};
  // The wall bands and opening list are a single geometric source. The exact
  // front door and opaque turrets retain their original world envelope.
@@ -42,6 +51,7 @@ export function planNativeKeepInterior(seed:string,tile:Pick<Tile,"key"|"size">,
   for(let level=0;level<storeys;level++)for(const center of (frontBack?[-2.5,2.5]:[-2.5,1.8])){
     const bottom=level*h+.95,top=bottom+Math.min(1.35,h-.95-.32),r={left:center-.52,right:center+.52,bottom,top};
     if(top<=bottom||top>=level*h+h-.21)return;
+    if(projected&&side===0&&level===0&&r.left<door.right+.04&&r.right>door.left-.04)continue;
     openings.push(r);windows.push({side,storey:level,rect:r});
   }
   const left=side===0?-4.3:side===3?-3.3:-span,right=side===0?4.3:side===1?3.3:span;
@@ -61,7 +71,7 @@ export function planNativeKeepInterior(seed:string,tile:Pick<Tile,"key"|"size">,
  const shell:Shell={portalKey:JSON.stringify([seed,feature.code,"keep-entry-pilot-1"]),storeys,clearHeightM:h-SLAB,slabThicknessM:SLAB,floors,ceiling:{yM:HEIGHT-SLAB,panels:panels(w,d)},walls:[],opening:{widthM:door.right-door.left,heightM:door.top},stairs,upperRoomPlan:undefined,roomPlan:undefined};
  const toWorld=(a:number,b:number,y:number)=>({x:wrapSourceX(feature.x+(a*c+(6.5-b)*s)*u.x),z:feature.z+(-a*s+(6.5-b)*c)*u.z,y:feature.y+y});
  const position={x:feature.x,z:feature.z,y:feature.y};
- return {owner:feature.code,tileKey:tile.key,position,storeys,shell,walls,turrets,glass,windows,door,toWorld,wallThicknessM:THICK};
+ return {owner:feature.code,tileKey:tile.key,position,storeys,shell,walls,turrets,glass,windows,door,toWorld,wallThicknessM:THICK,projected};
 }
 /** Local-metre CPU candidate. Runtime installation, leaf and glass material,
  * external contact/streaming ownership require the same actual native receipt. */
@@ -101,5 +111,5 @@ export function keepFloorContent(plan:NonNullable<ReturnType<typeof planNativeKe
  * no residential owner or simulation permission is invented. */
 export function nativeKeepInteriorSource(plan:NonNullable<ReturnType<typeof planNativeKeepInterior>>,f:MorphologyFeature):import("./residence-interior-source.ts").ResidenceInteriorSource{
  const u=sourceUnitsPerMetreAt(f.z);
- return {interiorId:plan.owner,recipeVersion:"residence-entry-1",centreX:f.x,centreZ:f.z,centreY:f.y,halfWidthM:7.5,halfDepthM:6.5,unitsPerMetreX:u.x,unitsPerMetreZ:u.z,sinYaw:Math.sin(f.yawRad!),cosYaw:Math.cos(f.yawRad!),entranceX:f.entranceX!,entranceZ:f.entranceZ!,authoredStoreys:3,authoredWallHeightM:10,hasWindowOpenings:true,keepInteriorPilot:true,openingWidthM:plan.shell.opening.widthM,openingHeightM:plan.shell.opening.heightM};
+ return {interiorId:plan.owner,recipeVersion:"residence-entry-1",centreX:f.x,centreZ:f.z,centreY:f.y,halfWidthM:7.5,halfDepthM:6.5,unitsPerMetreX:u.x,unitsPerMetreZ:u.z,sinYaw:Math.sin(f.yawRad!),cosYaw:Math.cos(f.yawRad!),entranceX:plan.projected?.x??f.entranceX!,entranceZ:plan.projected?.z??f.entranceZ!,...(plan.projected?{entranceAcrossM:plan.projected.across}:{}),authoredStoreys:3,authoredWallHeightM:10,hasWindowOpenings:true,keepInteriorPilot:true,openingWidthM:plan.shell.opening.widthM,openingHeightM:plan.shell.opening.heightM};
 }

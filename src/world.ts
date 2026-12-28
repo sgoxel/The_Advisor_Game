@@ -3,6 +3,7 @@ import { gateToLocal, SETTLEMENT_GATE_WIDTH_M, settlementGateWallLayout, type Ga
 import { mainStreetLampAnchors } from "./street-lighting.ts";
 import { serviceEntranceOnFacade, type ServiceEntrance } from "./settlement-service-entrance.ts";
 import { lampEntranceRectBlocked, lampDoorLandingBlocked, lampGateCorridorBlocked } from "./streetlamp-entrance-clearance.ts";
+import { genericKeepDoorProjection } from "./keep-native-plan.ts";
 import { residenceEntranceWidthM } from "./residence-dimensions.ts";
 import { roadWidthM } from "./road-dimensions.ts";
 export * from "./world-core.ts";
@@ -420,10 +421,11 @@ function settlementPlotFacade(plan:SettlementExteriorPlan,plot:SettlementPlotPla
       edgeOffset = Math.min(distance * .9, plot.kind === "field" ? Math.max(metresToSource(2), Math.min(plot.width, plot.depth) * .42) : plot.depth * .5),
       door = plot.kind === "house" ? settlementFrontWallDoor(point, plot)
         : serviceEntry ? serviceEntry.door : street && distance > 0 ? { x: wrapSourceX(point.x + dx / distance * edgeOffset), z: point.z + dz / distance * edgeOffset } : point;
-  return {kind,street,dx,dz,distance,edgeOffset,door,serviceEntry};
+  const keepEntry=kind==="keep"?genericKeepDoorProjection(WORLD_SEED,{kind,code:`${WORLD_SEED}/${GENERATOR_VERSION}/F/${plan.placeId}/${plot.id}`,x:point.x,z:point.z,yawRad:plot.yawRad,widthM:plot.widthM,depthM:plot.depthM,entranceX:door.x,entranceZ:door.z,ownerId:plot.ownerId}):undefined;
+  return {kind,street,dx,dz,distance,edgeOffset,door,serviceEntry,keepEntry};
 }
 function settlementPlotApproach(plan:SettlementExteriorPlan,plot:SettlementPlotPlan,facade:ReturnType<typeof settlementPlotFacade>){
- const {kind,street,dx,dz,distance,edgeOffset,door,serviceEntry}=facade;
+ const {kind,street,dx,dz,distance,edgeOffset,door,serviceEntry,keepEntry}=facade;
     // The home path starts at the real front-wall door, not a nearest-road
     // ray from the house centre. Reject perpendicular/rear streets at junctions.
     const houseApproach = kind === "residence"
@@ -431,12 +433,13 @@ function settlementPlotApproach(plan:SettlementExteriorPlan,plot:SettlementPlotP
     const pathLength = street ? distance - edgeOffset - street.width * .5 : 0;
     const serviceApproach = serviceEntry && street
       ? settlementFrontDoorWalkway(door, plot.yawRad + serviceEntry.entrance.wallYaw, street) : null;
-    const ordinaryApproach = !serviceEntry && kind !== "residence" && street && distance > 0 &&
+    const keepApproach=keepEntry&&street?settlementFrontDoorWalkway(keepEntry,plot.yawRad,street):null;
+    const ordinaryApproach = !serviceEntry && !keepEntry && kind !== "residence" && street && distance > 0 &&
       pathLength > metresToSource(1.2) && pathLength < metresToSource(40)
       ? { x: wrapSourceX(door.x + dx / distance * pathLength * .5),
         z: door.z + dz / distance * pathLength * .5,
         yawRad: Math.atan2(dx, dz), length: pathLength } : null;
-    const approach = houseApproach ?? serviceApproach ?? ordinaryApproach;
+    const approach = houseApproach ?? serviceApproach ?? keepApproach ?? ordinaryApproach;
  return {approach,serviceApproach};
 }
 type LampEntranceReservation={plot:SettlementPlotPlan;facade:ReturnType<typeof settlementPlotFacade>;approach:ReturnType<typeof settlementPlotApproach>["approach"]};
@@ -476,6 +479,7 @@ function lampEntranceBlocked(point:{x:number;z:number},entry:LampEntranceReserva
  if(approach&&lampEntranceRectBlocked(point,approach,1.2,approach.length/metresToSource(1)))return true;
  if(facade.kind==="residence"&&plot.widthM!==undefined&&plot.depthM!==undefined)
    return lampDoorLandingBlocked(point,facade.door,plot.yawRad,residenceEntranceWidthM(plot.widthM,plot.depthM,plot.house));
+ if(facade.keepEntry)return lampDoorLandingBlocked(point,facade.keepEntry,plot.yawRad,1.74);
  if(facade.serviceEntry)
    return lampDoorLandingBlocked(point,facade.door,plot.yawRad+facade.serviceEntry.entrance.wallYaw,facade.serviceEntry.entrance.width);
  return false;
@@ -532,7 +536,7 @@ export function featuresFor(tile: Tile, includeFpsHomes = false): MorphologyFeat
     features.push({ kind, x, z, y: surface.groundHeight, variant, code: `${WORLD_SEED}/${GENERATOR_VERSION}/F/${id}`, ...metadata });
   };
   const emitPlot = (place: Place, plan: SettlementExteriorPlan, plot: SettlementPlotPlan, point: { x: number; z: number }, homeIndex?: number, fpsSupplement?: true) => {
-    const {kind,street,dx,dz,distance,edgeOffset,door,serviceEntry}=settlementPlotFacade(plan,plot,point),
+    const {kind,street,dx,dz,distance,edgeOffset,door,serviceEntry,keepEntry}=settlementPlotFacade(plan,plot,point),
       shop = homeIndex === undefined ? undefined : settlementShopFor(place, homeIndex);
     const owner = plot.ownerId ? familyName(plot.ownerId, place.continent) : undefined,
       buildingKind = (plot.kind === "service" ? plot.service : plot.kind === "park" ? plot.park : plot.kind) as BuildingKind,
@@ -540,12 +544,12 @@ export function featuresFor(tile: Tile, includeFpsHomes = false): MorphologyFeat
       label = shop ? (shop === "cafe" ? "Café" : "Restaurant") : plot.service || plot.park || plot.house?.houseType || plot.kind;
     add(kind, point.x, point.z, digest(`${plot.id}/FEATURE`), `${place.id}/${plot.id}`, { name, shop, service: plot.service, ownerId: plot.ownerId, capacity: plot.capacity, residents: plot.residents, label, entranceX: door.x, entranceZ: door.z, ...(serviceEntry ? { serviceEntrance: serviceEntry.entrance } : {}), yawRad: plot.yawRad, footprintWidth: plot.width, footprintDepth: plot.depth, widthM: plot.widthM, depthM: plot.depthM, parkShape: plot.parkShape, house: plot.house, fieldForm: plot.fieldForm, ...(fpsSupplement ? {fpsSupplement} : {}), urban: place.kind === "city" && kind === "residence" });
     if (fpsSupplement) return;
-    const {approach,serviceApproach}=settlementPlotApproach(plan,plot,{kind,street,dx,dz,distance,edgeOffset,door,serviceEntry});
+    const {approach,serviceApproach}=settlementPlotApproach(plan,plot,{kind,street,dx,dz,distance,edgeOffset,door,serviceEntry,keepEntry});
     if ((kind === "residence" || kind === "service" || kind === "keep") && approach)
       add("path", approach.x, approach.z, digest(`${plot.id}/PATH`), `${place.id}/path/${plot.id}`,
         { ownerId: plot.ownerId, label: "Access path", yawRad: approach.yawRad,
           footprintWidth: metresToSource(1.2), footprintDepth: approach.length, length: approach.length,
-          ...(serviceApproach ? { serviceEntrancePath: true, widthM: 1.2 } : {}) });
+          ...(serviceApproach || keepEntry ? { serviceEntrancePath: true, widthM: 1.2 } : {}) });
   };
   for (const place of localPlaces) {
     const extent = place.kind === "city" ? 76 : 36;
