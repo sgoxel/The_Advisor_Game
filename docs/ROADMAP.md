@@ -254,6 +254,10 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 - When no reliable measured overall ETA is available, display a nominal 65-second estimate (owner-reported Galaxy A55 startup); measured comparable history and current rates retain priority, overdue estimates are labeled honestly, and genuine readiness and timeout remain unchanged.
 
+#### [WP-S009-001-004 — Reduce duplicate native streaming coverage work without changing selection](https://github.com/sgoxel/The_Advisor_Game/issues/1449)
+
+- First bounded presentation slice: avoid redundant identical LOD scalar writes to already-installed mesh instances. Retain exact signed blend, common coverage, first install and terminal reset. Future protected progressive detail missing/available precomputation remains separate; no selection gate or certificate change in this slice.
+
 ### Readiness, audits & release verification
 
 - WP-S009-004-001 — Audit what the deployed game actually supports ([#38](https://github.com/sgoxel/The_Advisor_Game/issues/38))
