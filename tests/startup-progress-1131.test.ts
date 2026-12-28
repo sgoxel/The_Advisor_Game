@@ -176,15 +176,15 @@ test("delayed samples and wildly changing estimates preserve stable elapsed prog
 test("bootstrap and main share one compositor transform; no fake readiness and a no-animation fallback",()=>{
  type Element={textContent:string;dataset:Record<string,string>;style:Record<string,string>;attrs:Map<string,string>;getAttribute:(k:string)=>string|null;setAttribute:(k:string,v:string)=>void;animate?:Function};
  const newDoc=(waapi:boolean)=>{
-  const calls:{frames:unknown;options:{duration:number};canceled:boolean}[]=[];
+  const calls:{frames:unknown;options:{duration:number};canceled:boolean;animation?:{startTime?:number;cancel:()=>void}}[]=[];
   const element=():Element=>{const attrs=new Map<string,string>();return{textContent:"",dataset:{},style:{},attrs,getAttribute:k=>attrs.get(k)??null,setAttribute:(k,v)=>{attrs.set(k,v);}};};
   const elements=new Map(["loading-bar","loading-fill","loading-percent","loading-time"].map(id=>[id,element()]));
-  if(waapi)elements.get("loading-fill")!.animate=(frames:unknown,options:{duration:number})=>{const call={frames,options,canceled:false};calls.push(call);return {cancel:()=>{call.canceled=true;}};};
-  return {doc:{getElementById:(id:string)=>elements.get(id)??null} as unknown as Document,elements,calls};
+  if(waapi)elements.get("loading-fill")!.animate=(frames:unknown,options:{duration:number})=>{const call:{frames:unknown;options:{duration:number};canceled:boolean;animation?:{startTime?:number;cancel:()=>void}}={frames,options,canceled:false};calls.push(call);return call.animation={cancel:()=>{call.canceled=true;}};};
+  return {doc:{timeline:{currentTime:1234},getElementById:(id:string)=>elements.get(id)??null} as unknown as Document,elements,calls};
  };
  const {doc,elements,calls}=newDoc(true),bar=elements.get("loading-bar")!;
  paintStartupDisplay(doc,nominalStartupProgress(0));
- paintStartupDisplay(doc,nominalStartupProgress(18_000));assert.equal(calls.length,1);assert.equal(calls[0].options.duration,100_800);
+ paintStartupDisplay(doc,nominalStartupProgress(18_000));assert.equal(calls.length,1);assert.equal(calls[0].options.duration,100_800);assert.equal(calls[0].animation?.startTime,1234);
  assert.equal(bar.attrs.get("aria-valuenow"),"17");assert.equal(bar.dataset.progressKind,"default");
  const p=new StartupProgressTracker([observed]).update(18_000,waiting);
  paintStartupDisplay(doc,p);assert.equal(calls.length,1);assert(!calls[0].canceled);assert.equal(bar.attrs.get("aria-valuenow"),"17");assert.equal(bar.dataset.progressKind,"default");
@@ -200,8 +200,9 @@ test("startup gives one actual visible render opportunity, bounded and never blo
  const host={requestAnimationFrame:(fn:FrameRequestCallback)=>{frameCallback=fn;return 1;},cancelAnimationFrame:()=>{},setTimeout:(run:()=>void,ms:number)=>{timers.set(++seq,{run,ms});return seq;},clearTimeout:(id:number)=>timers.delete(id)};
  let completed=false;
  const pending=yieldStartupPaint({hidden:false,defaultView:host} as unknown as Document).then(()=>{completed=true;});
- assert.equal(completed,false);assert.deepEqual([...timers.values()].map(t=>t.ms),[50]);
- frameCallback!(0);assert.equal(completed,false);
+ assert.equal(completed,false);assert.deepEqual([...timers.values()].map(t=>t.ms),[120]);
+ frameCallback!(0);assert.equal(completed,false);assert.equal(timers.size,1);
+ frameCallback!(16);assert.equal(completed,false);
  [...timers.values()].find(t=>t.ms===0)!.run();await pending;assert.equal(completed,true);assert.equal(timers.size,0);
  await yieldStartupPaint({hidden:true,defaultView:host} as unknown as Document);assert.equal(timers.size,0);
 });

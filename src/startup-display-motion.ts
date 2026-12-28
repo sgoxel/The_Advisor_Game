@@ -49,15 +49,19 @@ export function nominalStartupProgress(elapsedMs:number):StartupProgress{
 }
 /** Give a visible loading screen one real rendering opportunity before
  * evaluating synchronous world modules. Hydration may run concurrently.
- * No forced sleep: hidden/no-frame browsers skip or use the 50ms upper bound. */
+ * No forced sleep: hidden/no-frame browsers skip or use the 120ms upper bound. */
 export function yieldStartupPaint(doc:Document):Promise<void>{
  const host=doc.defaultView;
  if(doc.hidden||!host||typeof host.requestAnimationFrame!=="function")return Promise.resolve();
  return new Promise(resolve=>{
   let frame:number|undefined,after:number|undefined,deadline:number|undefined,done=false;
   const finish=()=>{if(done)return;done=true;if(frame!==undefined)host.cancelAnimationFrame(frame);if(after!==undefined)host.clearTimeout(after);if(deadline!==undefined)host.clearTimeout(deadline);resolve();};
-  frame=host.requestAnimationFrame(()=>{after=host.setTimeout(finish,0);});
-  deadline=host.setTimeout(finish,50);
+  frame=host.requestAnimationFrame(()=>{
+   // The first callback precedes its paint. Wait for the next frame so the
+   // compositor owns the transform before synchronous world evaluation.
+   frame=host.requestAnimationFrame(()=>{after=host.setTimeout(finish,0);});
+  });
+  deadline=host.setTimeout(finish,120);
  });
 }
 type Surface={timeline:StartupDisplayTimeline;animation?:Animation};
@@ -78,6 +82,10 @@ export function paintStartupDisplay(doc:Document,p:StartupProgress){
   fill.style.transform="scaleX("+from+")";
   if(duration>0&&typeof fill.animate==="function")try{
    surface.animation=fill.animate([{transform:"scaleX("+from+")"},{transform:"scaleX("+to+")"}],{duration,easing:"linear",fill:"forwards"});
+   // A pending WAAPI start can otherwise resolve only after a long JS task
+   // and restart the visible bar at zero. Pin to the real document timeline.
+   const now=doc.timeline?.currentTime;
+   if(typeof now==="number"&&Number.isFinite(now))surface.animation.startTime=now;
   }catch{/* older embedded browsers use sampled transform below */}
  }
  if(!surface.animation)fill.style.transform="scaleX("+value.fraction+")";
