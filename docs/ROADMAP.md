@@ -474,7 +474,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-065 — Apply shared entrance and interior rules to all structure types](https://github.com/sgoxel/The_Advisor_Game/issues/1359)
 - Shared structure admission and deterministic interior assembly use canonical physical/semantic type, native authored entrances and current-SEED owner, never a named owner or SEED allowlist. Preserve locks, actual geometry and the shared proximity scheduler (#1135). First barn witness is historical evidence, not global completion.
-- City inn common hall follow-up: three bounded ground-only visual props on the already-admitted native inn slab, without residential/NPC/guest/light authority; two-SEED support and route tests, normal browser acceptance pending. Lamps, upper furnishings and other structure types remain separate.
+- City inn common hall follow-up: three bounded ground-only visual props on the already-admitted native inn slab, without residential/NPC/guest/light authority; two-SEED support and route tests, normal browser acceptance pending. Upper furnishings and other structure types remain separate.
+- City inn ground pendant follow-up: four verified native slab mounts at <=9.35 m adjacent spacing and at most one existing active local spotlight; exact two-SEED tests, normal night browser acceptance pending. No coverage, guest, switch, or persistence claim.
 
 #### [WP-S010-005-066 - Populate large castle galleries with 25 varied mobile-friendly objects](https://github.com/sgoxel/The_Advisor_Game/issues/1372)
 

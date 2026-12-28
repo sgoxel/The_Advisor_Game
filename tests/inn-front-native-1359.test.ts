@@ -78,6 +78,36 @@ if(isMainThread){
  assert.equal(selected.selected.length,3);assert.equal(selected.limits,THEMED_PROP_BUDGETS.low);assert(selected.submittedTriangles<=720);assert(selected.groups<=3);
  assert(!decor.visual.residenceLightRoom&&decor.visual.props.every(v=>!v.residenceLight),"no light or residence/guest state");
  const [l,n,r,end]=p.shell.floors[0].panels[0];assert(Math.abs(r-l-16.4)<1e-8&&n===0&&end===18.7&&p.shell.roomPlan?.rooms[0].purpose==="shared-living");
+ const {planInnCommonPresentation}=await import("../src/inn-common-pendants.ts"),{selectResidenceLight}=await import("../src/residence-room-light.ts");
+ const presentation=planInnCommonPresentation(tile,p,source,stamp,stamp,grant);assert(presentation);assert.equal(presentation.mounts.length,4);
+ assert(!("setRoomLight" in presentation)&&!("lightSwitches" in presentation),"no residential controls or state");
+ assert(!planInnCommonPresentation(tile,p,source,stamp,{...stamp,serial:2},grant));assert(!planInnCommonPresentation(tile,p,source,stamp,stamp,{...grant,actor:grant.actor+"/wrong"}));
+ const current={installed:stamp,opened:stamp,authorized:true},roof=p.shell.floors[1].yM-p.shell.slabThicknessM;
+ const mountPoints=presentation.mounts.map(m=>{
+   const [a,b,c,e]=m.rect,at=p.placement.fromWorld(m.lamp),x=at.acrossM,z=at.inwardM;
+   assert(Math.abs(x-(a+c)/2)<.001&&Math.abs(z-(b+e)/2)<.001&&Math.abs(at.aboveFloorM+.16-roof)<.001);
+   const [sl,sn,sr,sf]=p.shell.stairs[0].opening;assert(x+.14<sl||x-.14>sr||z+.14<sn||z-.14>sf);
+   for(const dx of [-.14,0,.14])for(const dz of [-.14,0,.14]){assert(residenceActualPlane(p,decorFrame,x+dx,z+dz,0,true));assert(residenceActualPlane(p,decorFrame,x+dx,z+dz,roof,false));}
+   return {acrossM:x,inwardM:z,aboveFloorM:0,grounded:true};
+ });
+ const [sl,sn,sr,sf]=p.shell.stairs[0].opening;assert(!residenceActualPlane(p,decorFrame,(sl+sr)/2,(sn+sf)/2,roof,false));
+ const spacing=[[0,1],[0,2],[1,3],[2,3]].map(([i,j])=>Math.hypot(mountPoints[i].acrossM-mountPoints[j].acrossM,mountPoints[i].inwardM-mountPoints[j].inwardM));assert(spacing.every(d=>d<=10));
+ const firstVisual=presentation.sourceAt(mountPoints[0],current);assert(firstVisual&&firstVisual.props.length===7);
+ const allActive=new Set(firstVisual.props.map(v=>v.id));
+ for(const [i,q] of mountPoints.entries()){
+   const selected=presentation.sourceAt(q,current),m=presentation.mounts[i];assert(selected?.residenceLightRoom===m.key);
+   assert.equal(selected.props,firstVisual.props,"same existing shared source, no regeneration on quadrant change");
+   assert.equal(selectResidenceLight(selected.props,selected.residenceLightRoom,allActive)?.id,m.lamp.id);
+   assert(!selectResidenceLight(selected.props,selected.residenceLightRoom,new Set()));
+   assert(!selectResidenceLight(selected.props,"wrong-region",allActive));
+   assert(!selectResidenceLight(selected.props.map(v=>v.id===m.lamp.id?{...v,residenceLight:{...v.residenceLight!,enabled:false}}:v),selected.residenceLightRoom,allActive));
+ }
+ for(const bad of [{...current,authorized:false},{...current,opened:{...stamp,serial:2}},{...current,installed:{...stamp,seed:"wrong"}},{...current,opened:{...stamp,interiorId:f.code+"/wrong"}}])assert(!presentation.sourceAt(mountPoints[0],bad));
+ for(const bad of [{...mountPoints[0],grounded:false},{...mountPoints[0],aboveFloorM:p.shell.floors[1].yM},{...mountPoints[0],inwardM:0},{...mountPoints[0],acrossM:r+.1},{...mountPoints[0],inwardM:NaN}])assert(!presentation.sourceAt(bad,current));
+ const {themedArtGeometry,themedArtId}=await import("../src/themed-art-geometry.ts");
+ const actualArt=firstVisual.props.map(v=>{const art=themedArtGeometry(v.art);assert(art);return {id:v.id,group:themedArtId(v.art),distanceM:8,triangles:art.triangles};});
+ const combined=selectThemedRenderProps(actualArt,"low");assert.equal(combined.selected.length,7);assert.equal(combined.limits,THEMED_PROP_BUDGETS.low);assert(combined.submittedTriangles<=1152);assert(combined.groups<=5);
+
  const tf=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2),pivot=p.placement.toWorld(-p.placement.closedLeaf.widthM/2,.34,0);motion=prepareExteriorLeaf(leaf,tf.sourceToRender(pivot.x,pivot.z,pivot.y),frame.patchTransform(tile));
  const point=(a:number,b:number,y=0)=>project(p.placement.toWorld(a,b,y));const first=beginDoorInspection(plan,frame,world);assert(first?.grounded);let pose=first;
  const local=()=>p.placement.fromWorld({...frame.renderToSource(pose.feet.x/M,pose.feet.z/M),y:pose.feet.y});
@@ -87,15 +117,20 @@ if(isMainThread){
  open=true;active=buildResidenceWalkContact(p.shell,p.floor.floorY,{project:point,local(x,z){return p.placement.fromWorld({...frame.renderToSource(x/M,z/M),y:0});}},undefined,true);assert(active);
  let hinge=startRoomHinge(start.inwardM,.34);for(let i=0;i<35;i++){const q=local();hinge=advanceRoomHinge(hinge,1/30,{across:q.acrossM+p.placement.closedLeaf.widthM/2,depth:q.inwardM-.34,dx:0,dz:0,radius:INSPECTION_BODY.radiusM*Math.SQRT2},p.placement.closedLeaf.widthM);angle=hinge.angle;}assert.equal(angle,86);
  const walk=(a:number,b:number,y:number)=>{const gap=move(a,b);assert(gap<.095&&pose.grounded&&Math.abs(local().aboveFloorM-y)<.08,JSON.stringify({a,b,y,gap,actual:local()}));};
- walk(0,1.6,0);walk(0,8,0);walk(0,.60,0);
+ walk(0,1.6,0);walk(0,8,0);
+ // Normal native locomotion to a clear point in all four visual regions.
+ for(const [i,[x,z]] of [[-2.5,4.675],[2.5,4.675],[-2.5,14.025],[2.5,14.025]].entries()){
+  walk(x,z,0);const actual=presentation.sourceAt({...local(),grounded:pose.grounded},current);assert.equal(actual?.residenceLightRoom,presentation.mounts[i].key);
+ }
+ walk(0,.60,0);
  const stair=p.shell.stairs[0],a=(stair.opening[0]+stair.opening[2])/2,top=p.shell.floors[1].yM;
  const landing=()=>{const gap=move(a,.60);assert(gap<.095&&pose.grounded&&(Math.abs(local().aboveFloorM)<.08||Math.abs(local().aboveFloorM-stair.riseM)<.08),JSON.stringify({gap,actual:local()}));};
- landing();walk(a,stair.endZM+.6,top);walk(0,stair.endZM+.6,top);walk(0,8,top);walk(0,stair.endZM+.6,top);walk(a,stair.endZM+.6,top);landing();walk(0,.60,0);walk(0,1.6,0);walk(0,-1.2,0);
+ landing();walk(a,stair.endZM+.6,top);walk(0,stair.endZM+.6,top);walk(0,8,top);assert(!presentation.sourceAt({...local(),grounded:pose.grounded},current));walk(0,stair.endZM+.6,top);walk(a,stair.endZM+.6,top);landing();walk(0,.60,0);walk(0,1.6,0);walk(0,-1.2,0);
  open=false;angle=0;active=undefined;assert(move(0,1.3,150)>.7);
  // Same stock roof/chimney/sign/terrace survives the exact front opening.
  const native=buildPropForTest(f,2),far=buildPropForTest(f,16),stock=buildPropForTest(denied,2),oldClose=buildPropForTest({...f,ownerId:undefined},2);
  const bytes=(g:import("../src/geometry-core.ts").Geometry,start:number,end:number)=>[...g.indices.slice(start,end)].flatMap(k=>[...g.positions.slice(k*3,k*3+3),...g.colors.slice(k*4,k*4+4)]);
  assert.deepEqual(bytes(native.structures,native.structures.indices.length-66,native.structures.indices.length-6),bytes(far.structures,30,90),"roof and chimney untouched before native sill");
  assert.deepEqual(native.closeDetail,oldClose.closeDetail,"entire stock terrace unchanged");assert.deepEqual(bytes(native.detail,0,60),bytes(oldClose.detail,0,60),"stock hanging sign unchanged");assert(stock.structures.indices.length>=90&&stock.detail.indices.length>0);
- parentPort!.postMessage({sample,owner:f.code,role:identity?.role,tile:tile.key,tiles:indices.size,opening:f.serviceEntrance,leaf:leaf.indices.length,remainder:split.remainder.length,storeys:p.shell.storeys,decor:{rows:decor.decor.map(v=>({id:v.id,art:v.recipe.key,bounds:v.bounds})),lift:decor.lift,mobileTriangles:selected.submittedTriangles,groups:selected.groups},returned:local()});
+ parentPort!.postMessage({sample,owner:f.code,role:identity?.role,tile:tile.key,tiles:indices.size,opening:f.serviceEntrance,leaf:leaf.indices.length,remainder:split.remainder.length,storeys:p.shell.storeys,pendants:{centers:mountPoints,spacing,roof,range:presentation.mounts[0].lamp.residenceLight?.rangeM,actualCombinedTriangles:combined.submittedTriangles,groups:combined.groups},decor:{rows:decor.decor.map(v=>({id:v.id,art:v.recipe.key,bounds:v.bounds})),lift:decor.lift,mobileTriangles:selected.submittedTriangles,groups:selected.groups},returned:local()});
 }
