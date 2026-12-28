@@ -99,8 +99,14 @@ test("keeps same-seed order, patch ownership, owner/tile caps and the adjacent S
  const owners=new Map<string,number>();
  for(const row of rows)owners.set(row.ownerCode,(owners.get(row.ownerCode)??0)+1);
  assert([...owners.values()].every(n=>n<=3));
- assert.deepEqual(rows.filter(p=>p.art.kind==="wash-basin").map(p=>[p.ownerCode,p.slot]),[[home.code,"left/1.54"]]);
- assert(rows.filter(p=>p.model==="glazed-basin"&&p.ownerCode!==home.code).every(p=>p.art.family==="poi"&&p.art.kind==="offering-vessel"));
+ // Preserve the original Mill House witness and require every other admitted
+ // domestic basin to select the same exact matching recipe, not shrine art.
+ const basins=rows.filter(p=>p.model==="glazed-basin");
+ assert(basins.some(p=>p.ownerCode===home.code&&p.slot==="left/1.54"));
+ assert(basins.some(p=>p.ownerCode!==home.code));
+ assert.deepEqual(rows.filter(p=>p.art.kind==="wash-basin").map(p=>[p.ownerCode,p.slot]),basins.map(p=>[p.ownerCode,p.slot]));
+ assert(basins.every(p=>p.art.family==="medieval"&&p.art.kind==="wash-basin"));
+ for(const basin of basins)assert.deepEqual(basin.sizeM,[.28,.17,.25]);
  assert(rows.every(r=>r.residentId.startsWith(start.code+"/RESIDENT/")));
  assert.deepEqual(closedHomeFrontageForTile(tileForPosition(target.x,target.z,16)),[]);
  assert.deepEqual(closedHomeFrontageForTile({...tile,key:"wrong"}),[]);

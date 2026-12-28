@@ -25,6 +25,14 @@ const RECIPES={
  "woven-basket":{family:"market",kind:"woven-basket",sizeM:marketPropRecipe("woven-basket",0).sizeM},
  "water-barrel":{family:"medieval",kind:"barrel",sizeM:PROP_PHYSICS_PROFILES.barrel.sizeM},
 } as const;
+/** Visual-only household substitution after native owner, route and support
+ * admission. SEED, season, side, location and resident identity never choose
+ * whether an otherwise eligible domestic basin gets the matching art. */
+export function domesticGlazedBasinArt(model:string,sizeM:readonly number[],variant:number):ThemedArtKey|undefined{
+ if(model!=="glazed-basin"||(variant!==0&&variant!==1)||sizeM.length!==3||
+    !GLAZED_BASIN_ART_SIZE_M.every((m,i)=>m===sizeM[i]))return;
+ return {family:"medieval",kind:"wash-basin",variant};
+}
 const ALL=Object.keys(RECIPES) as Model[];
 const SEASONS=["spring","summer","autumn","winter"] as const;
 const OWNER_CAP=3, TILE_CAP=18, SURVEY_LEVEL=MAX_LEVEL-2, MAX_SURVEY_ROWS=18_000;
@@ -203,14 +211,9 @@ export function nativeResidenceFrontage(input:FrontageOptions&Readonly<{tile:Til
     settled.push({x,z,r:rad});used.add(model);
     if(tileForPosition(p.x,p.z).key===tile.key){
      const slot=(sign>0?"right":"left")+"/"+inset,variant=(h(WORLD_SEED,home.code,slot,season)&1) as 0|1;
-     // One evidenced domestic yard slot, not a global shrine-pot replacement.
      // Only change art after the unchanged ownership, access and nine contacts.
-     const millBasin=model==="glazed-basin"&&season==="winter"&&slot==="left/1.54"&&
-      workerSeed==="ADVISOR-0126-KERRAN"&&mark.place.id==="0/0/0/0"&&
-      home.ownerId===mark.place.code+"/RESIDENT/56"&&
-      sizeM.every((m,i)=>m===GLAZED_BASIN_ART_SIZE_M[i]);
-     // New silhouettes replace only the visible art of an already proven slot.
-     const art:ThemedArtKey=millBasin?{family:"medieval",kind:"wash-basin",variant}:
+     // Household art never changes a shrine offering or creates a new slot.
+     const art:ThemedArtKey=domesticGlazedBasinArt(model,sizeM,variant)??
       householdFrontageArt(model,sizeM,variant)??({family:r.family,kind:r.kind,variant} as ThemedArtKey);
      output.push({...p,id:JSON.stringify([WORLD_SEED,home.code,"frontage-v1",slot]),ownerCode:home.code,residentId:home.ownerId!,
       routeCode:path.code,tileKey:tile.key,ownerTileKey:tileForPosition(home.x,home.z).key,routeTileKey:tileForPosition(path.x,path.z).key,
