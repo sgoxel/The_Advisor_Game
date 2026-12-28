@@ -183,7 +183,17 @@ jobs:
           if [[ "${{ matrix.backend }}" == webgl2 && "${{ matrix.profile }}" == fullhd-landscape ]]; then
             COUNTRY_ARGS+=(--headed)
           fi
-          timeout --signal=TERM --kill-after=30s 12m xvfb-run -a python tools/screenshot_tool.py "$PREVIEW_URL" --out "$OUT" --scenario zoom-country --profile "${{ matrix.profile }}" --renderer "${{ matrix.backend }}" --timeout 240 "${COUNTRY_ARGS[@]}"
+          COUNTRY_XVFB=(-a)
+          # #1057: approved complete headed SwiftShader profile passed all five
+          # native portrait frames on 2560x2560x24 Xvfb. Keep the original
+          # readiness/settle checks, 240s per-step and 12m outer timeout.
+          # Trace Playwright's actual executable/flags without changing launch.
+          if [[ "${{ matrix.backend }}" == webgpu && "${{ matrix.profile }}" == fullhd-portrait ]]; then
+            COUNTRY_ARGS+=(--headed)
+            COUNTRY_XVFB+=(-s '-screen 0 2560x2560x24')
+            export DEBUG=pw:browser
+          fi
+          timeout --signal=TERM --kill-after=30s 12m xvfb-run "${COUNTRY_XVFB[@]}" python tools/screenshot_tool.py "$PREVIEW_URL" --out "$OUT" --scenario zoom-country --profile "${{ matrix.profile }}" --renderer "${{ matrix.backend }}" --timeout 240 "${COUNTRY_ARGS[@]}"
           python - "$OUT" "${{ matrix.backend }}" "${{ matrix.profile }}" <<'PY_CAPTURE'
           import json, sys
           from pathlib import Path
