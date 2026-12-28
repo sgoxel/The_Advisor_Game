@@ -14,6 +14,7 @@ import {buildResidenceDressing,residenceDressingRecipe,RESIDENCE_DRESSING_KINDS,
 import {compoundFern,medievalWorldPropRenderHeightM} from "./forest-fern-presentation-art.ts";
 import {buildHutchCeramicStillLife} from "./hutch-ceramic-still-life.ts";
 import {buildMedievalWorldProp,MEDIEVAL_WORLD_PROP_RECIPES,type MedievalWorldPropKind} from "./medieval-world-prop-recipes.ts";
+import {buildLowIncenseDish} from "./shrine-incense-presentation-art.ts";
 import {buildMedievalPoiDressingArt,MEDIEVAL_POI_DRESSING_ART,type MedievalPoiDressingKind} from "./medieval-poi-dressing-art.ts";
 import {buildMedievalVesselVariant} from "./medieval-prop-vessel-variants.ts";
 import {buildWornLowStool,WORN_LOW_STOOL_TRIANGLES} from "./ordinary-worn-stool-art.ts";
@@ -142,7 +143,7 @@ export function themedArtGeometry(art:ThemedArtKey,orchardEmitter?:OrchardArtEmi
   const r=MEDIEVAL_POI_DRESSING_ART[art.kind];
   if(variant>=r.variants)return undefined;
   sizeM=[r.footprintM[0],r.heightM,r.footprintM[1]];maxTriangles=WORLD_MAX_TRIANGLES;
-  emit=b=>buildMedievalPoiDressingArt(b,art.kind,variant);break;
+  emit=art.kind==="votive-incense-dish"&&variant===1?buildLowIncenseDish:b=>buildMedievalPoiDressingArt(b,art.kind,variant);break;
  }
  default:return undefined;
  }
