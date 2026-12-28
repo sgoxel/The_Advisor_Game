@@ -9,6 +9,9 @@ import {createDeferredOrchardArt,orchardReadyCandidates} from "./orchard-art-loa
 import {isLuminousFungalCap,FUNGAL_CAP_EMISSION_GLSL,FUNGAL_CAP_EMISSION_WGSL,FUNGAL_OMNI_GAIN,CAVE_ROUTE_OMNI_GAIN} from "./fungal-light-tone.ts";
 import {EMPTY_FUNGAL_GROUND,type FungalGroundSource} from "./fungal-ground-light.ts";
 import * as pc from "playcanvas";
+import {applyResidenceWindowSky,windowSkyBatch,windowSkySource,type ResidenceWindowSky} from "./residence-window-skylight.ts";
+import {applyResidenceBounce,type RoomBounce} from "./residence-room-bounce.ts";
+import {installResidencePropBounce,residencePropBounceBatch,residencePropBounceSource} from "./residence-prop-bounce.ts";
 import {selectResidenceLight,type ResidenceLight} from "./residence-room-light.ts";
 import {enclosedPendantTone} from "./enclosed-light-tone.ts";
 import {activeNativeFungalLights,type CaveFungalWorldLight} from "./cave-fungal-runtime.ts";
@@ -44,6 +47,30 @@ function fungalScale(row:ThemedWorldProp):readonly[number,number]{
  const s=row.scale??1,h=row.heightScale??1;
  return row.art.family==="fungal"&&s>=.86&&s<=1.24&&h>=1&&h<=1.6?[s,h]:[1,1];
 }
+export const RESIDENCE_DIRECT_SHADOW_LIMIT=2,RESIDENCE_DIRECT_SHADOW_TRIANGLES=650;
+/** A shadow-only caster may reference one already-admitted owner row, never
+ * a whole mixed instancing batch. Requested IDs have already passed the
+ * current native window/floor test; the renderer repeats ownership and cost. */
+export function boundedResidenceDirectionalRows<T extends {row:ThemedWorldProp;triangles:number}>(source:ThemedWorldSource|undefined,current:ThemedWorldSource|undefined,visible:readonly T[],requested:readonly string[]):readonly T[]{
+ if(!source||source!==current||!source.id.startsWith("residence/")||!source.residenceLightRoom?.startsWith(source.id.slice(10)+"/FLOOR/")||!Number.isSafeInteger(source.serial)||source.serial<1)return [];
+ const own=new Set(source.props),wanted=new Set(requested),seen=new Set<string>(),duplicate=new Set<string>(),byId=new Map<string,T>();
+ for(const p of visible){const r=p.row;if(!wanted.has(r.id))continue;if(seen.has(r.id)){duplicate.add(r.id);continue;}seen.add(r.id);
+  if(own.has(r)&&r.art.family==="residence"&&!r.residenceLight&&!r.woodTabletopHost&&Number.isSafeInteger(p.triangles)&&p.triangles>0)byId.set(r.id,p);}
+ let triangles=0;const out:T[]=[];
+ for(const id of wanted){const p=byId.get(id);if(!p||duplicate.has(id)||triangles+p.triangles>RESIDENCE_DIRECT_SHADOW_TRIANGLES)continue;
+  out.push(p);triangles+=p.triangles;if(out.length>=RESIDENCE_DIRECT_SHADOW_LIMIT)break;}
+ return out;
+}
+/** The existing world layer owns this registration, but it is never added
+ * to the layer's color meshInstances. Reuses the admitted mesh and material. */
+export function createResidenceShadowOnlyCaster(layer:pc.Layer,mesh:pc.Mesh,material:pc.Material,parent:pc.GraphNode){
+ const node=new pc.GraphNode("Native residence directional caster");parent.addChild(node);
+ const instance=new pc.MeshInstance(mesh,material,node);instance.castShadow=true;instance.receiveShadow=false;
+ layer.addShadowCasters([instance]);return {node,instance};
+}
+export function destroyResidenceShadowOnlyCaster(layer:pc.Layer,caster:{node:pc.GraphNode;instance:pc.MeshInstance}){
+ layer.removeShadowCasters([caster.instance]);caster.instance.destroy();caster.node.destroy();
+}
 function sameRow(a:VisibleProp,b:VisibleProp){
  const x=a.row,y=b.row;
  if(a.harborNet!==b.harborNet||a.harbor!==b.harbor||a.ald?.serial!==b.ald?.serial||a.rosefen?.serial!==b.rosefen?.serial)return false;
@@ -59,6 +86,12 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  let surface:ReturnType<typeof createMedievalPropSurface>|undefined;
  const mineMaterials=new Map<number,pc.StandardMaterial>();
  let luminousCapMaterial:pc.StandardMaterial|undefined;
+ let residencePropMaterial:pc.StandardMaterial|undefined,propBounceSource:ThemedWorldSource|undefined,propBounceFill:RoomBounce|undefined,propSkyFill:ResidenceWindowSky|undefined;
+ let groupRevision=0,propBounceRevision=-1;
+ const directCasters=new Map<string,{batch:Batch;row:ThemedWorldProp;node:pc.GraphNode;instance:pc.MeshInstance;triangles:number;layer:pc.Layer}>();
+ let directRevision=-1,directSource:ThemedWorldSource|undefined,directRequest="";
+ function releaseDirectCaster(id:string){const c=directCasters.get(id);if(!c)return;destroyResidenceShadowOnlyCaster(c.layer,c);directCasters.delete(id);}
+ function clearDirectCasters(){for(const id of directCasters.keys())releaseDirectCaster(id);}
  let pendantMaterial:pc.StandardMaterial|undefined,pendantLight:pc.Entity|undefined,pendantId:string|undefined;
  const fungalLights:pc.Entity[]=[];let fungalLightIds:string[]=[],fungalCandidates:readonly CaveFungalWorldLight[]=[],routeCandidates:readonly MountedCaveRouteLight[]=[];
  let groundLights=EMPTY_FUNGAL_GROUND,groundKey="";
@@ -156,7 +189,8 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   return {entity,mesh,instance,buffer,capacity:1,data:new Float32Array(16),rows:[],scale:s};
  }
  function release(group:string,batch:Batch){
-  batch.entity.destroy();batch.buffer.destroy();batch.mesh.destroy();groups.delete(group);
+  for(const [id,c] of directCasters)if(c.batch===batch)releaseDirectCaster(id);
+  batch.entity.destroy();batch.buffer.destroy();batch.mesh.destroy();groups.delete(group);groupRevision++;
  }
  const dimensions=new Map<string,readonly [number,number,number]>();
  function update(roster:readonly ThemedWorldSource[],focus:Location,quality:ThemedPropQuality,uploadAvailable=true){
@@ -262,7 +296,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
     deferred=true;
     // A moved root cannot display old transforms, and withdrawn IDs must
     // disappear even when this frame has no upload slot.
-    if(old&&(moved||old.rows.some(p=>!rows.some(r=>sameRow(p,r))))){old.rows=[];old.entity.enabled=false;old.instance.instancingCount=0;}
+    if(old&&(moved||old.rows.some(p=>!rows.some(r=>sameRow(p,r))))){old.rows=[];old.entity.enabled=false;old.instance.instancingCount=0;groupRevision++;}
     continue;
    }
    if(!old){const b=make(rows[0]);old=b;dimensions.set(key,b.scale);groups.set(key,b);}
@@ -276,7 +310,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
     old.data.set(transform.setTRS(position,rotation,scale).data,i*16);
    }
    if(!old.buffer.setData(old.data))throw new Error("Themed instance buffer upload failed");
-   uploads++;old.rows=rows;old.instance.instancingCount=rows.length;old.entity.enabled=true;
+   uploads++;groupRevision++;old.rows=rows;old.instance.instancingCount=rows.length;old.entity.enabled=true;
   }
   active=new Set([...groups.values()].flatMap(b=>b.rows.map(p=>p.row.id)));
   root.enabled=active.size>0||routeCandidates.length>0;
@@ -317,14 +351,66 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    }
   }
  }
+ /** One shared clone only; use existing group/instance/draw count. Restore
+  * stock material on every revoked authority and skip unchanged admission. */
+ function residenceShadowRows(source:ThemedWorldSource){
+  if(sources.get(source.id)!==source)return [];
+  const owned=new Set(source.props);return [...groups.values()].flatMap(b=>b.entity.enabled&&b.entity.render?.enabled&&b.instance.visible&&b.instance.instancingCount>0?b.rows.filter(p=>owned.has(p.row)&&p.row.art.family==="residence").map(p=>p.row):[]);
+ }
+ /** Register only the existing mesh of a sun-reachable, admitted row in the
+  * world layer shadow caster list. No main-pass instance or new geometry,
+  * instancing buffer, texture or light; the actual directional renderer still
+  * resolves all opaque walls and competing casters. */
+ function setResidenceDirectionalShadows(source:ThemedWorldSource|undefined,requested:readonly string[]){
+  const current=source&&sources.get(source.id),signature=requested.join("\n"),layer=app.scene.layers?.getLayerById(pc.LAYERID_WORLD);
+  if(!source||source!==current||!requested.length||!layer||!root.enabled||disposed){clearDirectCasters();directSource=undefined;directRequest="";directRevision=-1;return;}
+  if(directSource===source&&directRequest===signature&&directRevision===groupRevision&&[...directCasters.values()].every(c=>c.layer===layer))return;
+  directSource=source;directRequest=signature;directRevision=groupRevision;
+  // Reconcile after an actual batch/rebase change, never mutate existing color instances.
+  const wanted=new Set(requested),candidates:{row:ThemedWorldProp;triangles:number;point:RenderPoint;batch:Batch;key:string}[]=[];
+  for(const [key,batch] of groups)if(batch.entity.enabled&&batch.entity.render?.enabled&&batch.instance.visible&&batch.instance.instancingCount>0)
+    for(const p of batch.rows)if(wanted.has(p.row.id))candidates.push({...p,batch,key});
+  const selected=boundedResidenceDirectionalRows(source,current,candidates,requested),selectedById=new Map(selected.map(p=>[p.row.id,p]));
+  for(const [id,old] of directCasters){const item=selectedById.get(id);if(!item||item.batch!==old.batch||item.row!==old.row||old.layer!==layer)releaseDirectCaster(id);}
+  for(const item of selected){
+   const {row,point,batch,key,triangles}=item,dim=dimensions.get(key);if(!dim||!surface)continue;
+   const u=sourceUnitsPerMetreAt(row.z),ahead=frame.sourceToRender(row.x+Math.sin(row.yaw)*u.x,row.z+Math.cos(row.yaw)*u.z,row.y);
+   let caster=directCasters.get(row.id);
+   if(!caster){const registered=createResidenceShadowOnlyCaster(layer,batch.mesh,surface.material,root);
+    caster={batch,row,...registered,triangles,layer};directCasters.set(row.id,caster);}
+   // Keep the same caster across a rebase or irrelevant upload; update only transform.
+   const node=caster.node;node.setLocalPosition(point.x,point.y,point.z);node.setLocalScale(dim[0],dim[1],dim[2]);node.setLocalEulerAngles(0,Math.atan2(ahead.x-point.x,ahead.z-point.z)*180/Math.PI,0);
+  }
+ }
+ function setResidencePropBounce(source:ThemedWorldSource|undefined,b:RoomBounce|undefined,sky:ResidenceWindowSky|undefined){
+  const allowed=residencePropBounceSource(source,source&&sources.get(source.id),pendantId,!!(root.enabled&&pendantLight?.enabled&&pendantLight.light?.enabled),b);
+  const dayAllowed=windowSkySource(source,source&&sources.get(source.id),sky);
+  const current=allowed||dayAllowed?source:undefined,fill=allowed?b:undefined,day=dayAllowed?sky:undefined;
+  if(current===propBounceSource&&fill===propBounceFill&&day===propSkyFill&&propBounceRevision===groupRevision)return;
+  const changed=fill!==propBounceFill,dayChanged=day!==propSkyFill;
+  propBounceSource=current;propBounceFill=fill;propSkyFill=day;propBounceRevision=groupRevision;
+  if(!surface)return;
+  const owned=new Set(current?.props);
+  if(changed&&residencePropMaterial)applyResidenceBounce(residencePropMaterial,fill);
+  if(dayChanged&&residencePropMaterial)applyResidenceWindowSky(residencePropMaterial,day);
+  for(const group of groups.values()){
+   const rows=group.rows.map(({row,point})=>({row,point:[point.x,point.y,point.z] as const}));
+   const eligible=group.entity.enabled&&(fill&&residencePropBounceBatch(rows,owned,fill)||day&&windowSkyBatch(rows,owned,day));
+   if(eligible){
+    if(!residencePropMaterial){residencePropMaterial=surface.material.clone();residencePropMaterial.name="Shared residence reflected furnishings";
+     installResidencePropBounce(residencePropMaterial);applyResidenceBounce(residencePropMaterial,fill);applyResidenceWindowSky(residencePropMaterial,day);residencePropMaterial.update();}
+    if(group.instance.material!==residencePropMaterial)group.instance.material=residencePropMaterial;
+   }else if(residencePropMaterial&&group.instance.material===residencePropMaterial)group.instance.material=surface.material;
+  }
+ }
  function dispose(){
   if(disposed)return;disposed=true;orchardArt.dispose();aldArt.dispose();harborArt.dispose();harborNetArt.dispose();rosefenArt.dispose();app.off("destroy",dispose);
-  for(const [key,b] of groups)release(key,b);
-  root.destroy();luminousCapMaterial?.destroy();pendantMaterial?.destroy();for(const m of mineMaterials.values())m.destroy();mineMaterials.clear();surface?.dispose();surface=undefined;
+  clearDirectCasters();for(const [key,b] of groups)release(key,b);
+  root.destroy();residencePropMaterial?.destroy();luminousCapMaterial?.destroy();pendantMaterial?.destroy();for(const m of mineMaterials.values())m.destroy();mineMaterials.clear();surface?.dispose();surface=undefined;
   dimensions.clear();sources.clear();active.clear();stats.clear();buckets.clear();nextOwned=0;
  }
  app.once("destroy",dispose);
- return {update,dispose,activeFungalGround:()=>groundLights,activeResidenceLightId:()=>pendantId,hasDeferredUploads:()=>deferred,fungalPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="fungal").map(p=>p.row):[]),marshPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="marsh").map(p=>p.row):[]),evidence(){
+ return {update,dispose,setResidencePropBounce,setResidenceDirectionalShadows,residenceShadowRows,residenceShadowRevision:()=>groupRevision,activeFungalGround:()=>groundLights,activeResidenceLightId:()=>pendantId,hasDeferredUploads:()=>deferred,fungalPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="fungal").map(p=>p.row):[]),marshPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="marsh").map(p=>p.row):[]),evidence(){
   let triangles=0,instanceBytes=0;
   for(const b of groups.values()){
    triangles+=b.rows.length*(b.rows[0]?.triangles??0);instanceBytes+=b.data.byteLength;
@@ -333,6 +419,6 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    ids:[...active].sort(order),
    models:[...groups].filter(([,b])=>b.rows.length>0).map(([,b])=>({key:themedArtId(b.rows[0].row.art),mineLightTier:themedMineLightTier(b.rows[0].row),count:b.rows.length,
     first:{x:b.rows[0].row.x,z:b.rows[0].row.z,y:b.rows[0].row.y}})).sort((a,b)=>order(a.key,b.key)),
-   residenceLightId:pendantId,fungalLightIds,ownedReceipts:nextOwned,duplicateReceipts:duplicates,atlasBaseBytes:surface?ATLAS_BASE_BYTES:0};
+   residenceLightId:pendantId,residenceDirectionalShadowIds:[...directCasters.keys()].sort(order),residenceDirectionalShadowTriangles:[...directCasters.values()].reduce((n,c)=>n+c.triangles,0),fungalLightIds,ownedReceipts:nextOwned,duplicateReceipts:duplicates,atlasBaseBytes:surface?ATLAS_BASE_BYTES:0};
  }};
 }

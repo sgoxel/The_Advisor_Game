@@ -84,7 +84,10 @@ import {nativePoiRenderProp} from "./rosefen-original-art.ts";
 import {certifyReadOnlyResidenceLight,ordinaryResidenceLightOwner,readOnlyResidencePower,type ReadOnlyResidenceLightAppearance} from "./residence-light-appearance.ts";
 import {residenceRoomPendant} from "./residence-room-light.ts";
 import {createKeepFloorDressing} from "./keep-floor-dressing.ts";
-import {applyResidenceBounce,installResidenceBounce,roomBounce} from "./residence-room-bounce.ts";
+import {applyResidenceWindowSky,residenceWindowSky,chateauInstalledGlassVisible,type ResidenceWindowSky} from "./residence-window-skylight.ts";
+import {applyWindowContact,windowContactShadows,type WindowContactShadow} from "./residence-window-contact-shadow.ts";
+import {windowDirectShadowIds} from "./residence-window-direct-shadow.ts";
+import {applyResidenceBounce,installResidenceBounce,roomBounce,type RoomBounce} from "./residence-room-bounce.ts";
 import {createResidenceDressingStream,createResidenceRoomLightSession,residenceDressingRooms,residenceCirculationLightRooms} from "./residence-dressing-stream.ts";
 import {createResidenceRoomLightDeltas} from "./residence-room-light-delta.ts";
 import {residenceDressingRuntime,type ResidenceDressingRuntimeReceipt} from "./residence-dressing-runtime.ts";
@@ -6841,7 +6844,7 @@ async function start() {
     for(const mesh of fungalGroundMeshes)if(!next.has(mesh))applyFungalGround(mesh,EMPTY_FUNGAL_GROUND);
     fungalGroundMeshes=next;
   }
-  let bounceKey="",bounceReceipt:{id:string;roomKey:string;owner:string}|undefined;
+  let windowContactSlots:readonly WindowContactShadow[]=[],windowDirectionKey="",windowDirectionSource:ThemedWorldSource|undefined,windowDirectIds:readonly string[]=[]; let windowContactKey="",windowContactSource:ThemedWorldSource|undefined,windowContactReceipt:{owner:string;room:string;ids:readonly string[]}|undefined; let bounceKey="",propRoomBounce:RoomBounce|undefined,windowSkyKey="",propWindowSky:ResidenceWindowSky|undefined,bounceReceipt:{id:string;roomKey:string;owner:string}|undefined;
   let residenceSourceRoster:readonly ThemedWorldSource[]=[];
   let caveThemedSerial=0;
   let cachedCaveThemed:{draw:CaveDraw;section:CavePacket["first"];id:string;source:ThemedWorldSource|undefined}|undefined;
@@ -7123,7 +7126,45 @@ async function start() {
       const fill=house&&lamp?roomBounce(house,house.id,lamp,renderFrame):undefined;
       bounceReceipt=fill&&house&&lamp?.residenceLight?{id:lamp.id,roomKey:lamp.residenceLight.roomKey,owner:house.id}:undefined;
       applyResidenceBounce(homeInteriorSurfaceMaterial,fill);
+      propRoomBounce=fill;
     }
+    // Real current opened home, current room and native emitted glass only.
+    // Independent of lamp power, with no exterior/world-material modification.
+    const open=residenceOpenDraw,viewer=inspection,tile=house&&tileCache.get(house.key);
+    const aperture=!underground&&house?.entity.enabled&&viewer&&projectionTransition<=.001&&open?.frame===viewer.frame&&open.id===house.id&&open.key===house.key&&open.serial===house.serial&&tile?.entity.enabled&&tile.serial===house.serial&&tile.workerSeed===WORLD_SEED&&tile.entity.findByName("residenceGlass")?.enabled?
+      tile.residenceInteriorSources?.find(s=>s.interiorId===house.id&&(s.hasWindowOpenings||s.hasUpperLeftWindowOpenings)):undefined;
+    const point=aperture&&viewer&&inspectionViewPoint(viewer.frame,viewer.pose),local=point&&house&&viewer?house.placement.fromWorld({...point,y:viewer.pose.feet.y}):undefined;
+    const room=local&&house?.dressingStream?.activeRoom(local,false);
+    const seconds=point?localSecondOfDay(simulation.tick,flatToLonLat(point.x,point.z).lon):0;
+    const light=displayedDaylight,q=(n:number)=>Math.round(n*32)/32;
+    const skyStrength=light&&!isNightSecond(seconds)?q(light.daylight):0,sky=light?light.sky.map(q) as [number,number,number]:[0,0,0] as const;
+    const nativeGlassVisible=aperture?chateauInstalledGlassVisible(tile?.entity.findByName("residenceGlass") as pc.Entity|undefined,residenceGlassMaterial):false;
+    const skyKey=aperture&&house&&room&&skyStrength>0&&(!aperture.chateauInteriorPilot||nativeGlassVisible)?house.serial+":"+room+":"+renderFrame.stats.rebases+":"+skyStrength+":"+sky.join(",")+":"+Number(nativeGlassVisible):"";
+    if(skyKey!==windowSkyKey&&homeInteriorSurfaceMaterial){windowSkyKey=skyKey;
+      propWindowSky=skyKey&&house&&aperture?residenceWindowSky(house,aperture,room,renderFrame,skyStrength,sky,true,tile?{seed:WORLD_SEED,tile:tile.tile,serial:tile.serial,drawSerial:house.serial,glassVisible:nativeGlassVisible}:undefined):undefined;
+      applyResidenceWindowSky(homeInteriorSurfaceMaterial,propWindowSky);
+    }
+    const contactSource=propWindowSky&&local&&house?.homeResidentPacket&&source&&house.themed===source&&tile&&themedScene?source:undefined;
+    const contactKey=contactSource&&local?skyKey+":"+themedScene!.residenceShadowRevision()+":"+Math.floor(local.acrossM)+":"+Math.floor(local.inwardM):"";
+    if(homeInteriorSurfaceMaterial&&(contactKey!==windowContactKey||contactSource!==windowContactSource)){
+      windowContactKey=contactKey;windowContactSource=contactSource;
+      const shadows=contactSource&&propWindowSky&&house?.homeResidentPacket&&tile&&local?windowContactShadows(house.homeResidentPacket,tile.tile,contactSource,propWindowSky,themedScene!.residenceShadowRows(contactSource),local):[];
+      windowContactSlots=shadows;applyWindowContact(homeInteriorSurfaceMaterial,shadows);
+      windowContactReceipt=shadows.length&&propWindowSky?{owner:propWindowSky.owner,room:propWindowSky.room,ids:shadows.map(s=>s.id)}:undefined;
+    }
+    // A real, currently sun-facing native aperture may authorize at most the
+    // nearby admitted furniture subset to reuse its existing mesh as a shadow
+    // caster. A shaded room still has only the small diffuse contact term.
+    const directSource=contactSource&&propWindowSky&&nativeGlassVisible&&fpsCaster.kind==="sun"&&skyStrength>0&&sun.light?.enabled&&sun.light.castShadows&&sun.light.intensity>0?contactSource:undefined;
+    const sunUp=directSource&&sun.up;
+    const towardSun=propWindowSky&&sunUp?[(sunUp.x*propWindowSky.across[0]+sunUp.z*propWindowSky.across[2])/CANONICAL_METRES_PER_SOURCE_UNIT,sunUp.y,(sunUp.x*propWindowSky.inward[0]+sunUp.z*propWindowSky.inward[2])/CANONICAL_METRES_PER_SOURCE_UNIT] as const:undefined;
+    const directionKey=directSource&&towardSun?contactKey+":"+towardSun.map(n=>Math.round(n*64)).join(","):"";
+    if(directionKey!==windowDirectionKey||directSource!==windowDirectionSource){
+      windowDirectionKey=directionKey;windowDirectionSource=directSource;
+      windowDirectIds=directSource&&propWindowSky&&towardSun&&house?.homeResidentPacket&&themedScene?windowDirectShadowIds(house.homeResidentPacket,directSource,directSource,propWindowSky,windowContactSlots,themedScene.residenceShadowRows(directSource),towardSun,true):[];
+    }
+    themedScene?.setResidenceDirectionalShadows(directSource,windowDirectIds);
+    themedScene?.setResidencePropBounce(lamp||propWindowSky?source:undefined,propRoomBounce,propWindowSky);
   }
 
   let billboardSelectionKey="", billboardTiles:readonly BillboardInput[]=[];
@@ -8269,7 +8310,7 @@ async function start() {
       seed: WORLD_SEED,
       ...(residenceLocalEvidence ? {forestFungalEvidence:()=>({activation:forestFungalActivation,presented:themedScene?.fungalPresented()??[],sources:exteriorThemedSources.flatMap(s=>s.props.filter(p=>p.art.family==="fungal")),lights:themedScene?.evidence().fungalLightIds??[]})}:{}),
       ...(residenceLocalEvidence ? {marshDriftwoodEvidence:()=>({activation:marshNativeActivation,presented:themedScene?.marshPresented()??[],sources:exteriorThemedSources.flatMap(s=>s.props.filter(p=>p.marshReplacement).map(p=>({id:p.id,x:p.x,z:p.z,receipt:p.marshReplacement,stock:p.art})))})}:{}),
-      ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:exteriorThemedSources.length,graphics:themedScene?.evidence()}),themedDressingEvidence:()=>({owners:[...residenceSourceRoster,...exteriorThemedSources].map(t=>t.id),graphics:themedScene?.evidence(),residenceBounce:bounceReceipt})}:{}),
+      ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:exteriorThemedSources.length,graphics:themedScene?.evidence()}),themedDressingEvidence:()=>({owners:[...residenceSourceRoster,...exteriorThemedSources].map(t=>t.id),graphics:themedScene?.evidence(),residenceBounce:bounceReceipt,residenceWindowContact:windowContactReceipt})}:{}),
       ...(residenceLocalEvidence ? { residencePrewarmEvidence: () => ({
         completed: residencePrewarmCompleted, last: lastResidencePrewarm ?? null,
         intentPending:Boolean(pendingResidenceDoor), roadPrepared:residenceDraw?.road!==undefined,
