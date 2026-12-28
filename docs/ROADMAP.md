@@ -363,6 +363,7 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 #### [WP-S010-005-024 ΓÇö Pilot shared object physics for moving and breakable props](https://github.com/sgoxel/The_Advisor_Game/issues/1220)
 
 #### [WP-S010-005-025 ΓÇö Stream SEED-driven props by location theme](https://github.com/sgoxel/The_Advisor_Game/issues/1224)
+- Actual deferred shrine alternate reed readability: lower the original open bronze collar and reuse one six-facet strip budget for a third seated dry reed; same 144 triangles, native tagged plinth, group/identity/atlas and original recipe provenance. Visual verification pending.
 - V1 votive dish reed readability refinement: unchanged 144-triangle slot, bowl, atlas, native plinth and support; three wider, separated inert reeds for ordinary standing views. Visual verification pending.
 
 - Pending candidate: canonical woven market basket closes its grounded concave shell and replaces the segmented handle boxes with a continuous closed grip embedded in the rim. Same 276 triangles, exact .47×.40×.47 m envelope, native IDs, anchor, static profile and shared atlas; no added placement, batch or texture. Actual visual review remains pending.
