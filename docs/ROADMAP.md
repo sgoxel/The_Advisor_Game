@@ -177,9 +177,14 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 ### Atlas UI & input
 
 - WP-S008-001-001 — Accessible atlas UI: ≥44px touch targets, readable safe-area panels, semantic picking & focus return ([#37](https://github.com/sgoxel/The_Advisor_Game/issues/37))
+
 - WP-S008-002-001 — Owner request: settlement icons from 1/50 outward, close-up buildings inward ([#90](https://github.com/sgoxel/The_Advisor_Game/issues/90))
 - WP-S008-002-002 — Keep the map still when a finger slips as a pinch ends ([#883](https://github.com/sgoxel/The_Advisor_Game/issues/883))
 - WP-S008-003-001 — Show the released version and build date and time in the game ([#892](https://github.com/sgoxel/The_Advisor_Game/issues/892))
+
+#### [WP-S008-001-002 — Prevent travel summary errors during canonical map selection](https://github.com/sgoxel/The_Advisor_Game/issues/1433)
+
+- Guard direct-road endpoints that are canonical junctions rather than named villages; reset stale travel metrics on every selection refresh. Local focused checks and strict TypeScript passed; normal public Falconcross travel/pan acceptance pending.
 
 ### Picking, inspection & follow camera
 
@@ -361,11 +366,13 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 - Pending candidate: existing votive-incense-dish V1 only uses a low open ceramic shell, six raised bronze collar facets and three visibly protruding unlit dry sticks (144 instead of 276 triangles). Same native support, envelope, pose, atlas bands and grouping; V0 and the existing Rosefen alternate stay unchanged. Dunvale tagged flat plinth full-footprint and closed component contact tests passed; the 144-triangle ornate alternate still fits the exact saturated low cap without displacing a stock ID. Actual visual review remains pending.
 
-- Pending candidate: existing split-log-carrier V0 only uses a distinct low timber cradle and rear carrying handle at the same actual 144 triangles; the native producer, owned slot/footprint, static profile, ID, atlas and draw grouping stay unchanged. Falconcross /610 native worker admission and closed outward mesh/support checks are source verification only; ordinary visual acceptance pending.
+- Pending candidate: replace the existing V0 wooden trencher with a closed six-sided timber shell and 31mm open cavity (48 versus 60 triangles). Exact serving slot, atlas band, footprint, pose, dependent trestle-host selection, and other three established tabletop meshes remain unchanged. Four native Alderwick gallery placements on floors 1 and 3 pass complete hosted plank support; actual visual review remains pending.
 
-- Pending candidate: existing worn ordinary residence low stool receives a closed three-legged timber silhouette (64 triangles instead of 240). Maintained and Briar-specific art, slot IDs, envelope, shared atlas, physics, and prop counts remain unchanged. Two native shell/stream fixtures (Reedwell and Lakewell) passed, including 12 worn-stool foot corners on each native floor; strict TypeScript and the existing Briar shape/slot checks passed. Not yet published or browser-verified.
-- Pending candidate: existing worn sleeping-pallet gets a supported timber runner frame, cross slats, folded blanket and pillow (168 rather than 180 triangles). Maintained art, slot IDs, placement envelope, atlas, physics, and prop count stay unchanged. Two native owner fixtures (Moss House and Wheatfield House) passed, each with 18 runner support samples; strict TypeScript passed. Not yet published or browser-verified.
-- Pending candidate: existing worn washstand receives a supported timber frame, deep ceramic basin and linen folds with lighter material tints (228 rather than 260 triangles). Maintained art, slot IDs, envelope, shared atlas, physics and lighting stay unchanged. Native Wheatfield and Briar worn fixtures passed with 36 leg support samples each, Valefield maintained control passed, and strict TypeScript passed. Not published or browser-verified; no particular room-darkness fix is claimed.
+- Published in 2f986b3f: existing split-log-carrier V0 only uses a distinct low timber cradle and rear carrying handle at the same actual 144 triangles; the native producer, owned slot/footprint, static profile, ID, atlas and draw grouping stay unchanged. Falconcross /610 native worker admission and closed outward mesh/support checks are source verification passed; ordinary public screenshot confirmed the visible carrier but forward approach stalled and two page errors were recorded. Route/error investigation remains open.
+
+- Published in d2fe157d: existing worn ordinary residence low stool receives a closed three-legged timber silhouette (64 triangles instead of 240). Maintained and Briar-specific art, slot IDs, envelope, shared atlas, physics, and prop counts remain unchanged. Two native shell/stream fixtures (Reedwell and Lakewell) passed, including 12 worn-stool foot corners on each native floor; strict TypeScript and the existing Briar shape/slot checks passed. Public source fixture confirmed; stool-specific ordinary screenshot remains pending.
+- Published in d2fe157d: existing worn sleeping-pallet gets a supported timber runner frame, cross slats, folded blanket and pillow (168 rather than 180 triangles). Maintained art, slot IDs, placement envelope, atlas, physics, and prop count stay unchanged. Two native owner fixtures (Moss House and Wheatfield House) passed, each with 18 runner support samples; strict TypeScript passed. Actual public Lake House silhouette and return confirmed; per-mesh GPU count unavailable.
+- Published in d2fe157d: existing worn washstand receives a supported timber frame, deep ceramic basin and linen folds with lighter material tints (228 rather than 260 triangles). Maintained art, slot IDs, envelope, shared atlas, physics and lighting stay unchanged. Native Wheatfield and Briar worn fixtures passed with 36 leg support samples each, Valefield maintained control passed, and strict TypeScript passed. Actual public Lake House silhouette and return confirmed; per-mesh GPU count unavailable, and separate room-darkness fix remains pending.
 
 #### [WP-S010-005-026 — Make the existing market platform aisle walkable](https://github.com/sgoxel/The_Advisor_Game/issues/1227)
 
