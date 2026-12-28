@@ -3,7 +3,7 @@
  * The low open bowl leaves three inert incense sticks genuinely visible. */
 import type {MedievalWorldPropBuilder} from "./medieval-world-prop-recipes.ts";
 type V=readonly [number,number,number];
-const glaze:V=[84,110,83],warm:V=[112,102,73],brass:V=[153,124,72],cinder:V=[92,80,67];
+const glaze:V=[84,110,83],warm:V=[112,102,73],brass:V=[153,124,72],cinder:V=[92,80,67],dryReed:V=[166,130,86];
 export function buildLowIncenseDish(g:MedievalWorldPropBuilder){
  const at=(x:number,y:number,z:number):V=>[x/.24,y/.13-.5,z/.23];
  const ring=(rx:number,rz:number,y:number)=>Array.from({length:8},(_,i)=>{
@@ -29,8 +29,11 @@ export function buildLowIncenseDish(g:MedievalWorldPropBuilder){
   }
   g.quad(inner,inner,rings[5][j],rings[5][k],cinder,2);
  }
- for(const [x,z,top] of [[-.021,-.004,.112],[.002,.005,.13],[.023,-.002,.119]] as const){
+ // The admitted V1 bowl and collar are unchanged. The three dry reeds need
+ // enough separation and contrast to survive a normal standing view; retain
+ // the same three closed boxes, ash-floor penetration and stone atlas band.
+ for(const [x,z,top] of [[-.034,.004,.120],[0,.012,.13],[.034,.004,.124]] as const){
   const bottom=.016,c=at(x,(bottom+top)/2,z);
-  g.box(c[0],c[1],c[2],.0054/.24,(top-bottom)/.13,.0064/.23,cinder,2);
+  g.box(c[0],c[1],c[2],.0095/.24,(top-bottom)/.13,.0095/.23,dryReed,2);
  }
 }
