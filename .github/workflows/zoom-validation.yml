@@ -175,7 +175,10 @@ jobs:
           fi
           COUNTRY_ARGS=()
           if [[ "${{ matrix.backend }}" == webgpu ]]; then
-            COUNTRY_ARGS+=(--country-webgpu)
+            # The existing overview step runs before any evidence. Do not wait
+            # for the unrelated initial Street detail to finish streaming.
+            # The overview and all five evidence phases still require settle.
+            COUNTRY_ARGS+=(--country-webgpu --initial-ready-only)
           fi
           OUT=test-results/zoom-country-${{ matrix.backend }}-${{ matrix.profile }}
           # The landscape WebGL2 headless readback stalled with and without DISPLAY.
