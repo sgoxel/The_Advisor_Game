@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:enclosed:1451": "node --experimental-strip-types --test tests/enclosed-contact-cues-1451.test.ts tests/enclosed-light-tone-1451.test.ts tests/interior-material-role-1451.test.ts tests/underground-ash-contact-cues-1451.test.ts tests/underground-contact-cues-1451.test.ts tests/residence-directional-caster-budget-1442.test.ts tests/residence-window-contact-shadow-1442.test.ts tests/residence-window-direct-shadow-1442.test.ts",
+    "test:enclosed:1451": "node --experimental-strip-types --test tests/enclosed-contact-cues-1451.test.ts tests/enclosed-light-tone-1451.test.ts tests/interior-material-role-1451.test.ts tests/underground-ash-contact-cues-1451.test.ts tests/underground-contact-cues-1451.test.ts tests/residence-directional-caster-budget-1442.test.ts tests/residence-window-contact-shadow-1442.test.ts tests/residence-window-direct-shadow-1442.test.ts tests/keep-window-skylight-1451.test.ts tests/native-masonry-wall-bounce-1451.test.ts tests/room-directional-pool-1451.test.ts tests/residence-prop-bounce-1409.test.ts tests/residence-window-skylight-1194.test.ts",
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && npm run dialogue-map && node tools/build-with-rabbit-native.mjs",
     "dialogue-map": "node --experimental-strip-types tools/dialogue-map.mjs",
