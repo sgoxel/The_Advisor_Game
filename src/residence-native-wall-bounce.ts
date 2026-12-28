@@ -2,7 +2,7 @@ import * as pc from "playcanvas";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M,wrapSourceX} from "./planet.ts";
 import {NATIVE_MASONRY_INTERIOR_TAG} from "./native-masonry-faces.ts";
 import {ROOM_BOUNCE_EDGE,ROOM_BOUNCE_NEAR} from "./enclosed-light-tone.ts";
-import {roomBouncePool,roomBouncePoolShader,type RoomBounce} from "./residence-room-bounce.ts";
+import {roomBouncePoolFor,roomBouncePoolShader,roomBounceOtherDeclarations,applyRoomBounceOtherLamps,type RoomBounce} from "./residence-room-bounce.ts";
 import type {ResidenceInteriorSource} from "./residence-interior-source.ts";
 type V=readonly [number,number,number];
 const names=["nativeWallOrigin","nativeWallAcross","nativeWallInward","nativeWallHalf","nativeWallGain","nativeWallLamp"] as const;
@@ -30,12 +30,12 @@ export function nativeMasonryBounceWeight(b:RoomBounce|undefined,p:V,n:V,tag:num
  const local:V=[dot(b.across),q[1]*M,dot(b.inward)];
  const edge=local.map((v,i)=>b.half[i]-Math.abs(v));
  if(Math.min(...edge)<-epsilon||dot(n)>=0)return 0;
- return (ROOM_BOUNCE_EDGE+ROOM_BOUNCE_NEAR*Math.max(0,Math.min(1,Math.min(edge[0],edge[2])*.65)))*roomBouncePool(local,b.half,b.lamp);
+ return (ROOM_BOUNCE_EDGE+ROOM_BOUNCE_NEAR*Math.max(0,Math.min(1,Math.min(edge[0],edge[2])*.65)))*roomBouncePoolFor(local,b);
 }
 export function nativeMasonryBounceEmission(w:boolean){
  const v=w?"vec3f":"vec3",vd=w?"let":"vec3",u=w?"uniform.":"",d=w?"let":"float";
  const declarations=names.map(n=>w?`uniform ${n}: vec3f;`:`uniform vec3 ${n};`).join("\n");
- return `${declarations}\n${w?"fn":"void"} getEmission(){
+ return `${declarations}\n${roomBounceOtherDeclarations(w,"nativeWall")}\n${w?"fn":"void"} getEmission(){
   dEmission=${v}(0.0);
   if(${u}nativeWallGain.x>0.0 && abs(vVertexColor.a*255.0-${NATIVE_MASONRY_INTERIOR_TAG}.0)<0.5 && abs(dVertexNormalW.y)<.12){
     ${vd} q=vPositionW-${u}nativeWallOrigin;
@@ -56,5 +56,5 @@ export function installNativeMasonryBounce(material:pc.StandardMaterial){
 }
 export function applyNativeMasonryBounce(target:Pick<pc.Material,"setParameter">|Pick<pc.MeshInstance,"setParameter">,b:RoomBounce|undefined){
  const data=wallData(b);
- names.forEach((name,i)=>target.setParameter(name,data[i]?[...data[i]!]:[0,0,0]));
+ names.forEach((name,i)=>target.setParameter(name,data[i]?[...data[i]!]:[0,0,0]));applyRoomBounceOtherLamps(target,"nativeWall",b);
 }

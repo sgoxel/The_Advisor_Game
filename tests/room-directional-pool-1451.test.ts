@@ -23,7 +23,7 @@ if(isMainThread){
  const render=(x:number,z:number,y:number)=>{const q=packet.placement.toWorld(x,z,y),v=frame.sourceToRender(q.x,q.z,q.y);return [v.x,v.y,v.z] as const;};
  const {createKeepFloorDressing}=await import("../src/keep-floor-dressing.ts");
  const {selectResidenceLight}=await import("../src/residence-room-light.ts");
- const {roomBounce,roomBouncePool,roomBounceContains,residenceBounceEmission}=await import("../src/residence-room-bounce.ts");
+ const {roomBounce,roomBouncePool,roomBouncePoolFor,roomBounceContains,residenceBounceEmission}=await import("../src/residence-room-bounce.ts");
  const {residencePropBounceWeight,residencePropBounceEmission}=await import("../src/residence-prop-bounce.ts");
  const {nativeMasonryBounceWeight,nativeMasonryBounceEmission}=await import("../src/residence-native-wall-bounce.ts");
  const {WORLD_SURFACE}=await import("../src/world-metal.ts");
@@ -58,13 +58,25 @@ if(isMainThread){
   assert.equal(nativeMasonryBounceWeight(b,wNear,normal,WORLD_SURFACE.stone),0);
   assert(!roomBounce(draw,source.interiorId,{...selected,residenceLight:{...selected.residenceLight!,enabled:false}},frame,{packet,source}));
   assert(!roomBounce(draw,source.interiorId,selected,frame,{packet,source:{...source,interiorId:"foreign"}}));
+  const roster={source:{id:"residence/"+feature.code,serial:7,props:rows,residenceLightRoom:room.key},presented:active};
+  const multi=roomBounce(draw,source.interiorId,selected,frame,{packet,source},roster);assert(multi&&multi.otherLamps.length===3);
+  const pools=[multi.lamp,...multi.otherLamps],under=pools.map(p=>roomBouncePoolFor([p[0],room.floorYM-cy,p[2]],multi));
+  assert(under.every(v=>v>.99&&v<=1)); // max, never sum
+  const midFloor=roomBouncePoolFor([0,room.floorYM-cy,0],multi),midCeiling=roomBouncePoolFor([0,roof-cy,0],multi);
+  assert(midFloor<.55&&midFloor>.24&&midCeiling<.14);
+  const missing=lamps.find(p=>p!==selected)!;
+  const dropped=roomBounce(draw,source.interiorId,selected,frame,{packet,source},{...roster,presented:new Set(rows.filter(p=>p!==missing).map(p=>p.id))});assert.equal(dropped?.otherLamps.length,2);
+  const disabled=roomBounce(draw,source.interiorId,selected,frame,{packet,source},{...roster,source:{...roster.source,props:rows.map(p=>p===missing?{...p,residenceLight:{...p.residenceLight!,enabled:false}}:p)}});assert.equal(disabled?.otherLamps.length,2);
+  const moved=roomBounce(draw,source.interiorId,selected,frame,{packet,source},{...roster,source:{...roster.source,props:rows.map(p=>p===missing?{...p,y:p.y+1}:p)}});assert.equal(moved?.otherLamps.length,2);
+  const wrong=roomBounce(draw,source.interiorId,selected,frame,{packet,source},{...roster,source:{...roster.source,id:"residence/foreign"}});assert.equal(wrong?.otherLamps.length,0);
+  const duplicate=roomBounce(draw,source.interiorId,selected,frame,{packet,source},{...roster,source:{...roster.source,props:[...rows,...lamps]}});assert.equal(duplicate?.otherLamps.length,3);
   const other=lamps.find(p=>p!==selected)!;const shifted=roomBounce(draw,source.interiorId,other,frame,{packet,source});assert(shifted);
   assert.notDeepEqual(shifted.lamp,b.lamp);assert(roomBouncePool(near,b.half,b.lamp)>roomBouncePool(near,shifted.half,shifted.lamp));
   const rebased=new LocalRenderFrame(tile.minX+tile.size*.65,tile.minZ+tile.size*.4),rb=roomBounce(draw,source.interiorId,selected,rebased,{packet,source});assert(rb);assert.deepEqual(rb.lamp,b.lamp);
   for(const w of [false,true])for(const shader of [residenceBounceEmission(w),residencePropBounceEmission(w),nativeMasonryBounceEmission(w)]){
-   assert(shader.includes("poolBelow")&&shader.includes("poolDelta.xz")&&shader.includes("*.5,1.5,2.4")&&shader.includes(".08+.16*poolBelow+(.12+.64*poolBelow)"));
+   assert(shader.includes("poolBelow")&&shader.includes("poolDelta.xz")&&shader.includes("*.5,1.5,2.4")&&shader.includes(".08+.16*poolBelow+(.12+.64*poolBelow)")&&shader.includes("pool=max(pool,")&&shader.includes("OtherLamp2.w>0.0")&&!shader.includes("OtherLamp3"));
   }
-  result.push({level:room.storey,selected:selected.id,anchor:b.lamp,nearFloor:weights[0],farFloor:weights[1],nearCeiling:weights[2],farCeiling:weights[3],propNear,propFar,wallNear:wn,wallFar:wf});
+  result.push({level:room.storey,selected:selected.id,anchor:b.lamp,nearFloor:weights[0],farFloor:weights[1],nearCeiling:weights[2],farCeiling:weights[3],propNear,propFar,wallNear:wn,wallFar:wf,multiCount:pools.length,under,midFloor,midCeiling});
  }
  authorized=false;assert.equal(stream.activeRoom({acrossM:0,inwardM:2,aboveFloorM:0}),undefined);
  parentPort!.postMessage({owner:feature.code,tile:tile.key,rooms:result});

@@ -515,7 +515,7 @@ First slice: native public wall name plates; street-junction directions and open
 - Global enclosed material roles: distinct floor, wall, ceiling, native rock and other theme surfaces with shared metre-scale procedural albedo/height-normal/gloss. Keep geometry, support, glass, doors and packed emission state.
 - Native illumination: subdued deep underground ambient without outdoor sun, warmer existing actual fixtures, no extra realtime shadow-casting lights. Reuse actual windows and lamp on/off authority; bounded cheap contact cues in later integration. Actual visual/performance acceptance remains pending.
 - Generic native three-storey keeps: bounded diffuse daylight using two actual side/rear glazing panes with exact projected entry, native room and tile serial; no direct-sun caster authority while turret/stair occlusion is uncertified. Existing shader/material/draw budget unchanged; native tests and actual WebGL2 visual acceptance pending.
-- Directional hybrid reflection: reuse the one actually selected native lantern with a bounded warm room-local pool; near floor/props brighten, distant corners and particularly ceiling receive less. No new realtime lights, shadow maps, texture or draw; native and WebGL2 visual acceptance pending.
+- Directional hybrid reflection: reuse the one actually selected dynamic native lantern and up to three other currently presented enabled native mounts with bounded max-combined warm room-local pools; near floor/props brighten, distant corners and particularly ceiling receive less. No new realtime lights, shadow maps, texture or draw; native and WebGL2 visual acceptance pending.
 
 ## STAGE S011 — Living Fauna
 

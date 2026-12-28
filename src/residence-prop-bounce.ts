@@ -1,7 +1,7 @@
 import * as pc from "playcanvas";
 import {applyResidenceWindowSky,residenceWindowSkyShader} from "./residence-window-skylight.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M} from "./planet.ts";
-import {applyResidenceBounce,roomBouncePool,roomBouncePoolShader,type RoomBounce} from "./residence-room-bounce.ts";
+import {applyResidenceBounce,roomBouncePoolFor,roomBouncePoolShader,roomBounceOtherDeclarations,type RoomBounce} from "./residence-room-bounce.ts";
 import type {ThemedWorldProp,ThemedWorldSource} from "./themed-world-scene.ts";
 type V=readonly [number,number,number];
 /** Conservative room-only reflected contribution; no structural normal mask,
@@ -12,7 +12,7 @@ export function residencePropBounceWeight(b:RoomBounce,p:V){
  const local:V=[dot(b.across),q[1]*M,dot(b.inward)];
  const e=local.map((v,i)=>b.half[i]-Math.abs(v));
  const t=Math.max(0,Math.min(1,Math.min(...e)/.14));
- return RESIDENCE_PROP_BOUNCE_SCALE*t*t*(3-2*t)*(.70+.30*Math.max(0,Math.min(1,Math.min(e[0],e[2])*.65)))*roomBouncePool(local,b.half,b.lamp);
+ return RESIDENCE_PROP_BOUNCE_SCALE*t*t*(3-2*t)*(.70+.30*Math.max(0,Math.min(1,Math.min(e[0],e[2])*.65)))*roomBouncePoolFor(local,b);
 }
 /** Reject mixed/foreign groups rather than splitting an existing batch.
  * Source row identity is the actual current admission, not a matching name. */
@@ -26,7 +26,7 @@ export function residencePropBounceEmission(w:boolean){
  const v=w?"vec3f":"vec3",d=w?"let":"float",vd=w?"let":"vec3",u=w?"uniform.":"";
  const sky=residenceWindowSkyShader(w,false);
  const declarations=["homeBounceOrigin","homeBounceAcross","homeBounceInward","homeBounceHalf","homeBounceGain","homeBounceLamp"].map(n=>w?`uniform ${n}: vec3f;`:`uniform vec3 ${n};`).join("\n");
- return `${declarations}\n${sky.declarations}\n${w?"fn":"void"} getEmission(){
+ return `${declarations}\n${roomBounceOtherDeclarations(w,"homeBounce")}\n${sky.declarations}\n${w?"fn":"void"} getEmission(){
   ${vd} q=vPositionW-${u}homeBounceOrigin;
   ${vd} local=${v}(dot(q,${u}homeBounceAcross),q.y*${M.toFixed(6)},dot(q,${u}homeBounceInward));
   ${vd} edge=${u}homeBounceHalf-abs(local);
