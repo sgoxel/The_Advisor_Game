@@ -78,6 +78,8 @@ import type {CropTile,createFieldCropScene} from "./field-crop-scene.ts";
 import {marketPropRecipe} from "./market-prop-art.ts";
 import {residenceFrontageCurrent,type ResidenceFrontageReceipt} from "./residence-frontage-dressing.ts";
 import {streetDressingModelSize} from "./street-themed-dressing.ts";
+import {nativePublicBuildingSigns,selectPublicSigns,type PublicSign} from "./public-building-signs.ts";
+import type {createPublicSignScene} from "./public-sign-scene.ts";
 import type {createThemedWorldScene,ThemedWorldSource} from "./themed-world-scene.ts";
 import {nativePoiRenderProp} from "./rosefen-original-art.ts";
 import {certifyReadOnlyResidenceLight,ordinaryResidenceLightOwner,readOnlyResidencePower,type ReadOnlyResidenceLightAppearance} from "./residence-light-appearance.ts";
@@ -6838,6 +6840,44 @@ async function start() {
   let exteriorThemedSources:readonly ThemedWorldSource[]=[];
   const allowMarketDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("market-dressing")!=="off";
   let themedScene:ReturnType<typeof createThemedWorldScene>|undefined,themedRequested=false;
+  let publicSignScene:ReturnType<typeof createPublicSignScene>|undefined,publicSignRequested=false,nextPublicSignProbe=0,publicSignFrameRevision=-1;
+  const publicSignReceipts=new WeakMap<CachedTile,readonly PublicSign[]>();
+  const signOwnerCurrent=(row:CachedTile|undefined,serial?:number)=>Boolean(row?.kind==="detail"&&row.tile.size===2&&row.workerSeed===WORLD_SEED&&
+    (serial===undefined||row.serial===serial)&&row.entity.enabled&&row.entity.findByName("structures")?.enabled&&inspectionDetail?.get(row.tile.key,row.serial));
+  function updatePublicSigns(){
+    const view=inspection;
+    if(!ready||!view||deepSurfacePaused||caveDraw?.open||projectionTransition>.001||!layers.structures||document.hidden){
+      publicSignScene?.hide();nextPublicSignProbe=0;return;
+    }
+    if(publicSignFrameRevision!==renderFrame.stats.rebases){publicSignScene?.hide();publicSignFrameRevision=renderFrame.stats.rebases;nextPublicSignProbe=0;}
+    // Retire stale visual receipts immediately; a short selection cadence must
+    // never leave a sign hanging from an evicted/replaced native wall.
+    if(publicSignScene?.active().some(s=>!signOwnerCurrent(tileCache.get(s.tileKey),s.serial)))publicSignScene.hide();
+    const now=performance.now();if(now<nextPublicSignProbe)return;nextPublicSignProbe=now+250;
+    const point=inspectionViewPoint(view.frame,view.pose),owners=inspectionFocusKeys.map(k=>tileCache.get(k)).filter((r):r is CachedTile=>!!r&&signOwnerCurrent(r));
+    owners.sort((a,b)=>Math.hypot(wrapX(a.tile.minX+a.tile.size/2-point.x),a.tile.minZ+a.tile.size/2-point.z)-Math.hypot(wrapX(b.tile.minX+b.tile.size/2-point.x),b.tile.minZ+b.tile.size/2-point.z));
+    // At most one new fine-owner proof per cadence. Reuse its already
+    // retained native geometry buffers, not a second worker or a mesh clone.
+    const probe=owners.find(r=>!publicSignReceipts.has(r));
+    if(probe){
+      const walls=probe.inspectionSource?.layerArgs[2][0];
+      const receipts=walls?.indices.length?nativePublicBuildingSigns(WORLD_SEED,probe.tile,probe.serial,featuresFor(probe.tile),walls):[];
+      publicSignReceipts.set(probe,receipts);
+    }
+    const previous=new Set(publicSignScene?.active().map(r=>r.id)),rows=selectPublicSigns(owners.flatMap(r=>publicSignReceipts.get(r)??[]),point,previous);
+    if(rows.length&&!publicSignRequested){
+      publicSignRequested=true;
+      void import("./public-sign-scene.ts").then(({createPublicSignScene})=>{
+        publicSignScene=createPublicSignScene(app,flatRoot,renderFrame,bytes=>{
+          if(uploadsThisFrame>=streamingBudget.maxUploadsPerFrame)return false;
+          const m=terrainAdmissionEstimate();
+          if(!streamingMemoryReservationFits(m.cpuBytes,m.gpuBytes,bytes,streamingBudget))return false;
+          uploadsThisFrame++;maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);return true;
+        },delta=>{cachedGeometryBytes=Math.max(0,cachedGeometryBytes+delta);});
+      }).catch(error=>console.warn("Public sign atlas unavailable",error));
+    }
+    publicSignScene?.setRows(rows);
+  }
   let themedPriorityFrame=0;
   let fungalGroundLast=EMPTY_FUNGAL_GROUND,fungalGroundKeys:readonly string[]|undefined,fungalGroundUpload=-1;
   let fungalGroundMeshes=new Set<pc.MeshInstance>();
@@ -8176,6 +8216,7 @@ async function start() {
       if(!deepSurfacePaused)refreshBuildingGlow(simulation.tick,uploadStarted);
     }
     updateThemedWorld();
+    updatePublicSigns();
     syncHomeResident();
     if (layers.grid && !globeShown)
       for (const key of activeKeys) {
@@ -8283,6 +8324,7 @@ async function start() {
   Object.defineProperty(window, "advisorWorld", {
     value: {
       seed: WORLD_SEED,
+      ...(residenceLocalEvidence ? {publicSignEvidence:()=>publicSignScene?.evidence()??{rows:[],draws:0,triangles:0,bytes:0,uploads:0}}:{}),
       ...(residenceLocalEvidence ? {forestFungalEvidence:()=>({activation:forestFungalActivation,presented:themedScene?.fungalPresented()??[],sources:exteriorThemedSources.flatMap(s=>s.props.filter(p=>p.art.family==="fungal")),lights:themedScene?.evidence().fungalLightIds??[]})}:{}),
       ...(residenceLocalEvidence ? {marshDriftwoodEvidence:()=>({activation:marshNativeActivation,presented:themedScene?.marshPresented()??[],sources:exteriorThemedSources.flatMap(s=>s.props.filter(p=>p.marshReplacement).map(p=>({id:p.id,x:p.x,z:p.z,receipt:p.marshReplacement,stock:p.art})))})}:{}),
       ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:exteriorThemedSources.length,graphics:themedScene?.evidence()}),themedDressingEvidence:()=>({owners:[...residenceSourceRoster,...exteriorThemedSources].map(t=>t.id),graphics:themedScene?.evidence(),residenceBounce:bounceReceipt})}:{}),

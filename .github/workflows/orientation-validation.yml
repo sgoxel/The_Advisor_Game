@@ -36,8 +36,6 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
       - run: timeout 5m npx playwright install --with-deps chromium
         if: github.event_name == 'workflow_dispatch'
-      - run: timeout 5m xvfb-run -a npx playwright test --config tests/config/playwright.webgpu.config.js orientation.spec.js render-frame.spec.js
-        if: github.event_name == 'workflow_dispatch'
       - run: timeout 5m xvfb-run -a npx playwright test --config tests/config/playwright.fallback.config.js orientation.spec.js render-frame.spec.js
         if: github.event_name == 'workflow_dispatch'
       - run: timeout 5m xvfb-run -a npx playwright test --config tests/config/playwright.navigation.config.js --grep 'pointer touch keyboard'

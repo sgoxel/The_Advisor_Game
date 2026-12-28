@@ -114,6 +114,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 - WP-S007-002-001 — Remove the dark circular terrain stamp around settlements at Town zoom ([#894](https://github.com/sgoxel/The_Advisor_Game/issues/894))
 
+#### [WP-S007-002-011 — Split hosted WebGL2 validation from EVPC-native WebGPU acceptance](https://github.com/sgoxel/The_Advisor_Game/issues/1452)
+
 ### Water & shore visuals
 
 #### [WP-S007-003-004 — Make water highlights flash with wave reflections in map and FPS](https://github.com/sgoxel/The_Advisor_Game/issues/1012)
@@ -494,6 +496,10 @@ Proven-negative current residence occupancy skips redundant route reconstruction
 #### [WP-S010-005-072 — Render native residential furnishings in loaded lawful room views](https://github.com/sgoxel/The_Advisor_Game/issues/1409)
 
 #### [WP-S010-005-073 — Remove native residence doorway trim depth conflicts](https://github.com/sgoxel/The_Advisor_Game/issues/1414)
+
+#### [WP-S010-005-075 — Seeded city wayfinding and public-building name signs](https://github.com/sgoxel/The_Advisor_Game/issues/1445)
+
+First slice: native public wall name plates; street-junction directions and open-market/awning-mounted signs require a distinct native route/support receipt. Global SEED names come from the existing canonical building identity.
 
 ## STAGE S011 — Living Fauna
 
