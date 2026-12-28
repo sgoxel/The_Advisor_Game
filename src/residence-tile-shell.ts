@@ -17,7 +17,6 @@ import { planMillwellLivedIn } from "./residence-lived-in-plan.ts";
 import { planMillwellPhysicsProps } from "./prop-physics-pilot.ts";
 import {featuresFor,type Tile} from "./world.ts";
 import {planNativeKeepInterior,nativeKeepInteriorSource} from "./keep-native-plan.ts";
-import {WORLD_SURFACE} from "./world-metal.ts";
 import {planNativeChateau,nativeChateauSource,chateauRuntimeShell} from "./chateau-native-plan.ts";
 
 const UPPER_PILOT_SEED="ADVISOR-0126-ALDERWICK";
@@ -111,7 +110,7 @@ export function buildResidenceTileShell(
   if(source.chateauInteriorPilot){
     const certified=certifiedChateauShell(tile,campaignSeed,source,plan.portalKey);
     if(!certified)return;
-    const {chateau,shell}=certified,mesh=buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,true,undefined,{floor:"flagstone",wall:"limewash"});
+    const {chateau,shell}=certified,mesh=buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,true,undefined,{floor:"flagstone",wall:"masonry"});
     if(!mesh||mesh.roomLeaves.length!==chateau.roomPortals.length)return;
     return {portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor,physicsProps:undefined,livedIn:undefined};
   }
@@ -120,9 +119,8 @@ export function buildResidenceTileShell(
     if(!feature||!keep||source.ownerId||source.authoredStoreys!==3||source.authoredWallHeightM!==10||!source.hasWindowOpenings||!source.closedLeafDetailRange)return;
     const canonical=nativeKeepInteriorSource(keep,feature);
     if(canonical.entranceX!==source.entranceX||canonical.entranceZ!==source.entranceZ||canonical.centreX!==source.centreX||canonical.centreZ!==source.centreZ||canonical.centreY!==source.centreY)return;
-    const shell={...keep.shell,portalKey:plan.portalKey},mesh=buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,true,undefined,{floor:"flagstone",wall:"limewash"});
+    const shell={...keep.shell,portalKey:plan.portalKey},mesh=buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,true,undefined,{floor:"flagstone",wall:"masonry"});
     if(!mesh)return;
-    for(let j=0;j<mesh.geometry.colors.length;j+=4){mesh.geometry.colors[j]=143;mesh.geometry.colors[j+1]=136;mesh.geometry.colors[j+2]=121;mesh.geometry.colors[j+3]=WORLD_SURFACE.stone;}
     return {portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor,physicsProps:undefined,livedIn:undefined};
   }
   // Both apertures and the retained measured rack wall must exist in the

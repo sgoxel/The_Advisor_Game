@@ -7,11 +7,11 @@ const fixtures=[
  {seed:"ADVISOR-0126-KERRAN",name:"Mill House",x:-30821.691708870847,z:14960.368702168036,suffix:"/RESIDENCE/56"},
 ] as const;
 if(isMainThread){
- test("residence-only optional profile preserves all stock material shader chunks and uses the existing procedural normal path",async()=>{
+ test("residence-only optional profile preserves the new indoor finish shader and unchanged terrain chunks",async()=>{
   const {surfaceDetailChunks}=await import("../src/surface-detail.ts");
   const hash=(s:unknown)=>createHash("sha256").update(JSON.stringify(s)).digest("hex");
   const lit=surfaceDetailChunks("lit"),terrain=surfaceDetailChunks("terrain");
-  assert.equal(hash(lit),"a9a1a9036cf99b327f3abbe9d0a1be5dac66691b8a4b918d9705425406016078");
+  assert.equal(hash(lit),"ddc9272014de9ab8a03527d6ed17f70f33d3b92fd6d6199614836c88314786e8");
   assert.equal(hash(terrain),"5f416557876734da993287f5b60191f87e6e20bdb2ccab98019d8ab43b7dd0fd");
   assert.deepEqual(surfaceDetailChunks("terrain",true),terrain);
   const profile=surfaceDetailChunks("lit",true);
@@ -50,7 +50,7 @@ if(isMainThread){
  for(let v=0;v<g.colors.length/4;v++){
   if(eligible(v))vertices++;
   if(Math.abs(g.normals[v*3+1])<.2&&g.colors[v*4+3]===WORLD_SURFACE.doorWood){assert(!eligible(v));doorVertices++;}
-  if(Math.abs(g.normals[v*3+1])<.2&&g.colors[v*4]===153&&g.colors[v*4+3]===WORLD_SURFACE.plaster){assert(!eligible(v));ceilingEdges++;}
+  if(Math.abs(g.normals[v*3+1])<.2&&g.colors[v*4]===153&&g.colors[v*4+3]===WORLD_SURFACE.ceilingPlaster){assert(!eligible(v));ceilingEdges++;}
  }
  for(let i=0;i<g.indices.length;i+=6)if(eligible(g.indices[i])){assert(g.indices.subarray(i,i+6).every(eligible));faces++;}
  for(const [start,end] of [...packet.mesh.supports,...packet.mesh.ceilingUndersides,...packet.mesh.roomLeaves.map(r=>[r.start,r.end] as const)])for(let i=start;i<end;i++)assert(!eligible(g.indices[i]));

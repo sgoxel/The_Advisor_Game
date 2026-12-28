@@ -89,14 +89,15 @@ for(const site of witnesses)test("actual seeded "+site.style+" layout "+site.nam
  // Material-slice verification on the exact normal native admission above.
  // Do not change the geometry, contact or three existing layout selections.
  const g=p.mesh.geometry,alpha=(mesh:Geometry)=>mesh.colors.filter((_,i)=>i%4===3);
- const floorTag=entry.floor.material==="plank"?WORLD_SURFACE.wood:WORLD_SURFACE.stone;
+ const floorTag=entry.floor.material==="plank"?WORLD_SURFACE.floorPlank:WORLD_SURFACE.flagstone;
  const wallTag=entry.wallFinish==="timber"?WORLD_SURFACE.wood:WORLD_SURFACE.plaster;
  const wallRGB=entry.wallFinish==="timber"?[159,132,100]:[178,172,149];
  const ceilingRGB=entry.wallFinish==="timber"?[135,113,88]:[153,148,130];
  const flags=new Set(alpha(g)),tagAt=(i:number)=>g.colors[g.indices[i]*4+3];
  const materialFaces=(rgb:number[],tag:number)=>{let count=0;for(let i=0;i<g.indices.length;i+=3){const j=g.indices[i]*4;if(rgb.every((v,n)=>g.colors[j+n]===v)){
    for(let n=0;n<3;n++)assert.equal(tagAt(i+n),tag);count++;}}return count;};
- const walls=materialFaces(wallRGB,wallTag),ceilings=materialFaces(ceilingRGB,wallTag);assert(walls>0&&ceilings>0);
+ const ceilingTag=entry.wallFinish==="timber"?WORLD_SURFACE.ceilingWood:WORLD_SURFACE.ceilingPlaster;
+ const walls=materialFaces(wallRGB,wallTag),ceilings=materialFaces(ceilingRGB,ceilingTag);assert(walls>0&&ceilings>0);
  assert.equal(flags.has(255),false,"all opaque shell faces have authored material identity");
  for(const [a,b] of p.mesh.supports)for(let i=a;i<b;i++)assert.equal(tagAt(i),floorTag);
  for(const r of p.mesh.roomLeaves)for(let i=r.start;i<r.end;i++)assert.equal(tagAt(i),WORLD_SURFACE.doorWood);

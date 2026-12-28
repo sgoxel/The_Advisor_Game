@@ -1,3 +1,4 @@
+import {CAVE_NATIVE_SURFACE_PALETTE} from "./cave-surface-palette.ts";
 import { mossRockTone, mossRoofRelief, isMossVisualPilot, mossTorchEnergy, MOSS_TORCH, mossWallCrownOffset, mossVaultShoulder, mossNaturalRibs } from "./moss-cave-visual.ts";
 import type {Geometry,StructureSurfaceRange} from "./geometry-core.ts";
 import {caveFloorAtDepth as floor,CAVE_FLOOR_GRADE,type CaveInteriorPlan,type CaveRoom,type CaveLink} from "./cave-room-plan.ts";
@@ -64,7 +65,7 @@ export function buildCaveShell(plan:CaveInteriorPlan,activeSectionIds:readonly s
   const positions:number[]=[],normals:number[]=[],indices:number[]=[],colors:number[]=[],supports:StructureSurfaceRange[]=[];
   const stepRisers:StructureSurfaceRange[]=[];
   const rowFloor=(row:number,inwardM:number)=>stair?stair.heightM(row*S<stair.stepsEndM?(row+.5)*S:inwardM):floor(inwardM);
-  const floorColor=[102,88,73,255],rockColor=[91,86,76,255],roofColor=[68,65,57,255];
+  const floorColor=CAVE_NATIVE_SURFACE_PALETTE.floor,rockColor=CAVE_NATIVE_SURFACE_PALETTE.wall,roofColor=CAVE_NATIVE_SURFACE_PALETTE.roof;
   const quad=(a:Point,b:Point,c:Point,d:Point,color:readonly number[],support=false)=>{
     const u=b.map((v,i)=>v-a[i]),v=c.map((v,i)=>v-a[i]);
     const n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],len=Math.hypot(...n);

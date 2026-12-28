@@ -134,8 +134,9 @@ export function buildTowerFloorMesh(s:TowerFloorSlice):{geometry:Geometry;suppor
  for(const item of s.boxes){
   const {minX:x,maxX:X,minY:y,maxY:Y,minZ:z,maxZ:Z}=item.bounds,
    a:V=[x,y,z],b:V=[X,y,z],c:V=[X,y,Z],d:V=[x,y,Z],A:V=[x,Y,z],B:V=[X,Y,z],C:V=[X,Y,Z],D:V=[x,Y,Z],
-   timber=item.role==="stair"||item.role==="rail",t=timber?[126,88,52,WORLD_SURFACE.wood]:item.role==="floor"?[149,140,122,WORLD_SURFACE.stone]:[148,145,133,WORLD_SURFACE.stone];
-  quad(A,D,C,B,t,item.support);quad(a,b,c,d,t);quad(a,A,B,b,t);quad(b,B,C,c,t);quad(c,C,D,d,t);quad(d,D,A,a,t);
+   timber=item.role==="stair"||item.role==="rail",t=timber?[126,88,52,WORLD_SURFACE.wood]:item.role==="floor"?[149,140,122,WORLD_SURFACE.flagstone]:[148,145,133,WORLD_SURFACE.stone],
+   underside=item.role==="floor"||item.role==="roof"?[123,119,108,WORLD_SURFACE.ceilingStone]:t;
+  quad(A,D,C,B,t,item.support);quad(a,b,c,d,underside);quad(a,A,B,b,t);quad(b,B,C,c,t);quad(c,C,D,d,t);quad(d,D,A,a,t);
  }
  return {geometry:{positions:Float32Array.from(positions),indices:Uint32Array.from(indices),normals:Float32Array.from(normals),colors:Uint8Array.from(colors)},supports};
 }

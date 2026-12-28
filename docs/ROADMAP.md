@@ -493,6 +493,10 @@ Proven-negative current residence occupancy skips redundant route reconstruction
 
 #### [WP-S010-005-073 — Remove native residence doorway trim depth conflicts](https://github.com/sgoxel/The_Advisor_Game/issues/1414)
 
+#### [WP-S010-005-077 — Improve themed interior material separation, directional light and contact shadow realism](https://github.com/sgoxel/The_Advisor_Game/issues/1451)
+
+- Material slice: exact native floor, wall and ceiling identities with shared metre-scale procedural albedo/height-normal/gloss; opaque residential/fortification roles and existing underground material context preserve native geometry, support, leaf/window identities, packed light bits and all runtime light state. Visual review and separate lighting/shadow slices remain required.
+
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior

@@ -20,7 +20,7 @@ import type {RoomPartition} from "./residence-room-plan.ts";
 import {ASH_DUNGEON_ID,ASH_DUNGEON_SECTION} from "./ash-dungeon-dressing.ts";
 import {undergroundEntranceEnd,pauseSurfacePresentation} from "./underground-surface-presentation.ts";
 import {prepareMineLookoutScope,mineLookoutNearHall,mineLookoutExterior,mineLookoutUniforms,type MineLookoutScope} from "./mine-portal-lookout.ts";
-import {installMossCaveMaterial,installNaturalCaveSurfaceMaterial,plainNaturalCaveSurface} from "./moss-cave-material.ts";
+import {installMossCaveMaterial,installNaturalCaveSurfaceMaterial,installKerranBakedCaveSurfaceMaterial,plainNaturalCaveSurface} from "./moss-cave-material.ts";
 import {mineSurfaceSeedPhase} from "./mine-surface-encoding.ts";
 import {installMineSurfaceMaterial,installRawMineSurfaceMaterial} from "./mine-surface-material.ts";
 import {isMossVisualPilot} from "./moss-cave-visual.ts";
@@ -3403,12 +3403,12 @@ function ordinaryCaveMaterial(template:pc.StandardMaterial,owner:string,routeFix
 }
 function syncSunkenSkirtPresentation(){
   const current=currentCaveDraw(inspection?.frame);
-  if(current?.shell?.parent&&(ordinaryCaveRockMaterial||ordinaryCaveRouteMaterial)){
+  if(current?.shell?.parent&&(ordinaryCaveRockMaterial||ordinaryCaveRouteMaterial||kerranCaveTorchMaterial)){
     const active=current.shell.render?.meshInstances[0]?.material;
-    if(active&&(active===ordinaryCaveRockMaterial||active===ordinaryCaveRouteMaterial)){
+    if(active&&(active===ordinaryCaveRockMaterial||active===ordinaryCaveRouteMaterial||active===kerranCaveTorchMaterial)){
       const p=current.shell.getPosition();
       if(ordinaryCaveOrigin[0]!==Math.fround(p.x)||ordinaryCaveOrigin[1]!==Math.fround(p.y)||ordinaryCaveOrigin[2]!==Math.fround(p.z)){
-      ordinaryCaveOrigin.set([p.x,p.y,p.z]);ordinaryCaveRockMaterial?.setParameter("mossStoneOrigin",ordinaryCaveOrigin);ordinaryCaveRouteMaterial?.setParameter("mossStoneOrigin",ordinaryCaveOrigin);
+      ordinaryCaveOrigin.set([p.x,p.y,p.z]);ordinaryCaveRockMaterial?.setParameter("mossStoneOrigin",ordinaryCaveOrigin);ordinaryCaveRouteMaterial?.setParameter("mossStoneOrigin",ordinaryCaveOrigin);kerranCaveTorchMaterial?.setParameter("mossStoneOrigin",ordinaryCaveOrigin);
       }
     }
   }
@@ -3656,13 +3656,16 @@ function syncCaveDoor(){
       caveMaterial=prepareRawMineMaterial(material,d.plan.interiorId);
     }else if(d.packet.first.hasBakedTorchMaterial){
       // This stock template is created only for the exact admitted pilot.
-      // Vertex alpha drives local emission without shader overrides or lamps.
+      // Vertex alpha keeps the existing emission. The procedural material
+      // recognizes exact native rock RGB, leaving torch fixtures and lamps unchanged.
       if(!kerranCaveTorchMaterial){
         const baked=material.clone();
         baked.name="Kerran stock cave torch bake";
         baked.emissive.set(1,.54,.23);
         baked.emissiveVertexColor=true;
         baked.emissiveVertexColorChannel="aaa";
+        installKerranBakedCaveSurfaceMaterial(baked,d.plan.interiorId);
+        baked.setParameter("mossStoneOrigin",ordinaryCaveOrigin);
         baked.update();
         kerranCaveTorchMaterial=baked;
       }
