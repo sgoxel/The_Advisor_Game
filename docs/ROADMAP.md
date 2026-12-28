@@ -114,6 +114,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 - WP-S007-002-001 — Remove the dark circular terrain stamp around settlements at Town zoom ([#894](https://github.com/sgoxel/The_Advisor_Game/issues/894))
 
+#### [WP-S007-002-011 — Split hosted WebGL2 validation from EVPC-native WebGPU acceptance](https://github.com/sgoxel/The_Advisor_Game/issues/1452)
+
 ### Water & shore visuals
 
 #### [WP-S007-003-004 — Make water highlights flash with wave reflections in map and FPS](https://github.com/sgoxel/The_Advisor_Game/issues/1012)

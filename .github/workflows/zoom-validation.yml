@@ -94,7 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        backend: [webgpu, webgl2]
+        backend: [webgl2]
     runs-on: ubuntu-latest
     timeout-minutes: 95
     steps:
@@ -105,14 +105,11 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Bounded PR release invariants
-        if: github.event_name == 'pull_request' && matrix.backend == 'webgpu'
+        if: github.event_name == 'pull_request'
         run: timeout --signal=TERM --kill-after=30s 12m npm run test:release
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: python -m pip install pillow numpy playwright==1.63.0
-      - name: WebGPU browser suite
-        if: matrix.backend == 'webgpu'
-        run: timeout --signal=TERM --kill-after=30s 66m xvfb-run -a npx playwright test --config tests/config/playwright.webgpu.config.js zoom.spec.js
       - name: WebGL2 browser suite
         if: matrix.backend == 'webgl2'
         run: timeout --signal=TERM --kill-after=30s 66m xvfb-run -a npx playwright test --config tests/config/playwright.fallback.config.js zoom.spec.js
@@ -126,14 +123,14 @@ jobs:
           name: zoom-evidence-${{ matrix.backend }}
           path: test-results/
   country-captures:
-    # Both exact orientations remain mandatory for both renderers. Isolate
+    # Both exact orientations remain mandatory on hosted WebGL2. Isolate
     # cold starts and compositor readback in independent bounded runner jobs.
     needs: verification-scope
     if: always() && !cancelled() && github.event.action != 'closed' && (needs.verification-scope.result != 'success' || (needs.verification-scope.outputs.scope != 'grass' && needs.verification-scope.outputs.scope != 'policy'))
     strategy:
       fail-fast: false
       matrix:
-        backend: [webgpu, webgl2]
+        backend: [webgl2]
         profile: [fullhd-landscape, fullhd-portrait]
     runs-on: ubuntu-latest
     timeout-minutes: 22
@@ -174,9 +171,6 @@ jobs:
             exit 1
           fi
           COUNTRY_ARGS=()
-          if [[ "${{ matrix.backend }}" == webgpu ]]; then
-            COUNTRY_ARGS+=(--country-webgpu)
-          fi
           OUT=test-results/zoom-country-${{ matrix.backend }}-${{ matrix.profile }}
           # The landscape WebGL2 headless readback stalled with and without DISPLAY.
           # Use the existing headed Mesa/OpenGL compositor only for that cell.
