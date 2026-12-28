@@ -1,7 +1,7 @@
-name: Diagnostic only - 1057 approved Country and Sites WebGPU A/B
+name: Diagnostic only - 1057 approved Sites SwiftShader headed A/B
 on:
   push:
-    branches: ["agent1/1057-approved-ab-20261228"]
+    branches: ["agent1/1057-sites-swiftshader-ab-20261228"]
 permissions:
   contents: read
 jobs:
@@ -21,7 +21,7 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: python -m pip install pillow numpy playwright==1.63.0
-      - name: Two controlled comparisons, serial on one runner, no release authority
+      - name: Approved Sites comparison, serial on one runner, no release authority
         shell: bash
         run: |
           set -euo pipefail
@@ -42,23 +42,37 @@ jobs:
           test "$ready" = true
           curl --noproxy '*' -fsS "$URL" | sha256sum | tee test-results/served-index-sha256.txt
           test "$(cut -d ' ' -f1 test-results/served-index-sha256.txt)" = "$(sha256sum dist/index.html | cut -d ' ' -f1)"
-          printf 'diagnostic only; no workflow gate changes or release\nCountry portrait, Sites landscape; same original 240s per-step configuration\n' >test-results/scope.txt
+          printf 'diagnostic only; no workflow gate changes or release\nSites landscape only; one full Chromium executable; same original 240s per-step configuration\n' >test-results/scope.txt
+          CHROMIUM=$(python - <<'PY_BROWSER'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              print(p.chromium.executable_path)
+          PY_BROWSER
+          )
+          test -x "$CHROMIUM"
+          echo "$CHROMIUM" | tee test-results/chromium-executable.txt
+          "$CHROMIUM" --version | tee test-results/chromium-version.txt
+          export DEBUG=pw:browser
           cat > /tmp/advisor-site-launch-only.py <<'PY'
           import sys, json
           from pathlib import Path
           sys.path.insert(0, str(Path.cwd() / 'tools'))
           import screenshot_tool as harness
-          profile = sys.argv.pop(1)
+          mode = sys.argv.pop(1)
           original = harness.launch
-          assert profile in ('vulkan-angle', 'swiftshader-angle')
+          assert mode in ('headless','headed')
           def launch(playwright, renderer, chromium, channel, headed=False, country_webgpu=False, *, site_webgpu=False):
               assert renderer == 'webgpu' and not headed and not country_webgpu and not site_webgpu and not channel
-              # Vary only the existing argument vector in launch. Keep all
-              # scenario, screenshot, settle, timeout and readiness code equal.
-              alt = profile == 'swiftshader-angle'
-              flags = harness.COUNTRY_WEBGPU_ARGS if alt else harness.WEBGPU_ARGS
-              print('ACTUAL DIAGNOSTIC SITE LAUNCH: ' + json.dumps({'profile':profile,'headless':True,'args':flags}), flush=True)
-              return original(playwright, renderer, chromium, channel, headed, country_webgpu, site_webgpu=alt)
+              assert chromium == playwright.chromium.executable_path
+              # Only actual browser window mode changes. The original Sites
+              # scenario, CDP capture path, readiness and all predicates remain
+              # unchanged: args.headed/site_webgpu stay false in the harness.
+              # Both launches explicitly use the same full Chromium binary.
+              actual_headed = mode == 'headed'
+              print('ACTUAL DIAGNOSTIC SITE LAUNCH: ' + json.dumps({'mode':mode,'headless':not actual_headed,'executable':chromium,'args':harness.COUNTRY_WEBGPU_ARGS}), flush=True)
+              browser = original(playwright, renderer, chromium, channel, actual_headed, country_webgpu, site_webgpu=True)
+              print('ACTUAL BROWSER VERSION: ' + browser.version, flush=True)
+              return browser
           harness.launch = launch
           sys.exit(harness.main(sys.argv[1:]))
           PY
@@ -99,21 +113,19 @@ jobs:
             tail -n 30 "$out/runner.log" || true
             cat "$out/verify.log"
           }
-          # Both Country arms keep the same SwiftShader vector, full HD
-          # portrait and physical Xvfb size; only --headed differs. Xvfb size
-          # is diagnostic only, never a change to the mandatory workflow.
-          run_arm country-headless country timeout --signal=TERM --kill-after=30s 12m xvfb-run -a -s '-screen 0 2560x2560x24' python tools/screenshot_tool.py "$URL" --out test-results/country-headless --scenario zoom-country --profile fullhd-portrait --renderer webgpu --timeout 240 --country-webgpu
-          run_arm country-headed country timeout --signal=TERM --kill-after=30s 12m xvfb-run -a -s '-screen 0 2560x2560x24' python tools/screenshot_tool.py "$URL" --out test-results/country-headed --scenario zoom-country --profile fullhd-portrait --renderer webgpu --timeout 240 --country-webgpu --headed
           RUIN='eval:window.__wpSite=window.advisorSites.sites.find(s=>s.kind==="ruin");eval:window.advisorWorld.navigation.setFocus(window.__wpSite.canonicalPosition.lon,window.__wpSite.canonicalPosition.lat);select:#map-scale=1000;settle;eval:window.advisorSites.state.visibleCodes.includes(window.__wpSite.code)||Promise.reject(new Error("Focused ruin not visible at 1/1000"));shot:ruin-1000;select:#map-scale=20;settle;eval:window.advisorSites.state.visibleCodes.includes(window.__wpSite.code)||Promise.reject(new Error("Focused ruin not visible locally"));shot:ruin-local;eval:window.advisorSites.select(window.__wpSite.code);visible:#critical-site-panel;eval:document.getElementById("critical-site-code").textContent===window.__wpSite.code||Promise.reject(new Error("Wrong ruin inspected"));shot:ruin-inspection'
           CRITICAL='eval:window.__wpSite=[...window.advisorSites.sites].filter(s=>s.kind==="critical-place").sort((a,b)=>b.preparedHeightM-a.preparedHeightM||(a.code<b.code?-1:a.code>b.code?1:0))[0];eval:window.advisorWorld.navigation.setFocus(window.__wpSite.canonicalPosition.lon,window.__wpSite.canonicalPosition.lat);select:#map-scale=1000;settle;eval:window.advisorSites.state.visibleCodes.includes(window.__wpSite.code)||Promise.reject(new Error("Focused critical place not visible at 1/1000"));shot:critical-1000;select:#map-scale=20;settle;eval:window.advisorSites.state.visibleCodes.includes(window.__wpSite.code)||Promise.reject(new Error("Focused critical place not visible locally"));shot:critical-local;eval:window.advisorSites.select(window.__wpSite.code);visible:#critical-site-panel;eval:document.getElementById("critical-site-code").textContent===window.__wpSite.code||Promise.reject(new Error("Wrong critical place inspected"));shot:critical-inspection'
-          for profile in vulkan-angle swiftshader-angle; do
-            run_arm "sites-$profile" sites timeout --signal=TERM --kill-after=30s 12m python /tmp/advisor-site-launch-only.py "$profile" "$URL" --out "test-results/sites-$profile" --name sites --profile fullhd-landscape --renderer webgpu --timeout 240 --steps "$RUIN;click:#close-critical-site;$CRITICAL"
+          # Same explicit installed Chromium, identical SwiftShader args and
+          # Xvfb dimensions for both arms, same six actual Sites phases.
+          # Only actual headed vs headless Chromium mode changes.
+          for mode in headless headed; do
+            run_arm "sites-swiftshader-$mode" sites timeout --signal=TERM --kill-after=30s 12m xvfb-run -a -s '-screen 0 2560x2560x24' python /tmp/advisor-site-launch-only.py "$mode" "$URL" --out "test-results/sites-swiftshader-$mode" --name sites --profile fullhd-landscape --renderer webgpu --timeout 240 --chromium "$CHROMIUM" --steps "$RUIN;click:#close-critical-site;$CRITICAL"
           done
           cat test-results/results.txt
-          test "$(wc -l < test-results/results.txt)" -eq 4
+          test "$(wc -l < test-results/results.txt)" -eq 2
           awk '($2!=0||$3!=0){failed=1} END{exit failed?1:0}' test-results/results.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: approved-1057-ab-diagnostic-only
+          name: approved-1057-sites-swiftshader-ab-diagnostic-only
           path: test-results/
