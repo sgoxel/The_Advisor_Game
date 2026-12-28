@@ -487,6 +487,8 @@ Proven-negative current residence occupancy skips redundant route reconstruction
 
 #### [WP-S010-005-072 — Render native residential furnishings in loaded lawful room views](https://github.com/sgoxel/The_Advisor_Game/issues/1409)
 
+Candidate: the actual Lake House night room had an enabled 2.41 m ceiling lamp and bright shell bounce, but its worn washstand and sleeping pallet were outside the narrow direct cone and received no reflected fill. Reuse the physically admitted current room volume and lamp for a single shared furnishing material clone, wall-bound fade and diffuse-modulated reflected contribution; retain atlas, gamma, native geometry, prop and light counts, and access/power rules. Foreign/mixed groups fail closed, and OFF/owner/room/rebase are covered locally. Source checks only; paired normal-control visual and performance comparison pending. Related #1376.
+
 #### [WP-S010-005-073 — Remove native residence doorway trim depth conflicts](https://github.com/sgoxel/The_Advisor_Game/issues/1414)
 
 ## STAGE S011 — Living Fauna

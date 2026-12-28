@@ -83,7 +83,7 @@ import {nativePoiRenderProp} from "./rosefen-original-art.ts";
 import {certifyReadOnlyResidenceLight,ordinaryResidenceLightOwner,readOnlyResidencePower,type ReadOnlyResidenceLightAppearance} from "./residence-light-appearance.ts";
 import {residenceRoomPendant} from "./residence-room-light.ts";
 import {createKeepFloorDressing} from "./keep-floor-dressing.ts";
-import {applyResidenceBounce,installResidenceBounce,roomBounce} from "./residence-room-bounce.ts";
+import {applyResidenceBounce,installResidenceBounce,roomBounce,type RoomBounce} from "./residence-room-bounce.ts";
 import {createResidenceDressingStream,createResidenceRoomLightSession,residenceDressingRooms,residenceCirculationLightRooms} from "./residence-dressing-stream.ts";
 import {createResidenceRoomLightDeltas} from "./residence-room-light-delta.ts";
 import {residenceDressingRuntime,type ResidenceDressingRuntimeReceipt} from "./residence-dressing-runtime.ts";
@@ -6832,7 +6832,7 @@ async function start() {
     for(const mesh of fungalGroundMeshes)if(!next.has(mesh))applyFungalGround(mesh,EMPTY_FUNGAL_GROUND);
     fungalGroundMeshes=next;
   }
-  let bounceKey="",bounceReceipt:{id:string;roomKey:string;owner:string}|undefined;
+  let bounceKey="",propRoomBounce:RoomBounce|undefined,bounceReceipt:{id:string;roomKey:string;owner:string}|undefined;
   let residenceSourceRoster:readonly ThemedWorldSource[]=[];
   let caveThemedSerial=0;
   let cachedCaveThemed:{draw:CaveDraw;section:CavePacket["first"];id:string;source:ThemedWorldSource|undefined}|undefined;
@@ -7114,7 +7114,9 @@ async function start() {
       const fill=house&&lamp?roomBounce(house,house.id,lamp,renderFrame):undefined;
       bounceReceipt=fill&&house&&lamp?.residenceLight?{id:lamp.id,roomKey:lamp.residenceLight.roomKey,owner:house.id}:undefined;
       applyResidenceBounce(homeInteriorSurfaceMaterial,fill);
+      propRoomBounce=fill;
     }
+    themedScene?.setResidencePropBounce(lamp?source:undefined,propRoomBounce);
   }
 
   let billboardSelectionKey="", billboardTiles:readonly BillboardInput[]=[];
