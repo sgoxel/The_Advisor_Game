@@ -54,6 +54,29 @@ if(isMainThread){
  const exterior={tile,sourceId:source.interiorId,serial:1,geometry:leaf};
  const seam={outsideY,insideY};assert(!buildResidenceTileShell(tile,WORLD_SEED,source,seam));assert(!buildResidenceTileShell(tile,WORLD_SEED,source,seam,{nativeExterior:{...exterior,serial:0}}));
  const p=buildResidenceTileShell(tile,WORLD_SEED,source,seam,{groundFloorRenderLiftM:.035,nativeExterior:exterior,requireNativeExterior:true});assert(p?.shell.storeys===2);assert.deepEqual(warm,p.shell);
+ const {planInnCommonDecor}=await import("../src/inn-common-decor.ts"),{residenceActualPlane}=await import("../src/residence-room-light.ts"),{selectThemedRenderProps,THEMED_PROP_BUDGETS}=await import("../src/themed-render-budget.ts");
+ const stamp={tileKey:tile.key,serial:1,seed:WORLD_SEED,interiorId:f.code},grant=sim.residenceCameraAccess(f.ownerId,source);
+ assert(grant.ok&&"service" in grant&&grant.service==="inn");
+ const decor=planInnCommonDecor(tile,p,source,stamp,stamp,grant);assert(decor);assert.equal(decor.decor.length,3);assert.equal(decor.visual.serial,1);
+ assert.deepEqual(decor,planInnCommonDecor(tile,p,source,stamp,stamp,grant),"native slot recipes and world locations deterministic");
+ assert(!planInnCommonDecor(tile,p,source,stamp,{...stamp,serial:2},grant));assert(!planInnCommonDecor(tile,p,source,stamp,{...stamp,seed:"foreign"},grant));
+ assert(!planInnCommonDecor(tile,p,source,stamp,{...stamp,interiorId:f.code+"/wrong"},grant));assert(!planInnCommonDecor(tile,p,source,stamp,stamp,{...grant,actor:f.ownerId+"/wrong"}));
+ assert(!planInnCommonDecor(tile,p,{...source,innInteriorPilot:undefined},stamp,stamp,grant));
+ assert(!planInnCommonDecor(tile,p,{...source,entranceX:source.entranceX+.01},stamp,stamp,grant));
+ assert(!planInnCommonDecor(tile,p,{...source,closedLeafDetailRange:undefined},stamp,stamp,grant));
+ assert(!planInnCommonDecor(tile,p,source,stamp,stamp,{...grant,portal:grant.portal+"/wrong"}));
+ const decorFrame=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2);
+ const separated=(a:{x0:number;x1:number;z0:number;z1:number},b:typeof a,gap=0)=>a.x1+gap<=b.x0||a.x0-gap>=b.x1||a.z1+gap<=b.z0||a.z0-gap>=b.z1;
+ for(const row of decor.decor){
+  assert(row.bounds.x1<-1.2&&row.bounds.z0>2);assert(row.recipe.physics==="static-dressing");
+  assert(decor.exclusions.every(e=>separated(row.bounds,e.bounds)),"front, corridor, stair and perimeter stay clear");
+  assert(decor.decor.every(q=>q===row||separated(row.bounds,q.bounds,.06)),"no overlapping furniture");
+  for(const x of [row.bounds.x0,(row.bounds.x0+row.bounds.x1)/2,row.bounds.x1])for(const z of [row.bounds.z0,(row.bounds.z0+row.bounds.z1)/2,row.bounds.z1])assert(residenceActualPlane(p,decorFrame,x,z,0,true),"all nine actual supported footprint samples");
+  assert.equal(row.prop.y,p.floor.floorY+row.centerM[1]+decor.lift);
+ }
+ const selected=selectThemedRenderProps(decor.decor.map(row=>({id:row.id,group:row.recipe.variantId,distanceM:8,triangles:row.recipe.maxTriangles})),"low");
+ assert.equal(selected.selected.length,3);assert.equal(selected.limits,THEMED_PROP_BUDGETS.low);assert(selected.submittedTriangles<=720);assert(selected.groups<=3);
+ assert(!decor.visual.residenceLightRoom&&decor.visual.props.every(v=>!v.residenceLight),"no light or residence/guest state");
  const [l,n,r,end]=p.shell.floors[0].panels[0];assert(Math.abs(r-l-16.4)<1e-8&&n===0&&end===18.7&&p.shell.roomPlan?.rooms[0].purpose==="shared-living");
  const tf=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2),pivot=p.placement.toWorld(-p.placement.closedLeaf.widthM/2,.34,0);motion=prepareExteriorLeaf(leaf,tf.sourceToRender(pivot.x,pivot.z,pivot.y),frame.patchTransform(tile));
  const point=(a:number,b:number,y=0)=>project(p.placement.toWorld(a,b,y));const first=beginDoorInspection(plan,frame,world);assert(first?.grounded);let pose=first;
@@ -74,5 +97,5 @@ if(isMainThread){
  const bytes=(g:import("../src/geometry-core.ts").Geometry,start:number,end:number)=>[...g.indices.slice(start,end)].flatMap(k=>[...g.positions.slice(k*3,k*3+3),...g.colors.slice(k*4,k*4+4)]);
  assert.deepEqual(bytes(native.structures,native.structures.indices.length-66,native.structures.indices.length-6),bytes(far.structures,30,90),"roof and chimney untouched before native sill");
  assert.deepEqual(native.closeDetail,oldClose.closeDetail,"entire stock terrace unchanged");assert.deepEqual(bytes(native.detail,0,60),bytes(oldClose.detail,0,60),"stock hanging sign unchanged");assert(stock.structures.indices.length>=90&&stock.detail.indices.length>0);
- parentPort!.postMessage({sample,owner:f.code,role:identity?.role,tile:tile.key,tiles:indices.size,opening:f.serviceEntrance,leaf:leaf.indices.length,remainder:split.remainder.length,storeys:p.shell.storeys,returned:local()});
+ parentPort!.postMessage({sample,owner:f.code,role:identity?.role,tile:tile.key,tiles:indices.size,opening:f.serviceEntrance,leaf:leaf.indices.length,remainder:split.remainder.length,storeys:p.shell.storeys,decor:{rows:decor.decor.map(v=>({id:v.id,art:v.recipe.key,bounds:v.bounds})),lift:decor.lift,mobileTriangles:selected.submittedTriangles,groups:selected.groups},returned:local()});
 }
