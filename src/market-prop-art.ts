@@ -102,15 +102,28 @@ export function buildMarketProp(draw:MarketPropDraw,recipe:MarketPropRecipe):voi
    b(recipe.variant?-.123:.133,.386,.068,.14,.072,.105,ink,0);
    break;
   case "woven-basket":{
-   const rings=[[-.483,.235],[-.44,.282],[-.32,.35],[-.19,.40],[-.08,.46],[-.033,.468],[.018,.465],[.014,.416],[-.108,.392],[-.37,.25]] as const;
-   const p=(j:number,i:number):XYZ=>[rings[j][1]*Math.cos(i*Math.PI/5),rings[j][0],rings[j][1]*Math.sin(i*Math.PI/5)];
-   for(let j=0;j<rings.length-1;j++)for(let i=0;i<10;i++)q(p(j,i+1),p(j,i),p(j+1,i),p(j+1,i+1),
+   // One closed concave woven shell. The old uncapped lower rings and
+   // floating rectangular insert exposed gaps under the foot and inside.
+   const rings=[[-.50,.235],[-.44,.282],[-.32,.35],[-.19,.40],[-.08,.46],[-.033,.468],[.018,.465],[.014,.416],[-.108,.392],[-.37,.25]] as const;
+   const sides=10,p=(j:number,i:number):XYZ=>[rings[j][1]*Math.cos((i%sides)*Math.PI/5),rings[j][0],rings[j][1]*Math.sin((i%sides)*Math.PI/5)];
+   for(let j=0;j<rings.length-1;j++)for(let i=0;i<sides;i++)q(p(j,i+1),p(j,i),p(j+1,i),p(j+1,i+1),
     j>=4&&j<=6?rope:(i+j)%3?wicker:wood,0);
-   b(0,-.397,0,.365,.06,.365,rope,0);
-   for(const x of [-.377,.377])b(x,.067,0,.057,.198,.063,rope,0);
-   for(const x of [-.301,.301])b(x,.211,0,.16,.123,.063,rope,0);
-   for(const x of [-.195,.195])b(x,.307,0,.16,.114,.063,rope,0);
-   b(0,.386,0,.35,.086,.067,ash,0);
+   for(let i=0;i<sides;i++){
+    const low:XYZ=[0,rings[0][0],0],high:XYZ=[0,rings.at(-1)![0],0];
+    q(low,low,p(0,i),p(0,i+1),rope,0);
+    q(high,high,p(rings.length-1,i+1),p(rings.length-1,i),wood,0);
+   }
+   // A closed continuous arched grip with both capped ends embedded in
+   // the thick rim, not seven independent blocks with exposed joints.
+   const centres:readonly XYZ[]=[[-.438,-.055,0],[-.39,.11,0],[-.28,.29,0],[-.145,.40,0],[-.055,.438,0],[.055,.438,0],[.145,.40,0],[.28,.29,0],[.39,.11,0],[.438,-.055,0]];
+   const sections=centres.map(([x,y,z],i)=>{
+    const a=centres[Math.max(0,i-1)],c=centres[Math.min(centres.length-1,i+1)];
+    const dx=c[0]-a[0],dy=c[1]-a[1],len=Math.hypot(dx,dy),nx=-dy/len*.022,ny=dx/len*.022;
+    return [[x+nx,y+ny,z-.029],[x+nx,y+ny,z+.029],[x-nx,y-ny,z+.029],[x-nx,y-ny,z-.029]] as const;
+   });
+   for(let j=0;j<sections.length-1;j++)for(let i=0;i<4;i++)q(sections[j][i],sections[j][(i+1)%4],sections[j+1][(i+1)%4],sections[j+1][i],i===0?ash:rope,0);
+   const first=sections[0],last=sections.at(-1)!;
+   q(first[3],first[2],first[1],first[0],rope,0);q(last[0],last[1],last[2],last[3],rope,0);
    break;
   }
   case "street-sign":

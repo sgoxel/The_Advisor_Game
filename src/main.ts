@@ -43,7 +43,7 @@ import { buildSunkenStairShell,planSunkenStairInterior } from "./sunken-stair-pl
 import type { UndergroundMouthKind } from "./cave-open-packet.ts";
 import { caveMouthFootprint,cavePortalFrame,prepareCaveMouthPacket,rawMineRenderGeometry } from "./cave-runtime-packet.ts";
 import { cavePhysicalMovement } from "./cave-physical-movement.ts";
-import { splitResidenceDetailLeaf,retainResidenceLeaf,prepareExteriorLeaf } from './residence-detail-leaf.ts';
+import { residenceLeafDrawSwap,retainResidenceLeaf,prepareExteriorLeaf } from './residence-detail-leaf.ts';
 import { residenceDoorReach, residencePrewarmCandidate, residenceFacadeWallOwnership, type ResidenceInteriorSource } from "./residence-interior-source.ts";
 import { buildResidenceEntryPlan, type ResidenceEntryPlan } from "./residence-entry-plan.ts";
 import {residencePartitionRelief} from "./residence-partition-relief.ts";
@@ -630,7 +630,7 @@ let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:nu
   placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;dressingStream?:{update:(point:{acrossM:number;inwardM:number;aboveFloorM:number},now:number,admit:boolean,night?:boolean)=>readonly ThemedWorldSource["props"][number][];activeRoom:(point:{acrossM:number;inwardM:number;aboveFloorM:number},night?:boolean)=>string|undefined;lightSwitches:()=>readonly {roomKey:string;label:string;enabled:boolean}[];setRoomLight:(key:string,enabled:boolean)=>boolean;hasEnabledLight:()=>boolean;groundFixtureRows?:(roomKey:string)=>readonly ResidenceDressingRuntimeReceipt[]|undefined;evidence:()=>unknown};roomLightAccess?:boolean;roomLightAppearance?:ReadOnlyResidenceLightAppearance;lightViewActor?:string;lightViewDebug?:boolean;doorSwitchPlans?:readonly DoorLightSwitch[];doorSwitchRetryAt?:number;doorSwitchDraw?:{entity:pc.Entity;mesh:pc.Mesh;geometry:ReturnType<typeof makeDoorSwitchGeometry>;signature:string};saveRoomLight?:(key:string,wasEnabled:boolean,enabled:boolean)=>void;themedPacket?:ResidencePacket;homeResidentPacket?:ResidencePacket}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
-let residenceOpenDraw:{key:string;serial:number;id:string;mesh:pc.Mesh;original:Uint32Array;road?:ResidenceRoadDraw;
+let residenceOpenDraw:{key:string;serial:number;id:string;mesh:pc.Mesh;original:Uint32Array;exclusiveDetailInstance?:pc.MeshInstance;road?:ResidenceRoadDraw;
   walk?:ReturnType<typeof buildResidenceWalkContact>;frame:LocalRenderFrame;debugOnly:boolean}|undefined;
 const activeFpsForest = new Set<string>();
 const deferredFpsForest = new Set<string>();
@@ -1102,6 +1102,13 @@ function offerInspection(touch=false, startup=false){
        open.key!==draw.key||open.serial!==draw.serial||owner?.serial!==open.serial||!draw.entity.enabled||
        !owner.entity.enabled||owner.workerSeed!==WORLD_SEED||!owner.entity.findByName("detail")?.enabled||
        !detail.get(open.key,open.serial))return;
+    if(open.exclusiveDetailInstance){
+      const detailEntity=owner.entity.findByName("detail") as pc.Entity|null;
+      const instances=detailEntity?.render?.meshInstances;
+      if(instances?.length!==1||instances[0]!==open.exclusiveDetailInstance||
+         instances[0].mesh!==open.mesh||instances[0].visible!==false||
+         open.mesh.primitive[0]?.base!==0||open.mesh.primitive[0]?.count!==open.original.length)return;
+    }
     return {open,hinge};
   };
   const native=createInspectionNativeWorld({
@@ -2448,8 +2455,15 @@ function closeResidenceDoor(){
     if(replacement.refCount===0)replacement.destroy();
     owner.bytes-=bytes;cachedGeometryBytes-=bytes;
   }
-  open.mesh.setIndices(open.original);
-  open.mesh.update(pc.PRIMITIVE_TRIANGLES,false);
+  if(open.exclusiveDetailInstance){
+    const detailEntity=owner.entity.findByName("detail") as pc.Entity|null;
+    const instances=detailEntity?.render?.meshInstances;
+    if(instances?.length===1&&instances[0]===open.exclusiveDetailInstance&&instances[0].mesh===open.mesh)
+      instances[0].visible=true;
+  }else{
+    open.mesh.setIndices(open.original);
+    open.mesh.update(pc.PRIMITIVE_TRIANGLES,false);
+  }
 }
 
 function prepareResidenceRoadDraw(owner:CachedTile,shell:NonNullable<typeof residenceDraw>):ResidenceRoadDraw|null|undefined {
@@ -2880,7 +2894,8 @@ function tryResidenceOpen(){
   if(!owner?.entity.enabled||owner.serial!==shell.serial||owner.workerSeed!==WORLD_SEED||
      !inspectionDetail?.get(shell.key,shell.serial))return false;
   const detail=owner.entity.findByName("detail") as pc.Entity|null;
-  const mesh=detail?.enabled ? detail.render?.meshInstances[0]?.mesh : undefined;
+  const detailInstance=detail?.enabled?detail.render?.meshInstances[0]:undefined;
+  const mesh=detailInstance?.mesh;
   const original=owner.residenceDoorDetail;
   const sources=owner.residenceInteriorSources;
   const source=sources?.find(s=>s.interiorId===shell.id);
@@ -2905,8 +2920,12 @@ function tryResidenceOpen(){
   if(needsWalk&&!walk)return fail("Residence floor or shell is incompatible with the native threshold");
   const leaves=sources.flatMap(s=>s.closedLeafDetailRange?[[...s.closedLeafDetailRange,s.interiorId] as const]:[])
     .sort((a,b)=>a[0]-b[0]);
-  const split=splitResidenceDetailLeaf(original,leaves,source.interiorId);
-  if(!split?.leaf.length||!split.remainder.length)return fail("Residence entry leaf is incompatible");
+  const split=residenceLeafDrawSwap(original,leaves,source);
+  if(!split)return fail("Residence entry leaf is incompatible");
+  const exclusive=split.mode==="hide-exclusive-keep-detail";
+  if(exclusive&&(!detailInstance||detail?.render?.meshInstances.length!==1||detailInstance.visible!==true||
+     mesh.primitive[0]?.base!==0||mesh.primitive[0]?.count!==original.length))
+    return fail("Residence entry leaf is incompatible");
   const road=shell.road??undefined;
   if(road&&road.instance.mesh!==road.original)return false;
   if(!shell.exteriorHinge){
@@ -2945,13 +2964,19 @@ function tryResidenceOpen(){
   }
   hinge.state=startRoomHinge(point.inwardM,hinge.depth);
   hinge.entity.setLocalEulerAngles(0,0,0);
-  mesh.setIndices(split.remainder);
-  mesh.update(pc.PRIMITIVE_TRIANGLES,false);
-  uploadsThisFrame++;
-  maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
+  // A sole native leaf has no other indices to preserve. Keep the exact
+  // original buffer/entity for closing and collision, hide only this current
+  // instance. The existing hinge becomes the sole visible replacement.
+  if(exclusive)detailInstance!.visible=false;
+  else{
+    mesh.setIndices(split.remainder);
+    mesh.update(pc.PRIMITIVE_TRIANGLES,false);
+    uploadsThisFrame++;
+    maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
+  }
   if(road)road.instance.mesh=road.replacement;
   shell.road=undefined; // transferred, not another retained copy
-  residenceOpenDraw={key:shell.key,serial:shell.serial,id:shell.id,mesh,original,road,walk,frame:view.frame,debugOnly:residenceDoorMode(source)==="debug"};
+  residenceOpenDraw={key:shell.key,serial:shell.serial,id:shell.id,mesh,original,...(exclusive?{exclusiveDetailInstance:detailInstance}:{}),road,walk,frame:view.frame,debugOnly:residenceDoorMode(source)==="debug"};
   hinge.entity.enabled=true;
   const lightActor=getProtagonistCode(),lightDebug=residenceOpenDraw.debugOnly;
   if(shell.themedPacket&&owner.workerSeed===WORLD_SEED&&(!shell.dressingStream||shell.lightViewActor!==lightActor||shell.lightViewDebug!==lightDebug)){

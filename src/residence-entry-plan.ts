@@ -30,7 +30,7 @@ export function buildResidenceEntryPlan(campaignSeed: string, source: ResidenceI
   const thickness=source.chateauInteriorPilot?.42:source.keepInteriorPilot?.45:RESIDENCE_OUTER_THICKNESS_M;
   const halfWidth = halfWidthM - thickness;
   const depth = (source.keepInteriorPilot||source.chateauInteriorPilot||source.farmsteadInteriorPilot||source.watchhouseInteriorPilot||source.forgeInteriorPilot||source.butcherInteriorPilot)?2*halfDepthM-thickness:Math.min(MAX_ENTRY_DEPTH_M, 2 * halfDepthM - thickness);
-  const lateral=(source.farmsteadInteriorPilot||source.watchhouseInteriorPilot||source.forgeInteriorPilot||source.butcherInteriorPilot)&&Number.isFinite(source.entranceAcrossM)?[-halfWidth-source.entranceAcrossM!,halfWidth-source.entranceAcrossM!] as const:undefined;
+  const lateral=(source.farmsteadInteriorPilot||source.watchhouseInteriorPilot||source.forgeInteriorPilot||source.butcherInteriorPilot||source.keepInteriorPilot)&&Number.isFinite(source.entranceAcrossM)?[-halfWidth-source.entranceAcrossM!,halfWidth-source.entranceAcrossM!] as const:undefined;
   if((source.watchhouseInteriorPilot||source.forgeInteriorPilot||source.butcherInteriorPilot)&&(!lateral||Math.abs(source.entranceAcrossM!)>.9))return;
   if(source.farmsteadInteriorPilot&&(!lateral||Math.abs(source.entranceAcrossM!)>2.1||halfWidth-Math.abs(source.entranceAcrossM!)<6))return;
   const [left,right]=lateral??[-halfWidth,halfWidth];
