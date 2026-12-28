@@ -1,0 +1,119 @@
+name: Diagnostic only - 1057 approved Country and Sites WebGPU A/B
+on:
+  push:
+    branches: ["agent1/1057-approved-ab-20261228"]
+permissions:
+  contents: read
+jobs:
+  diagnostic-ab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8bed938948a191a6973d1d44853abff34f01cc27
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: python -m pip install pillow numpy playwright==1.63.0
+      - name: Two controlled comparisons, serial on one runner, no release authority
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p test-results
+          git rev-parse HEAD | tee test-results/actual-revision.txt
+          test "$(git rev-parse HEAD)" = 8bed938948a191a6973d1d44853abff34f01cc27
+          sha256sum dist/index.html dist/assets/game-*.js | tee test-results/build-sha256.txt
+          URL=http://127.0.0.1:4174/
+          FORCE_COLOR=0 NO_COLOR=1 node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4174 --strictPort >test-results/preview.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true' EXIT
+          ready=false
+          deadline=$((SECONDS+29))
+          while ((SECONDS<deadline)) && kill -0 "$PID" 2>/dev/null; do
+            if grep -Fq "$URL" test-results/preview.log && curl --noproxy '*' --fail --silent --max-time 1 "$URL" >/dev/null && kill -0 "$PID" 2>/dev/null; then ready=true; break; fi
+            sleep .2
+          done
+          test "$ready" = true
+          curl --noproxy '*' -fsS "$URL" | sha256sum | tee test-results/served-index-sha256.txt
+          test "$(cut -d ' ' -f1 test-results/served-index-sha256.txt)" = "$(sha256sum dist/index.html | cut -d ' ' -f1)"
+          printf 'diagnostic only; no workflow gate changes or release\nCountry portrait, Sites landscape; same original 240s per-step configuration\n' >test-results/scope.txt
+          cat > /tmp/advisor-site-launch-only.py <<'PY'
+          import sys, json
+          from pathlib import Path
+          sys.path.insert(0, str(Path.cwd() / 'tools'))
+          import screenshot_tool as harness
+          profile = sys.argv.pop(1)
+          original = harness.launch
+          assert profile in ('vulkan-angle', 'swiftshader-angle')
+          def launch(playwright, renderer, chromium, channel, headed=False, country_webgpu=False, *, site_webgpu=False):
+              assert renderer == 'webgpu' and not headed and not country_webgpu and not site_webgpu and not channel
+              # Vary only the existing argument vector in launch. Keep all
+              # scenario, screenshot, settle, timeout and readiness code equal.
+              alt = profile == 'swiftshader-angle'
+              flags = harness.COUNTRY_WEBGPU_ARGS if alt else harness.WEBGPU_ARGS
+              print('ACTUAL DIAGNOSTIC SITE LAUNCH: ' + json.dumps({'profile':profile,'headless':True,'args':flags}), flush=True)
+              return original(playwright, renderer, chromium, channel, headed, country_webgpu, site_webgpu=alt)
+          harness.launch = launch
+          sys.exit(harness.main(sys.argv[1:]))
+          PY
+          cat > /tmp/advisor-verify-ab.py <<'PY'
+          import json, sys
+          from pathlib import Path
+          from PIL import Image
+          root, kind = Path(sys.argv[1]), sys.argv[2]
+          frames = json.loads((root / 'capture.json').read_text())
+          if kind == 'country':
+              profile, size, name = 'fullhd-portrait', (1080,1920), 'zoom-country'
+              phases = ('before','middle','after','handoff','globe')
+          else:
+              profile, size, name = 'fullhd-landscape', (1920,1080), 'sites'
+              phases = ('ruin-1000','ruin-local','ruin-inspection','critical-1000','critical-local','critical-inspection')
+          expected = [f'{name}-{profile}-{phase}.png' for phase in phases]
+          assert [f.get('file') for f in frames] == expected, 'missing or unexpected capture phase'
+          for f in frames:
+              assert f['profile']==profile and f['backend']==f['requestedRenderer']=='webgpu' and not f['webgpuFellBack'], f['file']
+              assert f['ready'] and f['settled'] and f['pending']==0, f['file']
+              assert not f['error'] and not f['pageErrors'] and not f['consoleErrors'], f['file']
+              if kind=='country': assert f['scenario']=='zoom-country', f['file']
+              with Image.open(root/f['file']) as png:
+                  assert png.format=='PNG' and png.size==size, f['file']; png.verify()
+          print(f'{kind} {profile}: {len(frames)}/{len(expected)} genuine native WebGPU capture records verified')
+          PY
+          run_arm() {
+            local arm="$1" kind="$2"; shift 2
+            local out="test-results/$arm"
+            mkdir -p "$out"
+            set +e
+            "$@" >"$out/runner.log" 2>&1
+            local raw=$?
+            python /tmp/advisor-verify-ab.py "$out" "$kind" >"$out/verify.log" 2>&1
+            local verify=$?
+            set -e
+            printf '%s %s %s\n' "$arm" "$raw" "$verify" | tee -a test-results/results.txt
+            tail -n 30 "$out/runner.log" || true
+            cat "$out/verify.log"
+          }
+          # Both Country arms keep the same SwiftShader vector, full HD
+          # portrait and physical Xvfb size; only --headed differs. Xvfb size
+          # is diagnostic only, never a change to the mandatory workflow.
+          run_arm country-headless country timeout --signal=TERM --kill-after=30s 12m xvfb-run -a -s '-screen 0 2560x2560x24' python tools/screenshot_tool.py "$URL" --out test-results/country-headless --scenario zoom-country --profile fullhd-portrait --renderer webgpu --timeout 240 --country-webgpu
+          run_arm country-headed country timeout --signal=TERM --kill-after=30s 12m xvfb-run -a -s '-screen 0 2560x2560x24' python tools/screenshot_tool.py "$URL" --out test-results/country-headed --scenario zoom-country --profile fullhd-portrait --renderer webgpu --timeout 240 --country-webgpu --headed
+          RUIN='eval:window.__wpSite=window.advisorSites.sites.find(s=>s.kind==="ruin");eval:window.advisorWorld.navigation.setFocus(window.__wpSite.canonicalPosition.lon,window.__wpSite.canonicalPosition.lat);select:#map-scale=1000;settle;eval:window.advisorSites.state.visibleCodes.includes(window.__wpSite.code)||Promise.reject(new Error("Focused ruin not visible at 1/1000"));shot:ruin-1000;select:#map-scale=20;settle;eval:window.advisorSites.state.visibleCodes.includes(window.__wpSite.code)||Promise.reject(new Error("Focused ruin not visible locally"));shot:ruin-local;eval:window.advisorSites.select(window.__wpSite.code);visible:#critical-site-panel;eval:document.getElementById("critical-site-code").textContent===window.__wpSite.code||Promise.reject(new Error("Wrong ruin inspected"));shot:ruin-inspection'
+          CRITICAL='eval:window.__wpSite=[...window.advisorSites.sites].filter(s=>s.kind==="critical-place").sort((a,b)=>b.preparedHeightM-a.preparedHeightM||(a.code<b.code?-1:a.code>b.code?1:0))[0];eval:window.advisorWorld.navigation.setFocus(window.__wpSite.canonicalPosition.lon,window.__wpSite.canonicalPosition.lat);select:#map-scale=1000;settle;eval:window.advisorSites.state.visibleCodes.includes(window.__wpSite.code)||Promise.reject(new Error("Focused critical place not visible at 1/1000"));shot:critical-1000;select:#map-scale=20;settle;eval:window.advisorSites.state.visibleCodes.includes(window.__wpSite.code)||Promise.reject(new Error("Focused critical place not visible locally"));shot:critical-local;eval:window.advisorSites.select(window.__wpSite.code);visible:#critical-site-panel;eval:document.getElementById("critical-site-code").textContent===window.__wpSite.code||Promise.reject(new Error("Wrong critical place inspected"));shot:critical-inspection'
+          for profile in vulkan-angle swiftshader-angle; do
+            run_arm "sites-$profile" sites timeout --signal=TERM --kill-after=30s 12m python /tmp/advisor-site-launch-only.py "$profile" "$URL" --out "test-results/sites-$profile" --name sites --profile fullhd-landscape --renderer webgpu --timeout 240 --steps "$RUIN;click:#close-critical-site;$CRITICAL"
+          done
+          cat test-results/results.txt
+          test "$(wc -l < test-results/results.txt)" -eq 4
+          awk '($2!=0||$3!=0){failed=1} END{exit failed?1:0}' test-results/results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: approved-1057-ab-diagnostic-only
+          path: test-results/
