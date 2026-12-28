@@ -364,6 +364,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-025 ΓÇö Stream SEED-driven props by location theme](https://github.com/sgoxel/The_Advisor_Game/issues/1224)
 
+- Pending candidate: canonical woven market basket closes its grounded concave shell and replaces the segmented handle boxes with a continuous closed grip embedded in the rim. Same 276 triangles, exact .47×.40×.47 m envelope, native IDs, anchor, static profile and shared atlas; no added placement, batch or texture. Actual visual review remains pending.
+
 - Pending candidate: existing votive-incense-dish V1 only uses a low open ceramic shell, six raised bronze collar facets and three visibly protruding unlit dry sticks (144 instead of 276 triangles). Same native support, envelope, pose, atlas bands and grouping; V0 and the existing Rosefen alternate stay unchanged. Dunvale tagged flat plinth full-footprint and closed component contact tests passed; the 144-triangle ornate alternate still fits the exact saturated low cap without displacing a stock ID. Actual visual review remains pending.
 
 - Pending candidate: replace the existing V0 wooden trencher with a closed six-sided timber shell and 31mm open cavity (48 versus 60 triangles). Exact serving slot, atlas band, footprint, pose, dependent trestle-host selection, and other three established tabletop meshes remain unchanged. Four native Alderwick gallery placements on floors 1 and 3 pass complete hosted plank support; actual visual review remains pending.

@@ -152,3 +152,30 @@ test("Briar round seat uses one continuous planar timber grain on the whole top 
   assert.equal(visited.size,8);
  }
 });
+
+test("native market wicker basket has a grounded concave closed body and closed supported grip at the old triangle count",()=>{
+ for(const variant of [0,1] as const){
+  const g=themedArtGeometry({family:"market",kind:"woven-basket",variant})!;
+  assert.deepEqual(g.sizeM,[.47,.40,.47]);assert.equal(g.triangles,276);
+  assert(g.uvs.filter((_,i)=>i%2===0).every(u=>u<1/3));
+  const triangles=Array.from({length:g.triangles},(_,i)=>Array.from({length:3},(_,j)=>g.positions.slice(i*9+j*3,i*9+j*3+3)));
+  assert.equal(Math.min(...triangles.flat().map(p=>p[1])),-.5);
+  for(const component of [triangles.slice(0,200),triangles.slice(200)]){
+   const edges=new Map<string,{count:number;balance:number}>();let volume=0;
+   for(const [a,b,c] of component){
+    volume+=(a[0]*(b[1]*c[2]-b[2]*c[1])+a[1]*(b[2]*c[0]-b[0]*c[2])+a[2]*(b[0]*c[1]-b[1]*c[0]))/6;
+    for(const [p,q] of [[a,b],[b,c],[c,a]]){
+     const x=p.join(","),y=q.join(",");assert.notEqual(x,y);
+     const key=[x,y].sort().join("|"),e=edges.get(key)??{count:0,balance:0};e.count++;e.balance+=x<y?1:-1;edges.set(key,e);
+    }
+   }
+   assert(volume>0, "closed component has outward orientation");
+   assert([...edges.values()].every(e=>e.count===2&&e.balance===0),"all directed edges pair");
+  }
+  const body=triangles.slice(0,200).flat();assert(body.some(p=>p[0]===0&&p[1]===-.37&&p[2]===0));
+  assert(!body.some(p=>Math.hypot(p[0],p[2])<.20&&p[1]>-.37),"open upper concavity");
+  for(const cap of triangles.slice(-4)){
+   for(const [x,y,z] of cap)assert(Math.hypot(x,z)>.404&&Math.hypot(x,z)<.465&&y>-.065&&y<-.045,"handle caps embed in the solid rim wall");
+  }
+ }
+});
