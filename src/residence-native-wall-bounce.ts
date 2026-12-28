@@ -2,11 +2,11 @@ import * as pc from "playcanvas";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M,wrapSourceX} from "./planet.ts";
 import {NATIVE_MASONRY_INTERIOR_TAG} from "./native-masonry-faces.ts";
 import {ROOM_BOUNCE_EDGE,ROOM_BOUNCE_NEAR} from "./enclosed-light-tone.ts";
-import type {RoomBounce} from "./residence-room-bounce.ts";
+import {roomBouncePool,roomBouncePoolShader,type RoomBounce} from "./residence-room-bounce.ts";
 import type {ResidenceInteriorSource} from "./residence-interior-source.ts";
 type V=readonly [number,number,number];
-const names=["nativeWallOrigin","nativeWallAcross","nativeWallInward","nativeWallHalf","nativeWallGain"] as const;
-const wallData=(b:RoomBounce|undefined)=>[b?.origin,b?.across,b?.inward,b?.half,b?.gain] as const;
+const names=["nativeWallOrigin","nativeWallAcross","nativeWallInward","nativeWallHalf","nativeWallGain","nativeWallLamp"] as const;
+const wallData=(b:RoomBounce|undefined)=>[b?.origin,b?.across,b?.inward,b?.half,b?.gain,b?.lamp] as const;
 const epsilon=.03;
 /** Source-native masonry only. Owner mesh lease is verified by caller;
  * no ordinary home or unproven wall is admitted here. */
@@ -27,9 +27,10 @@ export function nativeMasonryBounce(source:ResidenceInteriorSource|undefined,own
 export function nativeMasonryBounceWeight(b:RoomBounce|undefined,p:V,n:V,tag:number){
  if(!b||tag!==NATIVE_MASONRY_INTERIOR_TAG||Math.abs(n[1])>.12)return 0;
  const q=p.map((v,i)=>v-b.origin[i]),dot=(v:V)=>v.reduce((s,x,i)=>s+x*q[i],0);
- const edge=[b.half[0]-Math.abs(dot(b.across)),b.half[1]-Math.abs(q[1]*M),b.half[2]-Math.abs(dot(b.inward))];
+ const local:V=[dot(b.across),q[1]*M,dot(b.inward)];
+ const edge=local.map((v,i)=>b.half[i]-Math.abs(v));
  if(Math.min(...edge)<-epsilon||dot(n)>=0)return 0;
- return ROOM_BOUNCE_EDGE+ROOM_BOUNCE_NEAR*Math.max(0,Math.min(1,Math.min(edge[0],edge[2])*.65));
+ return (ROOM_BOUNCE_EDGE+ROOM_BOUNCE_NEAR*Math.max(0,Math.min(1,Math.min(edge[0],edge[2])*.65)))*roomBouncePool(local,b.half,b.lamp);
 }
 export function nativeMasonryBounceEmission(w:boolean){
  const v=w?"vec3f":"vec3",vd=w?"let":"vec3",u=w?"uniform.":"",d=w?"let":"float";
@@ -41,7 +42,8 @@ export function nativeMasonryBounceEmission(w:boolean){
     ${vd} local=${v}(dot(q,${u}nativeWallAcross),q.y*${M.toFixed(6)},dot(q,${u}nativeWallInward));
     ${vd} edge=${u}nativeWallHalf-abs(local);
     if(min(edge.x,min(edge.y,edge.z))>=-${epsilon} && dot(dVertexNormalW,-q)>0.0){
-      ${d} shade=${ROOM_BOUNCE_EDGE.toFixed(2)}+${ROOM_BOUNCE_NEAR.toFixed(2)}*clamp(min(edge.x,edge.z)*.65,0.0,1.0);
+      ${roomBouncePoolShader(w,"nativeWall")}
+      ${d} shade=(${ROOM_BOUNCE_EDGE.toFixed(2)}+${ROOM_BOUNCE_NEAR.toFixed(2)}*clamp(min(edge.x,edge.z)*.65,0.0,1.0))*pool;
       dEmission=dAlbedo*${u}nativeWallGain*shade;
     }
   }

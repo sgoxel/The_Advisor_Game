@@ -17,8 +17,9 @@ import {climateSampleAt} from "../src/climate.ts";
 import type {ThemedWorldSource,ThemedWorldProp} from "../src/themed-world-scene.ts";
 const V=(x:number,y:number,z:number)=>[x,y,z] as const;
 test("bounded diffuse shader has no shell-facing mask; one shared clone preserves stock material and clears",()=>{
- const b:RoomBounce={origin:V(0,0,0),across:V(M,0,0),inward:V(0,0,M),half:V(2,1,2),gain:V(.71,.54,.35)};
- assert.equal(residencePropBounceWeight(b,V(0,0,0)),RESIDENCE_PROP_BOUNCE_SCALE);
+ const b:RoomBounce={origin:V(0,0,0),across:V(M,0,0),inward:V(0,0,M),half:V(2,1,2),gain:V(.71,.54,.35),lamp:V(0,.84,0)};
+ assert.equal(residencePropBounceWeight(b,V(0,-.4/M,0)),RESIDENCE_PROP_BOUNCE_SCALE);
+ assert(residencePropBounceWeight(b,V(0,0,0))<RESIDENCE_PROP_BOUNCE_SCALE);
  assert.equal(residencePropBounceWeight(b,V(2/M,0,0)),0);
  assert.equal(residencePropBounceWeight(b,V(0,1.01/M,0)),0);
  assert(residencePropBounceWeight(b,V(1.93/M,0,0))>0&&residencePropBounceWeight(b,V(1.93/M,0,0))<.72);

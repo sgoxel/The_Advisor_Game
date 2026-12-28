@@ -12,7 +12,7 @@ import type {ThemedWorldProp} from "./themed-world-scene.ts";
 import type {ResidenceInteriorSource} from "./residence-interior-source.ts";
 type Packet=NonNullable<ReturnType<typeof buildResidenceTileShell>>;
 type V=readonly [number,number,number];
-export type RoomBounce=Readonly<{origin:V;across:V;inward:V;half:V;gain:V}>;
+export type RoomBounce=Readonly<{origin:V;across:V;inward:V;half:V;gain:V;lamp:V}>;
 /** One current room and one already rendered, enabled lantern; no room mesh,
  * extra light, texture, shadow pass or distant preview generation is added. */
 export function roomBounce(draw:Readonly<{plan:Packet["shell"];placement:Packet["placement"]}>,home:string,lamp:ThemedWorldProp|undefined,frame:LocalRenderFrame,native?:Readonly<{packet:Packet;source:ResidenceInteriorSource}>):RoomBounce|undefined{
@@ -34,11 +34,26 @@ export function roomBounce(draw:Readonly<{plan:Packet["shell"];placement:Packet[
  const half:V=[(r-l)/2,(roof-room.floorYM)/2,(f-n)/2];
  if(half.some(v=>!Number.isFinite(v)||v<=0||v>(keep?8:5)))return;
  const loc=draw.placement.fromWorld(lamp);
- if(loc.acrossM<l||loc.acrossM>r||loc.inwardM<n||loc.inwardM>f||Math.abs(loc.aboveFloorM-(roof-.16))>.01)return;
+ if(![loc.acrossM,loc.inwardM,loc.aboveFloorM].every(Number.isFinite)||loc.acrossM<l||loc.acrossM>r||loc.inwardM<n||loc.inwardM>f||Math.abs(loc.aboveFloorM-(roof-.16))>.01)return;
  // Larger rooms have a little less reflected energy; the nearby candle cone
  // still supplies directional variation and the base albedo/normal are kept.
  const k=(lamp.art.variant===0?.88:.71)*Math.min(1,Math.sqrt((keep?72:18)/((r-l)*(f-n))));
- return {origin:[o.x,o.y,o.z],across:[bz/d,0,-bx/d],inward:[-az/d,0,ax/d],half,gain:[k,k*.76,k*.49]};
+ return {origin:[o.x,o.y,o.z],across:[bz/d,0,-bx/d],inward:[-az/d,0,ax/d],half,gain:[k,k*.76,k*.49],lamp:[loc.acrossM-a,loc.aboveFloorM-y,loc.inwardM-b]};
+}
+/** One selected, actual ceiling fixture. Broad cheap reflected pool, not a
+ * shadow ray or additional direct light. Peak below the lamp; little reflected
+ * energy remains distant/above it. Shared CPU and GLSL/WGSL formula. */
+export function roomBouncePool(local:V,half:V,lamp:V):number{
+ const dx=local[0]-lamp[0],dz=local[2]-lamp[2],radius=Math.max(1.5,Math.min(2.4,Math.min(half[0],half[2])*.5));
+ const below=Math.max(0,Math.min(1,(lamp[1]-local[1]+.20)*.8));
+ return .08+.16*below+(.12+.64*below)/(1+(dx*dx+dz*dz)/(radius*radius));
+}
+export function roomBouncePoolShader(w:boolean,prefix:string){
+ const u=w?"uniform.":"",d=w?"let":"float",v=w?"vec3f":"vec3";
+ return `${d} poolRadius=clamp(min(${u}${prefix}Half.x,${u}${prefix}Half.z)*.5,1.5,2.4);
+  ${w?"let":v} poolDelta=local-${u}${prefix}Lamp;
+  ${d} poolBelow=clamp((-poolDelta.y+.20)*.8,0.0,1.0);
+  ${d} pool=.08+.16*poolBelow+(.12+.64*poolBelow)/(1.0+dot(poolDelta.xz,poolDelta.xz)/(poolRadius*poolRadius));`;
 }
 export function roomBounceContains(b:RoomBounce,p:V){
  const q=p.map((v,i)=>v-b.origin[i]),dot=(v:V)=>v.reduce((s,x,i)=>s+x*q[i],0);
@@ -50,14 +65,15 @@ export function roomBounceContains(b:RoomBounce,p:V){
 export function residenceBounceEmission(w:boolean){
  const v=w?"vec3f":"vec3",d=w?"let":"float",vd=w?"let":"vec3",u=w?"uniform.":"";
  const sky=residenceWindowSkyShader(w,true),contact=windowContactShader(w);
- const declarations=["homeBounceOrigin","homeBounceAcross","homeBounceInward","homeBounceHalf","homeBounceGain"].map(n=>w?`uniform ${n}: vec3f;`:`uniform vec3 ${n};`).join("\n");
+ const declarations=["homeBounceOrigin","homeBounceAcross","homeBounceInward","homeBounceHalf","homeBounceGain","homeBounceLamp"].map(n=>w?`uniform ${n}: vec3f;`:`uniform vec3 ${n};`).join("\n");
  return `${declarations}\n${sky.declarations}\n${contact.declarations}\n${w?"fn":"void"} getEmission(){
   ${vd} q=vPositionW-${u}homeBounceOrigin;
   ${vd} local=${v}(dot(q,${u}homeBounceAcross),q.y*${M.toFixed(6)},dot(q,${u}homeBounceInward));
   ${vd} edge=${u}homeBounceHalf-abs(local);
   ${d} inside=step(-.018,min(edge.x,min(edge.y,edge.z)));
   ${d} toward=step(0.0,dot(dVertexNormalW,-q));
-  ${d} shade=${ROOM_BOUNCE_EDGE.toFixed(2)}+${ROOM_BOUNCE_NEAR.toFixed(2)}*clamp(min(edge.x,edge.z)*.65,0.0,1.0);
+  ${roomBouncePoolShader(w,"homeBounce")}
+  ${d} shade=(${ROOM_BOUNCE_EDGE.toFixed(2)}+${ROOM_BOUNCE_NEAR.toFixed(2)}*clamp(min(edge.x,edge.z)*.65,0.0,1.0))*pool;
   dEmission=dAlbedo*${u}homeBounceGain*inside*toward*shade;
   if(${u}homeSkyGain.x>0.0){${vd} contactPreSky=dEmission;${sky.body}${contact.body}}
  }`;
@@ -71,5 +87,5 @@ export function applyResidenceBounce(material:pc.StandardMaterial,b:RoomBounce|u
  const value=(v:V|undefined)=>v?[...v]:zero;
  material.setParameter("homeBounceOrigin",value(b?.origin));material.setParameter("homeBounceAcross",value(b?.across));
  material.setParameter("homeBounceInward",value(b?.inward));material.setParameter("homeBounceHalf",value(b?.half));
- material.setParameter("homeBounceGain",value(b?.gain));
+ material.setParameter("homeBounceGain",value(b?.gain));material.setParameter("homeBounceLamp",value(b?.lamp));
 }
