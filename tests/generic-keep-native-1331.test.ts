@@ -83,6 +83,13 @@ if(isMainThread){
  for(const stair of [...p.shell.stairs].reverse()){const x=(stair.opening[0]+stair.opening[2])/2,y=p.shell.floors[stair.fromLevel].yM,next=p.shell.floors[stair.toLevel].yM;at(x,stair.endZM+.6,next);landing(x,y,stair.riseM);at(centre,aisle,y);if(stair.fromLevel>0)at(centre,stair.endZM+.6,y);}
  at(0,1.6,0);at(0,-1.2,0);opened=false;angle=0;active=undefined;assert(move(0,1.2,150)>.7);
  let approved=false;const stream=createKeepFloorDressing(p,tile,source,()=>approved);assert(stream);assert.equal(stream.update({acrossM:0,inwardM:2,aboveFloorM:0},0,true).length,0);approved=true;
- const counts=[];for(const floor of p.shell.floors){const rows=stream.update({acrossM:0,inwardM:2,aboveFloorM:floor.yM},400+floor.level*300,true),key=stream.activeRoom({acrossM:0,inwardM:2,aboveFloorM:floor.yM});assert(key);const own=rows.filter(r=>r.id.startsWith(key));assert.equal(own.filter(r=>r.residenceLight).length,4);counts.push(own.length);}
+ const {roomBounce}=await import("../src/residence-room-bounce.ts");
+ const counts=[];let bounceFixtures=0;for(const floor of p.shell.floors){const rows=stream.update({acrossM:0,inwardM:2,aboveFloorM:floor.yM},400+floor.level*300,true),key=stream.activeRoom({acrossM:0,inwardM:2,aboveFloorM:floor.yM});assert(key);const own=rows.filter(r=>r.id.startsWith(key)),lamps=own.filter(r=>r.residenceLight);assert.equal(lamps.length,4);counts.push(own.length);
+  for(const fixture of lamps){const lamp={...fixture,residenceLight:{...fixture.residenceLight!,enabled:true}};const draw={plan:p.shell,placement:p.placement},f=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2);
+   const bounce=roomBounce(draw,feature.code,lamp,f,{packet:p,source});assert(bounce&&bounce.gain[0]>.2&&bounce.gain[0]<=.88);bounceFixtures++;
+   assert(!roomBounce(draw,feature.code,lamp,f));assert(!roomBounce(draw,feature.code,lamp,f,{packet:p,source:{...source,interiorId:"other"}}));
+   assert(!roomBounce(draw,feature.code,{...lamp,residenceLight:{...lamp.residenceLight,enabled:false}},f,{packet:p,source}));
+  }
+ }assert.equal(bounceFixtures,12);
  parentPort!.postMessage({sample,owner:feature.code,tile:tile.key,projected:generic,path:pathRecord?.code??null,tiles:indices.size,storeys:p.shell.storeys,lights:12,counts,return:local(),mode:"native Debug-only lock preserved"});
 }

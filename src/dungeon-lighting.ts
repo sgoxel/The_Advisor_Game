@@ -3,6 +3,7 @@ import type {buildSunkenStairShell} from "./sunken-stair-plan.ts";
 import type {Geometry} from "./geometry-core.ts";
 import {MINE_SURFACE_KIND,packedMineSurface,unpackMineSurface} from "./mine-surface-encoding.ts";
 import {isMossVisualPilot} from "./moss-cave-visual.ts";
+import {enclosedBakedSurfaceEnergy} from "./enclosed-light-tone.ts";
 
 export const MAX_ACTIVE_DUNGEON_LIGHTS=24;
 const MAX_PLANNED_DUNGEON_LIGHTS=36,S=.5,RANGE=6.3;
@@ -125,7 +126,7 @@ export function bakeDungeonLighting(base:Geometry,lamps:readonly DungeonLamp[],s
    const f=1-d/RANGE,lambert=Math.max(0,(n[0]*dx+n[1]*dy+n[2]*dz)/d);
    glow=Math.max(glow,Math.pow(f,1.38)*(.22+.78*lambert));
   }
-  const k=i/3*4+3,code=unpackMineSurface(colors[k]);colors[k]=packedMineSurface(code.kind,Math.max(code.emission,glow*.84));
+  const k=i/3*4+3,code=unpackMineSurface(colors[k]);colors[k]=packedMineSurface(code.kind,Math.max(code.emission,enclosedBakedSurfaceEnergy(glow*.84)));
  }
  const face=(a:P,b:P,c:P,t:P,e:number)=>{const u=b.map((v,i)=>v-a[i]),v=c.map((q,i)=>q-a[i]),n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],len=Math.hypot(...n);if(len<1e-9)return;
   const k=positions.length/3;for(const p of [a,b,c]){positions.push(...p);normals.push(...n.map(v=>v/len));colors.push(...t,packedMineSurface(MINE_SURFACE_KIND.fixture,e));}indices.push(k,k+1,k+2);};

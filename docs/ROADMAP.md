@@ -320,6 +320,9 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 #### [WP-S010-005-008 — Lead existing Sunken Stair entrances into large connected caves](https://github.com/sgoxel/The_Advisor_Game/issues/1013)
 
 #### [WP-S010-005-011 — Show real residential windows from inside thick walls and admit daylight](https://github.com/sgoxel/The_Advisor_Game/issues/1194)
+  - Follow-on source candidate: admitted native four/five-floor château rear chambers reuse the existing two-pane daylight profile from actual glass and projected room geometry. Greyfield and Ald native fixtures cover both chamber sides on ground/top floors. No gallery widening, caster change, new model, texture or light; actual ordinary visual verification pending.
+
+Reopened daylight regression: actual Kerran Valebrook House room 2 at 07:45 faces away from the directional sun, but is missing diffuse window daylight. Dependent candidate retains the verified lamp material path, adds a bounded actual-room skylight term using at most two certified native panes and current daylight/sky tint, zero at night/underground/outside/no aperture. Existing sun/shadow pass, exterior material, geometry, groups, draw counts and atlases remain unchanged. Ordinary and certified upper-left window plans only; other native service/fortification aperture formats and outer facade wall diffuse treatment remain pending. Source/visual verification distinct: positive directional ray and shaded-room native geometry tests do not certify rendered shadow pixels; paired ordinary-control A/B still required.
 
 #### [WP-S010-005-012 — Make enclosed interiors visually legible: pilot in Moss Sunken Stair](https://github.com/sgoxel/The_Advisor_Game/issues/1198)
 
@@ -495,11 +498,25 @@ Proven-negative current residence occupancy skips redundant route reconstruction
 
 #### [WP-S010-005-072 — Render native residential furnishings in loaded lawful room views](https://github.com/sgoxel/The_Advisor_Game/issues/1409)
 
+Candidate: the actual Lake House night room had an enabled 2.41 m ceiling lamp and bright shell bounce, but its worn washstand and sleeping pallet were outside the narrow direct cone and received no reflected fill. Reuse the physically admitted current room volume and lamp for a single shared furnishing material clone, wall-bound fade and diffuse-modulated reflected contribution; retain atlas, gamma, native geometry, prop and light counts, and access/power rules. Foreign/mixed groups fail closed, and OFF/owner/room/rebase are covered locally. Source checks only; paired normal-control visual and performance comparison pending. Related #1376.
+
 #### [WP-S010-005-073 — Remove native residence doorway trim depth conflicts](https://github.com/sgoxel/The_Advisor_Game/issues/1414)
+
+#### [WP-S010-005-074 — Add bounded window-directed furniture shadows indoors](https://github.com/sgoxel/The_Advisor_Game/issues/1442)
+
+Use only admitted near indoor furniture with actual floor support and current native room/SEED ownership. Subtle contact shadow under diffuse window light; actual directional shadow where a window admits the direct ray. Keep room and object state, collision, mobile limits and lighting intact. Exact owner screenshot and criteria in #1442.
 
 #### [WP-S010-005-075 — Seeded city wayfinding and public-building name signs](https://github.com/sgoxel/The_Advisor_Game/issues/1445)
 
 First slice: native public wall name plates; street-junction directions and open-market/awning-mounted signs require a distinct native route/support receipt. Global SEED names come from the existing canonical building identity.
+
+#### [WP-S010-005-077 — Improve themed interior material separation, directional light and contact shadow realism](https://github.com/sgoxel/The_Advisor_Game/issues/1451)
+
+- Owner 28 Dec 11:37–11:41 TRT: hybrid existing directional dynamic fixtures + bounded fake directional falloff, translucent rounded floor-contact shadows under admitted nearby objects, weaker over existing window/direct cues, taper on ceiling, floor, walls and props, without a new dynamic shadow pass.
+- Global enclosed material roles: distinct floor, wall, ceiling, native rock and other theme surfaces with shared metre-scale procedural albedo/height-normal/gloss. Keep geometry, support, glass, doors and packed emission state.
+- Native illumination: subdued deep underground ambient without outdoor sun, warmer existing actual fixtures, no extra realtime shadow-casting lights. Reuse actual windows and lamp on/off authority; bounded cheap contact cues in later integration. Actual visual/performance acceptance remains pending.
+- Generic native three-storey keeps: bounded diffuse daylight using two actual side/rear glazing panes with exact projected entry, native room and tile serial; no direct-sun caster authority while turret/stair occlusion is uncertified. Existing shader/material/draw budget unchanged; native tests and actual WebGL2 visual acceptance pending.
+- Directional hybrid reflection: reuse the one actually selected dynamic native lantern and up to three other currently presented enabled native mounts with bounded max-combined warm room-local pools; near floor/props brighten, distant corners and particularly ceiling receive less. No new realtime lights, shadow maps, texture or draw; native and WebGL2 visual acceptance pending.
 
 ## STAGE S011 — Living Fauna
 

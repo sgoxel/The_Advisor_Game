@@ -1,3 +1,5 @@
+import {undergroundContactPatches} from "./underground-contact-cues.ts";
+import type {ThemedWorldSource} from "./themed-world-scene.ts";
 import {ASH_DUNGEON_ID,planAshDungeonDressing} from "./ash-dungeon-dressing.ts";
 import {planDungeonLighting,installedDungeonLamp,bakeDungeonLighting} from "./dungeon-lighting.ts";
 import {makeSunkenShaftCoping,appendSunkenShaftCoping} from "./sunken-shaft-coping.ts";
@@ -107,6 +109,7 @@ export function prepareCaveMouthPacket(
   const nativeKeepouts=caveNativeDressingKeepouts(kind,opened,tileFrame.local,opening);
   const authoredSections=new WeakMap<object,CaveDressingNativeFixtures>();
   const stockAshSections=new WeakSet<object>();
+  const contactShells=new WeakMap<object,NonNullable<ReturnType<typeof buildCaveShell>>>();
   const canPilot=kind==="cave"&&createSection===buildCaveShell&&mouth.interiorId===KERRAN_CAVE_TORCH_ID&&
     nativeKeepouts?.length===1&&nativeKeepouts[0].kind==="portal";
   let torchPlan:ReturnType<typeof planKerranCaveTorches>|null=null;
@@ -224,6 +227,7 @@ export function prepareCaveMouthPacket(
       }
     }
     if(nativeFixtures)authoredSections.set(result,nativeFixtures);
+    if(authenticIds)contactShells.set(result,shell);
     if(kind==="sunken-stair"&&createSection===buildSunkenStairShell&&
        plan.recipeVersion===SUNKEN_STAIR_VERSION&&mouth.interiorId===ASH_DUNGEON_ID&&!torchGround&&
        authenticIds)
@@ -291,6 +295,17 @@ export function prepareCaveMouthPacket(
       localGround:installed.localGround,activeSolids:installed.contact.solids},commit,portalMovement);
   }
 
+  /** Source-only contact cues; current renderer still owns the actual selected IDs.
+   * Existing baked shell light is emission, not a prop ground shadow. */
+  function contactCues(seed:string,installed:NonNullable<ReturnType<typeof section>>,commit:CaveDressingCommit,
+    source:ThemedWorldSource,selected:ReadonlySet<string>,viewer:ReturnType<typeof local>,excluded?:ReadonlySet<string>){
+    const shell=contactShells.get(installed);
+    if(!shell||!matchesCaveDressingCommit(mouth,commit,installed.loadedSectionKey,installed.loadedSectionIds)||
+       source.id!==kind+"/"+mouth.interiorId)return [];
+    const receipts=kind==="sunken-stair"?ashDressing(seed,installed,commit):dressing(seed,installed,commit);
+    return undergroundContactPatches(shell,portalMovement,mouth,commit,source,receipts,selected,viewer,excluded);
+  }
+
   // Exterior motion uses the same visible rim triangles (tile metric frame),
   // not a second approximating box. The ordinary native support is unchanged.
   const pairedCollision=rim.contact&&rim.geometry?{...collision,
@@ -299,6 +314,6 @@ export function prepareCaveMouthPacket(
       const stock=collision.obstacles(bounds),shoulder=rim.contact?.solids(bounds,mouth.interiorId);
       return stock&&shoulder?[...stock,...shoulder]:undefined;
     }}:collision;
-  return {collision:pairedCollision,terrain:opened.terrain,structures:opened.structures,opening:Object.freeze(opening),first,section,local,movement,initial,dressing,ashDressing,fungalDressing,renderRouteLights,routeLights,
+  return {collision:pairedCollision,terrain:opened.terrain,structures:opened.structures,opening:Object.freeze(opening),first,section,local,movement,initial,dressing,ashDressing,fungalDressing,contactCues,renderRouteLights,routeLights,
     indexBytes:pairedCollision.estimatedBytes};
 }

@@ -144,7 +144,7 @@ export function chateauRuntimeShell(plan:Plan,portalKey:string){
 /** Candidate CPU mesh from the actual source plan, no native upload. Roof and
  * solid room walls are real boxes; separate glass packet stays transparent. */
 export function chateauCandidateMesh(plan:Plan){
- const base=buildResidenceShellMesh(plan.shell,(x,z,y)=>({x,y,z}),0,true,undefined,{floor:"flagstone",wall:"limewash"});if(!base)return;
+ const base=buildResidenceShellMesh(plan.shell,(x,z,y)=>({x,y,z}),0,true,undefined,{floor:"flagstone",wall:"masonry"});if(!base)return;
  const draw=(boxes:readonly ChateauBox[],rgb:readonly number[],g?:Geometry)=>{
   const p=g?Array.from(g.positions):[],n=g?Array.from(g.normals):[],cs=g?Array.from(g.colors):[],i=g?Array.from(g.indices):[];
   const q=(points:number[][],normal:number[])=>{const k=p.length/3;for(const v of points){p.push(...v);n.push(...normal);cs.push(...rgb)}i.push(k,k+1,k+2,k,k+2,k+3);};

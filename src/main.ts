@@ -19,8 +19,9 @@ import {roomDoorCoordinates,roomDoorPoint,roomDoorPlayer,selectReachableRoomDoor
 import type {RoomPartition} from "./residence-room-plan.ts";
 import {ASH_DUNGEON_ID,ASH_DUNGEON_SECTION} from "./ash-dungeon-dressing.ts";
 import {undergroundEntranceEnd,pauseSurfacePresentation} from "./underground-surface-presentation.ts";
+import {enclosedAmbient,enclosedSunIntensity} from "./enclosed-light-tone.ts";
 import {prepareMineLookoutScope,mineLookoutNearHall,mineLookoutExterior,mineLookoutUniforms,type MineLookoutScope} from "./mine-portal-lookout.ts";
-import {installMossCaveMaterial,installNaturalCaveSurfaceMaterial,plainNaturalCaveSurface} from "./moss-cave-material.ts";
+import {installMossCaveMaterial,installNaturalCaveSurfaceMaterial,installKerranBakedCaveSurfaceMaterial,plainNaturalCaveSurface} from "./moss-cave-material.ts";
 import {mineSurfaceSeedPhase} from "./mine-surface-encoding.ts";
 import {installMineSurfaceMaterial,installRawMineSurfaceMaterial} from "./mine-surface-material.ts";
 import {isMossVisualPilot} from "./moss-cave-visual.ts";
@@ -85,7 +86,13 @@ import {nativePoiRenderProp} from "./rosefen-original-art.ts";
 import {certifyReadOnlyResidenceLight,ordinaryResidenceLightOwner,readOnlyResidencePower,type ReadOnlyResidenceLightAppearance} from "./residence-light-appearance.ts";
 import {residenceRoomPendant} from "./residence-room-light.ts";
 import {createKeepFloorDressing} from "./keep-floor-dressing.ts";
-import {applyResidenceBounce,installResidenceBounce,roomBounce} from "./residence-room-bounce.ts";
+import {applyResidenceWindowSky,residenceWindowSky,chateauInstalledGlassVisible,type ResidenceWindowSky} from "./residence-window-skylight.ts";
+import {applyWindowContact,windowContactShadows,type WindowContactShadow} from "./residence-window-contact-shadow.ts";
+import {windowDirectShadowIds} from "./residence-window-direct-shadow.ts";
+import {createEnclosedContactScene} from "./enclosed-contact-cue-scene.ts";
+import {residenceContactPatches,type InteriorContactPatch} from "./enclosed-contact-cues.ts";
+import {applyResidenceBounce,installResidenceBounce,roomBounce,roomBounceRoster,type RoomBounce} from "./residence-room-bounce.ts";
+import {applyNativeMasonryBounce,installNativeMasonryBounce,nativeMasonryBounce,nativeMasonryOwnerExclusive} from "./residence-native-wall-bounce.ts";
 import {createResidenceDressingStream,createResidenceRoomLightSession,residenceDressingRooms,residenceCirculationLightRooms} from "./residence-dressing-stream.ts";
 import {createResidenceRoomLightDeltas} from "./residence-room-light-delta.ts";
 import {residenceDressingRuntime,type ResidenceDressingRuntimeReceipt} from "./residence-dressing-runtime.ts";
@@ -3430,12 +3437,12 @@ function ordinaryCaveMaterial(template:pc.StandardMaterial,owner:string,routeFix
 }
 function syncSunkenSkirtPresentation(){
   const current=currentCaveDraw(inspection?.frame);
-  if(current?.shell?.parent&&(ordinaryCaveRockMaterial||ordinaryCaveRouteMaterial)){
+  if(current?.shell?.parent&&(ordinaryCaveRockMaterial||ordinaryCaveRouteMaterial||kerranCaveTorchMaterial)){
     const active=current.shell.render?.meshInstances[0]?.material;
-    if(active&&(active===ordinaryCaveRockMaterial||active===ordinaryCaveRouteMaterial)){
+    if(active&&(active===ordinaryCaveRockMaterial||active===ordinaryCaveRouteMaterial||active===kerranCaveTorchMaterial)){
       const p=current.shell.getPosition();
       if(ordinaryCaveOrigin[0]!==Math.fround(p.x)||ordinaryCaveOrigin[1]!==Math.fround(p.y)||ordinaryCaveOrigin[2]!==Math.fround(p.z)){
-      ordinaryCaveOrigin.set([p.x,p.y,p.z]);ordinaryCaveRockMaterial?.setParameter("mossStoneOrigin",ordinaryCaveOrigin);ordinaryCaveRouteMaterial?.setParameter("mossStoneOrigin",ordinaryCaveOrigin);
+      ordinaryCaveOrigin.set([p.x,p.y,p.z]);ordinaryCaveRockMaterial?.setParameter("mossStoneOrigin",ordinaryCaveOrigin);ordinaryCaveRouteMaterial?.setParameter("mossStoneOrigin",ordinaryCaveOrigin);kerranCaveTorchMaterial?.setParameter("mossStoneOrigin",ordinaryCaveOrigin);
       }
     }
   }
@@ -3683,13 +3690,16 @@ function syncCaveDoor(){
       caveMaterial=prepareRawMineMaterial(material,d.plan.interiorId);
     }else if(d.packet.first.hasBakedTorchMaterial){
       // This stock template is created only for the exact admitted pilot.
-      // Vertex alpha drives local emission without shader overrides or lamps.
+      // Vertex alpha keeps the existing emission. The procedural material
+      // recognizes exact native rock RGB, leaving torch fixtures and lamps unchanged.
       if(!kerranCaveTorchMaterial){
         const baked=material.clone();
         baked.name="Kerran stock cave torch bake";
         baked.emissive.set(1,.54,.23);
         baked.emissiveVertexColor=true;
         baked.emissiveVertexColorChannel="aaa";
+        installKerranBakedCaveSurfaceMaterial(baked,d.plan.interiorId);
+        baked.setParameter("mossStoneOrigin",ordinaryCaveOrigin);
         baked.update();
         kerranCaveTorchMaterial=baked;
       }
@@ -5441,6 +5451,11 @@ async function start() {
       sun.light!.intensity=light.sunIntensity;
       sun.setEulerAngles(light.sunPitch,light.sunYaw,0);
     }
+    // Past the connected entrance hall, the existing physical underground
+    // pause authority excludes outdoor presentation. Do not illuminate the
+    // windowless interior with an unshadowed local-time sun.
+    const deepEnclosed=Boolean(fpsFocus&&deepSurfacePaused);
+    sun.light!.intensity=enclosedSunIntensity(deepEnclosed,sun.light!.intensity);
     characterVisuals.setLighting(sun.up, light.terrainTint);
     worldMaterial?.setParameter("wsMetalEnabled",fpsFocus?1:0);
     foliageCardMaterial?.setParameter("wsMetalEnabled",fpsFocus?1:0);
@@ -5464,7 +5479,7 @@ async function start() {
     // Moving water ripples (presentation time, wrapped to keep shader precision).
     const rippleTime=(performance.now()/1000)%600;
     if(!deepSurfacePaused)for(const material of [worldMaterial,foliageCardMaterial,terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
-    app.scene.ambientLight.set(light.ambient[0] * exposure.floor,light.ambient[1] * exposure.floor,light.ambient[2] * exposure.floor);
+    app.scene.ambientLight.set(...enclosedAmbient(deepEnclosed,light.ambient,exposure.floor));
     flatBackdrop.set(...light.sky,1);
     daylightTintUniform.set([light.terrainTint[0] * exposure.floor,light.terrainTint[1] * exposure.floor,light.terrainTint[2] * exposure.floor]);
     for(const material of [terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("surfaceDaylightTint",daylightTintUniform);
@@ -5482,6 +5497,7 @@ async function start() {
     return m;
   };
   const material = (worldMaterial = makeWorldMaterial());
+  if(inspectionDetail)installNativeMasonryBounce(material);
   material.update();
   // Authored home panel identities take priority over outdoor colour heuristics.
   // Keep the old plain underground template isolated: cave baked channels do
@@ -6897,10 +6913,13 @@ async function start() {
     for(const mesh of fungalGroundMeshes)if(!next.has(mesh))applyFungalGround(mesh,EMPTY_FUNGAL_GROUND);
     fungalGroundMeshes=next;
   }
-  let bounceKey="",bounceReceipt:{id:string;roomKey:string;owner:string}|undefined;
+  let nativeMasonryInstance:pc.MeshInstance|undefined,nativeMasonryKey="";
+  let windowContactSlots:readonly WindowContactShadow[]=[],windowDirectionKey="",windowDirectionSource:ThemedWorldSource|undefined,windowDirectIds:readonly string[]=[]; let windowContactKey="",windowContactSource:ThemedWorldSource|undefined,windowContactReceipt:{owner:string;room:string;ids:readonly string[]}|undefined; let bounceKey="",propRoomBounce:RoomBounce|undefined,windowSkyKey="",propWindowSky:ResidenceWindowSky|undefined,bounceReceipt:{id:string;roomKey:string;owner:string}|undefined;
   let residenceSourceRoster:readonly ThemedWorldSource[]=[];
   let caveThemedSerial=0;
-  let cachedCaveThemed:{draw:CaveDraw;section:CavePacket["first"];id:string;source:ThemedWorldSource|undefined}|undefined;
+  let cachedCaveThemed:{draw:CaveDraw;section:CavePacket["first"];id:string;source:ThemedWorldSource|undefined;stamp:Parameters<CavePacket["contactCues"]>[2]}|undefined;
+  let contactScene:ReturnType<typeof createEnclosedContactScene>|undefined;
+  let contactCueSource:ThemedWorldSource|undefined,contactCueKey="",contactCueRows:readonly InteriorContactPatch[]=[];
   function verifiedOpenUndergroundSource(draw:ReturnType<typeof currentCaveDraw>){
     if(!draw?.open||draw.motion?.currentSide()!=="underground"||draw.contact!==draw.themedSection.contact){
       cachedCaveThemed=undefined;return;
@@ -6936,7 +6955,7 @@ async function start() {
     const routeLights=draw.routeFixtureDraw&&draw.shell?.enabled&&draw.mesh===draw.shell.render?.meshInstances[0]?.mesh?
       draw.packet.routeLights(section,stamp):[];
     const source:ThemedWorldSource|undefined=props.length||routeLights.length?{id:draw.target.kind+"/"+receipt.interiorId,serial:nativeSerial,props,fungalLights:fungal.lights,routeLights}:undefined;
-    cachedCaveThemed={draw,section,id,source};return source;
+    cachedCaveThemed={draw,section,id,source,stamp};return source;
   }
 
   function verifiedOpenResidenceSource(){
@@ -7169,17 +7188,99 @@ async function start() {
     themedScene?.update(sources,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,graphicsPreferences.quality,
       uploadsThisFrame<streamingBudget.maxUploadsPerFrame);
     syncFungalGround();
-    // Only the actually admitted, current room light can supply shell bounce.
-    // Update its small uniform receipt once on switch, room/owner or frame rebase.
+    // Only the current rendered room roster supplies bounded shell reflection.
+    // One dynamic fixture stays selected; fake pools also follow presented OFF/ON, roster and rebase.
     const activeLamp=themedScene?.activeResidenceLightId(),house=residenceDraw;
     const lamp=!underground&&source?.residenceLightRoom&&house?.themed===source&&activeLamp?source.props.find(p=>p.id===activeLamp&&p.residenceLight?.roomKey===source.residenceLightRoom&&p.residenceLight?.enabled!==false):undefined;
-    const key=lamp&&house?house.serial+":"+lamp.id+":"+renderFrame.stats.rebases:"";
+    const bounceRoster=lamp&&source&&themedScene?{source,presented:themedScene.presentedIds()}:undefined;
+    const rosterKey=lamp?roomBounceRoster(lamp,bounceRoster).map(p=>[p.id,p.x,p.y,p.z].join(":")).join("|"):"";
+    const key=lamp&&house?house.serial+":"+lamp.id+":"+renderFrame.stats.rebases+":"+rosterKey:"";
     if(key!==bounceKey&&homeInteriorSurfaceMaterial){
       bounceKey=key;
-      const fill=house&&lamp?roomBounce(house,house.id,lamp,renderFrame):undefined;
+      const nativeOwner=house&&tileCache.get(house.key),packet=house?.homeResidentPacket;
+      const nativeSource=house&&nativeOwner?.entity.enabled&&nativeOwner.serial===house.serial&&nativeOwner.workerSeed===WORLD_SEED?nativeOwner.residenceInteriorSources?.find(s=>s.interiorId===house.id&&s.keepInteriorPilot):undefined;
+      const fill=house&&lamp?roomBounce(house,house.id,lamp,renderFrame,packet&&nativeSource&&packet.tileKey===house.key?{packet,source:nativeSource}:undefined,bounceRoster):undefined;
       bounceReceipt=fill&&house&&lamp?.residenceLight?{id:lamp.id,roomKey:lamp.residenceLight.roomKey,owner:house.id}:undefined;
       applyResidenceBounce(homeInteriorSurfaceMaterial,fill);
+      propRoomBounce=fill;
     }
+    const open=residenceOpenDraw,viewer=inspection,tile=house&&tileCache.get(house.key);
+    // Only current installed native wall ownership can receive the original
+    // lamp's bounded reflected term. No extra draw or retained scene mesh.
+    const wallOwner=house&&lamp&&source===house.themed&&viewer&&open?.frame===viewer.frame&&open.id===house.id&&open.key===house.key&&open.serial===house.serial&&
+      tile?.entity.enabled&&tile.serial===house.serial&&tile.workerSeed===WORLD_SEED&&house.homeResidentPacket?.tileKey===house.key&&projectionTransition<=.001?
+      tile.residenceInteriorSources?.find(s=>s.interiorId===house.id):undefined;
+    const wallFill=house&&nativeMasonryOwnerExclusive(wallOwner,tile?.residenceInteriorSources)?nativeMasonryBounce(wallOwner,house.id,propRoomBounce):undefined;
+    const wallEntity=wallFill&&tile?.entity.findByName("structures") as pc.Entity|undefined;
+    const wallMesh=wallEntity?.enabled&&wallEntity.render?.enabled?wallEntity.render.meshInstances[0]:undefined;
+    const wallInstance=wallMesh?.visible&&wallMesh.node===wallEntity&&wallMesh.material===worldMaterial&&(wallMesh.mesh?.primitive[0]?.count??0)>0?wallMesh:undefined;
+    const wallKey=wallInstance?bounceKey:"";
+    if(wallInstance!==nativeMasonryInstance||wallKey!==nativeMasonryKey){
+      if(nativeMasonryInstance&&nativeMasonryInstance!==wallInstance)applyNativeMasonryBounce(nativeMasonryInstance,undefined);
+      if(wallInstance)applyNativeMasonryBounce(wallInstance,wallFill||undefined);
+      nativeMasonryInstance=wallInstance;nativeMasonryKey=wallKey;
+    }
+    // Real current opened home, current room and native emitted glass only.
+    // Independent of lamp power.
+    const aperture=!underground&&house?.entity.enabled&&viewer&&projectionTransition<=.001&&open?.frame===viewer.frame&&open.id===house.id&&open.key===house.key&&open.serial===house.serial&&tile?.entity.enabled&&tile.serial===house.serial&&tile.workerSeed===WORLD_SEED&&tile.entity.findByName("residenceGlass")?.enabled?
+      tile.residenceInteriorSources?.find(s=>s.interiorId===house.id&&(s.hasWindowOpenings||s.hasUpperLeftWindowOpenings)):undefined;
+    const point=aperture&&viewer&&inspectionViewPoint(viewer.frame,viewer.pose),local=point&&house&&viewer?house.placement.fromWorld({...point,y:viewer.pose.feet.y}):undefined;
+    const room=local&&house?.dressingStream?.activeRoom(local,false);
+    const seconds=point?localSecondOfDay(simulation.tick,flatToLonLat(point.x,point.z).lon):0;
+    const light=displayedDaylight,q=(n:number)=>Math.round(n*32)/32;
+    const skyStrength=light&&!isNightSecond(seconds)?q(light.daylight):0,sky=light?light.sky.map(q) as [number,number,number]:[0,0,0] as const;
+    const nativeGlassVisible=aperture?chateauInstalledGlassVisible(tile?.entity.findByName("residenceGlass") as pc.Entity|undefined,residenceGlassMaterial):false;
+    const skyKey=aperture&&house&&room&&skyStrength>0&&(!aperture.chateauInteriorPilot||nativeGlassVisible)?house.serial+":"+room+":"+renderFrame.stats.rebases+":"+skyStrength+":"+sky.join(",")+":"+Number(nativeGlassVisible):"";
+    if(skyKey!==windowSkyKey&&homeInteriorSurfaceMaterial){windowSkyKey=skyKey;
+      propWindowSky=skyKey&&house&&aperture?residenceWindowSky(house,aperture,room,renderFrame,skyStrength,sky,true,tile?{seed:WORLD_SEED,tile:tile.tile,serial:tile.serial,drawSerial:house.serial,glassVisible:nativeGlassVisible}:undefined):undefined;
+      applyResidenceWindowSky(homeInteriorSurfaceMaterial,propWindowSky);
+    }
+    const contactSource=propWindowSky&&local&&house?.homeResidentPacket&&source&&house.themed===source&&tile&&themedScene?source:undefined;
+    const contactKey=contactSource&&local?skyKey+":"+themedScene!.residenceShadowRevision()+":"+Math.floor(local.acrossM)+":"+Math.floor(local.inwardM):"";
+    if(homeInteriorSurfaceMaterial&&(contactKey!==windowContactKey||contactSource!==windowContactSource)){
+      windowContactKey=contactKey;windowContactSource=contactSource;
+      const shadows=contactSource&&propWindowSky&&house?.homeResidentPacket&&tile&&local?windowContactShadows(house.homeResidentPacket,tile.tile,contactSource,propWindowSky,themedScene!.residenceShadowRows(contactSource),local):[];
+      windowContactSlots=shadows;applyWindowContact(homeInteriorSurfaceMaterial,shadows);
+      windowContactReceipt=shadows.length&&propWindowSky?{owner:propWindowSky.owner,room:propWindowSky.room,ids:shadows.map(s=>s.id)}:undefined;
+    }
+    // A real, currently sun-facing native aperture may authorize at most the
+    // nearby admitted furniture subset to reuse its existing mesh as a shadow
+    // caster. A shaded room still has only the small diffuse contact term.
+    const directSource=contactSource&&propWindowSky&&nativeGlassVisible&&fpsCaster.kind==="sun"&&skyStrength>0&&sun.light?.enabled&&sun.light.castShadows&&sun.light.intensity>0?contactSource:undefined;
+    const sunUp=directSource&&sun.up;
+    const towardSun=propWindowSky&&sunUp?[(sunUp.x*propWindowSky.across[0]+sunUp.z*propWindowSky.across[2])/CANONICAL_METRES_PER_SOURCE_UNIT,sunUp.y,(sunUp.x*propWindowSky.inward[0]+sunUp.z*propWindowSky.inward[2])/CANONICAL_METRES_PER_SOURCE_UNIT] as const:undefined;
+    const directionKey=directSource&&towardSun?contactKey+":"+towardSun.map(n=>Math.round(n*64)).join(","):"";
+    if(directionKey!==windowDirectionKey||directSource!==windowDirectionSource){
+      windowDirectionKey=directionKey;windowDirectionSource=directSource;
+      windowDirectIds=directSource&&propWindowSky&&towardSun&&house?.homeResidentPacket&&themedScene?windowDirectShadowIds(house.homeResidentPacket,directSource,directSource,propWindowSky,windowContactSlots,themedScene.residenceShadowRows(directSource),towardSun,true):[];
+    }
+    // Cheap contact depth only for the currently admitted native enclosed props.
+    // Window/direct-caster IDs retain only a weaker fake ground cue, never two full-strength effects.
+    const cueLocal=viewer&&source&&themedScene&&projectionTransition<=.001?
+      (underground&&draw&&cachedCaveThemed?.source===source?draw.packet.local(viewer.pose.feet):
+       !underground&&house?.themed===source&&house.homeResidentPacket&&tile&&source.residenceLightRoom?
+       house.placement.fromWorld({...inspectionViewPoint(viewer.frame,viewer.pose),y:viewer.pose.feet.y}):undefined):undefined;
+    if(cueLocal&&source&&themedScene){
+      const softIds=new Set([...windowContactSlots.map(s=>s.id),...windowDirectIds]);
+      const grid=(n:number)=>Math.floor(n*2),cueKey=[source.id,source.serial,source.residenceLightRoom??cachedCaveThemed?.id,
+        themedScene.residenceShadowRevision(),grid(cueLocal.acrossM),grid(cueLocal.inwardM),grid("aboveFloorM" in cueLocal?cueLocal.aboveFloorM:cueLocal.feetHeightM),[...softIds].sort().join(","),renderFrame.stats.rebases].join(":");
+      if(contactCueSource!==source||contactCueKey!==cueKey){
+        contactCueSource=source;contactCueKey=cueKey;const selected=themedScene.presentedIds();
+        contactCueRows=underground&&draw&&cachedCaveThemed?.source===source?
+          draw.packet.contactCues(WORLD_SEED,draw.themedSection,cachedCaveThemed.stamp,source,selected,draw.packet.local(viewer!.pose.feet)):
+          !underground&&"aboveFloorM" in cueLocal&&house?.themed===source&&house.homeResidentPacket&&tile&&source.residenceLightRoom?
+          residenceContactPatches(house.homeResidentPacket,tile.tile,source,{owner:house.id,tileKey:house.key,serial:house.serial,open:true,roomKey:source.residenceLightRoom,presentedIds:selected,softIds},cueLocal):[];
+      }
+      if(contactCueRows.length&&!contactScene)contactScene=createEnclosedContactScene(app,flatRoot,bytes=>{
+        if(uploadsThisFrame>=streamingBudget.maxUploadsPerFrame)return false;
+        const m=terrainAdmissionEstimate();
+        if(!streamingMemoryReservationFits(m.cpuBytes,m.gpuBytes,bytes,streamingBudget))return false;
+        caveDidUpload();return true;
+      },delta=>{cachedGeometryBytes=Math.max(0,cachedGeometryBytes+delta);});
+      contactScene?.update(contactCueRows,renderFrame,contactCueKey);
+    }else{contactCueSource=undefined;contactCueKey="";contactCueRows=[];contactScene?.hide();}
+    themedScene?.setResidenceDirectionalShadows(directSource,windowDirectIds);
+    themedScene?.setResidencePropBounce(lamp||propWindowSky?source:undefined,propRoomBounce,propWindowSky);
   }
 
   let billboardSelectionKey="", billboardTiles:readonly BillboardInput[]=[];
@@ -8327,7 +8428,7 @@ async function start() {
       ...(residenceLocalEvidence ? {publicSignEvidence:()=>publicSignScene?.evidence()??{rows:[],draws:0,triangles:0,bytes:0,uploads:0}}:{}),
       ...(residenceLocalEvidence ? {forestFungalEvidence:()=>({activation:forestFungalActivation,presented:themedScene?.fungalPresented()??[],sources:exteriorThemedSources.flatMap(s=>s.props.filter(p=>p.art.family==="fungal")),lights:themedScene?.evidence().fungalLightIds??[]})}:{}),
       ...(residenceLocalEvidence ? {marshDriftwoodEvidence:()=>({activation:marshNativeActivation,presented:themedScene?.marshPresented()??[],sources:exteriorThemedSources.flatMap(s=>s.props.filter(p=>p.marshReplacement).map(p=>({id:p.id,x:p.x,z:p.z,receipt:p.marshReplacement,stock:p.art})))})}:{}),
-      ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:exteriorThemedSources.length,graphics:themedScene?.evidence()}),themedDressingEvidence:()=>({owners:[...residenceSourceRoster,...exteriorThemedSources].map(t=>t.id),graphics:themedScene?.evidence(),residenceBounce:bounceReceipt})}:{}),
+      ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:exteriorThemedSources.length,graphics:themedScene?.evidence()}),themedDressingEvidence:()=>({owners:[...residenceSourceRoster,...exteriorThemedSources].map(t=>t.id),graphics:themedScene?.evidence(),residenceBounce:bounceReceipt,residenceWindowContact:windowContactReceipt,enclosedContact:contactScene?.evidence()})}:{}),
       ...(residenceLocalEvidence ? { residencePrewarmEvidence: () => ({
         completed: residencePrewarmCompleted, last: lastResidencePrewarm ?? null,
         intentPending:Boolean(pendingResidenceDoor), roadPrepared:residenceDraw?.road!==undefined,

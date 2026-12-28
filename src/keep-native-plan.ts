@@ -76,9 +76,8 @@ export function planNativeKeepInterior(seed:string,tile:Pick<Tile,"key"|"size">,
 /** Local-metre CPU candidate. Runtime installation, leaf and glass material,
  * external contact/streaming ownership require the same actual native receipt. */
 export function keepInteriorCandidateMesh(plan:NonNullable<ReturnType<typeof planNativeKeepInterior>>){
- const slab=buildResidenceShellMesh(plan.shell,(x,z,y)=>({x,y,z}),0,true,undefined,{floor:"flagstone",wall:"limewash"});if(!slab)return;
+ const slab=buildResidenceShellMesh(plan.shell,(x,z,y)=>({x,y,z}),0,true,undefined,{floor:"flagstone",wall:"masonry"});if(!slab)return;
  const base=slab.geometry,p=[...base.positions],n=[...base.normals],c=[...base.colors],i=[...base.indices];
- for(let j=0;j<c.length;j+=4){c[j]=143;c[j+1]=136;c[j+2]=121;c[j+3]=WORLD_SURFACE.stone;}
  const quad=(points:number[][],normal:number[],col:number[])=>{const k=p.length/3;for(const v of points){p.push(...v);n.push(...normal);c.push(...col);}i.push(k,k+1,k+2,k,k+2,k+3);};
  for(const [x,y,z,X,Y,Z] of [...plan.walls,...plan.turrets]){
   const col=[152,145,132,WORLD_SURFACE.stone];

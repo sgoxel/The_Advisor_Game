@@ -42,7 +42,7 @@ const M = CANONICAL_METRES_PER_SOURCE_UNIT.toFixed(6);
 export const SURFACE_KIND = Object.freeze({
   none: 0, grass: 1, dirt: 2, rock: 3, road: 4, sand: 5, snow: 6, paving: 7, brick: 8, plaster: 9,
   wood: 10, roof: 11, foliage: 12, ashlar: 13, water: 14, dunes: 15, cracked: 16, mud: 17, forestFloor: 18,
-  meadow: 19, metal: 20, glass: 21, cloth: 22,
+  meadow: 19, metal: 20, glass: 21, cloth: 22, flagstone: 23, ceilingStone: 24, ceilingPlaster: 25, ceilingWood: 26, floorPlank: 27,
 });
 
 /** Exact authored opaque WALL palette and a vertical-only residence profile.
@@ -56,8 +56,13 @@ export function litSurfaceKind(rgb: readonly [number, number, number], ny: numbe
   // Recipe identity wins over heuristics; old untagged/metal geometry is unchanged.
   if (alpha === WORLD_SURFACE.wood || alpha === WORLD_SURFACE.doorWood) return SURFACE_KIND.wood;
   if (alpha === WORLD_SURFACE.plaster) return SURFACE_KIND.plaster;
-  if (alpha === WORLD_SURFACE.stone) return SURFACE_KIND.ashlar;
+  if (alpha === WORLD_SURFACE.stone || alpha === WORLD_SURFACE.interiorMasonry) return SURFACE_KIND.ashlar;
   if (alpha === WORLD_SURFACE.cloth) return SURFACE_KIND.cloth;
+  if (alpha === WORLD_SURFACE.flagstone) return SURFACE_KIND.flagstone;
+  if (alpha === WORLD_SURFACE.ceilingStone) return SURFACE_KIND.ceilingStone;
+  if (alpha === WORLD_SURFACE.ceilingPlaster) return SURFACE_KIND.ceilingPlaster;
+  if (alpha === WORLD_SURFACE.ceilingWood) return SURFACE_KIND.ceilingWood;
+  if (alpha === WORLD_SURFACE.floorPlank) return SURFACE_KIND.floorPlank;
   const [r, g, b] = rgb.map((v) => v / 255), lum = r * .3 + g * .59 + b * .11, sat = Math.max(r, g, b) - Math.min(r, g, b);
   const green = g > r * 1.06 && g > b * 1.12, red = r > g * 1.6 && r > b * 1.6 && sat > .2, brown = r >= g && g >= b && sat > .08 && !red;
   const metal = sat < .06 && lum < .3;
@@ -362,7 +367,12 @@ const glslMainStart = (mode: SurfaceDetailMode,partitionRelief=false) => `
   if (sdKind > 13.5 && sdKind < 14.5) { sdG = 0.88; sdS = 0.35; }
   else if (sdKind > 19.5 && sdKind < 20.5) { sdG = 0.72; sdS = 0.55; }
   else if (sdKind > 20.5 && sdKind < 21.5) { sdG = 0.92; sdS = 0.45; }
-  else if (sdKind > 10.5 && sdKind < 11.5) { sdG = 0.2; sdS = 0.06; }
+  else if (sdKind > 10.5 && sdKind < 11.5) { sdG = 0.2; sdS = 0.06; }${mode === "lit" ? `
+  else if (sdKind > 22.5 && sdKind < 23.5) { sdG = 0.13; sdS = 0.045; }
+  else if (sdKind > 23.5 && sdKind < 24.5) { sdG = 0.055; sdS = 0.04; }
+  else if (sdKind > 24.5 && sdKind < 25.5) { sdG = 0.025; sdS = 0.035; }
+  else if (sdKind > 25.5 && sdKind < 26.5) { sdG = 0.065; sdS = 0.04; }
+  else if (sdKind > 26.5 && sdKind < 27.5) { sdG = 0.12; sdS = 0.045; }` : ""}
   sdGloss = mix(0.04, sdG, sdFade); sdSpec = mix(0.04, sdS, sdFade);
   ${mode === "terrain" ? `
   vec3 sdL = normalize(sdSunDir);
@@ -694,7 +704,12 @@ const wgslMainStart = (mode: SurfaceDetailMode,partitionRelief=false) => `
   if (sdKind > 13.5 && sdKind < 14.5) { sdG = 0.88; sdS = 0.35; }
   else if (sdKind > 19.5 && sdKind < 20.5) { sdG = 0.72; sdS = 0.55; }
   else if (sdKind > 20.5 && sdKind < 21.5) { sdG = 0.92; sdS = 0.45; }
-  else if (sdKind > 10.5 && sdKind < 11.5) { sdG = 0.2; sdS = 0.06; }
+  else if (sdKind > 10.5 && sdKind < 11.5) { sdG = 0.2; sdS = 0.06; }${mode === "lit" ? `
+  else if (sdKind > 22.5 && sdKind < 23.5) { sdG = 0.13; sdS = 0.045; }
+  else if (sdKind > 23.5 && sdKind < 24.5) { sdG = 0.055; sdS = 0.04; }
+  else if (sdKind > 24.5 && sdKind < 25.5) { sdG = 0.025; sdS = 0.035; }
+  else if (sdKind > 25.5 && sdKind < 26.5) { sdG = 0.065; sdS = 0.04; }
+  else if (sdKind > 26.5 && sdKind < 27.5) { sdG = 0.12; sdS = 0.045; }` : ""}
   sdGloss = mix(0.04, sdG, sdFade); sdSpec = mix(0.04, sdS, sdFade);
   ${mode === "terrain" ? `
   let sdL = normalize(uniform.sdSunDir);
@@ -766,13 +781,104 @@ const wgslMainStart = (mode: SurfaceDetailMode,partitionRelief=false) => `
 #endif
 `;
 
+// Keep the terrain shader (including #550 rock normals) byte-for-byte
+// unchanged. Only the existing lit opaque material admits indoor tags.
+const GLSL_INDOOR_PATTERN=`
+  // Distinct native indoor finishes. Grout is recessed, never raised.
+  if (kind > 22.5 && kind < 23.5) {
+    vec2 c = sdCells(uv * 1.6); float edge = c.x / 1.6;
+    float joint = sdGroove(edge, 0.035, fp) * sdVis(0.62, fp);
+    float grain = (sdNoise(uv * 11.0) - 0.5) * sdVis(0.09, fp);
+    float tone = (c.y - 0.5) * 0.26 * sdVis(0.62, fp);
+    return vec4(vec3(1.0 + tone + grain * 0.12) * (1.0 - 0.32 * joint), -joint * 0.017 + grain * 0.004);
+  } else if (kind > 23.5 && kind < 24.5) {
+    float n = (sdNoise(uv * 1.2) - 0.5) * sdVis(0.83, fp);
+    float grain = (sdNoise(uv * 8.0) - 0.5) * sdVis(0.12, fp);
+    return vec4(vec3(1.0 + n * 0.22 + grain * 0.11), n * 0.007 + grain * 0.003);
+  } else if (kind > 24.5 && kind < 25.5) {
+    float n = (sdNoise(uv * 1.4) - 0.5) * sdVis(0.71, fp);
+    float grain = (sdNoise(uv * 20.0) - 0.5) * sdVis(0.05, fp);
+    return vec4(vec3(1.0 + n * 0.16 + grain * 0.08), n * 0.002 + grain * 0.001);
+  } else if (kind > 25.5 && kind < 26.5) {
+    float row = floor(uv.y / 0.48);
+    float edge = min(fract(uv.y / 0.48), 1.0 - fract(uv.y / 0.48)) * 0.48;
+    float seam = sdGroove(edge, 0.034, fp) * sdVis(0.48, fp);
+    float grain = (sdNoise(vec2(uv.x * 0.7, uv.y * 18.0)) - 0.5) * sdVis(0.055, fp);
+    float tone = (sdHash(vec2(row, 7.3)) - 0.5) * 0.18 * sdVis(0.48, fp);
+    return vec4(vec3((1.0 + tone + grain * 0.14) * (1.0 - 0.34 * seam)), -seam * 0.009 + grain * 0.003);
+  } else if (kind > 26.5 && kind < 27.5) {
+    float row = floor(uv.y / 0.24);
+    vec2 plank = vec2(uv.x / 1.65 + sdHash(vec2(row, 2.1)), uv.y / 0.24);
+    vec2 e = min(fract(plank), 1.0 - fract(plank)) * vec2(1.65, 0.24);
+    float seam = sdGroove(min(e.x,e.y), 0.018, fp) * sdVis(0.24, fp);
+    float grain = (sdNoise(vec2(uv.x * 0.8, uv.y * 22.0)) - 0.5) * sdVis(0.045, fp);
+    float tone = (sdHash(floor(plank)) - 0.5) * 0.20 * sdVis(0.24, fp);
+    return vec4(vec3((1.0 + tone + grain * 0.16) * (1.0 - 0.34 * seam)), -seam * 0.008 + grain * 0.003);
+  }
+`;
+const WGSL_INDOOR_PATTERN=`
+  // Distinct native indoor finishes. Grout is recessed, never raised.
+  if (kind > 22.5 && kind < 23.5) {
+    let c = sdCells(uv * 1.6); let edge = c.x / 1.6;
+    let joint = sdGroove(edge, 0.035, fp) * sdVis(0.62, fp);
+    let grain = (sdNoise(uv * 11.0) - 0.5) * sdVis(0.09, fp);
+    let tone = (c.y - 0.5) * 0.26 * sdVis(0.62, fp);
+    return vec4f(vec3f(1.0 + tone + grain * 0.12) * (1.0 - 0.32 * joint), -joint * 0.017 + grain * 0.004);
+  } else if (kind > 23.5 && kind < 24.5) {
+    let n = (sdNoise(uv * 1.2) - 0.5) * sdVis(0.83, fp);
+    let grain = (sdNoise(uv * 8.0) - 0.5) * sdVis(0.12, fp);
+    return vec4f(vec3f(1.0 + n * 0.22 + grain * 0.11), n * 0.007 + grain * 0.003);
+  } else if (kind > 24.5 && kind < 25.5) {
+    let n = (sdNoise(uv * 1.4) - 0.5) * sdVis(0.71, fp);
+    let grain = (sdNoise(uv * 20.0) - 0.5) * sdVis(0.05, fp);
+    return vec4f(vec3f(1.0 + n * 0.16 + grain * 0.08), n * 0.002 + grain * 0.001);
+  } else if (kind > 25.5 && kind < 26.5) {
+    let row = floor(uv.y / 0.48);
+    let edge = min(fract(uv.y / 0.48), 1.0 - fract(uv.y / 0.48)) * 0.48;
+    let seam = sdGroove(edge, 0.034, fp) * sdVis(0.48, fp);
+    let grain = (sdNoise(vec2f(uv.x * 0.7, uv.y * 18.0)) - 0.5) * sdVis(0.055, fp);
+    let tone = (sdHash(vec2f(row, 7.3)) - 0.5) * 0.18 * sdVis(0.48, fp);
+    return vec4f(vec3f((1.0 + tone + grain * 0.14) * (1.0 - 0.34 * seam)), -seam * 0.009 + grain * 0.003);
+  } else if (kind > 26.5 && kind < 27.5) {
+    let row = floor(uv.y / 0.24);
+    let plank = vec2f(uv.x / 1.65 + sdHash(vec2f(row, 2.1)), uv.y / 0.24);
+    let e = min(fract(plank), 1.0 - fract(plank)) * vec2f(1.65, 0.24);
+    let seam = sdGroove(min(e.x,e.y), 0.018, fp) * sdVis(0.24, fp);
+    let grain = (sdNoise(vec2f(uv.x * 0.8, uv.y * 22.0)) - 0.5) * sdVis(0.045, fp);
+    let tone = (sdHash(floor(plank)) - 0.5) * 0.20 * sdVis(0.24, fp);
+    return vec4f(vec3f((1.0 + tone + grain * 0.16) * (1.0 - 0.34 * seam)), -seam * 0.008 + grain * 0.003);
+  }
+`;
+const GLSL_INDOOR_TAGS=`
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.interiorMasonry}.0) < 0.5) return 13.0;
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.flagstone}.0) < 0.5) return 23.0;
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.ceilingStone}.0) < 0.5) return 24.0;
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.ceilingPlaster}.0) < 0.5) return 25.0;
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.ceilingWood}.0) < 0.5) return 26.0;
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.floorPlank}.0) < 0.5) return 27.0;
+`;
+const WGSL_INDOOR_TAGS=`
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.interiorMasonry}.0) < 0.5) { return 13.0; }
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.flagstone}.0) < 0.5) { return 23.0; }
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.ceilingStone}.0) < 0.5) { return 24.0; }
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.ceilingPlaster}.0) < 0.5) { return 25.0; }
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.ceilingWood}.0) < 0.5) { return 26.0; }
+  if (abs(tag * 255.0 - ${WORLD_SURFACE.floorPlank}.0) < 0.5) { return 27.0; }
+`;
+const GLSL_LIT_DECLARATION=GLSL_DECLARATION
+ .replace("  return vec4(1.0, 1.0, 1.0, 0.0);\n}\nfloat sdKindLit", GLSL_INDOOR_PATTERN+"  return vec4(1.0, 1.0, 1.0, 0.0);\n}\nfloat sdKindLit")
+ .replace("  float lum = dot(c, vec3(0.3, 0.59, 0.11));",GLSL_INDOOR_TAGS+"  float lum = dot(c, vec3(0.3, 0.59, 0.11));");
+const WGSL_LIT_DECLARATION=WGSL_DECLARATION
+ .replace("  return vec4f(1.0, 1.0, 1.0, 0.0);\n}\nfn sdKindLit", WGSL_INDOOR_PATTERN+"  return vec4f(1.0, 1.0, 1.0, 0.0);\n}\nfn sdKindLit")
+ .replace("  let lum = dot(c, vec3f(0.3, 0.59, 0.11));",WGSL_INDOOR_TAGS+"  let lum = dot(c, vec3f(0.3, 0.59, 0.11));");
+
 /** Shader pieces for one material; installLodCoverage composes them with its own coverage code. */
 export function surfaceDetailChunks(mode: SurfaceDetailMode,residencePartition=false) {
   const partition=mode==="lit"&&residencePartition;
   return {
-    glslDeclaration: GLSL_DECLARATION + (mode==="terrain"?"uniform vec4 stairSkirtOrigin; uniform vec4 stairSkirtInverse; uniform vec4 stairSkirtBounds;":"")+(partition?"uniform float sdPartitionRelief;":""),
+    glslDeclaration: (mode==="lit"?GLSL_LIT_DECLARATION:GLSL_DECLARATION) + (mode==="terrain"?"uniform vec4 stairSkirtOrigin; uniform vec4 stairSkirtInverse; uniform vec4 stairSkirtBounds;":"")+(partition?"uniform float sdPartitionRelief;":""),
     glslMainStart: glslMainStart(mode,partition),
-    wgslDeclaration: WGSL_DECLARATION + (mode==="terrain"?"uniform stairSkirtOrigin: vec4f; uniform stairSkirtInverse: vec4f; uniform stairSkirtBounds: vec4f;":"")+(partition?"uniform sdPartitionRelief: f32;":""),
+    wgslDeclaration: (mode==="lit"?WGSL_LIT_DECLARATION:WGSL_DECLARATION) + (mode==="terrain"?"uniform stairSkirtOrigin: vec4f; uniform stairSkirtInverse: vec4f; uniform stairSkirtBounds: vec4f;":"")+(partition?"uniform sdPartitionRelief: f32;":""),
     wgslMainStart: wgslMainStart(mode,partition),
   };
 }
