@@ -53,6 +53,8 @@ export type AdvisorFacts = {
   readonly task: string;
   readonly activity: string;
   readonly indoors: boolean;
+  /** Explicit current native indoor place, when separately proven by host. */
+  readonly currentIndoorPlaceName?:string;
   readonly mood: string;
   /** Mood value in -1..1 from the canonical Mood record; used to band the answer. */
   readonly moodValue?: number;
@@ -255,7 +257,7 @@ function topicReply(
 }
 
 function statusAnswer(facts: AdvisorFacts, seed: number): string {
-  const where = facts.indoors ? `inside ${facts.workName || facts.homeName}` : `in ${facts.settlement}`;
+  const where = facts.indoors ? `inside ${facts.currentIndoorPlaceName || facts.workName || facts.homeName}` : `in ${facts.settlement}`;
   const doing = facts.travelling ? "walking" : facts.activity;
   return pick(
     [
@@ -270,7 +272,7 @@ function statusAnswer(facts: AdvisorFacts, seed: number): string {
 function locationAnswer(facts: AdvisorFacts): string {
   if (facts.travelling) return `On the road through ${facts.settlement} just now.`;
   return facts.indoors
-    ? `Inside ${facts.workName || facts.homeName}, in ${facts.settlement}.`
+    ? `Inside ${facts.currentIndoorPlaceName || facts.workName || facts.homeName}, in ${facts.settlement}.`
     : `In ${facts.settlement}, near ${facts.workName || "the market"}.`;
 }
 

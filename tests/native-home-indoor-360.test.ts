@@ -1,4 +1,10 @@
 import test from "node:test";
+import {readFileSync} from "node:fs";
+import {proveHomeResidentDialogue,isHomeResidentDialogueProof} from "../src/resident-home-dialogue.ts";
+import {createCampaignPlayerInvitationAuthority,type InvitationVerifiedFrame} from "../src/campaign-player-invitation.ts";
+import {ResidentInvitations,type InvitationObservation} from "../src/resident-invitation.ts";
+import {createCampaign} from "../src/campaign.ts";
+import {initialEvidenceClock,type EvidenceClockState} from "../src/evidence-clock.ts";
 import assert from "node:assert/strict";
 import {WORLD_SEED,featuresFor,finalSurfaceAt,resolvedSettlementHomeDoorFor} from "../src/world.ts";
 import {villages} from "../src/geography.ts";
@@ -96,6 +102,32 @@ test("native exact home entry arrival, room floor path and absent/blocked/closed
  assert.equal(presentation.resolve({...input,camera:{...input.camera,acrossM:packet.shell.floors[0].panels[0][2]+.1}}),undefined);
  assert.equal(presentation.resolve({...input,receipt:undefined}),undefined);
  assert.equal(presentation.resolve({...input,tick:after.tick+1}),undefined);
+ // #1412 only the existing current #360 awake rendered owner, same room,
+ // true native contact path and exact current host frame can start a question.
+ const qContact=buildResidenceWalkContact(packet.shell,0,{project(x,z,y){return{x,z,y};},local(x,z){return{acrossM:x,inwardM:z};}},()=>0,false,()=>[...rows.map(r=>r.bounds),...dynamic].map(b=>({minX:b.x0,maxX:b.x1,minZ:b.z0,maxZ:b.z1,minY:b.y0,maxY:b.y1})));assert(qContact);
+ const qWorld=inspectionCollision({supports:(x,z)=>qContact.ground(x,z,.26,.01)?.hit,solids:qContact.solids});
+ const camera={x:input.camera.acrossM,y:input.camera.aboveFloorM,z:input.camera.inwardM},anchor={x:visual.pose.acrossM,y:0,z:visual.pose.inwardM};
+ const clear=()=>qWorld.clear({...camera,y:1.25},{...anchor,y:1.25},{radiusM:.035,heightM:.08})===true;
+ const proofInput={visual,packet,stamp,tick:after.tick,cameraLocal:input.camera,camera,rendered:anchor,authority:anchor,grounded:true,drawable:true,clear};
+ console.log("indoor awake candidate",WORLD_SEED,visual.resident.activity,camera,anchor,clear());
+ const proof=proveHomeResidentDialogue(proofInput);
+ assert(proof,"actual awake same-room native path and clear current fixture ray");
+ assert(isHomeResidentDialogueProof(proof,owner,after.tick));
+ assert(!isHomeResidentDialogueProof({...proof},owner,after.tick));
+ for(const extra of [{visual:{...visual}},{tick:after.tick+1},{stamp:{...stamp,serial:2}},{clear:()=>false},{grounded:false},{drawable:false},{cameraLocal:{...input.camera,inwardM:-1}},{rendered:{...anchor,x:anchor.x+1}}])assert(!proveHomeResidentDialogue({...proofInput,...extra}));
+ const campaign=createCampaign(1735689600000,WORLD_SEED);let activeProof:typeof proof|undefined=proof,dialogueFrame:InvitationVerifiedFrame|undefined,evidence:EvidenceClockState=initialEvidenceClock;
+ const storage=new Map<string,string>(),authority=createCampaignPlayerInvitationAuthority({worldSeed:WORLD_SEED,activeCampaign:()=>campaign,persistedCampaign:()=>campaign,
+  tick:()=>after.tick,nowMs:()=>1000,resident:code=>code===owner?visual.resident:undefined,indoor:()=>activeProof,
+  storage:()=>({getItem:k=>storage.get(k)??null,setItem:(k,v)=>{storage.set(k,v);},removeItem:k=>{storage.delete(k);}}),frame:()=>dialogueFrame,evidence:()=>evidence,setEvidence:s=>{evidence=s;}});
+ const pair=authority.pairFor(owner);assert(pair);
+ const o:InvitationObservation={pair,tick:after.tick,snapshotTick:after.tick,nowMs:1000,sampleAtMs:1000,playable:true,foreground:true,paused:false,rendered:true,visible:true,reachable:true,groundedPlayer:true,distanceM:Math.hypot(anchor.x-camera.x,anchor.z-camera.z),levelGapM:0,indoor:proof};
+ const quiz={id:"indoor-topic",question:"Would you like to share a thought?",answers:[
+  {id:"warm",text:"Yes, gladly.",values:["sociability" as const],tone:"respectful" as const},{id:"wait",text:"Perhaps later.",values:["prudence" as const],tone:"neutral" as const},{id:"decline",text:"No, thank you.",values:["honesty" as const],tone:"neutral" as const}]};
+ dialogueFrame={observation:o,terminalVerified:false};const model=new ResidentInvitations(authority.authority),pending=model.offer(o,[quiz]);assert(pending);
+ const terminal={...o,presentedKey:pending.promptKey};dialogueFrame={observation:terminal,terminalVerified:true};const consequence=model.answer(terminal,pending.key,"warm");assert(consequence);
+ activeProof=undefined;assert.equal(authority.commit(consequence),"refused");activeProof=proof;assert.equal(authority.commit(consequence),"saved");assert.equal(storage.size,1);assert.equal(authority.commit(consequence),"refused");
+ const clone={...o,indoor:{...proof}};dialogueFrame={observation:clone,terminalVerified:true};assert(!new ResidentInvitations(authority.authority).offer(clone,[quiz]));
+ console.log("native indoor conversation proof",JSON.stringify({seed:WORLD_SEED,owner,room:proof.roomKey,activity:visual.resident.activity,anchor,camera}));
  const changed={...input,dynamic:[...dynamic,{x0:-.55,x1:.55,y0:0,y1:2,z0:.5,z1:.95}]};
  assert.equal(presentation.resolve(changed),undefined,"changed physical roster hides until stable");
  assert.equal(presentation.resolve(changed),undefined,"stable changed obstruction also cannot admit native route");
@@ -128,4 +160,15 @@ test("native exact home entry arrival, room floor path and absent/blocked/closed
  sim.tick=departure;assert.equal(sim.homeIndoorArrivalByCode(owner),undefined,"actual routine resumes lawful street departure");
 
  console.log(JSON.stringify({seed:WORLD_SEED,owner,home:source.interiorId,room:path.roomKey,arrived,entry,pose,carriedPose:carriedPose??null,carriedArrival:carry.resident.homeIndoorTiming!.arrivedTick,exiting,fixtures:dressing.length}));
+});
+
+test("indoor question uses the existing actual GPU picker and current home proof, without expanding outdoor actors or VR",()=>{
+ const main=readFileSync(new URL("../src/main.ts",import.meta.url),"utf8");
+ assert.match(main,/const actor = indoorActor\?\?actors\.find/);
+ assert.match(main,/if\(indoorActor\)\{\s*if\(!exactPixel\.some/);
+ assert.match(main,/homeResidentVisualCurrent\(visual,packet,stamp,simulation\.tick\)/);
+ assert.match(main,/const nativeClear=v\.world\.clear/);
+ assert.match(main,/verifyResidentAtTap\(before\.resident,before\.x,before\.y,before\.indoor\?before\.actor:undefined\)/);
+ assert.match(main,/syncHomeResident\(\);\s*if\(!errorText\)syncDirectResidentPrompt/);
+ assert.match(main,/if\(!resident\|\|!resident\.grounded\|\|resident\.indoors\|\|!actor\.enabled/);
 });

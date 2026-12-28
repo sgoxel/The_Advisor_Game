@@ -1,4 +1,5 @@
 import type {Resident} from "./simulation.ts";
+import {isHomeResidentDialogueProof,type HomeResidentDialogueProof} from "./resident-home-dialogue.ts";
 import type {InspectionPoint} from "./inspection-locomotion.ts";
 import {Conversation,type AdvisorFacts} from "./advisor-dialogue.ts";
 import type {InvitationObservation,InvitationConsequence} from "./resident-invitation.ts";
@@ -8,9 +9,9 @@ const finite=(p:Point)=>[p.x,p.y,p.z].every(Number.isFinite);
 /** Current actual physical evidence. Projected screen/depth are additionally
  * required by the existing renderer picker before any conversation opens. */
 export function directResidentPhysicalTarget(q:{current:Resident|undefined;code:string;rendered:Point;authority:Point;camera:Point;
- drawable:boolean;grounded:boolean;faced:boolean;nativeClear:boolean;structuralClear:boolean;selfCode?:string}){
+ drawable:boolean;grounded:boolean;faced:boolean;nativeClear:boolean;structuralClear:boolean;selfCode?:string;indoor?:HomeResidentDialogueProof}){
  const {current,code,rendered,authority,camera}=q;
- if(!current||current.code!==code||code===q.selfCode||!current.grounded||current.indoors||
+ if(!current||current.code!==code||code===q.selfCode||!current.grounded||(current.indoors?!isHomeResidentDialogueProof(q.indoor,current.code):q.indoor!==undefined)||
    !q.drawable||!q.grounded||!q.faced||!q.nativeClear||!q.structuralClear||![rendered,authority,camera].every(finite))return false;
  return Math.abs(camera.y-rendered.y)<=1.25&&Math.hypot(camera.x-rendered.x,camera.y-rendered.y,camera.z-rendered.z)<=DIRECT_RESIDENT_RANGE_M&&
    Math.hypot(authority.x-rendered.x,authority.y-rendered.y,authority.z-rendered.z)<=.75;

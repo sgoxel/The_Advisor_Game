@@ -1,3 +1,4 @@
+import {isHomeResidentDialogueProof} from "./resident-home-dialogue.ts";
 /** WP-S010-007-005 (#1412): pure, local NPC-initiated question domain.
  * The caller must be the Simulation/renderer authority, not the dialog DOM.
  * No actor spawning, world mutation, Advisor trust reuse or storage writes.
@@ -73,6 +74,7 @@ export type InvitationObservation=Readonly<{
  playable:boolean;foreground:boolean;paused:boolean;rendered:boolean;visible:boolean;
  reachable:boolean;groundedPlayer:boolean;distanceM:number;levelGapM:number;
  presentedKey?:string;
+ indoor?:import("./resident-home-dialogue.ts").HomeResidentDialogueProof;
 }>;
 type ResidentResolver=(code:string,tick:number)=>Resident|undefined;
 export type InvitationAuthority=Readonly<{
@@ -138,9 +140,10 @@ export class ResidentInvitations {
   if(!validObservation(o)||!this.authority.currentActor(o.pair,o.tick)||
     (actorKind(o.pair)==="campaign-player"?this.authority.currentObservation?.(o)!==true:this.authority.currentObservation?.(o)===false))return;
   const r=this.authority.resident(o.pair.resident,o.tick);
-  // Initial MVP only grounded outdoor encounters. No through-wall indoors,
-  // sleep, or fake nearby NPC. Actual renderer owns LOS and current actor.
-  if(!r||r.code!==o.pair.resident||!r.grounded||r.indoors||r.activity==="sleep")return;
+  // Indoor scope requires the actual current campaign host's independent
+  // native home receipt. No legacy resident actor or DOM boolean grants it.
+  if(!r||r.code!==o.pair.resident||!r.grounded||r.activity==="sleep"||
+    (r.indoors?(actorKind(o.pair)!=="campaign-player"||!isHomeResidentDialogueProof(o.indoor,r.code,o.tick)||this.authority.currentObservation?.(o)!==true):o.indoor!==undefined))return;
   return r;
  }
  get pending():PendingInvitation|undefined {
