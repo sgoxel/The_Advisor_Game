@@ -322,6 +322,10 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  }
  /** One shared clone only; use existing group/instance/draw count. Restore
   * stock material on every revoked authority and skip unchanged admission. */
+ function residenceShadowRows(source:ThemedWorldSource){
+  if(sources.get(source.id)!==source)return [];
+  const owned=new Set(source.props);return [...groups.values()].flatMap(b=>b.entity.enabled&&b.entity.render?.enabled&&b.instance.visible&&b.instance.instancingCount>0?b.rows.filter(p=>owned.has(p.row)&&p.row.art.family==="residence").map(p=>p.row):[]);
+ }
  function setResidencePropBounce(source:ThemedWorldSource|undefined,b:RoomBounce|undefined,sky:ResidenceWindowSky|undefined){
   const allowed=residencePropBounceSource(source,source&&sources.get(source.id),pendantId,!!(root.enabled&&pendantLight?.enabled&&pendantLight.light?.enabled),b);
   const dayAllowed=windowSkySource(source,source&&sources.get(source.id),sky);
@@ -350,7 +354,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   dimensions.clear();sources.clear();active.clear();stats.clear();buckets.clear();nextOwned=0;
  }
  app.once("destroy",dispose);
- return {update,dispose,setResidencePropBounce,activeFungalGround:()=>groundLights,activeResidenceLightId:()=>pendantId,hasDeferredUploads:()=>deferred,fungalPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="fungal").map(p=>p.row):[]),marshPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="marsh").map(p=>p.row):[]),evidence(){
+ return {update,dispose,setResidencePropBounce,residenceShadowRows,residenceShadowRevision:()=>groupRevision,activeFungalGround:()=>groundLights,activeResidenceLightId:()=>pendantId,hasDeferredUploads:()=>deferred,fungalPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="fungal").map(p=>p.row):[]),marshPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="marsh").map(p=>p.row):[]),evidence(){
   let triangles=0,instanceBytes=0;
   for(const b of groups.values()){
    triangles+=b.rows.length*(b.rows[0]?.triangles??0);instanceBytes+=b.data.byteLength;
