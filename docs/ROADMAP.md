@@ -252,7 +252,7 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S009-001-003 — Make startup progress reflect measured work](https://github.com/sgoxel/The_Advisor_Game/issues/1131)
 
-- When no reliable measured overall ETA is available, use the owner's nominal 90-second estimate. Keep one monotonic elapsed bar through bootstrap and actual work phases; measured comparable history/current rates retain priority, overrun remains explicit, and genuine readiness/timeout are unchanged. Browser verification pending.
+- When no reliable measured overall ETA is available, use the owner's nominal 105-second estimate. Lock the visible pacing denominator for the current load; phase and measured ETA changes cannot reset or jump its bar. At the expected duration, advance slowly through the overrun tail, reserve 100% for genuine readiness, and retain measured history internally. Browser verification pending.
 
 ### Readiness, audits & release verification
 

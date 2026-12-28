@@ -1,16 +1,20 @@
 /** Display-only elapsed estimate. A single monotonic timeline survives the
  * bootstrap/main handoff, phase/roster changes and delayed JS samples. Actual
  * readiness, history and timeout remain in StartupProgressTracker/main. */
-import {DEFAULT_STARTUP_ESTIMATE_MS,startupTimeText,type StartupProgress} from "./startup-progress.ts";
+import {DEFAULT_STARTUP_ESTIMATE_MS,defaultStartupTimeText,startupTimeText,type StartupProgress} from "./startup-progress.ts";
 import {setText} from "./idle-write-guard.ts";
-const CAP=.96,MIN_RETARGET_MS=750,COMPLETION_MS=180;
+const CAP=.96,OVERRUN_CAP=.99,COMPLETION_MS=180;
 type Segment=Readonly<{at:number;from:number;to:number;duration:number}>;
 type Sample=Readonly<{fraction:number;percent:number;segment:Segment;retarget:boolean}>;
 export class StartupDisplayTimeline {
  private segment:Segment|undefined;
  private elapsed=0;
  private estimate:number|undefined;
+ private nominal=true;
+ private tail=false;
  private complete=false;
+ get displayEstimate(){return this.estimate??DEFAULT_STARTUP_ESTIMATE_MS;}
+ get isNominal(){return this.nominal;}
  private fractionAt(elapsed:number){
   const s=this.segment;if(!s)return 0;
   return s.duration<=0?s.to:s.from+(s.to-s.from)*Math.min(1,Math.max(0,(elapsed-s.at)/s.duration));
@@ -25,17 +29,19 @@ export class StartupDisplayTimeline {
   }else if(!this.complete){
    if(!this.segment){
     const from=Math.min(CAP,elapsed/estimate);
-    this.segment={at:elapsed,from,to:CAP,duration:Math.max(0,CAP*estimate-elapsed)};this.estimate=estimate;retarget=true;
-   }else if(this.estimate===undefined||Math.abs(estimate-this.estimate)>=Math.max(1000,this.estimate*.02)){
-    const from=this.fractionAt(elapsed);
-    // Changing the estimate changes the remaining slope, never the displayed
-    // fraction. A brief retarget (not a readiness delay) avoids a visual jump
-    // if the new estimate's remaining interval has already elapsed.
-    this.segment={at:elapsed,from,to:CAP,duration:from>=CAP?0:Math.max(MIN_RETARGET_MS,CAP*estimate-elapsed)};this.estimate=estimate;retarget=true;
+    this.segment={at:elapsed,from,to:CAP,duration:Math.max(0,CAP*estimate-elapsed)};this.estimate=estimate;this.nominal=p.estimatedTotalMs===null;retarget=true;
+   }
+   // Freeze this load's presentation denominator: actual phase/ETA changes
+   // cannot accelerate, reset, or stall the visual pace. Readiness remains
+   // independent. If the estimate is exceeded, advance slowly to 99%.
+   if(!this.tail&&elapsed>=CAP*this.displayEstimate){
+    const at=CAP*this.displayEstimate, end=2*this.displayEstimate;
+    const from=CAP+(OVERRUN_CAP-CAP)*Math.min(1,(elapsed-at)/(end-at));
+    this.segment={at:elapsed,from,to:OVERRUN_CAP,duration:Math.max(0,end-elapsed)};this.tail=true;retarget=true;
    }
   }
   const fraction=this.fractionAt(elapsed);
-  return {fraction,percent:this.complete?100:Math.min(96,Math.floor(fraction*100+1e-8)),segment:this.segment!,retarget};
+  return {fraction,percent:this.complete?100:Math.min(99,Math.floor(fraction*100+1e-8)),segment:this.segment!,retarget};
  }
 }
 export function nominalStartupProgress(elapsedMs:number):StartupProgress{
@@ -65,7 +71,7 @@ export function paintStartupDisplay(doc:Document,p:StartupProgress){
  if(!bar||!fill||!label||!time)return;
  let surface=surfaces.get(doc);
  if(!surface){surface={timeline:new StartupDisplayTimeline()};surfaces.set(doc,surface);}
- const value=surface.timeline.update(p),kind=p.percent===100||p.estimatedTotalMs!==null?"overall":"default";
+ const value=surface.timeline.update(p),kind=p.percent===100||!surface.timeline.isNominal?"overall":"default";
  if(value.retarget){
   surface.animation?.cancel();surface.animation=undefined;
   const {from,to,duration}=value.segment;
@@ -79,5 +85,5 @@ export function paintStartupDisplay(doc:Document,p:StartupProgress){
  const percent=String(value.percent);if(bar.getAttribute("aria-valuenow")!==percent)bar.setAttribute("aria-valuenow",percent);
  const aria=p.percent===100?"Startup complete":kind==="default"?"Estimated overall startup progress (nominal default)":"Estimated overall startup progress";
  if(bar.getAttribute("aria-label")!==aria)bar.setAttribute("aria-label",aria);
- setText(label,"Loading "+percent+"%");setText(time,startupTimeText(p));
+ setText(label,"Loading "+percent+"%");setText(time,p.percent===100?startupTimeText(p):surface.timeline.isNominal?defaultStartupTimeText(p.elapsedMs):`${Math.floor(p.elapsedMs/1000)}s / ~${Math.ceil(surface.timeline.displayEstimate/1000)}s total${p.elapsedMs>=surface.timeline.displayEstimate?" - taking longer":""}`);
 }
