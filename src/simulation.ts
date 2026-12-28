@@ -3269,9 +3269,21 @@ export class LazySimulation {
    * character, or grant a guest permission. Missing ownership fails closed. */
   residenceCameraAccess(actor:string|undefined, target:Readonly<{
     interiorId:string;ownerId?:string;entranceX:number;entranceZ:number;
-    farmsteadInteriorPilot?:true;watchhouseInteriorPilot?:true;forgeInteriorPilot?:true;butcherInteriorPilot?:true;centreX?:number;centreZ?:number;sinYaw?:number;cosYaw?:number;halfWidthM?:number;halfDepthM?:number;entranceAcrossM?:number;
+    farmsteadInteriorPilot?:true;watchhouseInteriorPilot?:true;forgeInteriorPilot?:true;butcherInteriorPilot?:true;innInteriorPilot?:true;centreX?:number;centreZ?:number;sinYaw?:number;cosYaw?:number;halfWidthM?:number;halfDepthM?:number;entranceAcrossM?:number;
   }>) {
     if(!actor||actor!==target.ownerId)return {ok:false,reason:"not-owner"} as const;
+    if(target.innInteriorPilot){
+      const identity=this.residentIdentityByCode(actor),place=identity&&places.find(p=>p.id===identity.settlement);
+      if(!identity||identity.role!=="innkeeper"||!place||identity.workplace!==place.code+"/SERVICE/INN")
+        return {ok:false,reason:"unknown-owner"} as const;
+      if(target.interiorId!==WORLD_SEED+"/"+GENERATOR_VERSION+"/F/"+place.id+"/"+place.code+"/PLOT/INN"||
+        ![target.centreX,target.centreZ,target.entranceX,target.entranceZ].every(Number.isFinite))return {ok:false,reason:"wrong-home"} as const;
+      const f=featuresFor(tileForPosition(target.centreX!,target.centreZ!,15)).find(f=>f.code===target.interiorId),native=f&&residenceInteriorSource(f,8);
+      if(!native?.innInteriorPilot||native.ownerId!==actor||native.entranceX!==target.entranceX||native.entranceZ!==target.entranceZ||
+        native.centreX!==target.centreX||native.centreZ!==target.centreZ||native.sinYaw!==target.sinYaw||native.cosYaw!==target.cosYaw||
+        native.halfWidthM!==target.halfWidthM||native.halfDepthM!==target.halfDepthM||native.entranceAcrossM!==target.entranceAcrossM)return {ok:false,reason:"wrong-portal"} as const;
+      return {ok:true,scope:"camera-only",actor,home:place.code+"/PLOT/INN",portal:place.code+"/PLOT/INN/ENTRANCE",service:"inn"} as const;
+    }
     if(target.butcherInteriorPilot){
       const identity=this.residentIdentityByCode(actor),place=identity&&places.find(p=>p.id===identity.settlement);
       if(!identity||identity.role!=="butcher"||!place||identity.workplace!==place.code+"/SERVICE/BUTCHER")

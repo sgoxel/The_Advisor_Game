@@ -1,3 +1,5 @@
+import {INN_CLEAR_SHELL_HEIGHT} from "./inn-portal.ts";
+import {planInnShell} from "./inn-native-shell.ts";
 import {millwellCirculation} from "./residence-millwell-circulation.ts";
 import type {ResidenceDressingRuntimeReceipt} from "./residence-dressing-runtime.ts";
 import {planTwoFloorResidenceRooms,fordhandSixRoomPlans,TWO_FLOOR_TRANSFERS} from "./residence-two-floor-layout.ts";
@@ -75,10 +77,23 @@ function certifiedChateauShell(tile:Tile,campaignSeed:string,source:ResidenceInt
   return {chateau,shell:chateauRuntimeShell(chateau,portalKey)};
 }
 
+function certifiedInnShell(tile:Tile,campaignSeed:string,source:ResidenceInteriorSource,plan:NonNullable<ReturnType<typeof buildResidenceEntryPlan>>){
+  if(!source.innInteriorPilot||tile.size!==2||!source.interiorId.startsWith(campaignSeed+"/")||!tile.key.startsWith(campaignSeed+"/PLANET/"))return;
+  const feature=featuresFor(tile).find(f=>f.code===source.interiorId),canonical=feature&&residenceInteriorSource(feature,tile.size),r=source.closedLeafDetailRange;
+  if(!canonical?.innInteriorPilot||!r||!r.every(Number.isSafeInteger)||r[0]<0||r[1]-r[0]!==30||
+     canonical.ownerId!==source.ownerId||canonical.entranceX!==source.entranceX||canonical.entranceZ!==source.entranceZ||
+     canonical.centreX!==source.centreX||canonical.centreY!==source.centreY||canonical.centreZ!==source.centreZ||
+     canonical.sinYaw!==source.sinYaw||canonical.cosYaw!==source.cosYaw||canonical.unitsPerMetreX!==source.unitsPerMetreX||canonical.unitsPerMetreZ!==source.unitsPerMetreZ||
+     canonical.halfWidthM!==source.halfWidthM||canonical.halfDepthM!==source.halfDepthM||canonical.entranceAcrossM!==source.entranceAcrossM||
+     canonical.openingWidthM!==source.openingWidthM||canonical.openingHeightM!==source.openingHeightM||
+     source.authoredStoreys!==2||source.authoredWallHeightM!==INN_CLEAR_SHELL_HEIGHT)return;
+  return planInnShell(plan,source.entranceAcrossM!);
+}
+
 export function planResidencePrewarmShell(tile:Tile,campaignSeed:string,source:ResidenceInteriorSource,plan:NonNullable<ReturnType<typeof buildResidenceEntryPlan>>){
   return source.chateauInteriorPilot
     ?certifiedChateauShell(tile,campaignSeed,source,plan.portalKey)?.shell
-    :planResidenceShell(plan,source.authoredStoreys??1,source.authoredWallHeightM??2.8);
+    :source.innInteriorPilot?certifiedInnShell(tile,campaignSeed,source,plan):planResidenceShell(plan,source.authoredStoreys??1,source.authoredWallHeightM??2.8);
 }
 
 /** Renderer packet is relative to the owning exterior tile, not the moving
@@ -108,6 +123,12 @@ export function buildResidenceTileShell(
     roomProgram={homeId:source.interiorId,roomCount:source.authoredRoomCount,watchhouse:source.watchhouseInteriorPilot,forge:source.forgeInteriorPilot,butcher:source.butcherInteriorPilot};
   const shellMesh=(shell:NonNullable<ReturnType<typeof planResidenceShell>>,livedIn?:ReturnType<typeof planMillwellLivedIn>)=>
     buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,residenceFacadeWallOwnership(source),livedIn,{floor:plan.floor.material,wall:plan.wallFinish},residenceFrontFacadeCoverage(source,floor.floorY));
+  if(source.innInteriorPilot){
+    const shell=certifiedInnShell(tile,campaignSeed,source,plan);
+    if(!shell||!exterior)return;
+    const mesh=shellMesh(shell);if(!mesh)return;
+    return {portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor,physicsProps:undefined,livedIn:undefined};
+  }
   if(source.chateauInteriorPilot){
     const certified=certifiedChateauShell(tile,campaignSeed,source,plan.portalKey);
     if(!certified)return;

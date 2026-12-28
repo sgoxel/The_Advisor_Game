@@ -82,6 +82,7 @@ import type {createThemedWorldScene,ThemedWorldSource} from "./themed-world-scen
 import {nativePoiRenderProp} from "./rosefen-original-art.ts";
 import {certifyReadOnlyResidenceLight,ordinaryResidenceLightOwner,readOnlyResidencePower,type ReadOnlyResidenceLightAppearance} from "./residence-light-appearance.ts";
 import {residenceRoomPendant} from "./residence-room-light.ts";
+import {planInnCommonPresentation} from "./inn-common-pendants.ts";
 import {createKeepFloorDressing} from "./keep-floor-dressing.ts";
 import {applyResidenceBounce,installResidenceBounce,roomBounce} from "./residence-room-bounce.ts";
 import {createResidenceDressingStream,createResidenceRoomLightSession,residenceDressingRooms,residenceCirculationLightRooms} from "./residence-dressing-stream.ts";
@@ -625,7 +626,7 @@ let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:nu
   mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];geometry:Geometry;openedRooms:Set<string>;
   hinges:Map<string,{entity:pc.Entity;state:RoomHinge;portal:RoomPartition;width:number}>;
   exteriorHinge?:{entity:pc.Entity;state:RoomHinge;left:number;depth:number;width:number;contact:ReturnType<typeof prepareExteriorLeaf>;frame:LocalRenderFrame};
-  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;dressingStream?:{update:(point:{acrossM:number;inwardM:number;aboveFloorM:number},now:number,admit:boolean,night?:boolean)=>readonly ThemedWorldSource["props"][number][];activeRoom:(point:{acrossM:number;inwardM:number;aboveFloorM:number},night?:boolean)=>string|undefined;lightSwitches:()=>readonly {roomKey:string;label:string;enabled:boolean}[];setRoomLight:(key:string,enabled:boolean)=>boolean;hasEnabledLight:()=>boolean;groundFixtureRows?:(roomKey:string)=>readonly ResidenceDressingRuntimeReceipt[]|undefined;evidence:()=>unknown};roomLightAccess?:boolean;roomLightAppearance?:ReadOnlyResidenceLightAppearance;lightViewActor?:string;lightViewDebug?:boolean;doorSwitchPlans?:readonly DoorLightSwitch[];doorSwitchRetryAt?:number;doorSwitchDraw?:{entity:pc.Entity;mesh:pc.Mesh;geometry:ReturnType<typeof makeDoorSwitchGeometry>;signature:string};saveRoomLight?:(key:string,wasEnabled:boolean,enabled:boolean)=>void;themedPacket?:ResidencePacket;homeResidentPacket?:ResidencePacket}|undefined;
+  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;dressingStream?:{update:(point:{acrossM:number;inwardM:number;aboveFloorM:number},now:number,admit:boolean,night?:boolean)=>readonly ThemedWorldSource["props"][number][];activeRoom:(point:{acrossM:number;inwardM:number;aboveFloorM:number},night?:boolean)=>string|undefined;lightSwitches:()=>readonly {roomKey:string;label:string;enabled:boolean}[];setRoomLight:(key:string,enabled:boolean)=>boolean;hasEnabledLight:()=>boolean;groundFixtureRows?:(roomKey:string)=>readonly ResidenceDressingRuntimeReceipt[]|undefined;evidence:()=>unknown};roomLightAccess?:boolean;roomLightAppearance?:ReadOnlyResidenceLightAppearance;lightViewActor?:string;lightViewDebug?:boolean;doorSwitchPlans?:readonly DoorLightSwitch[];doorSwitchRetryAt?:number;doorSwitchDraw?:{entity:pc.Entity;mesh:pc.Mesh;geometry:ReturnType<typeof makeDoorSwitchGeometry>;signature:string};saveRoomLight?:(key:string,wasEnabled:boolean,enabled:boolean)=>void;themedPacket?:ResidencePacket;innPresentation?:ReturnType<typeof planInnCommonPresentation>|null;homeResidentPacket?:ResidencePacket}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
 let residenceOpenDraw:{key:string;serial:number;id:string;mesh:pc.Mesh;original:Uint32Array;road?:ResidenceRoadDraw;
@@ -2498,7 +2499,7 @@ function reachableResidenceDoor(view:InspectionSession,lockedFarmsteadOnly=false
     for(const source of owner.residenceInteriorSources??[]){
       if(!source.closedLeafDetailRange)continue;
       const d=residenceDoorReach(source,p.x,p.z);
-      if(d===undefined||(nearest&&d>=nearest.distance)||(lockedFarmsteadOnly&&!source.farmsteadInteriorPilot&&!source.watchhouseInteriorPilot&&!source.forgeInteriorPilot&&!source.butcherInteriorPilot))continue;
+      if(d===undefined||(nearest&&d>=nearest.distance)||(lockedFarmsteadOnly&&!source.farmsteadInteriorPilot&&!source.watchhouseInteriorPilot&&!source.forgeInteriorPilot&&!source.butcherInteriorPilot&&!source.innInteriorPilot))continue;
       const denied=residenceDoorMode(source)==="denied";
       if(lockedFarmsteadOnly?!denied:denied)continue;
       // Grounded outside approach must be physically clear to the real frame,
@@ -2865,7 +2866,7 @@ function syncResidenceDoorAction(){
   button.disabled=Boolean(pendingResidenceDoor)||Boolean(lockedBarn);
   if(!button.hidden){
     const lockedSource=lockedBarn?tileCache.get(lockedBarn.key)?.residenceInteriorSources?.find(s=>s.interiorId===lockedBarn.id):undefined;
-    const label=lockedBarn?(lockedSource?.watchhouseInteriorPilot?"Watchhouse locked":lockedSource?.forgeInteriorPilot?"Forge locked":lockedSource?.butcherInteriorPilot?"Butchery locked":"Barn locked"):pendingResidenceDoor?"Preparing room…":view.touch?"Open door":"Open door (E)";
+    const label=lockedBarn?(lockedSource?.watchhouseInteriorPilot?"Watchhouse locked":lockedSource?.forgeInteriorPilot?"Forge locked":lockedSource?.butcherInteriorPilot?"Butchery locked":lockedSource?.innInteriorPilot?"Inn locked":"Barn locked"):pendingResidenceDoor?"Preparing room…":view.touch?"Open door":"Open door (E)";
     if(button.textContent!==label)button.textContent=label;
   }
 }
@@ -2895,7 +2896,7 @@ function tryResidenceOpen(){
       const point=view.frame.renderToSource(x/CANONICAL_METRES_PER_SOURCE_UNIT,z/CANONICAL_METRES_PER_SOURCE_UNIT);
       return shell.placement.fromWorld({...point,y:0});
     },
-  },doorKey=>shell.hinges.get(doorKey)?.state.angle??0,source.hasWindowOpenings===true||source.farmsteadInteriorPilot===true||source.watchhouseInteriorPilot===true||source.forgeInteriorPilot===true||source.butcherInteriorPilot===true,
+  },doorKey=>shell.hinges.get(doorKey)?.state.angle??0,source.hasWindowOpenings===true||source.farmsteadInteriorPilot===true||source.watchhouseInteriorPilot===true||source.forgeInteriorPilot===true||source.butcherInteriorPilot===true||source.innInteriorPilot===true,
   shell.physicsProps?.length?bounds=>pilotPropSolids(view,shell.id,shell.serial,bounds):undefined):undefined;
   const fail=(reason:string)=>{const intent={key:shell.key,id:shell.id,serial:shell.serial,frame:view.frame};
     if(sameResidenceIntent(pendingResidenceDoor,intent))failedResidenceDraw={intent,reason};
@@ -2951,6 +2952,10 @@ function tryResidenceOpen(){
   shell.road=undefined; // transferred, not another retained copy
   residenceOpenDraw={key:shell.key,serial:shell.serial,id:shell.id,mesh,original,road,walk,frame:view.frame,debugOnly:residenceDoorMode(source)==="debug"};
   hinge.entity.enabled=true;
+  // The inn uses its own existing camera-only workplace grant. Ground-only
+  // visual decor is admitted later by the shared themed roster, never the
+  // residential stream, indoor resident, lodging/guest or light authority.
+  if(source.innInteriorPilot)return true;
   const lightActor=getProtagonistCode(),lightDebug=residenceOpenDraw.debugOnly;
   if(shell.themedPacket&&owner.workerSeed===WORLD_SEED&&(!shell.dressingStream||shell.lightViewActor!==lightActor||shell.lightViewDebug!==lightDebug)){
     const packet=shell.themedPacket;
@@ -6876,7 +6881,7 @@ async function start() {
 
   function verifiedOpenResidenceSource(){
     const view=inspection,draw=residenceDraw,open=residenceOpenDraw;
-    if(!view||!draw?.dressingStream||!draw.entity.enabled||open?.frame!==view.frame||
+    if(!view||!draw||!draw.entity.enabled||open?.frame!==view.frame||
        open.serial!==draw.serial||open.id!==draw.id||open.key!==draw.key)return;
     const owner=tileCache.get(draw.key);
     if(!owner?.entity.enabled||owner.serial!==draw.serial||owner.workerSeed!==WORLD_SEED)return;
@@ -6884,6 +6889,20 @@ async function start() {
     if(!nativeSource||(!(open.debugOnly&&debugMode.enabled)&&!residenceCameraAccess(nativeSource).ok))return;
     const feet=inspectionViewPoint(view.frame,view.pose),local=draw.placement.fromWorld({...feet,y:view.pose.feet.y});
     if(local.inwardM<=.12||local.inwardM>=draw.room[3]||local.acrossM<draw.room[0]||local.acrossM>draw.room[2])return;
+    if(nativeSource.innInteriorPilot){
+      // Ground visual presentation only. The one existing active instance
+      // spot follows a native visual quadrant, not a semantic room, power
+      // circuit, residential bounce, resident/guest or persisted state.
+      if(!view.pose.grounded||Math.abs(local.aboveFloorM)>.12||!draw.themedPacket)return;
+      const installed={tileKey:owner.tile.key,serial:owner.serial,seed:owner.workerSeed,interiorId:draw.id},
+        opened={tileKey:open.key,serial:open.serial,seed:WORLD_SEED,interiorId:open.id};
+      if(draw.innPresentation===undefined&&uploadsThisFrame<streamingBudget.maxUploadsPerFrame){
+        const grant=open.debugOnly&&debugMode.enabled?simulation.residenceCameraAccess(nativeSource.ownerId,nativeSource):residenceCameraAccess(nativeSource);
+        draw.innPresentation=grant.ok&&"service" in grant&&grant.service==="inn"?planInnCommonPresentation(owner.tile,draw.themedPacket,nativeSource,installed,opened,grant)??null:null;
+      }
+      return draw.innPresentation?.sourceAt({...local,grounded:view.pose.grounded},{installed,opened,authorized:true});
+    }
+    if(!draw.dressingStream)return;
     const night=isNightSecond(localSecondOfDay(simulation.tick,flatToLonLat(feet.x,feet.z).lon));
     const props=draw.dressingStream.update(local,performance.now(),uploadsThisFrame<streamingBudget.maxUploadsPerFrame,night);
     const room=draw.dressingStream.activeRoom(local,night);
@@ -7086,7 +7105,7 @@ async function start() {
       sources=[...residenceSourceRoster,...outwardMineCache.outward];
     }else{
       outwardMineCache=undefined;
-      sources=tower&&source===tower?[...residenceSourceRoster,...updateThemedExterior(Boolean(close))]:inside?residenceSourceRoster:updateThemedExterior(Boolean(close));
+      sources=(tower&&source===tower||source?.id.startsWith("inn-common/"))?[...residenceSourceRoster,...updateThemedExterior(Boolean(close))]:inside?residenceSourceRoster:updateThemedExterior(Boolean(close));
     }
     if(sources.length&&!themedRequested){
       themedRequested=true;
