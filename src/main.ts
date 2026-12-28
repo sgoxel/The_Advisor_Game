@@ -143,6 +143,7 @@ import {SETTLEMENT_ICON_FROM_SCALE, settlementSmallDetailsVisible} from "./polit
 import {closeLightingEnabled, closeLightingWeight, eveningLightWeight} from "./street-lighting.ts";
 import {emergencyTerrainRootVisible,nextForegroundTerrainJob,fpsDistantCanopyOwnsFrame, inspectionSceneryFringe} from "./inspection-terrain-streaming.ts";
 import {coverageKey, tileJobKey, progressiveDetailKeys, visibleCoverageKeys, type TileJobKind} from "./streaming-coverage.ts";
+import {setLodCoverageIfChanged} from "./terrain-lod-coverage-update.ts";
 import { StartupProgressTracker,StartupWorkRate,startupPhase,STARTUP_HISTORY_KEY,STARTUP_TIMING_MARK,STARTUP_HIDDEN_MARK,readComparableStartupHistory,writeStartupHistory,startupTimeText,defaultStartupTimeText,startupDisplay,type StartupState,type StartupProgress,type StartupWorkCount,type StartupPhase,type StartupObservedWork } from "./startup-progress.ts";
 import { residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus, zoomPreparationLabel } from "./readiness-presentation.ts";
 import {elevationToRenderY, visibleSurfaceElevation, tiltedGroundPickDistance, firstComposedSurfaceRayHitDistance} from "./render-frame.ts";
@@ -4051,10 +4052,11 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
       const record = tileCache.get(key);
       if (!record) continue;
       const common = incoming.has(key) && outgoing.has(key);
+      const coverage = progress === 1 ? 1 : common ? 1 : incoming.has(key) ? t : -Math.max(1e-7, t);
       for (const child of record.entity.children as pc.Entity[])
         for (const instance of child.render?.meshInstances ?? [])
           // A finished outgoing mask must not hide a cached patch when later reused.
-          instance.setParameter("lodCoverage", progress === 1 ? 1 : common ? 1 : incoming.has(key) ? t : -Math.max(1e-7, t));
+          setLodCoverageIfChanged(instance,coverage);
       if (progress === 1) record.entity.enabled = incoming.has(key);
     }
     if (progress === 1) lodTransition = undefined;
