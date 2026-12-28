@@ -51,15 +51,14 @@ jobs:
         run: node --experimental-strip-types --test tests/simulation.test.ts
   resident-evidence:
     # Release invariants/build are already mandatory in pages.yml for PRs.
-    # Keep four genuine screenshot_tool.py views on main or explicit dispatch.
+    # Keep the original two hosted WebGL2 views; EVPC compatibility is separate.
     strategy:
       fail-fast: false
       matrix:
-        renderer: [webgl2, webgpu]
+        renderer: [webgl2]
         profile: [fullhd-landscape, fullhd-portrait]
-    # Real Chrome/Metal presentation avoids the reproducible Linux software
-    # WebGPU compositor stall. WebGL2 keeps the proven Xvfb/Linux surface.
-    runs-on: ${{ matrix.renderer == 'webgpu' && 'macos-26' || 'ubuntu-latest' }}
+    # Hosted WebGL2 keeps the proven Xvfb/Linux surface.
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -70,12 +69,6 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx playwright install --with-deps chromium
-      # Linux software Vulkan presentation needs an actual ICD/runtime. The
-      # Playwright browser dependency installer does not guarantee Mesa's ICD.
-      # Limit this package install to the WebGPU evidence jobs only.
-      - name: Install Vulkan software ICD for WebGPU
-        if: runner.os == 'Linux' && matrix.renderer == 'webgpu'
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
       - run: python -m pip install playwright==1.63.0 mss==10.1.0 pillow==11.3.0
       # Active WP-S010-003-001: a real 1920x1080 night gate in the same
       # screenshot_tool.py pipeline. Full landscape evidence is essential:

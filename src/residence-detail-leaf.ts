@@ -2,6 +2,7 @@ import type {Geometry} from "./geometry-core.ts";
 import type {InspectionBounds,InspectionSolid} from "./inspection-contact.ts";
 import {rotateRoomLeaf} from "./residence-door-hinge.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE} from "./planet.ts";
+import type {ResidenceInteriorSource} from "./residence-interior-source.ts";
 import type {PatchTransform,RenderPoint} from "./render-frame.ts";
 /** Partition exactly one authored leaf without changing vertex or triangle order. */
 export function splitResidenceDetailLeaf(
@@ -25,6 +26,25 @@ export function splitResidenceDetailLeaf(
   remainder.set(indices.subarray(0,a));
   remainder.set(indices.subarray(b),a);
   return {remainder,leaf:indices.slice(a,b)};
+}
+
+/** A verified generic keep may own an entire detail layer consisting only
+ * of its doorway leaf. Its native index/owner and detail entity stay alive;
+ * the host hides that one mesh instance, never uploads an empty index buffer.
+ * All other source types retain the existing nonempty split gate. */
+export function residenceLeafDrawSwap(
+  original:Uint32Array,leaves:readonly (readonly [number,number,string])[],source:ResidenceInteriorSource
+){
+  const split=splitResidenceDetailLeaf(original,leaves,source.interiorId);
+  if(!split?.leaf.length)return;
+  if(split.remainder.length)return {...split,mode:"replace-index-range" as const};
+  const range=source.closedLeafDetailRange;
+  if(!source.keepInteriorPilot||source.ownerId||source.authoredStoreys!==3||source.authoredWallHeightM!==10||
+     source.halfWidthM!==7.5||source.halfDepthM!==6.5||source.hasWindowOpenings!==true||
+     !Number.isFinite(source.entranceAcrossM)||Math.abs(source.entranceAcrossM!)>2.2||
+     original.length!==30||range?.[0]!==0||range[1]!==30||leaves.length!==1||
+     leaves[0][0]!==0||leaves[0][1]!==30||leaves[0][2]!==source.interiorId)return;
+  return {...split,mode:"hide-exclusive-keep-detail" as const};
 }
 
 /** Copy only the exact authored leaf's referenced vertices. The original

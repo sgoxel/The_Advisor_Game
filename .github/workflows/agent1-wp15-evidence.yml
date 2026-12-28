@@ -22,8 +22,6 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: python -m pip install pillow numpy playwright==1.63.0
-      - name: WebGPU browser suite
-        run: xvfb-run -a npx playwright test --config tests/config/playwright.webgpu.config.js
       - name: WebGL2 browser suite
         run: xvfb-run -a npx playwright test --config tests/config/playwright.fallback.config.js
       - name: Responsive navigation suite
@@ -31,7 +29,6 @@ jobs:
       - name: Perceptual continuous-zoom gate
         run: |
           python tools/verify-zoom-images.py --self-test
-          python tools/verify-zoom-images.py test-results/zoom-webgpu/pairs.json
           python tools/verify-zoom-images.py test-results/zoom-webgl2/pairs.json
       - name: Capture natural terrain and hydrology
         run: |
@@ -44,7 +41,6 @@ jobs:
           done
           HYDRO_STEPS='eval:window.__r=window.advisorWorld.hydrology.recipes[0];eval:window.__p=window.__r.points[Math.floor(window.__r.points.length*0.55)];eval:window.__ll=window.advisorWorld.hydrology.toLonLat(window.__p.x,window.__p.z);eval:window.advisorWorld.navigation.setFocus(window.__ll.lon,window.__ll.lat);eval:window.advisorWorld.setHalfHeight(450);settle;shot:river-province;eval:window.advisorWorld.setHalfHeight(95);settle;shot:river-local;eval:window.__t=window.__r.tributary[Math.floor(window.__r.tributary.length*0.55)];eval:window.__ll=window.advisorWorld.hydrology.toLonLat(window.__t.x,window.__t.z);eval:window.advisorWorld.navigation.setFocus(window.__ll.lon,window.__ll.lat);eval:window.advisorWorld.setHalfHeight(230);settle;shot:tributary;eval:window.__lake=Array.from({length:88},(_,iz)=>Array.from({length:88},(_,ix)=>({x:-130000+ix*3000,z:-125000+iz*3000}))).flat().find(p=>window.advisorWorld.hydrology.sampleSource(p.x,p.z).water.kind==="lake");eval:window.__ll=window.advisorWorld.hydrology.toLonLat(window.__lake.x,window.__lake.z);eval:window.advisorWorld.navigation.setFocus(window.__ll.lon,window.__ll.lat);eval:window.advisorWorld.setHalfHeight(1800);settle;shot:lake-shore-context;eval:window.__steep=window.__r.points[0];eval:window.__ll=window.advisorWorld.hydrology.toLonLat(window.__steep.x,window.__steep.z);eval:window.advisorWorld.navigation.setFocus(window.__ll.lon,window.__ll.lat);eval:window.advisorWorld.setHalfHeight(230);settle;shot:steep-river-source;click:#overview;settle;shot:realm'
           python tools/screenshot_tool.py http://127.0.0.1:4174/ --out test-results/wp15-natural-webgl2 --name wp15-natural --steps "$HYDRO_STEPS" --profile desktop,phone --renderer webgl2 --timeout 420
-          python tools/screenshot_tool.py http://127.0.0.1:4174/ --out test-results/wp15-natural-webgpu --name wp15-natural --steps "$HYDRO_STEPS" --profile desktop,phone --renderer webgpu --timeout 420
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        backend: [webgpu, webgl2]
+        backend: [webgl2]
         profile: [fullhd-landscape, fullhd-portrait]
     steps:
       - uses: actions/checkout@v4
@@ -79,21 +79,19 @@ jobs:
           STEPS='eval:window.advisorTransport.selectEvidence("junction");select:#map-scale=50;settle;eval:document.querySelector("#transport-site-route").click();eval:window.advisorTransport.telemetry().firstSiteRouteStatus==="canonical walking graph preview ready"||Promise.reject(new Error("Real selected junction-to-site route unavailable"));settle;shot:junction-site-route;click:#transport-route-corridor;until:!document.querySelector("#transport-route-corridor").disabled;eval:document.querySelector("#transport-corridor-result .transport-route-verdict")?.textContent?.includes("character has not moved")||Promise.reject(new Error("Physical verdict falsely claims actor travel or is missing"));eval:document.querySelector("#transport-corridor-result .transport-route-verdict").scrollIntoView({block:"center",inline:"nearest"});until:(r=>r.top>=0&&r.bottom<=window.innerHeight-100)(document.querySelector("#transport-corridor-result .transport-route-verdict").getBoundingClientRect());shot:junction-site-physical-verdict;eval:window.advisorTransport.selectEvidence("bridge","ADVISOR-0126-ALDERWICK/macro-roads-v2/ROAD/J/0/11/1/1~J/0/11/1/3/BRIDGE/ADVISOR-0126-ALDERWICK-v5-DRAINAGE-0-69-MAIN-19");eval:window.advisorTransport.telemetry().selection?.code==="ADVISOR-0126-ALDERWICK/macro-roads-v2/ROAD/J/0/11/1/1~J/0/11/1/3/BRIDGE/ADVISOR-0126-ALDERWICK-v5-DRAINAGE-0-69-MAIN-19"||Promise.reject(new Error("Wrong canonical bridge evidence target"));click:#transport-bridge-closeup;settle;shot:owned-bridge-low-angle;click:#transport-bridge-clearview;settle;shot:owned-bridge-unobstructed;click:#transport-resume;eval:!document.querySelector("#transport-panel").hidden||Promise.reject(new Error("Inspector did not return after clear view"))'
           # Real first graph answers at all four required S005 scales; graph
           # timing is never physical passage or a rendered-pixel measurement.
-          if [ "${{ matrix.backend }}" = "webgpu" ]; then
-            # Selecting evidence explicitly focuses the camera at 1/100.
-            # Select the canonical Y ONCE, then let each user-selected scale
-            # persist through the actual first-answer click. Previously the
-            # second selection reset all 1/20 and 1/250 samples to 1/100.
-            STEPS="$STEPS;eval:window.advisorTransport.selectEvidence(\"junction\")"
-            for SCALE in 20 50 100 250; do
-              STEPS="$STEPS;select:#map-scale=$SCALE;until:window.advisorWorld?.state?.scaleLabel===\"1/$SCALE\";eval:document.querySelector(\"#transport-site-route\").click();eval:window.advisorTransport.telemetry().firstSiteRouteStatus===\"canonical walking graph preview ready\"||Promise.reject(new Error(\"No graph answer at $SCALE\"))"
-            done
-            STEPS="$STEPS;eval:Object.values(window.advisorTransport.telemetry().fourScaleSiteRouteTimings).every(v=>v.samples>0&&v.ready>0&&Number.isFinite(v.calculationP95Ms))||Promise.reject(new Error(\"First-answer scale unmeasured\"))"
-          fi
+          # Selecting evidence explicitly focuses the camera at 1/100.
+          # Select the canonical Y ONCE, then let each user-selected scale
+          # persist through the actual first-answer click. Previously the
+          # second selection reset all 1/20 and 1/250 samples to 1/100.
+          STEPS="$STEPS;eval:window.advisorTransport.selectEvidence(\"junction\")"
+          for SCALE in 20 50 100 250; do
+            STEPS="$STEPS;select:#map-scale=$SCALE;until:window.advisorWorld?.state?.scaleLabel===\"1/$SCALE\";eval:document.querySelector(\"#transport-site-route\").click();eval:window.advisorTransport.telemetry().firstSiteRouteStatus===\"canonical walking graph preview ready\"||Promise.reject(new Error(\"No graph answer at $SCALE\"))"
+          done
+          STEPS="$STEPS;eval:Object.values(window.advisorTransport.telemetry().fourScaleSiteRouteTimings).every(v=>v.samples>0&&v.ready>0&&Number.isFinite(v.calculationP95Ms))||Promise.reject(new Error(\"First-answer scale unmeasured\"))"
           # WebGL2's remote-junction 1/50 warm-up fails to settle on both
           # Linux viewport sizes (0 captured PNGs). Capture the actual selected
           # bridge FIRST at Street scale for both; keep full junction→site
-          # route scenes on native WebGPU and optional manual dispatch.
+          # route scenes on manual WebGL2 dispatch and EVPC-only compatibility.
           # Never bypass screenshot_tool.py readiness/settled assertions.
           if [ "${{ github.event_name }}" = "push" ] && [ "${{ matrix.backend }}" = "webgl2" ]; then
             STEPS='eval:window.advisorTransport.selectEvidence("bridge","ADVISOR-0126-ALDERWICK/macro-roads-v2/ROAD/J/0/11/1/1~J/0/11/1/3/BRIDGE/ADVISOR-0126-ALDERWICK-v5-DRAINAGE-0-69-MAIN-19");eval:window.advisorTransport.telemetry().selection?.code==="ADVISOR-0126-ALDERWICK/macro-roads-v2/ROAD/J/0/11/1/1~J/0/11/1/3/BRIDGE/ADVISOR-0126-ALDERWICK-v5-DRAINAGE-0-69-MAIN-19"||Promise.reject(new Error("Wrong canonical bridge evidence target"));click:#transport-bridge-closeup;settle;shot:owned-bridge-low-angle;click:#transport-bridge-clearview;settle;shot:owned-bridge-unobstructed;click:#transport-resume;eval:!document.querySelector("#transport-panel").hidden||Promise.reject(new Error("Inspector did not return after clear view"))'

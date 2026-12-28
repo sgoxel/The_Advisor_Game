@@ -74,10 +74,28 @@ function certifiedChateauShell(tile:Tile,campaignSeed:string,source:ResidenceInt
   return {chateau,shell:chateauRuntimeShell(chateau,portalKey)};
 }
 
+/** Match the authored keep and source receipt before the descriptor prewarm.
+ * Prewarm creates no collision, leaf or access. The final packet separately
+ * requires the current retained native exterior geometry for generic keeps. */
+function certifiedKeepShell(tile:Tile,campaignSeed:string,source:ResidenceInteriorSource,portalKey:string){
+  if(!source.keepInteriorPilot)return;
+  const feature=featuresFor(tile).find(f=>f.code===source.interiorId),keep=feature&&planNativeKeepInterior(campaignSeed,tile,feature);
+  if(!feature||!keep||source.ownerId||source.authoredStoreys!==3||source.authoredWallHeightM!==10||!source.hasWindowOpenings||!source.closedLeafDetailRange)return;
+  const canonical=nativeKeepInteriorSource(keep,feature);
+  if(canonical.entranceX!==source.entranceX||canonical.entranceZ!==source.entranceZ||canonical.centreX!==source.centreX||canonical.centreZ!==source.centreZ||canonical.centreY!==source.centreY||canonical.entranceAcrossM!==source.entranceAcrossM)return;
+  const range=source.closedLeafDetailRange;
+  if(keep.projected&&(!range.every(Number.isSafeInteger)||range[0]<0||range[1]-range[0]!==30||canonical.sinYaw!==source.sinYaw||canonical.cosYaw!==source.cosYaw||canonical.unitsPerMetreX!==source.unitsPerMetreX||canonical.unitsPerMetreZ!==source.unitsPerMetreZ||canonical.halfWidthM!==source.halfWidthM||canonical.halfDepthM!==source.halfDepthM||canonical.openingWidthM!==source.openingWidthM||canonical.openingHeightM!==source.openingHeightM))return;
+  const doorX=keep.projected?.across??0,shift=(r:readonly[number,number,number,number])=>[r[0]-doorX,r[1],r[2]-doorX,r[3]] as const;
+  const shell={...keep.shell,portalKey,...(keep.projected?{floors:keep.shell.floors.map(f=>({...f,panels:f.panels.map(shift),...(f.stairOpening?{stairOpening:shift(f.stairOpening)}:{})})),stairs:keep.shell.stairs.map(s=>({...s,opening:shift(s.opening),steps:s.steps.map(t=>({...t,tread:shift(t.tread)}))})),ceiling:{...keep.shell.ceiling,panels:keep.shell.ceiling.panels.map(shift)}}:{})};
+  return {keep,shell};
+}
+
 export function planResidencePrewarmShell(tile:Tile,campaignSeed:string,source:ResidenceInteriorSource,plan:NonNullable<ReturnType<typeof buildResidenceEntryPlan>>){
   return source.chateauInteriorPilot
     ?certifiedChateauShell(tile,campaignSeed,source,plan.portalKey)?.shell
-    :planResidenceShell(plan,source.authoredStoreys??1,source.authoredWallHeightM??2.8);
+    :source.keepInteriorPilot
+      ?certifiedKeepShell(tile,campaignSeed,source,plan.portalKey)?.shell
+      :planResidenceShell(plan,source.authoredStoreys??1,source.authoredWallHeightM??2.8);
 }
 
 /** Renderer packet is relative to the owning exterior tile, not the moving
@@ -115,11 +133,9 @@ export function buildResidenceTileShell(
     return {portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor,physicsProps:undefined,livedIn:undefined};
   }
   if(source.keepInteriorPilot){
-    const feature=featuresFor(tile).find(f=>f.code===source.interiorId),keep=feature&&planNativeKeepInterior(campaignSeed,tile,feature);
-    if(!feature||!keep||source.ownerId||source.authoredStoreys!==3||source.authoredWallHeightM!==10||!source.hasWindowOpenings||!source.closedLeafDetailRange)return;
-    const canonical=nativeKeepInteriorSource(keep,feature);
-    if(canonical.entranceX!==source.entranceX||canonical.entranceZ!==source.entranceZ||canonical.centreX!==source.centreX||canonical.centreZ!==source.centreZ||canonical.centreY!==source.centreY)return;
-    const shell={...keep.shell,portalKey:plan.portalKey},mesh=buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,true,undefined,{floor:"flagstone",wall:"masonry"});
+    const certified=certifiedKeepShell(tile,campaignSeed,source,plan.portalKey);
+    if(!certified||certified.keep.projected&&!exterior)return;
+    const {shell}=certified,mesh=buildResidenceShellMesh(shell,(x,z,y)=>project(placement.toWorld(x,z,y)),options.groundFloorRenderLiftM,true,undefined,{floor:"flagstone",wall:"masonry"});
     if(!mesh)return;
     return {portalKey:plan.portalKey,tileKey:tile.key,shell,mesh,placement,floor,physicsProps:undefined,livedIn:undefined};
   }

@@ -44,7 +44,7 @@ import { buildSunkenStairShell,planSunkenStairInterior } from "./sunken-stair-pl
 import type { UndergroundMouthKind } from "./cave-open-packet.ts";
 import { caveMouthFootprint,cavePortalFrame,prepareCaveMouthPacket,rawMineRenderGeometry } from "./cave-runtime-packet.ts";
 import { cavePhysicalMovement } from "./cave-physical-movement.ts";
-import { splitResidenceDetailLeaf,retainResidenceLeaf,prepareExteriorLeaf } from './residence-detail-leaf.ts';
+import { residenceLeafDrawSwap,retainResidenceLeaf,prepareExteriorLeaf } from './residence-detail-leaf.ts';
 import { residenceDoorReach, residencePrewarmCandidate, residenceFacadeWallOwnership, type ResidenceInteriorSource } from "./residence-interior-source.ts";
 import { buildResidenceEntryPlan, type ResidenceEntryPlan } from "./residence-entry-plan.ts";
 import {residencePartitionRelief} from "./residence-partition-relief.ts";
@@ -79,6 +79,8 @@ import type {CropTile,createFieldCropScene} from "./field-crop-scene.ts";
 import {marketPropRecipe} from "./market-prop-art.ts";
 import {residenceFrontageCurrent,type ResidenceFrontageReceipt} from "./residence-frontage-dressing.ts";
 import {streetDressingModelSize} from "./street-themed-dressing.ts";
+import {nativePublicBuildingSigns,selectPublicSigns,type PublicSign} from "./public-building-signs.ts";
+import type {createPublicSignScene} from "./public-sign-scene.ts";
 import type {createThemedWorldScene,ThemedWorldSource} from "./themed-world-scene.ts";
 import {nativePoiRenderProp} from "./rosefen-original-art.ts";
 import {certifyReadOnlyResidenceLight,ordinaryResidenceLightOwner,readOnlyResidencePower,type ReadOnlyResidenceLightAppearance} from "./residence-light-appearance.ts";
@@ -634,7 +636,7 @@ let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:nu
   placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;dressingStream?:{update:(point:{acrossM:number;inwardM:number;aboveFloorM:number},now:number,admit:boolean,night?:boolean)=>readonly ThemedWorldSource["props"][number][];activeRoom:(point:{acrossM:number;inwardM:number;aboveFloorM:number},night?:boolean)=>string|undefined;lightSwitches:()=>readonly {roomKey:string;label:string;enabled:boolean}[];setRoomLight:(key:string,enabled:boolean)=>boolean;hasEnabledLight:()=>boolean;groundFixtureRows?:(roomKey:string)=>readonly ResidenceDressingRuntimeReceipt[]|undefined;evidence:()=>unknown};roomLightAccess?:boolean;roomLightAppearance?:ReadOnlyResidenceLightAppearance;lightViewActor?:string;lightViewDebug?:boolean;doorSwitchPlans?:readonly DoorLightSwitch[];doorSwitchRetryAt?:number;doorSwitchDraw?:{entity:pc.Entity;mesh:pc.Mesh;geometry:ReturnType<typeof makeDoorSwitchGeometry>;signature:string};saveRoomLight?:(key:string,wasEnabled:boolean,enabled:boolean)=>void;themedPacket?:ResidencePacket;homeResidentPacket?:ResidencePacket}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
-let residenceOpenDraw:{key:string;serial:number;id:string;mesh:pc.Mesh;original:Uint32Array;road?:ResidenceRoadDraw;
+let residenceOpenDraw:{key:string;serial:number;id:string;mesh:pc.Mesh;original:Uint32Array;exclusiveDetailInstance?:pc.MeshInstance;road?:ResidenceRoadDraw;
   walk?:ReturnType<typeof buildResidenceWalkContact>;frame:LocalRenderFrame;debugOnly:boolean}|undefined;
 const activeFpsForest = new Set<string>();
 const deferredFpsForest = new Set<string>();
@@ -1106,6 +1108,13 @@ function offerInspection(touch=false, startup=false){
        open.key!==draw.key||open.serial!==draw.serial||owner?.serial!==open.serial||!draw.entity.enabled||
        !owner.entity.enabled||owner.workerSeed!==WORLD_SEED||!owner.entity.findByName("detail")?.enabled||
        !detail.get(open.key,open.serial))return;
+    if(open.exclusiveDetailInstance){
+      const detailEntity=owner.entity.findByName("detail") as pc.Entity|null;
+      const instances=detailEntity?.render?.meshInstances;
+      if(instances?.length!==1||instances[0]!==open.exclusiveDetailInstance||
+         instances[0].mesh!==open.mesh||instances[0].visible!==false||
+         open.mesh.primitive[0]?.base!==0||open.mesh.primitive[0]?.count!==open.original.length)return;
+    }
     return {open,hinge};
   };
   const native=createInspectionNativeWorld({
@@ -2452,8 +2461,15 @@ function closeResidenceDoor(){
     if(replacement.refCount===0)replacement.destroy();
     owner.bytes-=bytes;cachedGeometryBytes-=bytes;
   }
-  open.mesh.setIndices(open.original);
-  open.mesh.update(pc.PRIMITIVE_TRIANGLES,false);
+  if(open.exclusiveDetailInstance){
+    const detailEntity=owner.entity.findByName("detail") as pc.Entity|null;
+    const instances=detailEntity?.render?.meshInstances;
+    if(instances?.length===1&&instances[0]===open.exclusiveDetailInstance&&instances[0].mesh===open.mesh)
+      instances[0].visible=true;
+  }else{
+    open.mesh.setIndices(open.original);
+    open.mesh.update(pc.PRIMITIVE_TRIANGLES,false);
+  }
 }
 
 function prepareResidenceRoadDraw(owner:CachedTile,shell:NonNullable<typeof residenceDraw>):ResidenceRoadDraw|null|undefined {
@@ -2884,7 +2900,8 @@ function tryResidenceOpen(){
   if(!owner?.entity.enabled||owner.serial!==shell.serial||owner.workerSeed!==WORLD_SEED||
      !inspectionDetail?.get(shell.key,shell.serial))return false;
   const detail=owner.entity.findByName("detail") as pc.Entity|null;
-  const mesh=detail?.enabled ? detail.render?.meshInstances[0]?.mesh : undefined;
+  const detailInstance=detail?.enabled?detail.render?.meshInstances[0]:undefined;
+  const mesh=detailInstance?.mesh;
   const original=owner.residenceDoorDetail;
   const sources=owner.residenceInteriorSources;
   const source=sources?.find(s=>s.interiorId===shell.id);
@@ -2909,8 +2926,12 @@ function tryResidenceOpen(){
   if(needsWalk&&!walk)return fail("Residence floor or shell is incompatible with the native threshold");
   const leaves=sources.flatMap(s=>s.closedLeafDetailRange?[[...s.closedLeafDetailRange,s.interiorId] as const]:[])
     .sort((a,b)=>a[0]-b[0]);
-  const split=splitResidenceDetailLeaf(original,leaves,source.interiorId);
-  if(!split?.leaf.length||!split.remainder.length)return fail("Residence entry leaf is incompatible");
+  const split=residenceLeafDrawSwap(original,leaves,source);
+  if(!split)return fail("Residence entry leaf is incompatible");
+  const exclusive=split.mode==="hide-exclusive-keep-detail";
+  if(exclusive&&(!detailInstance||detail?.render?.meshInstances.length!==1||detailInstance.visible!==true||
+     mesh.primitive[0]?.base!==0||mesh.primitive[0]?.count!==original.length))
+    return fail("Residence entry leaf is incompatible");
   const road=shell.road??undefined;
   if(road&&road.instance.mesh!==road.original)return false;
   if(!shell.exteriorHinge){
@@ -2949,13 +2970,19 @@ function tryResidenceOpen(){
   }
   hinge.state=startRoomHinge(point.inwardM,hinge.depth);
   hinge.entity.setLocalEulerAngles(0,0,0);
-  mesh.setIndices(split.remainder);
-  mesh.update(pc.PRIMITIVE_TRIANGLES,false);
-  uploadsThisFrame++;
-  maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
+  // A sole native leaf has no other indices to preserve. Keep the exact
+  // original buffer/entity for closing and collision, hide only this current
+  // instance. The existing hinge becomes the sole visible replacement.
+  if(exclusive)detailInstance!.visible=false;
+  else{
+    mesh.setIndices(split.remainder);
+    mesh.update(pc.PRIMITIVE_TRIANGLES,false);
+    uploadsThisFrame++;
+    maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);
+  }
   if(road)road.instance.mesh=road.replacement;
   shell.road=undefined; // transferred, not another retained copy
-  residenceOpenDraw={key:shell.key,serial:shell.serial,id:shell.id,mesh,original,road,walk,frame:view.frame,debugOnly:residenceDoorMode(source)==="debug"};
+  residenceOpenDraw={key:shell.key,serial:shell.serial,id:shell.id,mesh,original,...(exclusive?{exclusiveDetailInstance:detailInstance}:{}),road,walk,frame:view.frame,debugOnly:residenceDoorMode(source)==="debug"};
   hinge.entity.enabled=true;
   const lightActor=getProtagonistCode(),lightDebug=residenceOpenDraw.debugOnly;
   if(shell.themedPacket&&owner.workerSeed===WORLD_SEED&&(!shell.dressingStream||shell.lightViewActor!==lightActor||shell.lightViewDebug!==lightDebug)){
@@ -6827,6 +6854,44 @@ async function start() {
   let exteriorThemedSources:readonly ThemedWorldSource[]=[];
   const allowMarketDressing=!residenceLocalEvidence||new URLSearchParams(location.search).get("market-dressing")!=="off";
   let themedScene:ReturnType<typeof createThemedWorldScene>|undefined,themedRequested=false;
+  let publicSignScene:ReturnType<typeof createPublicSignScene>|undefined,publicSignRequested=false,nextPublicSignProbe=0,publicSignFrameRevision=-1;
+  const publicSignReceipts=new WeakMap<CachedTile,readonly PublicSign[]>();
+  const signOwnerCurrent=(row:CachedTile|undefined,serial?:number)=>Boolean(row?.kind==="detail"&&row.tile.size===2&&row.workerSeed===WORLD_SEED&&
+    (serial===undefined||row.serial===serial)&&row.entity.enabled&&row.entity.findByName("structures")?.enabled&&inspectionDetail?.get(row.tile.key,row.serial));
+  function updatePublicSigns(){
+    const view=inspection;
+    if(!ready||!view||deepSurfacePaused||caveDraw?.open||projectionTransition>.001||!layers.structures||document.hidden){
+      publicSignScene?.hide();nextPublicSignProbe=0;return;
+    }
+    if(publicSignFrameRevision!==renderFrame.stats.rebases){publicSignScene?.hide();publicSignFrameRevision=renderFrame.stats.rebases;nextPublicSignProbe=0;}
+    // Retire stale visual receipts immediately; a short selection cadence must
+    // never leave a sign hanging from an evicted/replaced native wall.
+    if(publicSignScene?.active().some(s=>!signOwnerCurrent(tileCache.get(s.tileKey),s.serial)))publicSignScene.hide();
+    const now=performance.now();if(now<nextPublicSignProbe)return;nextPublicSignProbe=now+250;
+    const point=inspectionViewPoint(view.frame,view.pose),owners=inspectionFocusKeys.map(k=>tileCache.get(k)).filter((r):r is CachedTile=>!!r&&signOwnerCurrent(r));
+    owners.sort((a,b)=>Math.hypot(wrapX(a.tile.minX+a.tile.size/2-point.x),a.tile.minZ+a.tile.size/2-point.z)-Math.hypot(wrapX(b.tile.minX+b.tile.size/2-point.x),b.tile.minZ+b.tile.size/2-point.z));
+    // At most one new fine-owner proof per cadence. Reuse its already
+    // retained native geometry buffers, not a second worker or a mesh clone.
+    const probe=owners.find(r=>!publicSignReceipts.has(r));
+    if(probe){
+      const walls=probe.inspectionSource?.layerArgs[2][0];
+      const receipts=walls?.indices.length?nativePublicBuildingSigns(WORLD_SEED,probe.tile,probe.serial,featuresFor(probe.tile),walls):[];
+      publicSignReceipts.set(probe,receipts);
+    }
+    const previous=new Set(publicSignScene?.active().map(r=>r.id)),rows=selectPublicSigns(owners.flatMap(r=>publicSignReceipts.get(r)??[]),point,previous);
+    if(rows.length&&!publicSignRequested){
+      publicSignRequested=true;
+      void import("./public-sign-scene.ts").then(({createPublicSignScene})=>{
+        publicSignScene=createPublicSignScene(app,flatRoot,renderFrame,bytes=>{
+          if(uploadsThisFrame>=streamingBudget.maxUploadsPerFrame)return false;
+          const m=terrainAdmissionEstimate();
+          if(!streamingMemoryReservationFits(m.cpuBytes,m.gpuBytes,bytes,streamingBudget))return false;
+          uploadsThisFrame++;maxUploadsPerFrame=Math.max(maxUploadsPerFrame,uploadsThisFrame);return true;
+        },delta=>{cachedGeometryBytes=Math.max(0,cachedGeometryBytes+delta);});
+      }).catch(error=>console.warn("Public sign atlas unavailable",error));
+    }
+    publicSignScene?.setRows(rows);
+  }
   let themedPriorityFrame=0;
   let fungalGroundLast=EMPTY_FUNGAL_GROUND,fungalGroundKeys:readonly string[]|undefined,fungalGroundUpload=-1;
   let fungalGroundMeshes=new Set<pc.MeshInstance>();
@@ -8230,6 +8295,7 @@ async function start() {
       if(!deepSurfacePaused)refreshBuildingGlow(simulation.tick,uploadStarted);
     }
     updateThemedWorld();
+    updatePublicSigns();
     syncHomeResident();
     if (layers.grid && !globeShown)
       for (const key of activeKeys) {
@@ -8337,6 +8403,7 @@ async function start() {
   Object.defineProperty(window, "advisorWorld", {
     value: {
       seed: WORLD_SEED,
+      ...(residenceLocalEvidence ? {publicSignEvidence:()=>publicSignScene?.evidence()??{rows:[],draws:0,triangles:0,bytes:0,uploads:0}}:{}),
       ...(residenceLocalEvidence ? {forestFungalEvidence:()=>({activation:forestFungalActivation,presented:themedScene?.fungalPresented()??[],sources:exteriorThemedSources.flatMap(s=>s.props.filter(p=>p.art.family==="fungal")),lights:themedScene?.evidence().fungalLightIds??[]})}:{}),
       ...(residenceLocalEvidence ? {marshDriftwoodEvidence:()=>({activation:marshNativeActivation,presented:themedScene?.marshPresented()??[],sources:exteriorThemedSources.flatMap(s=>s.props.filter(p=>p.marshReplacement).map(p=>({id:p.id,x:p.x,z:p.z,receipt:p.marshReplacement,stock:p.art})))})}:{}),
       ...(residenceLocalEvidence ? {marketDressingEvidence:()=>({owners:exteriorThemedSources.length,graphics:themedScene?.evidence()}),themedDressingEvidence:()=>({owners:[...residenceSourceRoster,...exteriorThemedSources].map(t=>t.id),graphics:themedScene?.evidence(),residenceBounce:bounceReceipt,residenceWindowContact:windowContactReceipt,enclosedContact:contactScene?.evidence()})}:{}),

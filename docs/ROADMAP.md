@@ -114,6 +114,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 - WP-S007-002-001 — Remove the dark circular terrain stamp around settlements at Town zoom ([#894](https://github.com/sgoxel/The_Advisor_Game/issues/894))
 
+#### [WP-S007-002-011 — Split hosted WebGL2 validation from EVPC-native WebGPU acceptance](https://github.com/sgoxel/The_Advisor_Game/issues/1452)
+
 ### Water & shore visuals
 
 #### [WP-S007-003-004 — Make water highlights flash with wave reflections in map and FPS](https://github.com/sgoxel/The_Advisor_Game/issues/1012)
@@ -369,6 +371,8 @@ Reopened daylight regression: actual Kerran Valebrook House room 2 at 07:45 face
 - Actual deferred shrine alternate reed readability: lower the original open bronze collar and reuse one six-facet strip budget for a third seated dry reed; same 144 triangles, native tagged plinth, group/identity/atlas and original recipe provenance. Visual verification pending.
 - V1 votive dish reed readability refinement: unchanged 144-triangle slot, bowl, atlas, native plinth and support; three wider, separated inert reeds for ordinary standing views. Visual verification pending.
 
+- Pending candidate: canonical woven market basket closes its grounded concave shell and replaces the segmented handle boxes with a continuous closed grip embedded in the rim. Same 276 triangles, exact .47×.40×.47 m envelope, native IDs, anchor, static profile and shared atlas; no added placement, batch or texture. Actual visual review remains pending.
+
 - Pending candidate: existing votive-incense-dish V1 only uses a low open ceramic shell, six raised bronze collar facets and three visibly protruding unlit dry sticks (144 instead of 276 triangles). Same native support, envelope, pose, atlas bands and grouping; V0 and the existing Rosefen alternate stay unchanged. Dunvale tagged flat plinth full-footprint and closed component contact tests passed; the 144-triangle ornate alternate still fits the exact saturated low cap without displacing a stock ID. Actual visual review remains pending.
 
 - Pending candidate: replace the existing V0 wooden trencher with a closed six-sided timber shell and 31mm open cavity (48 versus 60 triangles). Exact serving slot, atlas band, footprint, pose, dependent trestle-host selection, and other three established tabletop meshes remain unchanged. Four native Alderwick gallery placements on floors 1 and 3 pass complete hosted plank support; actual visual review remains pending.
@@ -501,6 +505,10 @@ Candidate: the actual Lake House night room had an enabled 2.41 m ceiling lamp a
 #### [WP-S010-005-074 — Add bounded window-directed furniture shadows indoors](https://github.com/sgoxel/The_Advisor_Game/issues/1442)
 
 Use only admitted near indoor furniture with actual floor support and current native room/SEED ownership. Subtle contact shadow under diffuse window light; actual directional shadow where a window admits the direct ray. Keep room and object state, collision, mobile limits and lighting intact. Exact owner screenshot and criteria in #1442.
+
+#### [WP-S010-005-075 — Seeded city wayfinding and public-building name signs](https://github.com/sgoxel/The_Advisor_Game/issues/1445)
+
+First slice: native public wall name plates; street-junction directions and open-market/awning-mounted signs require a distinct native route/support receipt. Global SEED names come from the existing canonical building identity.
 
 #### [WP-S010-005-077 — Improve themed interior material separation, directional light and contact shadow realism](https://github.com/sgoxel/The_Advisor_Game/issues/1451)
 

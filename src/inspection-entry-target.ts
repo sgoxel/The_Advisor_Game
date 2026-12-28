@@ -8,8 +8,8 @@ import {inspectionHalo,inspectionTile} from "./inspection-view.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as SCALE,wrapSourceX} from "./planet.ts";
 import type {LocalRenderFrame} from "./render-frame.ts";
-import {featuresFor,tileAt,tileForPosition,type Tile} from "./world.ts";
-import {KEEP_PILOT} from "./keep-native-plan.ts";
+import {featuresFor,tileAt,tileForPosition,WORLD_SEED,type Tile} from "./world.ts";
+import {KEEP_PILOT,genericKeepDoorProjection} from "./keep-native-plan.ts";
 import {certifiedChateauOwner,chateauDoorProjection} from "./chateau-native-plan.ts";
 
 type SourcePoint=Readonly<{x:number;z:number}>;
@@ -53,13 +53,13 @@ export function planInspectionEntry(focus:SourcePoint, features:readonly Shape[]
   const inside=footprints.filter(f=>contains(focus,f));
   if(inside.length===0)return {kind:"open",outside};
   if(inside.length!==1)return {kind:"unavailable"};
-  const site=inside[0], f=site.feature, barn=farmsteadPortalFrame(f);
-  if((f.kind!=="residence"&&!barn&&!watchhousePortalEligible(f)&&!forgePortalEligible(f)&&!butcherPortalEligible(f)&&!(f.kind==="keep"&&(f.code===KEEP_PILOT.id||certifiedChateauOwner(f.code)!==undefined)))||f.entranceX===undefined||f.entranceZ===undefined||
+  const site=inside[0], f=site.feature, barn=farmsteadPortalFrame(f),genericKeep=genericKeepDoorProjection(WORLD_SEED,f);
+  if((f.kind!=="residence"&&!barn&&!watchhousePortalEligible(f)&&!forgePortalEligible(f)&&!butcherPortalEligible(f)&&!(f.kind==="keep"&&(f.code===KEEP_PILOT.id||certifiedChateauOwner(f.code)!==undefined||genericKeep!==undefined)))||f.entranceX===undefined||f.entranceZ===undefined||
     !Number.isFinite(f.entranceX)||!Number.isFinite(f.entranceZ))return {kind:"unavailable"};
 
   // Admit only actual native residence or certified service portal coordinates;
   // unsupported service and guard-post vicinity markers must not create a guess.
-  const projected=certifiedChateauOwner(f.code)!==undefined?chateauDoorProjection(f):undefined;
+  const projected=certifiedChateauOwner(f.code)!==undefined?chateauDoorProjection(f):genericKeep;
   if(certifiedChateauOwner(f.code)!==undefined&&!projected)return {kind:"unavailable"};
   const portalSite=barn?{...site,widthM:2*barn.halfWidthM,depthM:2*barn.halfDepthM,yaw:site.yaw+barn.wallYaw}:site;
   const door=projected?{x:projected.x,z:projected.z}:{x:f.entranceX,z:f.entranceZ}, local=metricPoint(door,portalSite);
