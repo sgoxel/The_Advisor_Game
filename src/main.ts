@@ -9034,7 +9034,9 @@ async function start() {
             backend: device.deviceType,
             deviceClass: streamingBudget.deviceClass,
             budget: { ...streamingBudget },
-            // CPU update excludes GPU/browser paint; frame interval is scheduling cadence.
+            // Actual engine updates, read only when evidence is requested.
+            appFrame: app.frame,
+            // CPU update excludes GPU/browser paint; frameIntervalMs uses clamped simulation dt.
             cpuUpdateMs: cpuUpdateSamples.summary(),
             frameIntervalMs: frameIntervalSamples.summary(),
             cpuFrameMs: cpuFrameSamples.summary(),

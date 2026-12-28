@@ -561,6 +561,30 @@ def write_records(out: str, records: list[dict[str, Any]]) -> None:
     (Path(out) / "capture.json").write_text(json.dumps(records, indent=2) + "\n")
 
 
+def settle_sample(state: dict[str, Any], previous: tuple[int, float, float] | None,
+                  started: float, now: float) -> tuple[int, float, float] | None:
+    """Record actual engine update cadence at the existing host poll only.
+    Clamped simulation FPS cannot establish wall-clock scheduler throughput.
+    Keep a single last valid sample; never invent frames across a page reset."""
+    frame, browser_ms = state.get("appFrame"), state.get("browserWallMs")
+    state["hostElapsedMs"] = round((now - started) * 1000, 1)
+    if type(frame) is not int or not isinstance(browser_ms, (int, float)):
+        return None
+    state["appFrameDelta"] = None
+    state["browserWallDeltaMs"] = None
+    state["hostWallDeltaMs"] = None
+    state["actualUpdateHz"] = None
+    if previous is not None:
+        old_frame, old_browser_ms, old_host = previous
+        if frame >= old_frame and browser_ms > old_browser_ms and now > old_host:
+            delta = frame - old_frame
+            browser_gap = browser_ms - old_browser_ms
+            state.update(appFrameDelta=delta, browserWallDeltaMs=round(browser_gap, 1),
+                         hostWallDeltaMs=round((now - old_host) * 1000, 1),
+                         actualUpdateHz=round(delta * 1000 / browser_gap, 3))
+    return frame, browser_ms, now
+
+
 class Session:
     """One page load of one scenario in one profile."""
 
@@ -577,7 +601,9 @@ class Session:
         page.on("pageerror", lambda error: self.page_errors.append(str(error)))
 
     def settle(self, ready_only: bool = False) -> None:
-        deadline = time.monotonic() + self.args.timeout
+        started = time.monotonic()
+        deadline = started + self.args.timeout
+        previous_sample = None
         while time.monotonic() < deadline:
             try:
                 result = self.page.wait_for_function(READY_JS if ready_only else SETTLED_JS, polling=250, timeout=min(5000, max(1, (deadline-time.monotonic())*1000))).json_value()
@@ -588,7 +614,19 @@ class Session:
                 break
             except PlaywrightTimeoutError:
                 try:
-                    state = self.page.wait_for_function("""() => {const s=window.advisorWorld?.state; return s ? {ready:s.ready,settled:s.settled,pending:s.pending,active:s.active,cached:s.cached,coverage:s.coverage?.complete,workers:s.coverage?.readyWorkers,busy:s.coverage?.busyWorkers,fps:s.fps,residents:s.simulation,error:s.error} : {loading:true};}""", timeout=3000).json_value()
+                    state = self.page.wait_for_function("""() => {
+                        const s=window.advisorWorld?.state, p=s?.performance;
+                        return s ? {ready:s.ready,settled:s.settled,pending:s.pending,active:s.active,cached:s.cached,
+                            coverage:s.coverage?.complete,workers:s.coverage?.readyWorkers,busy:s.coverage?.busyWorkers,
+                            fps:s.fps,residents:s.simulation,error:s.error,
+                            appFrame:p?.appFrame,browserWallMs:performance.now(),wanted:p?.wantedCanonicalKeys?.length,
+                            readyUploads:p?.readyUploads,pendingGeneration:p?.pendingGeneration,
+                            generationReady:p?.generationReady,generationLimit:p?.budget?.generationReady,
+                            meshGroupUploads:p?.meshGroupUploads,uploadsThisFrame:p?.uploadsThisFrame,
+                            uploadLimit:p?.budget?.maxUploadsPerFrame,residentFactStatus:p?.residentFactStatus}
+                            : {loading:true};
+                    }""", timeout=3000).json_value()
+                    previous_sample = settle_sample(state, previous_sample, started, time.monotonic())
                     print("SETTLE " + json.dumps(state), flush=True)
                 except PlaywrightTimeoutError:
                     print("SETTLE main thread not responding", flush=True)

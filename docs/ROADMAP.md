@@ -110,6 +110,10 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 ### Terrain appearance
 
+#### [WP-S007-002-006 - Capture both Country profiles with a working WebGPU software renderer](https://github.com/sgoxel/The_Advisor_Game/issues/1057)
+
+- 2026-12-28 candidate: existing settle polls report actual engine-update delta, browser/host wall interval, terrain upload queue and resident dispatch status. Logging only; all renderer, readiness, capture and streaming budgets unchanged. No hosted revalidation claimed.
+
 #### [WP-S007-002-008 — Make the portrait forest zoom witness reproducible across the dawn boundary](https://github.com/sgoxel/The_Advisor_Game/issues/1077)
 
 - WP-S007-002-001 — Remove the dark circular terrain stamp around settlements at Town zoom ([#894](https://github.com/sgoxel/The_Advisor_Game/issues/894))
