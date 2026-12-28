@@ -9,16 +9,22 @@ import {KEEP_PILOT} from "./keep-native-plan.ts";
 import {certifiedChateauOwner} from "./chateau-native-plan.ts";
 import {residenceCirculationLightRooms,residenceDressingRooms} from "./residence-dressing-stream.ts";
 import type {ThemedWorldProp} from "./themed-world-scene.ts";
+import type {ResidenceInteriorSource} from "./residence-interior-source.ts";
 type Packet=NonNullable<ReturnType<typeof buildResidenceTileShell>>;
 type V=readonly [number,number,number];
 export type RoomBounce=Readonly<{origin:V;across:V;inward:V;half:V;gain:V}>;
 /** One current room and one already rendered, enabled lantern; no room mesh,
  * extra light, texture, shadow pass or distant preview generation is added. */
-export function roomBounce(draw:Readonly<{plan:Packet["shell"];placement:Packet["placement"]}>,home:string,lamp:ThemedWorldProp|undefined,frame:LocalRenderFrame):RoomBounce|undefined{
+export function roomBounce(draw:Readonly<{plan:Packet["shell"];placement:Packet["placement"]}>,home:string,lamp:ThemedWorldProp|undefined,frame:LocalRenderFrame,native?:Readonly<{packet:Packet;source:ResidenceInteriorSource}>):RoomBounce|undefined{
  if(!lamp?.residenceLight||lamp.residenceLight.enabled===false)return;
  const key=lamp.residenceLight.roomKey,packet={shell:draw.plan};
  const room=(key.includes("/CIRCULATION-LIGHT/")?residenceCirculationLightRooms(packet,home):residenceDressingRooms(packet,home)).find(r=>r.key===key);
- const keep=home===KEEP_PILOT.id&&draw.plan.storeys===3||certifiedChateauOwner(home)?.storeys===draw.plan.storeys&&draw.plan.storeys>=4&&draw.plan.storeys<=5&&draw.plan.fortificationRoomPlans?.length===draw.plan.storeys;
+ // Generic keeps now use the same bounded reflection as the legacy keep,
+ // but only from the currently installed native keep packet and source receipt.
+ let portalOwner:unknown;try{portalOwner=JSON.parse(draw.plan.portalKey)[1];}catch{}
+ const nativeKeep=!!(native&&native.packet.shell===draw.plan&&native.packet.placement===draw.placement&&native.packet.portalKey===draw.plan.portalKey&&portalOwner===home&&
+  native.source.keepInteriorPilot&&native.source.interiorId===home&&!native.source.ownerId&&native.source.authoredStoreys===3&&native.source.authoredWallHeightM===10&&native.source.hasWindowOpenings&&native.source.closedLeafDetailRange&&draw.plan.storeys===3);
+ const keep=nativeKeep||home===KEEP_PILOT.id&&draw.plan.storeys===3||certifiedChateauOwner(home)?.storeys===draw.plan.storeys&&draw.plan.storeys>=4&&draw.plan.storeys<=5&&draw.plan.fortificationRoomPlans?.length===draw.plan.storeys;
  if(!room||!(lamp.id===room.key+"/ceiling-lantern-v1"||keep&&lamp.id.startsWith(room.key+"/ceiling-lantern-v1/")&&/\/[0-3]$/.test(lamp.id)))return;
  const [l,n,r,f]=room.rect,upper=draw.plan.floors[room.storey+1],roof=upper?upper.yM-draw.plan.slabThicknessM:draw.plan.ceiling.yM;
  const a=(l+r)/2,b=(n+f)/2,y=(roof+room.floorYM)/2;

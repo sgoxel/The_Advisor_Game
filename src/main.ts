@@ -7192,7 +7192,9 @@ async function start() {
     const key=lamp&&house?house.serial+":"+lamp.id+":"+renderFrame.stats.rebases:"";
     if(key!==bounceKey&&homeInteriorSurfaceMaterial){
       bounceKey=key;
-      const fill=house&&lamp?roomBounce(house,house.id,lamp,renderFrame):undefined;
+      const nativeOwner=house&&tileCache.get(house.key),packet=house?.homeResidentPacket;
+      const nativeSource=house&&nativeOwner?.entity.enabled&&nativeOwner.serial===house.serial&&nativeOwner.workerSeed===WORLD_SEED?nativeOwner.residenceInteriorSources?.find(s=>s.interiorId===house.id&&s.keepInteriorPilot):undefined;
+      const fill=house&&lamp?roomBounce(house,house.id,lamp,renderFrame,packet&&nativeSource&&packet.tileKey===house.key?{packet,source:nativeSource}:undefined):undefined;
       bounceReceipt=fill&&house&&lamp?.residenceLight?{id:lamp.id,roomKey:lamp.residenceLight.roomKey,owner:house.id}:undefined;
       applyResidenceBounce(homeInteriorSurfaceMaterial,fill);
       propRoomBounce=fill;
