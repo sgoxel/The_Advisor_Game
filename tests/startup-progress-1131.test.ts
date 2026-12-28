@@ -214,8 +214,14 @@ test("first paint, bootstrap and early main all use the same nominal 105s displa
  assert.equal(defaultStartupTimeText(0),"0s / ~105s default estimate");
  assert.equal(defaultStartupTimeText(104999),"104s / ~105s default estimate");
  assert.equal(defaultStartupTimeText(105000),"105s / ~105s default estimate · taking longer");
- assert(html.includes('>'+defaultStartupTimeText(0)+'</p>'));
- assert(bootstrap.includes('paintStartupDisplay(document,nominalStartupProgress(performance.now()-startupAt))'));
+ assert(html.includes('>~105s default estimate</p>'));
+ assert.match(html,/id="loading-percent">Preparing world/);
+ assert.match(html,/data-progress-kind="preparing"[^>]*id="loading-bar"/);
+ assert.match(html,/#loading #loading-bar\[data-progress-kind="preparing"\] \{ visibility: hidden; \}/);
+ assert(!bootstrap.includes('paintStartupDisplay('),'initial synchronous preparation must not show fake numeric zero');
+ assert(bootstrap.includes('performance.mark(STARTUP_TIMING_MARK)'),'preparation is included in actual startup elapsed time');
+ const first=new StartupDisplayTimeline().update(nominalStartupProgress(7400));
+ assert.equal(first.percent,7);assert(Math.abs(first.fraction-7400/105000)<1e-9);
  assert.match(bootstrap,/const hydration=hydrateSettlementFoundation\(\);\s*await yieldStartupPaint\(document\);\s*const restored = await hydration/);
  assert(main.includes('paintStartupDisplay(document,nominalStartupProgress(performance.now()-startupWorkStartedAt))'));
  assert(main.includes('paintStartupDisplay(document,p)'));

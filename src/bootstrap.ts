@@ -21,7 +21,7 @@ import {
   type SettlementFoundationPayload,
 } from "./foundation-cache.ts";
 import {STARTUP_TIMING_MARK,observeStartupVisibility} from "./startup-progress.ts";
-import {paintStartupDisplay,nominalStartupProgress,yieldStartupPaint} from "./startup-display-motion.ts";
+import {yieldStartupPaint} from "./startup-display-motion.ts";
 import { COARSE_GEOGRAPHY_VERSION, DEFAULT_WORLD_SEED, WORLD_SEED } from "./config.ts";
 import { campaignNeedsChoice, clearCampaign, readCampaign, resolveCampaign, saveNewCampaign } from "./campaign.ts";
 import {
@@ -256,16 +256,12 @@ async function start(): Promise<void> {
   // the real one on reload — fantasy time must never run backwards.
   resolveCampaign();
   // Measure real loading after the seed choice, never time spent in a dialog.
-  const startupAt=performance.now();
   performance.mark(STARTUP_TIMING_MARK);
   const stopStartupVisibility=observeStartupVisibility(document,performance);
   window.addEventListener("advisor:main-started",stopStartupVisibility,{once:true});
-  paintStartupDisplay(document,nominalStartupProgress(0));
-  const waitingClock=setInterval(()=>{
-    const overlay=document.getElementById("loading");
-    if(!overlay||overlay.hidden||document.documentElement.dataset.advisorMain==="started"){clearInterval(waitingClock);return;}
-    paintStartupDisplay(document,nominalStartupProgress(performance.now()-startupAt));
-  },200);
+  // The real initial synchronous world preparation is part of elapsed
+  // startup time. Keep its nonnumeric preparation screen until main can
+  // update the determinate bar; never leave a fake 0% visible during import.
   const hydration=hydrateSettlementFoundation();
   await yieldStartupPaint(document);
   const restored = await hydration;
