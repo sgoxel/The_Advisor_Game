@@ -252,7 +252,7 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S009-001-003 — Make startup progress reflect measured work](https://github.com/sgoxel/The_Advisor_Game/issues/1131)
 
-- When no reliable measured overall ETA is available, display a nominal 65-second estimate (owner-reported Galaxy A55 startup); measured comparable history and current rates retain priority, overdue estimates are labeled honestly, and genuine readiness and timeout remain unchanged.
+- When no reliable measured overall ETA is available, use the owner's nominal 105-second estimate. Show a distinct nonnumeric preparation stage during initial synchronous world import and count that time in the 105-second estimate. Start the determinate bar from actual elapsed at first main update. Lock the visible pacing denominator for the current load; phase and measured ETA changes cannot reset or jump its bar. At the expected duration, advance slowly through the overrun tail, reserve 100% for genuine readiness, and retain measured history internally. Browser verification pending.
 
 ### Readiness, audits & release verification
 
