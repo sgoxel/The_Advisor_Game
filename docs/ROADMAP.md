@@ -319,6 +319,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-005-011 — Show real residential windows from inside thick walls and admit daylight](https://github.com/sgoxel/The_Advisor_Game/issues/1194)
 
+Reopened daylight regression: actual Kerran Valebrook House room 2 at 07:45 faces away from the directional sun, but is missing diffuse window daylight. Dependent candidate retains the verified lamp material path, adds a bounded actual-room skylight term using at most two certified native panes and current daylight/sky tint, zero at night/underground/outside/no aperture. Existing sun/shadow pass, exterior material, geometry, groups, draw counts and atlases remain unchanged. Ordinary and certified upper-left window plans only; other native service/fortification aperture formats and outer facade wall diffuse treatment remain pending. Source/visual verification distinct: positive directional ray and shaded-room native geometry tests do not certify rendered shadow pixels; paired ordinary-control A/B still required.
+
 #### [WP-S010-005-012 — Make enclosed interiors visually legible: pilot in Moss Sunken Stair](https://github.com/sgoxel/The_Advisor_Game/issues/1198)
 
 #### [WP-S010-005-013 ΓÇö Roll out location-driven visual identity across the game world](https://github.com/sgoxel/The_Advisor_Game/issues/1200)

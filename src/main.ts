@@ -83,6 +83,7 @@ import {nativePoiRenderProp} from "./rosefen-original-art.ts";
 import {certifyReadOnlyResidenceLight,ordinaryResidenceLightOwner,readOnlyResidencePower,type ReadOnlyResidenceLightAppearance} from "./residence-light-appearance.ts";
 import {residenceRoomPendant} from "./residence-room-light.ts";
 import {createKeepFloorDressing} from "./keep-floor-dressing.ts";
+import {applyResidenceWindowSky,residenceWindowSky,type ResidenceWindowSky} from "./residence-window-skylight.ts";
 import {applyResidenceBounce,installResidenceBounce,roomBounce,type RoomBounce} from "./residence-room-bounce.ts";
 import {createResidenceDressingStream,createResidenceRoomLightSession,residenceDressingRooms,residenceCirculationLightRooms} from "./residence-dressing-stream.ts";
 import {createResidenceRoomLightDeltas} from "./residence-room-light-delta.ts";
@@ -6832,7 +6833,7 @@ async function start() {
     for(const mesh of fungalGroundMeshes)if(!next.has(mesh))applyFungalGround(mesh,EMPTY_FUNGAL_GROUND);
     fungalGroundMeshes=next;
   }
-  let bounceKey="",propRoomBounce:RoomBounce|undefined,bounceReceipt:{id:string;roomKey:string;owner:string}|undefined;
+  let bounceKey="",propRoomBounce:RoomBounce|undefined,windowSkyKey="",propWindowSky:ResidenceWindowSky|undefined,bounceReceipt:{id:string;roomKey:string;owner:string}|undefined;
   let residenceSourceRoster:readonly ThemedWorldSource[]=[];
   let caveThemedSerial=0;
   let cachedCaveThemed:{draw:CaveDraw;section:CavePacket["first"];id:string;source:ThemedWorldSource|undefined}|undefined;
@@ -7116,7 +7117,22 @@ async function start() {
       applyResidenceBounce(homeInteriorSurfaceMaterial,fill);
       propRoomBounce=fill;
     }
-    themedScene?.setResidencePropBounce(lamp?source:undefined,propRoomBounce);
+    // Real current opened home, current room and native emitted glass only.
+    // Independent of lamp power, with no exterior/world-material modification.
+    const open=residenceOpenDraw,viewer=inspection,tile=house&&tileCache.get(house.key);
+    const aperture=!underground&&house?.entity.enabled&&viewer&&projectionTransition<=.001&&open?.frame===viewer.frame&&open.id===house.id&&open.key===house.key&&open.serial===house.serial&&tile?.entity.enabled&&tile.serial===house.serial&&tile.workerSeed===WORLD_SEED&&tile.entity.findByName("residenceGlass")?.enabled?
+      tile.residenceInteriorSources?.find(s=>s.interiorId===house.id&&(s.hasWindowOpenings||s.hasUpperLeftWindowOpenings)):undefined;
+    const point=aperture&&viewer&&inspectionViewPoint(viewer.frame,viewer.pose),local=point&&house&&viewer?house.placement.fromWorld({...point,y:viewer.pose.feet.y}):undefined;
+    const room=local&&house?.dressingStream?.activeRoom(local,false);
+    const seconds=point?localSecondOfDay(simulation.tick,flatToLonLat(point.x,point.z).lon):0;
+    const light=displayedDaylight,q=(n:number)=>Math.round(n*32)/32;
+    const skyStrength=light&&!isNightSecond(seconds)?q(light.daylight):0,sky=light?light.sky.map(q) as [number,number,number]:[0,0,0] as const;
+    const skyKey=aperture&&house&&room&&skyStrength>0?house.serial+":"+room+":"+renderFrame.stats.rebases+":"+skyStrength+":"+sky.join(","):"";
+    if(skyKey!==windowSkyKey&&homeInteriorSurfaceMaterial){windowSkyKey=skyKey;
+      propWindowSky=skyKey&&house&&aperture?residenceWindowSky(house,aperture,room,renderFrame,skyStrength,sky,true):undefined;
+      applyResidenceWindowSky(homeInteriorSurfaceMaterial,propWindowSky);
+    }
+    themedScene?.setResidencePropBounce(lamp||propWindowSky?source:undefined,propRoomBounce,propWindowSky);
   }
 
   let billboardSelectionKey="", billboardTiles:readonly BillboardInput[]=[];

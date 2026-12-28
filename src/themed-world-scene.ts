@@ -9,6 +9,7 @@ import {createDeferredOrchardArt,orchardReadyCandidates} from "./orchard-art-loa
 import {isLuminousFungalCap,FUNGAL_CAP_EMISSION_GLSL,FUNGAL_CAP_EMISSION_WGSL,FUNGAL_OMNI_GAIN,CAVE_ROUTE_OMNI_GAIN} from "./fungal-light-tone.ts";
 import {EMPTY_FUNGAL_GROUND,type FungalGroundSource} from "./fungal-ground-light.ts";
 import * as pc from "playcanvas";
+import {applyResidenceWindowSky,windowSkyBatch,windowSkySource,type ResidenceWindowSky} from "./residence-window-skylight.ts";
 import {applyResidenceBounce,type RoomBounce} from "./residence-room-bounce.ts";
 import {installResidencePropBounce,residencePropBounceBatch,residencePropBounceSource} from "./residence-prop-bounce.ts";
 import {selectResidenceLight,type ResidenceLight} from "./residence-room-light.ts";
@@ -60,7 +61,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  let surface:ReturnType<typeof createMedievalPropSurface>|undefined;
  const mineMaterials=new Map<number,pc.StandardMaterial>();
  let luminousCapMaterial:pc.StandardMaterial|undefined;
- let residencePropMaterial:pc.StandardMaterial|undefined,propBounceSource:ThemedWorldSource|undefined,propBounceFill:RoomBounce|undefined;
+ let residencePropMaterial:pc.StandardMaterial|undefined,propBounceSource:ThemedWorldSource|undefined,propBounceFill:RoomBounce|undefined,propSkyFill:ResidenceWindowSky|undefined;
  let groupRevision=0,propBounceRevision=-1;
  let pendantMaterial:pc.StandardMaterial|undefined,pendantLight:pc.Entity|undefined,pendantId:string|undefined;
  const fungalLights:pc.Entity[]=[];let fungalLightIds:string[]=[],fungalCandidates:readonly CaveFungalWorldLight[]=[],routeCandidates:readonly MountedCaveRouteLight[]=[];
@@ -321,20 +322,23 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  }
  /** One shared clone only; use existing group/instance/draw count. Restore
   * stock material on every revoked authority and skip unchanged admission. */
- function setResidencePropBounce(source:ThemedWorldSource|undefined,b:RoomBounce|undefined){
+ function setResidencePropBounce(source:ThemedWorldSource|undefined,b:RoomBounce|undefined,sky:ResidenceWindowSky|undefined){
   const allowed=residencePropBounceSource(source,source&&sources.get(source.id),pendantId,!!(root.enabled&&pendantLight?.enabled&&pendantLight.light?.enabled),b);
-  const current=allowed?source:undefined,fill=allowed?b:undefined;
-  if(current===propBounceSource&&fill===propBounceFill&&propBounceRevision===groupRevision)return;
-  const changed=fill!==propBounceFill;
-  propBounceSource=current;propBounceFill=fill;propBounceRevision=groupRevision;
+  const dayAllowed=windowSkySource(source,source&&sources.get(source.id),sky);
+  const current=allowed||dayAllowed?source:undefined,fill=allowed?b:undefined,day=dayAllowed?sky:undefined;
+  if(current===propBounceSource&&fill===propBounceFill&&day===propSkyFill&&propBounceRevision===groupRevision)return;
+  const changed=fill!==propBounceFill,dayChanged=day!==propSkyFill;
+  propBounceSource=current;propBounceFill=fill;propSkyFill=day;propBounceRevision=groupRevision;
   if(!surface)return;
   const owned=new Set(current?.props);
   if(changed&&residencePropMaterial)applyResidenceBounce(residencePropMaterial,fill);
+  if(dayChanged&&residencePropMaterial)applyResidenceWindowSky(residencePropMaterial,day);
   for(const group of groups.values()){
-   const eligible=fill&&group.entity.enabled&&residencePropBounceBatch(group.rows.map(({row,point})=>({row,point:[point.x,point.y,point.z]})),owned,fill);
+   const rows=group.rows.map(({row,point})=>({row,point:[point.x,point.y,point.z] as const}));
+   const eligible=group.entity.enabled&&(fill&&residencePropBounceBatch(rows,owned,fill)||day&&windowSkyBatch(rows,owned,day));
    if(eligible){
     if(!residencePropMaterial){residencePropMaterial=surface.material.clone();residencePropMaterial.name="Shared residence reflected furnishings";
-     installResidencePropBounce(residencePropMaterial);applyResidenceBounce(residencePropMaterial,fill);residencePropMaterial.update();}
+     installResidencePropBounce(residencePropMaterial);applyResidenceBounce(residencePropMaterial,fill);applyResidenceWindowSky(residencePropMaterial,day);residencePropMaterial.update();}
     if(group.instance.material!==residencePropMaterial)group.instance.material=residencePropMaterial;
    }else if(residencePropMaterial&&group.instance.material===residencePropMaterial)group.instance.material=surface.material;
   }

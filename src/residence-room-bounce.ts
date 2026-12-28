@@ -1,4 +1,5 @@
 import * as pc from "playcanvas";
+import {applyResidenceWindowSky,residenceWindowSkyShader} from "./residence-window-skylight.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M} from "./planet.ts";
 import type {LocalRenderFrame} from "./render-frame.ts";
 import type {buildResidenceTileShell} from "./residence-tile-shell.ts";
@@ -40,8 +41,9 @@ export function roomBounceContains(b:RoomBounce,p:V){
  * The normal test prevents illuminating the other face of a partition/slab. */
 export function residenceBounceEmission(w:boolean){
  const v=w?"vec3f":"vec3",d=w?"let":"float",vd=w?"let":"vec3",u=w?"uniform.":"";
+ const sky=residenceWindowSkyShader(w,true);
  const declarations=["homeBounceOrigin","homeBounceAcross","homeBounceInward","homeBounceHalf","homeBounceGain"].map(n=>w?`uniform ${n}: vec3f;`:`uniform vec3 ${n};`).join("\n");
- return `${declarations}\n${w?"fn":"void"} getEmission(){
+ return `${declarations}\n${sky.declarations}\n${w?"fn":"void"} getEmission(){
   ${vd} q=vPositionW-${u}homeBounceOrigin;
   ${vd} local=${v}(dot(q,${u}homeBounceAcross),q.y*${M.toFixed(6)},dot(q,${u}homeBounceInward));
   ${vd} edge=${u}homeBounceHalf-abs(local);
@@ -49,11 +51,12 @@ export function residenceBounceEmission(w:boolean){
   ${d} toward=step(0.0,dot(dVertexNormalW,-q));
   ${d} shade=.70+.30*clamp(min(edge.x,edge.z)*.65,0.0,1.0);
   dEmission=dAlbedo*${u}homeBounceGain*inside*toward*shade;
+  if(${u}homeSkyGain.x>0.0){${sky.body}}
  }`;
 }
 export function installResidenceBounce(material:pc.StandardMaterial){
  for(const w of [false,true])material.getShaderChunks(w?pc.SHADERLANGUAGE_WGSL:pc.SHADERLANGUAGE_GLSL).set("emissivePS",residenceBounceEmission(w));
- applyResidenceBounce(material,undefined);
+ applyResidenceBounce(material,undefined);applyResidenceWindowSky(material,undefined);
 }
 export function applyResidenceBounce(material:pc.StandardMaterial,b:RoomBounce|undefined){
  const zero=[0,0,0];

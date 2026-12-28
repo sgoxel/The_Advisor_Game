@@ -1,0 +1,73 @@
+import type * as pc from "playcanvas";
+import {CANONICAL_METRES_PER_SOURCE_UNIT as M} from "./planet.ts";
+import type {LocalRenderFrame} from "./render-frame.ts";
+import type {ResidenceInteriorSource} from "./residence-interior-source.ts";
+import type {buildResidenceTileShell} from "./residence-tile-shell.ts";
+import {residenceDressingRooms,type ResidenceDressingStreamRoom} from "./residence-dressing-stream.ts";
+import {buildWindowWallFaces,residenceWindowPlan,stockUpperLeftResidenceWindowPlan,type ResidenceWindow} from "./residence-window-plan.ts";
+import type {ThemedWorldSource,ThemedWorldProp} from "./themed-world-scene.ts";
+type Packet=NonNullable<ReturnType<typeof buildResidenceTileShell>>;
+type V=readonly [number,number,number];type A=readonly [number,number,number,number];
+export type ResidenceWindowSky=Readonly<{owner:string;room:string;origin:V;across:V;inward:V;half:V;panes:readonly A[];ids:readonly string[];gain:V}>;
+const ZERO:V=[0,0,0],NONE:A=[0,0,0,0];
+export const WINDOW_SKY_MAX_APERTURES=2;
+/** Same exact native wall bands and pane dimensions as geometry.ts.
+ * Other aperture families need their own receipt, not a guessed opening. */
+export function nativeWindowSkyPanes(source:ResidenceInteriorSource,room:ResidenceDressingStreamRoom,roof:number,floorY:number){
+ if(!source.closedLeafDetailRange||![30,36].includes(source.closedLeafDetailRange[1]-source.closedLeafDetailRange[0])||source.keepInteriorPilot||source.chateauInteriorPilot||source.farmsteadInteriorPilot||source.watchhouseInteriorPilot||source.forgeInteriorPilot||source.butcherInteriorPilot||!room.key.startsWith(source.interiorId+"/FLOOR/"+room.storey+"/"))return [];
+ const {halfWidthM:w,halfDepthM:d,authoredWallHeightM:h,authoredStoreys:levels,openingWidthM:door,openingHeightM:doorH}=source;
+ if(h===undefined||levels===undefined)return [];
+ const plan=source.hasWindowOpenings&&levels===1?residenceWindowPlan(w*2,d*2,h,levels,door,doorH):source.hasUpperLeftWindowOpenings?stockUpperLeftResidenceWindowPlan(w*2,d*2,h,door,doorH):undefined;
+ if(!plan||!buildWindowWallFaces(plan,door,doorH))return [];
+ const [l,n,r,f]=room.rect,t=plan.thickness,dy=source.centreY-floorY;
+ const out:{id:string;side:ResidenceWindow["side"];center:V;area:number}[]=[];
+ for(const p of plan.windows){
+  const a=(p.left+p.right)*.5,y0=p.bottom+dy,y1=p.top+dy;
+  if(y0<room.floorYM+.02||y1>roof-.02)continue;
+  const x=p.side===0?a:p.side===1?w-t:p.side===2?-a:-w+t,z=p.side===0?t:p.side===1?d+a:p.side===2?2*d-t:d-a;
+  const half=(p.right-p.left)/2,sideFace=p.side%2===1;
+  const face=p.side===0?n:p.side===1?r:p.side===2?f:l,actual=sideFace?x:z;
+  if(Math.abs(face-actual)>.035&&!(p.side===0&&Math.abs(n)<.035))continue;
+  if(sideFace?(z-half<n+.015||z+half>f-.015):(x-half<l+.015||x+half>r-.015))continue;
+  const area=(p.right-p.left-.09)*(p.top-p.bottom-.09);if(!(area>.08))continue;
+  out.push({id:p.id,side:p.side,center:[x,(y0+y1)/2,z],area});
+ }
+ const cx=(l+r)*.5,cz=(n+f)*.5;
+ out.sort((a,b)=>Math.hypot(a.center[0]-cx,a.center[2]-cz)-Math.hypot(b.center[0]-cx,b.center[2]-cz)||a.id.localeCompare(b.id));
+ const first=out[0],second=first&&(out.find(p=>p.side!==first.side)??out[1]);return first?(second?[first,second]:[first]):[];
+}
+export function residenceWindowSky(draw:Readonly<{plan:Packet["shell"];placement:Packet["placement"];floorYM:number}>,source:ResidenceInteriorSource,roomKey:string|undefined,frame:LocalRenderFrame,daylight:number,sky:V,active:boolean):ResidenceWindowSky|undefined{
+ if(!active||!roomKey||!Number.isFinite(daylight)||daylight<=0||sky.some(v=>!Number.isFinite(v)||v<0||v>1))return;
+ const room=residenceDressingRooms({shell:draw.plan},source.interiorId).find(r=>r.key===roomKey);if(!room)return;
+ const [l,n,r,f]=room.rect,upper=draw.plan.floors[room.storey+1],roof=upper?upper.yM-draw.plan.slabThicknessM:draw.plan.ceiling.yM;
+ const panes=nativeWindowSkyPanes(source,room,roof,draw.floorYM);if(!panes.length)return;
+ const a=(l+r)/2,b=(n+f)/2,y=(roof+room.floorYM)/2,project=(x:number,z:number,h:number)=>{const q=draw.placement.toWorld(x,z,h);return frame.sourceToRender(q.x,q.z,q.y);};
+ const o=project(a,b,y),X=project(a+1,b,y),Z=project(a,b+1,y),ax=X.x-o.x,az=X.z-o.z,bx=Z.x-o.x,bz=Z.z-o.z,d=ax*bz-az*bx;
+ const half:V=[(r-l)/2,(roof-room.floorYM)/2,(f-n)/2];if(!Number.isFinite(d)||Math.abs(d)<1e-12||half.some(v=>!Number.isFinite(v)||v<=0||v>5))return;
+ const k=.48*Math.min(1,daylight); // Bounded diffuse sky proxy; never a direct beam.
+ return {owner:source.interiorId,room:room.key,origin:[o.x,o.y,o.z],across:[bz/d,0,-bx/d],inward:[-az/d,0,ax/d],half,
+  panes:panes.map(p=>[p.center[0]-a,p.center[1]-y,p.center[2]-b,p.area]),ids:panes.map(p=>p.id),gain:[sky[0]*k,sky[1]*k,sky[2]*k]};
+}
+const smooth=(x:number)=>{const t=Math.max(0,Math.min(1,x));return t*t*(3-2*t);};
+export function windowSkyWeight(b:ResidenceWindowSky,p:V,shell=false){
+ const q=p.map((v,i)=>v-b.origin[i]),dot=(v:V)=>v.reduce((s,x,i)=>s+x*q[i],0),local:V=[dot(b.across),q[1]*M,dot(b.inward)],edge=Math.min(...local.map((v,i)=>b.half[i]-Math.abs(v)));
+ const inside=shell?Number(edge>=-.018):smooth(edge/.14);return inside*Math.min(.65,b.panes.reduce((sum,p)=>sum+p[3]/(p[3]+.22*((local[0]-p[0])**2+(local[1]-p[1])**2+(local[2]-p[2])**2)+.01),0));
+}
+export function windowSkyBatch(rows:readonly {row:ThemedWorldProp;point:V}[],owned:ReadonlySet<ThemedWorldProp>,b:ResidenceWindowSky){return rows.length>0&&rows.every(({row})=>row.art.family==="residence"&&owned.has(row))&&rows.some(({point})=>windowSkyWeight(b,point)>0);}
+export function windowSkySource(source:ThemedWorldSource|undefined,current:ThemedWorldSource|undefined,b:ResidenceWindowSky|undefined){return !!(source&&source===current&&b&&source.id==="residence/"+b.owner&&source.residenceLightRoom===b.room&&Number.isSafeInteger(source.serial)&&source.serial>0);}
+export function residenceWindowSkyShader(w:boolean,shell:boolean){
+ const u=w?"uniform.":"",v=w?"vec3f":"vec3",d=w?"let":"float",vd=w?"let":"vec3";
+ const declarations=["homeSkyOrigin","homeSkyAcross","homeSkyInward","homeSkyHalf","homeSkyGain"].map(n=>w?`uniform ${n}: vec3f;`:`uniform vec3 ${n};`).concat(["homeSkyPane0","homeSkyPane1"].map(n=>w?`uniform ${n}: vec4f;`:`uniform vec4 ${n};`)).join("\n");
+ const body=`${vd} skyQ=vPositionW-${u}homeSkyOrigin;
+ ${vd} skyLocal=${v}(dot(skyQ,${u}homeSkyAcross),skyQ.y*${M.toFixed(6)},dot(skyQ,${u}homeSkyInward));
+ ${vd} skyEdge=${u}homeSkyHalf-abs(skyLocal);
+ ${d} skyInside=${shell?`step(-.018,min(skyEdge.x,min(skyEdge.y,skyEdge.z)))*step(0.0,dot(dVertexNormalW,-skyQ))`:`smoothstep(0.0,.14,min(skyEdge.x,min(skyEdge.y,skyEdge.z)))`};
+ ${vd} skyD0=skyLocal-${u}homeSkyPane0.xyz;
+ ${vd} skyD1=skyLocal-${u}homeSkyPane1.xyz;
+ ${d} skyWeight=min(.65,${u}homeSkyPane0.w/(${u}homeSkyPane0.w+.22*dot(skyD0,skyD0)+.01)+${u}homeSkyPane1.w/(${u}homeSkyPane1.w+.22*dot(skyD1,skyD1)+.01));
+ dEmission+=dAlbedo*${u}homeSkyGain*skyInside*skyWeight;`;
+ return {declarations,body};
+}
+export function applyResidenceWindowSky(material:pc.StandardMaterial,b:ResidenceWindowSky|undefined){
+ for(const [name,value] of [["Origin",b?.origin??ZERO],["Across",b?.across??ZERO],["Inward",b?.inward??ZERO],["Half",b?.half??ZERO],["Gain",b?.gain??ZERO],["Pane0",b?.panes[0]??NONE],["Pane1",b?.panes[1]??NONE]] as const)material.setParameter("homeSky"+name,[...value]);
+}
