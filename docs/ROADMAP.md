@@ -318,6 +318,7 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 #### [WP-S010-005-008 — Lead existing Sunken Stair entrances into large connected caves](https://github.com/sgoxel/The_Advisor_Game/issues/1013)
 
 #### [WP-S010-005-011 — Show real residential windows from inside thick walls and admit daylight](https://github.com/sgoxel/The_Advisor_Game/issues/1194)
+  - Follow-on source candidate: admitted native four/five-floor château rear chambers reuse the existing two-pane daylight profile from actual glass and projected room geometry. Greyfield and Ald native fixtures cover both chamber sides on ground/top floors. No gallery widening, caster change, new model, texture or light; actual ordinary visual verification pending.
 
 Reopened daylight regression: actual Kerran Valebrook House room 2 at 07:45 faces away from the directional sun, but is missing diffuse window daylight. Dependent candidate retains the verified lamp material path, adds a bounded actual-room skylight term using at most two certified native panes and current daylight/sky tint, zero at night/underground/outside/no aperture. Existing sun/shadow pass, exterior material, geometry, groups, draw counts and atlases remain unchanged. Ordinary and certified upper-left window plans only; other native service/fortification aperture formats and outer facade wall diffuse treatment remain pending. Source/visual verification distinct: positive directional ray and shaded-room native geometry tests do not certify rendered shadow pixels; paired ordinary-control A/B still required.
 

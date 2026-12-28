@@ -7127,9 +7127,10 @@ async function start() {
     const seconds=point?localSecondOfDay(simulation.tick,flatToLonLat(point.x,point.z).lon):0;
     const light=displayedDaylight,q=(n:number)=>Math.round(n*32)/32;
     const skyStrength=light&&!isNightSecond(seconds)?q(light.daylight):0,sky=light?light.sky.map(q) as [number,number,number]:[0,0,0] as const;
-    const skyKey=aperture&&house&&room&&skyStrength>0?house.serial+":"+room+":"+renderFrame.stats.rebases+":"+skyStrength+":"+sky.join(","):"";
+    const chateauGlassVisible=aperture?.chateauInteriorPilot?Boolean((tile?.entity.findByName("residenceGlass") as pc.Entity|undefined)?.render?.meshInstances.length):false;
+    const skyKey=aperture&&house&&room&&skyStrength>0&&(!aperture.chateauInteriorPilot||chateauGlassVisible)?house.serial+":"+room+":"+renderFrame.stats.rebases+":"+skyStrength+":"+sky.join(","):"";
     if(skyKey!==windowSkyKey&&homeInteriorSurfaceMaterial){windowSkyKey=skyKey;
-      propWindowSky=skyKey&&house&&aperture?residenceWindowSky(house,aperture,room,renderFrame,skyStrength,sky,true):undefined;
+      propWindowSky=skyKey&&house&&aperture?residenceWindowSky(house,aperture,room,renderFrame,skyStrength,sky,true,tile?{seed:WORLD_SEED,tile:tile.tile,serial:tile.serial,drawSerial:house.serial,glassVisible:chateauGlassVisible}:undefined):undefined;
       applyResidenceWindowSky(homeInteriorSurfaceMaterial,propWindowSky);
     }
     themedScene?.setResidencePropBounce(lamp||propWindowSky?source:undefined,propRoomBounce,propWindowSky);

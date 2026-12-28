@@ -5,6 +5,8 @@ import type {ResidenceInteriorSource} from "./residence-interior-source.ts";
 import type {buildResidenceTileShell} from "./residence-tile-shell.ts";
 import {residenceDressingRooms,type ResidenceDressingStreamRoom} from "./residence-dressing-stream.ts";
 import {buildWindowWallFaces,residenceWindowPlan,stockUpperLeftResidenceWindowPlan,type ResidenceWindow} from "./residence-window-plan.ts";
+import {planNativeChateau,nativeChateauSource,chateauRuntimeShell} from "./chateau-native-plan.ts";
+import {featuresFor,type Tile} from "./world.ts";
 import type {ThemedWorldSource,ThemedWorldProp} from "./themed-world-scene.ts";
 type Packet=NonNullable<ReturnType<typeof buildResidenceTileShell>>;
 type V=readonly [number,number,number];type A=readonly [number,number,number,number];
@@ -36,11 +38,45 @@ export function nativeWindowSkyPanes(source:ResidenceInteriorSource,room:Residen
  out.sort((a,b)=>Math.hypot(a.center[0]-cx,a.center[2]-cz)-Math.hypot(b.center[0]-cx,b.center[2]-cz)||a.id.localeCompare(b.id));
  const first=out[0],second=first&&(out.find(p=>p.side!==first.side)??out[1]);return first?(second?[first,second]:[first]):[];
 }
-export function residenceWindowSky(draw:Readonly<{plan:Packet["shell"];placement:Packet["placement"];floorYM:number}>,source:ResidenceInteriorSource,roomKey:string|undefined,frame:LocalRenderFrame,daylight:number,sky:V,active:boolean):ResidenceWindowSky|undefined{
+/** Current installed exterior proof supplied by the same draw/tile owner
+ * gate as ordinary homes. Only the actual 4/5-storey rear chambers fit the
+ * existing room extent; the gallery and other native families stay unchanged. */
+export type ChateauSkyOwner=Readonly<{seed:string;tile:Tile;serial:number;drawSerial:number;glassVisible:boolean}>;
+export function nativeChateauSkyPanes(draw:Readonly<{plan:Packet["shell"];floorYM:number}>,source:ResidenceInteriorSource,room:ResidenceDressingStreamRoom,roof:number,proof:ChateauSkyOwner|undefined){
+ if(!proof||!proof.glassVisible||!Number.isSafeInteger(proof.serial)||proof.serial<1||proof.serial!==proof.drawSerial||
+  !source.chateauInteriorPilot||!source.hasWindowOpenings||!source.closedLeafDetailRange||source.closedLeafDetailRange[1]-source.closedLeafDetailRange[0]!==30||
+  !draw.plan.fortificationRoomPlans||draw.plan.storeys!==source.authoredStoreys||![4,5].includes(draw.plan.storeys)||
+  ![0,1].some(i=>room.key===source.interiorId+"/FLOOR/"+room.storey+"/CHAMBER/"+i))return [];
+ const f=featuresFor(proof.tile).find(q=>q.code===source.interiorId),plan=f&&planNativeChateau(proof.seed,proof.tile,f),canonical=plan&&f&&nativeChateauSource(plan,f);
+ if(!plan||!canonical||Object.entries(canonical).some(([k,v])=>source[k as keyof ResidenceInteriorSource]!==v)||plan.storeys!==draw.plan.storeys)return [];
+ // Match the actually installed room and slabs, including the projected
+ // exterior-door shift, not an unshifted facade/world bounding box.
+ const shell=chateauRuntimeShell(plan,draw.plan.portalKey),expected=residenceDressingRooms({shell},source.interiorId).find(q=>q.key===room.key);
+ if(!expected||expected.storey!==room.storey||expected.floorYM!==room.floorYM||expected.rect.some((v,i)=>v!==room.rect[i])||
+  roof!==(shell.floors[room.storey+1]?.yM!==undefined?shell.floors[room.storey+1].yM-shell.slabThicknessM:shell.ceiling.yM))return [];
+ const [l,n,r,b]=room.rect,dy=source.centreY-draw.floorYM,t=plan.wallThicknessM,out:{id:string;side:number;center:V;area:number}[]=[];
+ // Glass boxes and windows have the same ordered native producer. Admit
+ // only panes entirely within this room's rear or exterior side wall.
+ if(plan.glass.length!==plan.windows.length)return [];
+ for(const [i,p] of plan.windows.entries()){
+  if(p.level!==room.storey||p.side===0)continue;
+  const g=plan.glass[i],x0=g[0]-plan.doorX,x1=g[3]-plan.doorX,z0=g[2],z1=g[5],y0=g[1]+dy,y1=g[4]+dy;
+  if(y0<room.floorYM+.02||y1>roof-.02)continue;
+  const x=(x0+x1)/2,z=(z0+z1)/2,side=p.side===1||p.side===3,face=p.side===1?r:p.side===3?l:b;
+  const outer=side?x:z,delta=p.side===3?face-outer:outer-face;
+  if(Math.abs(delta-(t*.5-.009))>.002)continue;
+  if(side?(z0<n+.015||z1>b-.015):(x0<l+.015||x1>r-.015))continue;
+  const area=((side?z1-z0:x1-x0)-.09)*(y1-y0-.09);
+  if(area<=.08)continue;
+  out.push({id:source.interiorId+"/FLOOR/"+p.level+"/PANE/"+i,side:p.side,center:[side?face:x,(y0+y1)/2,side?z:face],area});
+ }
+ return out.sort((a,b)=>a.side-b.side||a.id.localeCompare(b.id)).slice(0,WINDOW_SKY_MAX_APERTURES);
+}
+export function residenceWindowSky(draw:Readonly<{plan:Packet["shell"];placement:Packet["placement"];floorYM:number}>,source:ResidenceInteriorSource,roomKey:string|undefined,frame:LocalRenderFrame,daylight:number,sky:V,active:boolean,chateau?:ChateauSkyOwner):ResidenceWindowSky|undefined{
  if(!active||!roomKey||!Number.isFinite(daylight)||daylight<=0||sky.some(v=>!Number.isFinite(v)||v<0||v>1))return;
  const room=residenceDressingRooms({shell:draw.plan},source.interiorId).find(r=>r.key===roomKey);if(!room)return;
  const [l,n,r,f]=room.rect,upper=draw.plan.floors[room.storey+1],roof=upper?upper.yM-draw.plan.slabThicknessM:draw.plan.ceiling.yM;
- const panes=nativeWindowSkyPanes(source,room,roof,draw.floorYM);if(!panes.length)return;
+ const panes=source.chateauInteriorPilot?nativeChateauSkyPanes(draw,source,room,roof,chateau):nativeWindowSkyPanes(source,room,roof,draw.floorYM);if(!panes.length)return;
  const a=(l+r)/2,b=(n+f)/2,y=(roof+room.floorYM)/2,project=(x:number,z:number,h:number)=>{const q=draw.placement.toWorld(x,z,h);return frame.sourceToRender(q.x,q.z,q.y);};
  const o=project(a,b,y),X=project(a+1,b,y),Z=project(a,b+1,y),ax=X.x-o.x,az=X.z-o.z,bx=Z.x-o.x,bz=Z.z-o.z,d=ax*bz-az*bx;
  const half:V=[(r-l)/2,(roof-room.floorYM)/2,(f-n)/2];if(!Number.isFinite(d)||Math.abs(d)<1e-12||half.some(v=>!Number.isFinite(v)||v<=0||v>5))return;
