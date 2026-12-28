@@ -78,20 +78,27 @@ if(isMainThread){
  assert.equal(selected.selected.length,3);assert.equal(selected.limits,THEMED_PROP_BUDGETS.low);assert(selected.submittedTriangles<=720);assert(selected.groups<=3);
  assert(!decor.visual.residenceLightRoom&&decor.visual.props.every(v=>!v.residenceLight),"no light or residence/guest state");
  const [l,n,r,end]=p.shell.floors[0].panels[0];assert(Math.abs(r-l-16.4)<1e-8&&n===0&&end===18.7&&p.shell.roomPlan?.rooms[0].purpose==="shared-living");
- const {planInnCommonPresentation}=await import("../src/inn-common-pendants.ts"),{selectResidenceLight}=await import("../src/residence-room-light.ts");
+ const {planInnCommonPresentation}=await import("../src/inn-common-pendants.ts"),{selectResidenceLight,residenceRoomPendant}=await import("../src/residence-room-light.ts");
  const presentation=planInnCommonPresentation(tile,p,source,stamp,stamp,grant);assert(presentation);assert.equal(presentation.mounts.length,4);
  assert(!("setRoomLight" in presentation)&&!("lightSwitches" in presentation),"no residential controls or state");
  assert(!planInnCommonPresentation(tile,p,source,stamp,{...stamp,serial:2},grant));assert(!planInnCommonPresentation(tile,p,source,stamp,stamp,{...grant,actor:grant.actor+"/wrong"}));
  const current={installed:stamp,opened:stamp,authorized:true},roof=p.shell.floors[1].yM-p.shell.slabThicknessM;
- const mountPoints=presentation.mounts.map(m=>{
+ const table=decor.decor.find(v=>v.recipe.key==="trestle-table");assert(table&&table.yawRad===0);
+ const mountPoints=presentation.mounts.map((m,i)=>{
    const [a,b,c,e]=m.rect,at=p.placement.fromWorld(m.lamp),x=at.acrossM,z=at.inwardM;
-   assert(Math.abs(x-(a+c)/2)<.001&&Math.abs(z-(b+e)/2)<.001&&Math.abs(at.aboveFloorM+.16-roof)<.001);
+   const [wantX,wantZ]=i===2?[table.centerM[0],table.centerM[2]]:[(a+c)/2,(b+e)/2];
+   assert(Math.abs(x-wantX)<.001&&Math.abs(z-wantZ)<.001&&Math.abs(at.aboveFloorM+.16-roof)<.001);
+   const light=m.lamp.residenceLight!;assert.equal(light.rangeM,3);
+   const clear=Math.min(x-a,c-x,z-b,e-z)-.12;
+   assert(light.rangeM*Math.sin(light.outerConeDeg*Math.PI/180)<=clear+1e-8,"bounded horizontal reach even below floor");
+   const previous=residenceRoomPendant(p,tile,{key:m.key,storey:0,rect:m.rect,floorYM:0},source.interiorId)!;
+   assert.equal(light.intensity,previous.residenceLight!.intensity);assert.deepEqual(light.color,previous.residenceLight!.color);
    const [sl,sn,sr,sf]=p.shell.stairs[0].opening;assert(x+.14<sl||x-.14>sr||z+.14<sn||z-.14>sf);
    for(const dx of [-.14,0,.14])for(const dz of [-.14,0,.14]){assert(residenceActualPlane(p,decorFrame,x+dx,z+dz,0,true));assert(residenceActualPlane(p,decorFrame,x+dx,z+dz,roof,false));}
    return {acrossM:x,inwardM:z,aboveFloorM:0,grounded:true};
  });
  const [sl,sn,sr,sf]=p.shell.stairs[0].opening;assert(!residenceActualPlane(p,decorFrame,(sl+sr)/2,(sn+sf)/2,roof,false));
- const spacing=[[0,1],[0,2],[1,3],[2,3]].map(([i,j])=>Math.hypot(mountPoints[i].acrossM-mountPoints[j].acrossM,mountPoints[i].inwardM-mountPoints[j].inwardM));assert(spacing.every(d=>d<=10));
+ const spacing=[[0,1],[0,2],[1,3],[2,3]].map(([i,j])=>Math.hypot(mountPoints[i].acrossM-mountPoints[j].acrossM,mountPoints[i].inwardM-mountPoints[j].inwardM));assert(spacing.every(d=>d<10));
  const firstVisual=presentation.sourceAt(mountPoints[0],current);assert(firstVisual&&firstVisual.props.length===7);
  const allActive=new Set(firstVisual.props.map(v=>v.id));
  for(const [i,q] of mountPoints.entries()){
@@ -105,6 +112,31 @@ if(isMainThread){
  for(const bad of [{...current,authorized:false},{...current,opened:{...stamp,serial:2}},{...current,installed:{...stamp,seed:"wrong"}},{...current,opened:{...stamp,interiorId:f.code+"/wrong"}}])assert(!presentation.sourceAt(mountPoints[0],bad));
  for(const bad of [{...mountPoints[0],grounded:false},{...mountPoints[0],aboveFloorM:p.shell.floors[1].yM},{...mountPoints[0],inwardM:0},{...mountPoints[0],acrossM:r+.1},{...mountPoints[0],inwardM:NaN}])assert(!presentation.sourceAt(bad,current));
  const {themedArtGeometry,themedArtId}=await import("../src/themed-art-geometry.ts");
+ // Match the actual renderer: emitter at model Y-.12, shared ENU metric,
+ // pinned linear falloff and inner cone .82 of outer. Probe the real upward
+ // table plank triangle vertices/centroids, not the gap at its centre.
+ const factor=(lamp:typeof presentation.mounts[number]["lamp"],x:number,z:number,y:number)=>{
+   const world=p.placement.toWorld(x,z,y),q=decorFrame.sourceToRender(world.x,world.z,world.y),o=decorFrame.sourceToRender(lamp.x,lamp.z,lamp.y-.12),light=lamp.residenceLight!;
+   const dx=(q.x-o.x)*M,dy=(o.y-q.y)*M,dz=(q.z-o.z)*M,d=Math.hypot(dx,dy,dz),angle=Math.atan2(Math.hypot(dx,dz),dy)*180/Math.PI;
+   const radial=Math.max(0,1-d/light.rangeM),outer=Math.cos(light.outerConeDeg*Math.PI/180),inner=Math.cos(light.outerConeDeg*.82*Math.PI/180),u=Math.max(0,Math.min(1,(Math.cos(angle*Math.PI/180)-outer)/(inner-outer)));
+   return {radial,spot:u*u*(3-2*u),angle,d};
+ };
+ const floorFactors=mountPoints.map((q,i)=>factor(presentation.mounts[i].lamp,q.acrossM,q.inwardM,decor.lift));
+ assert(floorFactors.every(v=>v.radial>.26&&v.spot>.999),"native directly-under-lamp visible floor receives nontrivial radial light");
+ const tableArt=themedArtGeometry(table.prop.art);assert(tableArt);
+ const tableLamp=presentation.mounts[2].lamp,oldLamp=residenceRoomPendant(p,tile,{key:presentation.mounts[2].key,storey:0,rect:presentation.mounts[2].rect,floorYM:0},source.interiorId)!;
+ const tabletopFactors:ReturnType<typeof factor>[]=[];
+ for(let i=0;i<tableArt.positions.length;i+=9){
+   if(![0,3,6].every(j=>Math.abs(tableArt.positions[i+j+1]-.5)<1e-8&&tableArt.normals[i+j+1]>.99))continue;
+   const points=[0,3,6].map(j=>[tableArt.positions[i+j],tableArt.positions[i+j+1],tableArt.positions[i+j+2]]);
+   points.push([0,1,2].map(k=>points.reduce((v,q)=>v+q[k],0)/3));
+   for(const q of points){
+     const x=table.centerM[0]+q[0]*tableArt.sizeM[0],y=table.centerM[1]+q[1]*tableArt.sizeM[1]+decor.lift,z=table.centerM[2]+q[2]*tableArt.sizeM[2];
+     const previous=factor(oldLamp,x,z,y),next=factor(tableLamp,x,z,y);assert.equal(previous.radial,0,"prior native tabletop beyond old radius");assert(next.radial>.45&&next.spot>.999,"actual top plank lies within useful native spot");tabletopFactors.push(next);
+   }
+ }
+ assert.equal(tabletopFactors.length,32,"all eight actual upward plank triangles and centroids");
+
  const actualArt=firstVisual.props.map(v=>{const art=themedArtGeometry(v.art);assert(art);return {id:v.id,group:themedArtId(v.art),distanceM:8,triangles:art.triangles};});
  const combined=selectThemedRenderProps(actualArt,"low");assert.equal(combined.selected.length,7);assert.equal(combined.limits,THEMED_PROP_BUDGETS.low);assert(combined.submittedTriangles<=1152);assert(combined.groups<=5);
 
@@ -126,11 +158,11 @@ if(isMainThread){
  const stair=p.shell.stairs[0],a=(stair.opening[0]+stair.opening[2])/2,top=p.shell.floors[1].yM;
  const landing=()=>{const gap=move(a,.60);assert(gap<.095&&pose.grounded&&(Math.abs(local().aboveFloorM)<.08||Math.abs(local().aboveFloorM-stair.riseM)<.08),JSON.stringify({gap,actual:local()}));};
  landing();walk(a,stair.endZM+.6,top);walk(0,stair.endZM+.6,top);walk(0,8,top);assert(!presentation.sourceAt({...local(),grounded:pose.grounded},current));walk(0,stair.endZM+.6,top);walk(a,stair.endZM+.6,top);landing();walk(0,.60,0);walk(0,1.6,0);walk(0,-1.2,0);
- open=false;angle=0;active=undefined;assert(move(0,1.3,150)>.7);
+ open=false;angle=0;active=undefined;assert(move(0,1.3,150)>.7);assert(!presentation.sourceAt({...local(),grounded:pose.grounded},{...current,authorized:false}));
  // Same stock roof/chimney/sign/terrace survives the exact front opening.
  const native=buildPropForTest(f,2),far=buildPropForTest(f,16),stock=buildPropForTest(denied,2),oldClose=buildPropForTest({...f,ownerId:undefined},2);
  const bytes=(g:import("../src/geometry-core.ts").Geometry,start:number,end:number)=>[...g.indices.slice(start,end)].flatMap(k=>[...g.positions.slice(k*3,k*3+3),...g.colors.slice(k*4,k*4+4)]);
  assert.deepEqual(bytes(native.structures,native.structures.indices.length-66,native.structures.indices.length-6),bytes(far.structures,30,90),"roof and chimney untouched before native sill");
  assert.deepEqual(native.closeDetail,oldClose.closeDetail,"entire stock terrace unchanged");assert.deepEqual(bytes(native.detail,0,60),bytes(oldClose.detail,0,60),"stock hanging sign unchanged");assert(stock.structures.indices.length>=90&&stock.detail.indices.length>0);
- parentPort!.postMessage({sample,owner:f.code,role:identity?.role,tile:tile.key,tiles:indices.size,opening:f.serviceEntrance,leaf:leaf.indices.length,remainder:split.remainder.length,storeys:p.shell.storeys,pendants:{centers:mountPoints,spacing,roof,range:presentation.mounts[0].lamp.residenceLight?.rangeM,actualCombinedTriangles:combined.submittedTriangles,groups:combined.groups},decor:{rows:decor.decor.map(v=>({id:v.id,art:v.recipe.key,bounds:v.bounds})),lift:decor.lift,mobileTriangles:selected.submittedTriangles,groups:selected.groups},returned:local()});
+ parentPort!.postMessage({sample,owner:f.code,role:identity?.role,tile:tile.key,tiles:indices.size,opening:f.serviceEntrance,leaf:leaf.indices.length,remainder:split.remainder.length,storeys:p.shell.storeys,pendants:{centers:mountPoints,spacing,roof,range:presentation.mounts[0].lamp.residenceLight?.rangeM,actualCombinedTriangles:combined.submittedTriangles,groups:combined.groups},decor:{rows:decor.decor.map(v=>({id:v.id,art:v.recipe.key,bounds:v.bounds})),lift:decor.lift,mobileTriangles:selected.submittedTriangles,groups:selected.groups},returned:local(),illumination:{floorMinRadial:Math.min(...floorFactors.map(v=>v.radial)),tabletopMinRadial:Math.min(...tabletopFactors.map(v=>v.radial)),tabletopMinSpot:Math.min(...tabletopFactors.map(v=>v.spot)),samples:tabletopFactors.length,cone:tableLamp.residenceLight?.outerConeDeg}});
 }
