@@ -20,7 +20,8 @@ import {
   validateSettlementFoundation,
   type SettlementFoundationPayload,
 } from "./foundation-cache.ts";
-import {STARTUP_TIMING_MARK,observeStartupVisibility,defaultStartupTimeText} from "./startup-progress.ts";
+import {STARTUP_TIMING_MARK,observeStartupVisibility} from "./startup-progress.ts";
+import {paintStartupDisplay,nominalStartupProgress,yieldStartupPaint} from "./startup-display-motion.ts";
 import { COARSE_GEOGRAPHY_VERSION, DEFAULT_WORLD_SEED, WORLD_SEED } from "./config.ts";
 import { campaignNeedsChoice, clearCampaign, readCampaign, resolveCampaign, saveNewCampaign } from "./campaign.ts";
 import {
@@ -259,12 +260,15 @@ async function start(): Promise<void> {
   performance.mark(STARTUP_TIMING_MARK);
   const stopStartupVisibility=observeStartupVisibility(document,performance);
   window.addEventListener("advisor:main-started",stopStartupVisibility,{once:true});
+  paintStartupDisplay(document,nominalStartupProgress(0));
   const waitingClock=setInterval(()=>{
-    const overlay=document.getElementById("loading"),time=document.getElementById("loading-time");
+    const overlay=document.getElementById("loading");
     if(!overlay||overlay.hidden||document.documentElement.dataset.advisorMain==="started"){clearInterval(waitingClock);return;}
-    if(time)time.textContent=defaultStartupTimeText(performance.now()-startupAt);
-  },1000);
-  const restored = await hydrateSettlementFoundation();
+    paintStartupDisplay(document,nominalStartupProgress(performance.now()-startupAt));
+  },200);
+  const hydration=hydrateSettlementFoundation();
+  await yieldStartupPaint(document);
+  const restored = await hydration;
   provideHydratedSettlements(restored);
   if (restored) {
     (globalThis as Record<string, unknown>).__advisorFoundationHydrated = {

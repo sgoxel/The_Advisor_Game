@@ -38,7 +38,7 @@
         margin-top: 14px; width: min(320px, 70vw); height: 6px;
         background: #0f1a17; border-radius: 3px; overflow: hidden;
       }
-      #loading .load-fill { height: 100%; width: 0; background: #d9b874; }
+      #loading .load-fill { height: 100%; width: 100%; background: #d9b874; transform-origin: left center; transform: scaleX(0); will-change: transform; }
       /* Independent of every external asset, including the entry module. */
       .icon-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
       html[data-advisor-shell="pending"] body > :not(#loading):not(#error):not(#advisor-critical-recovery),
@@ -568,7 +568,7 @@
         <div class="load-fill" id="loading-fill"></div>
       </div>
       <div class="load-percent" id="loading-percent">Preparing…</div>
-      <p id="loading-time" aria-live="off">0s / ~65s default estimate</p>
+      <p id="loading-time" aria-live="off">0s / ~90s default estimate</p>
     </div>
     <div id="campaign-panel" class="campaign-panel" hidden></div>
     <div id="error" role="alert" hidden></div>

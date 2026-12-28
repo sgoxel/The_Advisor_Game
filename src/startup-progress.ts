@@ -6,7 +6,7 @@ export const STARTUP_HIDDEN_MARK="advisor-startup-hidden";
 export const STARTUP_HISTORY_KEY="advisor.startupTiming.v1";
 /** Nominal display-only estimate requested by the owner when no reliable
  * measured overall estimate is available. Never calibrate from this value. */
-export const DEFAULT_STARTUP_ESTIMATE_MS=65_000;
+export const DEFAULT_STARTUP_ESTIMATE_MS=90_000;
 /** A startup measurement subscriber only. It can mark an interrupted sample;
  * there is no network, recovery, reload or readiness action on visibility. */
 export function observeStartupVisibility(
@@ -150,20 +150,6 @@ export class StartupProgressTracker {
  }
  completedTiming(){return this.completeSample;}
 }
-/** Explicit phase work is not a prediction of the whole startup. The
- * phase bar can reset on a changed real roster; a completed phase does not
- * claim overall 100 before the actual playable gate. */
-export type StartupObservedWork=Readonly<{phase:StartupPhase;done:number;total:number;unit:string}>;
-export function startupDisplay(progress:StartupProgress,state:StartupState,work?:StartupObservedWork){
- if(progress.percent!==null)return {kind:"overall" as const,percent:progress.percent,label:`Loading ${progress.percent}%`,ariaLabel:progress.percent===100?"Startup complete":"Estimated overall startup progress"};
- const checks=gates.filter(k=>state[k]).length;
- const phaseLabel=progress.phase==="terrain"?"Terrain":progress.phase==="detail"?"Detail":progress.phase==="residents"?"Resident facts":"Startup";
- if(work&&work.phase===progress.phase&&Number.isSafeInteger(work.done)&&Number.isSafeInteger(work.total)&&work.done>0&&work.done<work.total){
-  const percent=Math.min(99,Math.floor(100*work.done/work.total));
-  return {kind:"phase" as const,percent,label:`${phaseLabel} work ${percent}% - ${checks}/5 readiness checks`,ariaLabel:`${phaseLabel} phase progress only`};
- }
- return {kind:"checks" as const,percent:null,label:`${checks}/5 readiness checks`,ariaLabel:"Startup preparation; overall percent unavailable"};
-}
 /** Preserve an honest distinction between a nominal ETA and measured work. */
 export function defaultStartupTimeText(elapsedMs:number){
  const elapsed=Math.floor(Math.max(0,elapsedMs)/1000);
@@ -172,7 +158,7 @@ export function defaultStartupTimeText(elapsedMs:number){
 export function startupTimeText(p:StartupProgress){
  const elapsed=Math.floor(p.elapsedMs/1000);
  if(p.estimatedTotalMs!==null)return p.percent===100?`${elapsed}s elapsed`:`${elapsed}s / ~${Math.ceil(p.estimatedTotalMs/1000)}s total${p.estimateBasis==="alternate-cache"?" - other cache, rough estimate":""}`;
- const fallback=p.overrun?`${elapsed}s elapsed · taking longer than estimate`:defaultStartupTimeText(p.elapsedMs);
+ const fallback=p.overrun?`${elapsed}s elapsed · taking longer than measured estimate · ~${DEFAULT_STARTUP_ESTIMATE_MS/1000}s default estimate`:defaultStartupTimeText(p.elapsedMs);
  if(p.phaseRemainingMs!==undefined)return `${fallback} · ${p.phase==="terrain"?"terrain":"detail"} ~${Math.ceil(p.phaseRemainingMs/1000)}s remaining`;
  return fallback;
 }
