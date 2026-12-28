@@ -1,4 +1,5 @@
 import {CAVE_ENTRY_VERSION} from "./cave-mouth-approach.ts";
+import {enclosedBakedSurfaceEnergy} from "./enclosed-light-tone.ts";
 import {caveFloorAtDepth,type CaveInteriorPlan,type CaveRoom} from "./cave-room-plan.ts";
 import type {Geometry} from "./geometry-core.ts";
 import type {UndergroundDressingKeepout} from "./underground-themed-dressing.ts";
@@ -109,7 +110,7 @@ export function bakeKerranCaveTorches(base:Geometry,lamps:readonly KerranTorch[]
       const f=1-d/4.5,lambert=Math.max(0,(dx*nx+dy*ny+dz*nz)/d);
       glow=Math.max(glow,f*f*(.24+.76*lambert)*Math.min(1,(z-3.6)/.6));
     }
-    stone[k+3]=Math.round(138*glow);
+    stone[k+3]=Math.round(255*enclosedBakedSurfaceEnergy(138*glow/255));
   }
   function face(a:Point,b:Point,d:Point,color:Point,alpha:number){
     const u=b.map((v,i)=>v-a[i]),v=d.map((q,i)=>q-a[i]);

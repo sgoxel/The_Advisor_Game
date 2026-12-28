@@ -19,6 +19,7 @@ import {roomDoorCoordinates,roomDoorPoint,roomDoorPlayer,selectReachableRoomDoor
 import type {RoomPartition} from "./residence-room-plan.ts";
 import {ASH_DUNGEON_ID,ASH_DUNGEON_SECTION} from "./ash-dungeon-dressing.ts";
 import {undergroundEntranceEnd,pauseSurfacePresentation} from "./underground-surface-presentation.ts";
+import {enclosedAmbient,enclosedSunIntensity} from "./enclosed-light-tone.ts";
 import {prepareMineLookoutScope,mineLookoutNearHall,mineLookoutExterior,mineLookoutUniforms,type MineLookoutScope} from "./mine-portal-lookout.ts";
 import {installMossCaveMaterial,installNaturalCaveSurfaceMaterial,installKerranBakedCaveSurfaceMaterial,plainNaturalCaveSurface} from "./moss-cave-material.ts";
 import {mineSurfaceSeedPhase} from "./mine-surface-encoding.ts";
@@ -5417,6 +5418,11 @@ async function start() {
       sun.light!.intensity=light.sunIntensity;
       sun.setEulerAngles(light.sunPitch,light.sunYaw,0);
     }
+    // Past the connected entrance hall, the existing physical underground
+    // pause authority excludes outdoor presentation. Do not illuminate the
+    // windowless interior with an unshadowed local-time sun.
+    const deepEnclosed=Boolean(fpsFocus&&deepSurfacePaused);
+    sun.light!.intensity=enclosedSunIntensity(deepEnclosed,sun.light!.intensity);
     characterVisuals.setLighting(sun.up, light.terrainTint);
     worldMaterial?.setParameter("wsMetalEnabled",fpsFocus?1:0);
     foliageCardMaterial?.setParameter("wsMetalEnabled",fpsFocus?1:0);
@@ -5440,7 +5446,7 @@ async function start() {
     // Moving water ripples (presentation time, wrapped to keep shader precision).
     const rippleTime=(performance.now()/1000)%600;
     if(!deepSurfacePaused)for(const material of [worldMaterial,foliageCardMaterial,terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("sdTime",rippleTime);
-    app.scene.ambientLight.set(light.ambient[0] * exposure.floor,light.ambient[1] * exposure.floor,light.ambient[2] * exposure.floor);
+    app.scene.ambientLight.set(...enclosedAmbient(deepEnclosed,light.ambient,exposure.floor));
     flatBackdrop.set(...light.sky,1);
     daylightTintUniform.set([light.terrainTint[0] * exposure.floor,light.terrainTint[1] * exposure.floor,light.terrainTint[2] * exposure.floor]);
     for(const material of [terrainMaterial,forestTerrainMaterial,midForestTerrainMaterial,coarseTerrainMaterial]) material?.setParameter("surfaceDaylightTint",daylightTintUniform);

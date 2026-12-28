@@ -10,6 +10,7 @@ import {isLuminousFungalCap,FUNGAL_CAP_EMISSION_GLSL,FUNGAL_CAP_EMISSION_WGSL,FU
 import {EMPTY_FUNGAL_GROUND,type FungalGroundSource} from "./fungal-ground-light.ts";
 import * as pc from "playcanvas";
 import {selectResidenceLight,type ResidenceLight} from "./residence-room-light.ts";
+import {enclosedPendantTone} from "./enclosed-light-tone.ts";
 import {activeNativeFungalLights,type CaveFungalWorldLight} from "./cave-fungal-runtime.ts";
 import {CAFE_SERVING_RADIUS_M} from "./cafe-table-dressing.ts";
 import {createMedievalPropSurface} from "./medieval-prop-art.ts";
@@ -288,8 +289,9 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
     pendantLight.addComponent("light",{type:"spot",castShadows:false,layers:[pc.LAYERID_WORLD]});root.addChild(pendantLight);}
    const p=frame.sourceToRender(lamp.x,lamp.z,lamp.y-.12);pendantLight.setLocalPosition(p.x,p.y,p.z);
    pendantLight.setLocalEulerAngles(0,0,0);
-   pendantLight.light!.range=elevationToRenderY(l.rangeM);pendantLight.light!.intensity=l.intensity;
-   pendantLight.light!.outerConeAngle=l.outerConeDeg;pendantLight.light!.innerConeAngle=l.outerConeDeg*.82;
+   const tone=enclosedPendantTone(l.intensity,l.outerConeDeg);
+   pendantLight.light!.range=elevationToRenderY(l.rangeM);pendantLight.light!.intensity=tone.intensity;
+   pendantLight.light!.outerConeAngle=l.outerConeDeg;pendantLight.light!.innerConeAngle=tone.innerConeDeg;
    pendantLight.light!.color=new pc.Color(...l.color);pendantLight.enabled=true;pendantId=lamp.id;
   }else{if(pendantLight)pendantLight.enabled=false;pendantId=undefined;}
   const distance=(l:{x:number;z:number;y:number})=>{const p=frame.sourceToRender(l.x,l.z,l.y);return Math.hypot(p.x-at.x,p.z-at.z)/UNIT;};

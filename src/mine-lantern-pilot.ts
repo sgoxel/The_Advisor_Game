@@ -2,6 +2,7 @@ import {caveFloorAtDepth,type CaveInteriorPlan} from "./cave-room-plan.ts";
 import type {Geometry,StructureSurfaceRange} from "./geometry-core.ts";
 import {mineNativeSurfaceKinds,packedMineSurface,MINE_SURFACE_KIND,type MineSurfaceKind} from "./mine-surface-encoding.ts";
 import {MINE_ENTRY_VERSION} from "./mine-route-plan.ts";
+import {enclosedBakedSurfaceEnergy} from "./enclosed-light-tone.ts";
 import type {MineTimberBox} from "./mine-shell-geometry.ts";
 import type {UndergroundDressingKeepout,UndergroundDressingReceipt} from "./underground-themed-dressing.ts";
 import {SHALLOW_ORE_TUB,SHALLOW_WATER_PAIL} from "./mine-grade-rack.ts";
@@ -86,7 +87,7 @@ export function mineWorkPropLightTier(row:UndergroundDressingReceipt,lamps:reado
 export function bakeShallowMineLanterns(base:Geometry,lamps:readonly MineLantern[],allowed:(x:number,z:number)=>boolean,beams:readonly MineTimberBox[],supports:readonly StructureSurfaceRange[]):Geometry{
  const tags=mineNativeSurfaceKinds(base,supports,beams.length);
  const positions:number[]=[],normals:number[]=[],colors:number[]=[],indices:number[]=[],stone=new Uint8Array(base.colors);
- for(let i=0,k=0;i<base.positions.length;i+=3,k+=4){const point=[base.positions[i],base.positions[i+1],base.positions[i+2]] as const,normal=[base.normals[i],base.normals[i+1],base.normals[i+2]] as const;let f=0;for(const l of lamps)f=Math.max(f,mineLanternGlow(point,normal,l,allowed,beams));stone[k+3]=packedMineSurface((tags?.[i/3]??MINE_SURFACE_KIND.stone) as MineSurfaceKind,165*f/255);}
+ for(let i=0,k=0;i<base.positions.length;i+=3,k+=4){const point=[base.positions[i],base.positions[i+1],base.positions[i+2]] as const,normal=[base.normals[i],base.normals[i+1],base.normals[i+2]] as const;let f=0;for(const l of lamps)f=Math.max(f,mineLanternGlow(point,normal,l,allowed,beams));stone[k+3]=packedMineSurface((tags?.[i/3]??MINE_SURFACE_KIND.stone) as MineSurfaceKind,enclosedBakedSurfaceEnergy(165*f/255));}
  const iron=[76,81,77] as const,dark=[64,69,67] as const,amber=[205,156,89] as const;
  for(const l of lamps){
   const tr=([x,y,z]:P):P=>l.facingZ?[l.center[0]+l.facingZ*x,l.center[1]+y,l.center[2]+l.facingZ*z]:[l.center[0]+l.facingX*z,l.center[1]+y,l.center[2]-l.facingX*x];

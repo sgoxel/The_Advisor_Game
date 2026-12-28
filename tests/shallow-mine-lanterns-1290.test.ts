@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {enclosedBakedSurfaceEnergy} from "../src/enclosed-light-tone.ts";
 import {mineNativeSurfaceKinds,packedMineSurface,unpackMineSurface,mineSurfaceSeedPhase,MINE_SURFACE_KIND} from "../src/mine-surface-encoding.ts";
 import {mineSurfaceChunks} from "../src/mine-surface-material.ts";
 import {themedMineLightTier} from "../src/themed-world-scene.ts";
@@ -81,7 +82,7 @@ test("mine surface tags reuse existing vertex alpha and preserve native contact,
  for(let i=0;i<tags.length;i++){
   const a=i*4,xyz=i*3,d=unpackMineSurface(bake.colors[a+3]);assert.equal(d.kind,tags[i]);assert.deepEqual(bake.colors.slice(a,a+3),base.colors.slice(a,a+3));
   const pt=[base.positions[xyz],base.positions[xyz+1],base.positions[xyz+2]] as const,n=[base.normals[xyz],base.normals[xyz+1],base.normals[xyz+2]] as const;
-  const expected=165/255*Math.max(0,...lanterns.map(l=>mineLanternGlow(pt,n,l,(x,z)=>!!g(x,z),allTimber)));assert(Math.abs(d.emission-expected)<=.5/63+1e-9);
+  const expected=enclosedBakedSurfaceEnergy(165/255*Math.max(0,...lanterns.map(l=>mineLanternGlow(pt,n,l,(x,z)=>!!g(x,z),allTimber))));assert(Math.abs(d.emission-expected)<=.5/63+1e-9);
  }
  for(let i=base.colors.length+3;i<bake.colors.length;i+=4)assert.equal(unpackMineSurface(bake.colors[i]).kind,MINE_SURFACE_KIND.fixture);
  const phase=mineSurfaceSeedPhase(id);assert.deepEqual(phase,mineSurfaceSeedPhase(id));assert.notDeepEqual(phase,mineSurfaceSeedPhase(id+"-other"));assert(phase.every(Number.isFinite));

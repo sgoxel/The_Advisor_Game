@@ -1,4 +1,5 @@
 import * as pc from "playcanvas";
+import {ROOM_BOUNCE_EDGE,ROOM_BOUNCE_NEAR} from "./enclosed-light-tone.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M} from "./planet.ts";
 import type {LocalRenderFrame} from "./render-frame.ts";
 import type {buildResidenceTileShell} from "./residence-tile-shell.ts";
@@ -47,7 +48,7 @@ export function residenceBounceEmission(w:boolean){
   ${vd} edge=${u}homeBounceHalf-abs(local);
   ${d} inside=step(-.018,min(edge.x,min(edge.y,edge.z)));
   ${d} toward=step(0.0,dot(dVertexNormalW,-q));
-  ${d} shade=.70+.30*clamp(min(edge.x,edge.z)*.65,0.0,1.0);
+  ${d} shade=${ROOM_BOUNCE_EDGE.toFixed(2)}+${ROOM_BOUNCE_NEAR.toFixed(2)}*clamp(min(edge.x,edge.z)*.65,0.0,1.0);
   dEmission=dAlbedo*${u}homeBounceGain*inside*toward*shade;
  }`;
 }

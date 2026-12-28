@@ -495,7 +495,8 @@ Proven-negative current residence occupancy skips redundant route reconstruction
 
 #### [WP-S010-005-077 — Improve themed interior material separation, directional light and contact shadow realism](https://github.com/sgoxel/The_Advisor_Game/issues/1451)
 
-- Material slice: exact native floor, wall and ceiling identities with shared metre-scale procedural albedo/height-normal/gloss; opaque residential/fortification roles and existing underground material context preserve native geometry, support, leaf/window identities, packed light bits and all runtime light state. Visual review and separate lighting/shadow slices remain required.
+- Global enclosed material roles: distinct floor, wall, ceiling, native rock and other theme surfaces with shared metre-scale procedural albedo/height-normal/gloss. Keep geometry, support, glass, doors and packed emission state.
+- Native illumination: subdued deep underground ambient without outdoor sun, warmer existing actual fixtures, no extra realtime shadow-casting lights. Reuse actual windows and lamp on/off authority; bounded cheap contact cues in later integration. Actual visual/performance acceptance remains pending.
 
 ## STAGE S011 — Living Fauna
 
