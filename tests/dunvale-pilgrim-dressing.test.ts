@@ -10,6 +10,8 @@ import {planNativePoiDressing,type NativePoiDressingInput} from "../src/poi-dres
 import {appendCriticalSiteGeometry} from "../src/site-geometry.ts";
 import {criticalSites,siteAccessRoads} from "../src/sites.ts";
 import {themedArtGeometry} from "../src/themed-art-geometry.ts";
+import {nativePoiRenderProp,rosefenStockSlot,ROSEFEN_ART} from "../src/rosefen-original-art.ts";
+import {buildRosefenOriginalArt} from "../src/rosefen-original-art-body.ts";
 import {finalSurfaceAt,finalSurfaceLocalSlopeAt,tileForPosition} from "../src/world-core.ts";
 
 const OWNER="ADVISOR-0126-ALDERWICK/v4/CONT/0/COUNTRY/9/SITE/1";
@@ -93,6 +95,14 @@ test("Dunvale native assembly reuses a certified low plinth in one duplicate gro
   assert(intervals.every(r=>r[1]-r[0]>=.012));
   assert(intervals[1][0]-intervals[0][1]>=.013&&intervals[2][0]-intervals[1][1]>=.012);
   t.diagnostic(JSON.stringify({sourceProjectedRodWidthsM:intervals.map(r=>r[1]-r[0]),sourceProjectedRodGapsM:[intervals[1][0]-intervals[0][1],intervals[2][0]-intervals[1][1]]}));
+  // The actual observed close renderer is this deferred alternate, not stock.
+  // The native receipt and stock eligibility guard stay exact for this owner.
+  const receipt=nativePoiRenderProp(raised,WORLD_SEED,input.tile.key,7);assert.deepEqual(rosefenStockSlot({id:"exterior/"+input.tile.key,serial:7},receipt),{serial:7});
+  assert.equal(receipt.id,raised.id);assert.equal(receipt.shrineOffering?.owner,OWNER);assert.deepEqual([receipt.x,receipt.y,receipt.z,receipt.yaw],[raised.x,raised.y,raised.z,raised.yaw]);
+  const deferred=themedArtGeometry(ROSEFEN_ART,undefined,undefined,undefined,buildRosefenOriginalArt)!;assert.equal(deferred.triangles,144);assert.deepEqual(deferred.sizeM,g.sizeM);
+  const deferredIntervals=[108,120,132].map(start=>{const p=deferred.positions.slice(start*9,(start+12)*9),zs=[];for(let i=0;i<p.length;i+=3)zs.push(-p[i]*deferred.sizeM[0]*Math.sin(raised.yaw)+p[i+2]*deferred.sizeM[2]*Math.cos(raised.yaw));return [Math.min(...zs),Math.max(...zs)] as const;}).sort((a,b)=>a[0]-b[0]);
+  assert(deferredIntervals.every(r=>r[1]-r[0]>=.012));assert(deferredIntervals[1][0]-deferredIntervals[0][1]>=.011&&deferredIntervals[2][0]-deferredIntervals[1][1]>=.011);
+  t.diagnostic(JSON.stringify({deferredSourceProjectedRodWidthsM:deferredIntervals.map(r=>r[1]-r[0]),deferredSourceProjectedRodGapsM:[deferredIntervals[1][0]-deferredIntervals[0][1],deferredIntervals[2][0]-deferredIntervals[1][1]]}));
 });
 
 test("Dunvale fails back to the old marker if only the wider base loses pad contact",()=>{
