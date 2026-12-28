@@ -100,7 +100,7 @@ if(isMainThread){
   for(const patch of patches){
     assert.equal(patch.indices.length,72);
     assert.ok(idsSelected.has(patch.id));
-    assert.ok(patch.vertices.every(p=>p.alpha>=0&&p.alpha<=.18));
+    assert.equal(patch.vertices[0].alpha,.26);assert.ok(patch.vertices.slice(1,9).every(p=>p.alpha===.20));assert.ok(patch.vertices.slice(9).every(p=>p.alpha===0));
   }
   assert.deepEqual(prepared.contactCues(site.seed,section,commit,source,new Set(),view),[]);
   assert.deepEqual(prepared.contactCues(site.seed,section,commit,source,idsSelected,view,idsSelected),[]);

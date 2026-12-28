@@ -512,6 +512,7 @@ First slice: native public wall name plates; street-junction directions and open
 
 #### [WP-S010-005-077 — Improve themed interior material separation, directional light and contact shadow realism](https://github.com/sgoxel/The_Advisor_Game/issues/1451)
 
+- Owner 28 Dec 11:37–11:41 TRT: hybrid existing directional dynamic fixtures + bounded fake directional falloff, translucent rounded floor-contact shadows under admitted nearby objects, weaker over existing window/direct cues, taper on ceiling, floor, walls and props, without a new dynamic shadow pass.
 - Global enclosed material roles: distinct floor, wall, ceiling, native rock and other theme surfaces with shared metre-scale procedural albedo/height-normal/gloss. Keep geometry, support, glass, doors and packed emission state.
 - Native illumination: subdued deep underground ambient without outdoor sun, warmer existing actual fixtures, no extra realtime shadow-casting lights. Reuse actual windows and lamp on/off authority; bounded cheap contact cues in later integration. Actual visual/performance acceptance remains pending.
 - Generic native three-storey keeps: bounded diffuse daylight using two actual side/rear glazing panes with exact projected entry, native room and tile serial; no direct-sun caster authority while turret/stair occlusion is uncertified. Existing shader/material/draw budget unchanged; native tests and actual WebGL2 visual acceptance pending.

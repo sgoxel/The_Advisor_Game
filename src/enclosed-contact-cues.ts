@@ -11,7 +11,13 @@ type P=readonly [number,number];
 type V=Readonly<{x:number;y:number;z:number;alpha:number}>;
 type Face=Readonly<{p:readonly [P,P,P];height:number}>;
 export type InteriorContactPatch=Readonly<{id:string;vertices:readonly V[];indices:readonly number[]}>;
-export const CONTACT_LIMIT=6,CONTACT_SECTORS=8,CONTACT_PENUMBRA_M=.12,CONTACT_ALPHA=.18,CONTACT_LIFT_M=.006;
+export const CONTACT_LIMIT=6,CONTACT_SECTORS=8,CONTACT_PENUMBRA_M=.12,CONTACT_ALPHA=.26,CONTACT_INNER_ALPHA=.20,CONTACT_SOFT_ALPHA=.12,CONTACT_SOFT_INNER_ALPHA=.08,CONTACT_LIFT_M=.006;
+/** Rounded, translucent ground cue: gradual center/inner/outer opacity.
+ * Keep a weaker independent floor cue if the same prop already attenuates
+ * window fill or casts a certified direct shadow. No additional geometry. */
+export function contactVertexAlpha(i:number,soft=false){
+ return i===0?(soft?CONTACT_SOFT_ALPHA:CONTACT_ALPHA):i<=CONTACT_SECTORS?(soft?CONTACT_SOFT_INNER_ALPHA:CONTACT_INNER_ALPHA):0;
+}
 const cross=(a:P,b:P,c:P)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
 const area=(p:readonly P[])=>Math.abs(p.reduce((v,q,i)=>{const n=p[(i+1)%p.length];return v+q[0]*n[1]-n[0]*q[1];},0))*.5;
 /** Convex polygon/triangle intersection area. The whole patch must be covered
@@ -45,7 +51,7 @@ export function exactContactPlane(outer:readonly P[],faces:readonly Face[]):numb
  * static source rows. The caller owns the current open/visible draw serial and
  * actual renderer-selected IDs. This never grants access or adds a floor. */
 export function residenceContactPatches(packet:Packet,tile:Tile,source:ThemedWorldSource,stamp:Readonly<{
- owner:string;tileKey:string;serial:number;open:boolean;roomKey:string;presentedIds:ReadonlySet<string>;excludeIds?:ReadonlySet<string>;
+ owner:string;tileKey:string;serial:number;open:boolean;roomKey:string;presentedIds:ReadonlySet<string>;excludeIds?:ReadonlySet<string>;softIds?:ReadonlySet<string>;
 }>,viewer:Readonly<{acrossM:number;inwardM:number;aboveFloorM:number}>):readonly InteriorContactPatch[]{
  let owner:unknown;try{owner=JSON.parse(packet.portalKey)[1];}catch{return [];}
  if(!stamp.open||owner!==stamp.owner||packet.tileKey!==tile.key||stamp.tileKey!==tile.key||source.id!=="residence/"+owner||source.serial!==stamp.serial||
@@ -100,7 +106,7 @@ export function residenceContactPatches(packet:Packet,tile:Tile,source:ThemedWor
   const polygon=outer.map(q=>{const k=project(q),p=frame.sourceToRender(k.x,k.z,k.y);return xy(p.x,p.z);});
   const level=exactContactPlane(polygon,faces);if(level===undefined)continue;
   const points=[...[ [loc.acrossM,loc.inwardM] as P ],...inner,...outer];
-  const vertices=points.map((q,i)=>{const p=project(q);return {...p,y:p.y+level+CONTACT_LIFT_M,alpha:i<=CONTACT_SECTORS?CONTACT_ALPHA:0};});
+  const vertices=points.map((q,i)=>{const p=project(q);return {...p,y:p.y+level+CONTACT_LIFT_M,alpha:contactVertexAlpha(i,stamp.softIds?.has(row.id)??false)};});
   const indices:number[]=[];
   for(let i=0;i<CONTACT_SECTORS;i++){const j=(i+1)%CONTACT_SECTORS,a=1+i,b=1+j,c=1+CONTACT_SECTORS+i,d=1+CONTACT_SECTORS+j;indices.push(0,b,a,a,b,d,a,d,c);}
   // Upward winding independent of native room orientation.

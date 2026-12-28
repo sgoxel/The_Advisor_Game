@@ -7253,21 +7253,21 @@ async function start() {
       windowDirectIds=directSource&&propWindowSky&&towardSun&&house?.homeResidentPacket&&themedScene?windowDirectShadowIds(house.homeResidentPacket,directSource,directSource,propWindowSky,windowContactSlots,themedScene.residenceShadowRows(directSource),towardSun,true):[];
     }
     // Cheap contact depth only for the currently admitted native enclosed props.
-    // Diffuse window-contact shadows already cover their IDs, so do not double darken them.
+    // Window/direct-caster IDs retain only a weaker fake ground cue, never two full-strength effects.
     const cueLocal=viewer&&source&&themedScene&&projectionTransition<=.001?
       (underground&&draw&&cachedCaveThemed?.source===source?draw.packet.local(viewer.pose.feet):
        !underground&&house?.themed===source&&house.homeResidentPacket&&tile&&source.residenceLightRoom?
        house.placement.fromWorld({...inspectionViewPoint(viewer.frame,viewer.pose),y:viewer.pose.feet.y}):undefined):undefined;
     if(cueLocal&&source&&themedScene){
-      const excluded=new Set(windowContactSlots.map(s=>s.id));
+      const softIds=new Set([...windowContactSlots.map(s=>s.id),...windowDirectIds]);
       const grid=(n:number)=>Math.floor(n*2),cueKey=[source.id,source.serial,source.residenceLightRoom??cachedCaveThemed?.id,
-        themedScene.residenceShadowRevision(),grid(cueLocal.acrossM),grid(cueLocal.inwardM),grid("aboveFloorM" in cueLocal?cueLocal.aboveFloorM:cueLocal.feetHeightM),[...excluded].sort().join(","),renderFrame.stats.rebases].join(":");
+        themedScene.residenceShadowRevision(),grid(cueLocal.acrossM),grid(cueLocal.inwardM),grid("aboveFloorM" in cueLocal?cueLocal.aboveFloorM:cueLocal.feetHeightM),[...softIds].sort().join(","),renderFrame.stats.rebases].join(":");
       if(contactCueSource!==source||contactCueKey!==cueKey){
         contactCueSource=source;contactCueKey=cueKey;const selected=themedScene.presentedIds();
         contactCueRows=underground&&draw&&cachedCaveThemed?.source===source?
-          draw.packet.contactCues(WORLD_SEED,draw.themedSection,cachedCaveThemed.stamp,source,selected,draw.packet.local(viewer!.pose.feet),excluded):
+          draw.packet.contactCues(WORLD_SEED,draw.themedSection,cachedCaveThemed.stamp,source,selected,draw.packet.local(viewer!.pose.feet)):
           !underground&&"aboveFloorM" in cueLocal&&house?.themed===source&&house.homeResidentPacket&&tile&&source.residenceLightRoom?
-          residenceContactPatches(house.homeResidentPacket,tile.tile,source,{owner:house.id,tileKey:house.key,serial:house.serial,open:true,roomKey:source.residenceLightRoom,presentedIds:selected,excludeIds:excluded},cueLocal):[];
+          residenceContactPatches(house.homeResidentPacket,tile.tile,source,{owner:house.id,tileKey:house.key,serial:house.serial,open:true,roomKey:source.residenceLightRoom,presentedIds:selected,softIds},cueLocal):[];
       }
       if(contactCueRows.length&&!contactScene)contactScene=createEnclosedContactScene(app,flatRoot,bytes=>{
         if(uploadsThisFrame>=streamingBudget.maxUploadsPerFrame)return false;

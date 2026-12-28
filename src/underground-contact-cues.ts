@@ -1,4 +1,4 @@
-import {CONTACT_LIMIT,CONTACT_SECTORS,CONTACT_PENUMBRA_M,CONTACT_ALPHA,CONTACT_LIFT_M,exactContactPlane,type InteriorContactPatch} from "./enclosed-contact-cues.ts";
+import {CONTACT_LIMIT,CONTACT_SECTORS,CONTACT_PENUMBRA_M,contactVertexAlpha,CONTACT_LIFT_M,exactContactPlane,type InteriorContactPatch} from "./enclosed-contact-cues.ts";
 import {wrapSourceX} from "./planet.ts";
 import {MEDIEVAL_WORLD_PROP_RECIPES} from "./medieval-world-prop-recipes.ts";
 import {MEDIEVAL_POI_DRESSING_ART} from "./medieval-poi-dressing-art.ts";
@@ -78,7 +78,7 @@ export function undergroundContactPatches(shell:Shell,movement:Movement,mouth:Ca
   const near=faces.filter(f=>Math.max(...f.p.map(p=>p[0]))>=x-rad&&Math.min(...f.p.map(p=>p[0]))<=x+rad&&Math.max(...f.p.map(p=>p[1]))>=z-rad&&Math.min(...f.p.map(p=>p[1]))<=z+rad);
   const level=exactContactPlane(outer,near.map(f=>({p:f.p,height:f.h.every((h,i)=>Math.abs(h-floor(f.p[i]))<=.003)?0:999})));
   if(level!==0)continue;
-  const vertices=points.map((p,i)=>({...movement.toSource(...p),y:mouth.thresholdHeightM+floor(p)+CONTACT_LIFT_M,alpha:i<=CONTACT_SECTORS?CONTACT_ALPHA:0}));
+  const vertices=points.map((p,i)=>({...movement.toSource(...p),y:mouth.thresholdHeightM+floor(p)+CONTACT_LIFT_M,alpha:contactVertexAlpha(i)}));
   const indices:number[]=[];
   for(let i=0;i<CONTACT_SECTORS;i++){const j=(i+1)%CONTACT_SECTORS,a=1+i,b=1+j,c=1+CONTACT_SECTORS+i,d=1+CONTACT_SECTORS+j;indices.push(0,b,a,a,b,d,a,d,c);}
   for(let i=0;i<indices.length;i+=3){const [a,b,c]=indices.slice(i,i+3).map(k=>points[k]);if(cross(a,b,c)>0)[indices[i+1],indices[i+2]]=[indices[i+2],indices[i+1]];}

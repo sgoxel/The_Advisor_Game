@@ -22,7 +22,7 @@ if(isMainThread){
  });
 }else{
  const site=workerData as typeof sites[number];Object.assign(globalThis,{__ADVISOR_SEED__:site.seed});
- const [{featuresFor,finalSurfaceAt},{inspectionTile},{buildTile},{buildResidenceTileShell},{residenceDressingRooms},{createKeepFloorDressing},{residenceContactPatches,CONTACT_ALPHA,CONTACT_LIMIT,CONTACT_SECTORS},{LocalRenderFrame}]=await Promise.all([
+ const [{featuresFor,finalSurfaceAt},{inspectionTile},{buildTile},{buildResidenceTileShell},{residenceDressingRooms},{createKeepFloorDressing},{residenceContactPatches,CONTACT_ALPHA,CONTACT_INNER_ALPHA,CONTACT_SOFT_ALPHA,CONTACT_SOFT_INNER_ALPHA,CONTACT_LIMIT,CONTACT_SECTORS},{LocalRenderFrame}]=await Promise.all([
   import("../src/world.ts"),import("../src/inspection-view.ts"),import("../src/geometry.ts"),import("../src/residence-tile-shell.ts"),import("../src/residence-dressing-stream.ts"),import("../src/keep-floor-dressing.ts"),import("../src/enclosed-contact-cues.ts"),import("../src/render-frame.ts")]);
  const tile=inspectionTile(site.x,site.z)!;const feature=featuresFor(tile).find(q=>q.name===site.name&&q.kind==="keep");assert(feature);
  const exterior=buildTile(tile,{skipBaseTerrain:true,includeResidenceInteriorSources:true}),source=exterior.residenceInteriorSources?.find(s=>s.interiorId===feature.code);assert(source?.chateauInteriorPilot);
@@ -39,7 +39,7 @@ if(isMainThread){
  const frame=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2);
  for(const patch of patches){
   assert(stamp.presentedIds.has(patch.id));assert.equal(patch.vertices.length,1+CONTACT_SECTORS*2);assert.equal(patch.indices.length/3,CONTACT_SECTORS*3);
-  assert(patch.vertices.slice(0,1+CONTACT_SECTORS).every(v=>v.alpha===CONTACT_ALPHA));
+  assert.equal(patch.vertices[0].alpha,CONTACT_ALPHA);assert(patch.vertices.slice(1,1+CONTACT_SECTORS).every(v=>v.alpha===CONTACT_INNER_ALPHA));
   assert(patch.vertices.slice(1+CONTACT_SECTORS).every(v=>v.alpha===0));
   assert(patch.vertices.every(v=>[v.x,v.y,v.z].every(Number.isFinite)));
   const q=patch.vertices.map(v=>frame.sourceToRender(v.x,v.z,v.y));
@@ -50,6 +50,9 @@ if(isMainThread){
  assert.deepEqual(residenceContactPatches(packet,tile,native,{...stamp,roomKey:"wrong"},viewer),[]);
  assert.deepEqual(residenceContactPatches(packet,tile,native,{...stamp,presentedIds:new Set()},viewer),[]);
  assert.deepEqual(residenceContactPatches(packet,tile,native,{...stamp,excludeIds:stamp.presentedIds},viewer),[]);
+ const soft=residenceContactPatches(packet,tile,native,{...stamp,softIds:stamp.presentedIds},viewer);
+ assert.deepEqual(soft.map(p=>p.id),patches.map(p=>p.id));for(const p of soft){assert.equal(p.vertices[0].alpha,CONTACT_SOFT_ALPHA);assert(p.vertices.slice(1,1+CONTACT_SECTORS).every(v=>v.alpha===CONTACT_SOFT_INNER_ALPHA));assert(p.vertices.slice(1+CONTACT_SECTORS).every(v=>v.alpha===0));}
+ assert(CONTACT_SOFT_ALPHA<CONTACT_INNER_ALPHA&&CONTACT_INNER_ALPHA<CONTACT_ALPHA);
  assert.deepEqual(residenceContactPatches(packet,tile,native,stamp,{...viewer,aboveFloorM:viewer.aboveFloorM+3}),[]);
  const fake={...rows.find(r=>r.id===patches[0].id)!,id:feature.code+"/FLOOR/1/FOREIGN/travel-trunk"};
  assert.deepEqual(residenceContactPatches(packet,tile,{...native,props:[fake]},{...stamp,presentedIds:new Set([fake.id])},viewer),[]);
