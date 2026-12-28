@@ -91,7 +91,7 @@ import {applyWindowContact,windowContactShadows,type WindowContactShadow} from "
 import {windowDirectShadowIds} from "./residence-window-direct-shadow.ts";
 import {createEnclosedContactScene} from "./enclosed-contact-cue-scene.ts";
 import {residenceContactPatches,type InteriorContactPatch} from "./enclosed-contact-cues.ts";
-import {applyResidenceBounce,installResidenceBounce,roomBounce,type RoomBounce} from "./residence-room-bounce.ts";
+import {applyResidenceBounce,installResidenceBounce,roomBounce,roomBounceRoster,type RoomBounce} from "./residence-room-bounce.ts";
 import {applyNativeMasonryBounce,installNativeMasonryBounce,nativeMasonryBounce,nativeMasonryOwnerExclusive} from "./residence-native-wall-bounce.ts";
 import {createResidenceDressingStream,createResidenceRoomLightSession,residenceDressingRooms,residenceCirculationLightRooms} from "./residence-dressing-stream.ts";
 import {createResidenceRoomLightDeltas} from "./residence-room-light-delta.ts";
@@ -7188,16 +7188,18 @@ async function start() {
     themedScene?.update(sources,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,graphicsPreferences.quality,
       uploadsThisFrame<streamingBudget.maxUploadsPerFrame);
     syncFungalGround();
-    // Only the actually admitted, current room light can supply shell bounce.
-    // Update its small uniform receipt once on switch, room/owner or frame rebase.
+    // Only the current rendered room roster supplies bounded shell reflection.
+    // One dynamic fixture stays selected; fake pools also follow presented OFF/ON, roster and rebase.
     const activeLamp=themedScene?.activeResidenceLightId(),house=residenceDraw;
     const lamp=!underground&&source?.residenceLightRoom&&house?.themed===source&&activeLamp?source.props.find(p=>p.id===activeLamp&&p.residenceLight?.roomKey===source.residenceLightRoom&&p.residenceLight?.enabled!==false):undefined;
-    const key=lamp&&house?house.serial+":"+lamp.id+":"+renderFrame.stats.rebases:"";
+    const bounceRoster=lamp&&source&&themedScene?{source,presented:themedScene.presentedIds()}:undefined;
+    const rosterKey=lamp?roomBounceRoster(lamp,bounceRoster).map(p=>[p.id,p.x,p.y,p.z].join(":")).join("|"):"";
+    const key=lamp&&house?house.serial+":"+lamp.id+":"+renderFrame.stats.rebases+":"+rosterKey:"";
     if(key!==bounceKey&&homeInteriorSurfaceMaterial){
       bounceKey=key;
       const nativeOwner=house&&tileCache.get(house.key),packet=house?.homeResidentPacket;
       const nativeSource=house&&nativeOwner?.entity.enabled&&nativeOwner.serial===house.serial&&nativeOwner.workerSeed===WORLD_SEED?nativeOwner.residenceInteriorSources?.find(s=>s.interiorId===house.id&&s.keepInteriorPilot):undefined;
-      const fill=house&&lamp?roomBounce(house,house.id,lamp,renderFrame,packet&&nativeSource&&packet.tileKey===house.key?{packet,source:nativeSource}:undefined):undefined;
+      const fill=house&&lamp?roomBounce(house,house.id,lamp,renderFrame,packet&&nativeSource&&packet.tileKey===house.key?{packet,source:nativeSource}:undefined,bounceRoster):undefined;
       bounceReceipt=fill&&house&&lamp?.residenceLight?{id:lamp.id,roomKey:lamp.residenceLight.roomKey,owner:house.id}:undefined;
       applyResidenceBounce(homeInteriorSurfaceMaterial,fill);
       propRoomBounce=fill;

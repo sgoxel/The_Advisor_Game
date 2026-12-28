@@ -20,7 +20,7 @@ test("daylight adds an independent bounded term to both unchanged lamp chunks; c
   assert.doesNotMatch(sky.body,/dVertexNormalW|sunDirection/);
  }
  const m=new pc.StandardMaterial(),p=m.clone();installResidenceBounce(m);installResidencePropBounce(p);
- const lamp={origin:V(0,0,0),across:V(1,0,0),inward:V(0,0,1),half:V(2,1,2),gain:V(.71,.54,.35)};
+ const lamp={origin:V(0,0,0),across:V(1,0,0),inward:V(0,0,1),half:V(2,1,2),gain:V(.71,.54,.35),lamp:V(0,.84,0),otherLamps:[]};
  const sky={...lamp,owner:"home",room:"home/FLOOR/0/ROOM/0",ids:["w"],panes:[[0,0,0,.6] as const],gain:V(.2,.3,.4)};
  for(const a of [m,p]){applyResidenceBounce(a,lamp);applyResidenceWindowSky(a,sky);assert.deepEqual(a.getParameter("homeSkyGain").data,[.2,.3,.4]);applyResidenceWindowSky(a,undefined);assert.deepEqual(a.getParameter("homeSkyGain").data,[0,0,0]);assert.deepEqual(a.getParameter("homeBounceGain").data,[...lamp.gain]);a.destroy();}
 });

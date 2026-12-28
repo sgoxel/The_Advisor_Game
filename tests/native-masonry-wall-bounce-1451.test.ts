@@ -9,7 +9,7 @@ import {CANONICAL_METRES_PER_SOURCE_UNIT as M} from "../src/planet.ts";
 import type {RoomBounce} from "../src/residence-room-bounce.ts";
 import type {ResidenceInteriorSource} from "../src/residence-interior-source.ts";
 const tag=WORLD_SURFACE.interiorMasonry;
-const b:RoomBounce={origin:[0,0,0],across:[M,0,0],inward:[0,0,M],half:[4,1.5,4],gain:[.6,.45,.3]};
+const b:RoomBounce={origin:[0,0,0],across:[M,0,0],inward:[0,0,M],half:[4,1.5,4],gain:[.6,.45,.3],lamp:[0,1.34,0],otherLamps:[]};
 test("exact opaque native wall box faces preserve outside, reveals, turrets and roof",()=>{
  assert.equal(tag,250);assert.equal(new Set(Object.values(WORLD_SURFACE)).size,Object.values(WORLD_SURFACE).length);
  for(const t of [.42,.45]){
