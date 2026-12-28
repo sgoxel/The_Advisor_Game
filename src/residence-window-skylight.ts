@@ -41,6 +41,19 @@ export function nativeWindowSkyPanes(source:ResidenceInteriorSource,room:Residen
 /** Current installed exterior proof supplied by the same draw/tile owner
  * gate as ordinary homes. Only the actual 4/5-storey rear chambers fit the
  * existing room extent; the gallery and other native families stay unchanged. */
+/** Native glass upload has one world-layer render component. Use effective
+ * GraphNode.enabled (includes hierarchy), not visibleThisFrame: a pane behind
+ * the current camera still contributes diffuse daylight. No allocation. */
+type InstalledGlass=Readonly<{enabled:boolean;render?:Readonly<{enabled:boolean;meshInstances:readonly {visible:boolean;node?:unknown;material?:unknown;mesh?:Readonly<{primitive:readonly {count:number}[]}>|null}[]}>}>;
+export function chateauInstalledGlassVisible(entity:InstalledGlass|undefined,material:unknown):boolean{
+ if(!entity?.enabled||!entity.render?.enabled||!material)return false;
+ const instances=entity.render.meshInstances;
+ for(let i=0;i<instances.length;i++){
+  const m=instances[i];
+  if(m.visible&&m.node===entity&&m.material===material&&(m.mesh?.primitive[0]?.count??0)>0)return true;
+ }
+ return false;
+}
 export type ChateauSkyOwner=Readonly<{seed:string;tile:Tile;serial:number;drawSerial:number;glassVisible:boolean}>;
 export function nativeChateauSkyPanes(draw:Readonly<{plan:Packet["shell"];floorYM:number}>,source:ResidenceInteriorSource,room:ResidenceDressingStreamRoom,roof:number,proof:ChateauSkyOwner|undefined){
  if(!proof||!proof.glassVisible||!Number.isSafeInteger(proof.serial)||proof.serial<1||proof.serial!==proof.drawSerial||

@@ -6,6 +6,22 @@ const sites=[
  {seed:"ADVISOR-0126-KERRAN",name:"Ald Keep",x:-41095.43418933238,z:15684.01326951478,levels:5}
 ] as const;
 if(isMainThread){
+ test("installed château glass rejects disabled hierarchy/component, hidden or foreign/empty meshes without requiring camera visibility",async()=>{
+  const {chateauInstalledGlassVisible}=await import("../src/residence-window-skylight.ts");
+  const material={},entity={enabled:true,render:{enabled:true,meshInstances:[] as {visible:boolean;node:unknown;material:unknown;mesh:{primitive:{count:number}[]};visibleThisFrame:boolean}[]}};
+  const m={visible:true,node:entity,material,mesh:{primitive:[{count:12}]},visibleThisFrame:false};
+  entity.render.meshInstances.push(m);
+  assert(chateauInstalledGlassVisible(entity,material),"looking away must not turn off the sky");
+  entity.enabled=false;assert(!chateauInstalledGlassVisible(entity,material));entity.enabled=true;
+  entity.render.enabled=false;assert(!chateauInstalledGlassVisible(entity,material));entity.render.enabled=true;
+  m.visible=false;assert(!chateauInstalledGlassVisible(entity,material));m.visible=true;
+  m.mesh.primitive[0].count=0;assert(!chateauInstalledGlassVisible(entity,material));m.mesh.primitive[0].count=12;
+  assert(!chateauInstalledGlassVisible(entity,{}));
+  entity.render.meshInstances[0]={...m,node:{}};assert(!chateauInstalledGlassVisible(entity,material));
+  entity.render.meshInstances=[];assert(!chateauInstalledGlassVisible(entity,material));
+  assert(!chateauInstalledGlassVisible(undefined,material));
+ });
+
  for(const site of sites)test("actual "+site.name+" rear chamber sky only",async t=>{
   const w=new Worker(new URL(import.meta.url),{workerData:site});
   const result=await new Promise<unknown>((resolve,reject)=>{w.once("message",resolve);w.once("error",reject);w.once("exit",n=>{if(n)reject(new Error("worker exit "+n))});});

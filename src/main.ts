@@ -83,7 +83,7 @@ import {nativePoiRenderProp} from "./rosefen-original-art.ts";
 import {certifyReadOnlyResidenceLight,ordinaryResidenceLightOwner,readOnlyResidencePower,type ReadOnlyResidenceLightAppearance} from "./residence-light-appearance.ts";
 import {residenceRoomPendant} from "./residence-room-light.ts";
 import {createKeepFloorDressing} from "./keep-floor-dressing.ts";
-import {applyResidenceWindowSky,residenceWindowSky,type ResidenceWindowSky} from "./residence-window-skylight.ts";
+import {applyResidenceWindowSky,residenceWindowSky,chateauInstalledGlassVisible,type ResidenceWindowSky} from "./residence-window-skylight.ts";
 import {applyResidenceBounce,installResidenceBounce,roomBounce,type RoomBounce} from "./residence-room-bounce.ts";
 import {createResidenceDressingStream,createResidenceRoomLightSession,residenceDressingRooms,residenceCirculationLightRooms} from "./residence-dressing-stream.ts";
 import {createResidenceRoomLightDeltas} from "./residence-room-light-delta.ts";
@@ -7127,7 +7127,7 @@ async function start() {
     const seconds=point?localSecondOfDay(simulation.tick,flatToLonLat(point.x,point.z).lon):0;
     const light=displayedDaylight,q=(n:number)=>Math.round(n*32)/32;
     const skyStrength=light&&!isNightSecond(seconds)?q(light.daylight):0,sky=light?light.sky.map(q) as [number,number,number]:[0,0,0] as const;
-    const chateauGlassVisible=aperture?.chateauInteriorPilot?Boolean((tile?.entity.findByName("residenceGlass") as pc.Entity|undefined)?.render?.meshInstances.length):false;
+    const chateauGlassVisible=aperture?.chateauInteriorPilot?chateauInstalledGlassVisible(tile?.entity.findByName("residenceGlass") as pc.Entity|undefined,residenceGlassMaterial):false;
     const skyKey=aperture&&house&&room&&skyStrength>0&&(!aperture.chateauInteriorPilot||chateauGlassVisible)?house.serial+":"+room+":"+renderFrame.stats.rebases+":"+skyStrength+":"+sky.join(","):"";
     if(skyKey!==windowSkyKey&&homeInteriorSurfaceMaterial){windowSkyKey=skyKey;
       propWindowSky=skyKey&&house&&aperture?residenceWindowSky(house,aperture,room,renderFrame,skyStrength,sky,true,tile?{seed:WORLD_SEED,tile:tile.tile,serial:tile.serial,drawSerial:house.serial,glassVisible:chateauGlassVisible}:undefined):undefined;
