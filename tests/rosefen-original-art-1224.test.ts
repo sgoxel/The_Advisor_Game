@@ -86,6 +86,41 @@ test("#1224 exact original bytes and bounded inert renderer",()=>{
  assert.throws(()=>validateRosefenArt({...data,nativePlacement:true}));
  assert.equal(themedArtGeometry(ROSEFEN_ART),undefined,"deferred body not in current static geometry");
 });
+test("#1224 actual deferred near mesh retains closed grounded foot and three separated dry reeds within the same 144 triangles",()=>{
+ const g=themedArtGeometry(ROSEFEN_ART,undefined,undefined,undefined,buildRosefenOriginalArt)!;assert(g);
+ assert.equal(g.triangles,144);assert.deepEqual(g.sizeM,ROSEFEN_SIZE);
+ const hash=(data:unknown)=>createHash("sha256").update(JSON.stringify(data)).digest("hex");
+ assert.equal(hash({positions:g.positions.slice(60*9,108*9),normals:g.normals.slice(60*9,108*9),uvs:g.uvs.slice(60*6,108*6),colors:g.colors.slice(60*12,108*12)}),"4c1532824b60431cd7aa5b4025f5f5d14be96cc8fcdff34acde16969b9a6b8e5");
+ assert.equal(hash(themedArtGeometry({family:"poi",kind:"votive-incense-dish",variant:1})),"a1620a077a5be1f543da0a191482e774b94a6151ce9aa324e92ff678055a71da");
+ const v=Array.from({length:g.positions.length/3},(_,i)=>g.positions.slice(i*3,i*3+3).map((n,j)=>(n+(j===1?.5:0))*g.sizeM[j]));
+ const key=(p:number[])=>p.map(n=>Math.abs(n)<1e-10?"0.000000000":n.toFixed(9)).join(",");
+ for(const [start,count] of [[0,60],[60,48],[108,12],[120,12],[132,12]]){
+  const edges=new Map<string,{n:number;wind:number}>();let volume=0;
+  for(let i=start*3;i<(start+count)*3;i+=3){const [a,b,c]=v.slice(i,i+3);
+   volume+=(a[0]*(b[1]*c[2]-b[2]*c[1])+a[1]*(b[2]*c[0]-b[0]*c[2])+a[2]*(b[0]*c[1]-b[1]*c[0]))/6;
+   for(const [u,w] of [[a,b],[b,c],[c,a]]){const x=key(u),y=key(w),k=[x,y].sort().join("|"),e=edges.get(k)??{n:0,wind:0};e.n++;e.wind+=x<y?1:-1;edges.set(k,e);}
+  }
+  assert(volume>0);assert([...edges.values()].every(e=>e.n===2&&e.wind===0),`closed outward shell ${start}`);
+ }
+ const bowl=v.slice(0,60*3),foot=v.slice(60*3,108*3),rim=Math.max(...bowl.map(p=>p[1]));
+ assert(Math.abs(rim-.0728)<1e-8);assert.equal(Math.min(...foot.map(p=>p[1])),0);
+ assert(Math.abs(Math.min(...bowl.map(p=>p[1]))-.0234)<1e-8);
+ assert(Math.abs(Math.max(...foot.map(p=>p[1]))-.0273)<1e-8);
+ const height=(x:number,z:number)=>{const hits:number[]=[];for(let k=0;k<bowl.length;k+=3){const [a,b,c]=bowl.slice(k,k+3),den=(b[2]-c[2])*(a[0]-c[0])+(c[0]-b[0])*(a[2]-c[2]);if(Math.abs(den)<1e-12)continue;const u=((b[2]-c[2])*(x-c[0])+(c[0]-b[0])*(z-c[2]))/den,w=((c[2]-a[2])*(x-c[0])+(a[0]-c[0])*(z-c[2]))/den,t=1-u-w;if(Math.min(u,w,t)>=-1e-9)hits.push(u*a[1]+w*b[1]+t*c[1]);}return Math.max(...hits);};
+ assert(Math.abs(height(0,0)-.0468)<1e-8); // real inner floor, not closed rim cap
+ const intervals:number[][]=[];
+ for(const start of [108,120,132]){
+  const reed=v.slice(start*3,(start+12)*3),min=[0,1,2].map(j=>Math.min(...reed.map(p=>p[j]))),max=[0,1,2].map(j=>Math.max(...reed.map(p=>p[j])));
+  assert(max[1]-rim>=.047-1e-8);assert(Math.abs(max[0]-min[0]-.0095)<1e-8&&Math.abs(max[2]-min[2]-.0095)<1e-8);
+  for(const x of [min[0],max[0]])for(const z of [min[2],max[2]])assert(Math.abs(height(x,z)-min[1]-.0039)<1e-8,'four real seated corners');
+  assert(g.colors.slice(start*12,(start+12)*12).every((c,i)=>c===[177,137,85,255][i%4]));
+  assert(g.uvs.slice(start*6,(start+12)*6).filter((_,i)=>i%2===0).every(u=>u>2/3&&u<1));
+  intervals.push([min[0],max[0]]);
+ }
+ assert(intervals[1][0]-intervals[0][1]>=.024&&intervals[2][0]-intervals[1][1]>=.024);
+ assert.deepEqual([...new Set(g.uvs.filter((_,i)=>i%2===0).map(u=>Math.floor(u*3)))].sort(),[1,2]);
+ assert(v.every(p=>p[1]>=-1e-9&&p[1]<=.13+1e-9&&Math.abs(p[0])<=.12+1e-9&&Math.abs(p[2])<=.115+1e-9));
+});
 test("#1224 near-only singleton deferred fetch, atomic stock fallback, no additional selected groups",async()=>{
  let loads=0,ready=0;
  const loader=createDeferredRosefenArt(()=>ready++,()=>{throw Error("unexpected failure");},async()=>{loads++;return {buildRosefenOriginalArt};});

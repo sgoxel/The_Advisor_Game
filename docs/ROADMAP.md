@@ -366,6 +366,8 @@ Reopened daylight regression: actual Kerran Valebrook House room 2 at 07:45 face
 #### [WP-S010-005-024 ΓÇö Pilot shared object physics for moving and breakable props](https://github.com/sgoxel/The_Advisor_Game/issues/1220)
 
 #### [WP-S010-005-025 ΓÇö Stream SEED-driven props by location theme](https://github.com/sgoxel/The_Advisor_Game/issues/1224)
+- Actual deferred shrine alternate reed readability: lower the original open bronze collar and reuse one six-facet strip budget for a third seated dry reed; same 144 triangles, native tagged plinth, group/identity/atlas and original recipe provenance. Visual verification pending.
+- V1 votive dish reed readability refinement: unchanged 144-triangle slot, bowl, atlas, native plinth and support; three wider, separated inert reeds for ordinary standing views. Visual verification pending.
 
 - Pending candidate: existing votive-incense-dish V1 only uses a low open ceramic shell, six raised bronze collar facets and three visibly protruding unlit dry sticks (144 instead of 276 triangles). Same native support, envelope, pose, atlas bands and grouping; V0 and the existing Rosefen alternate stay unchanged. Dunvale tagged flat plinth full-footprint and closed component contact tests passed; the 144-triangle ornate alternate still fits the exact saturated low cap without displacing a stock ID. Actual visual review remains pending.
 

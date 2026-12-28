@@ -26,9 +26,34 @@ export function validateRosefenArt(raw:unknown):readonly {id:string;calls:readon
  return raw.components as unknown as readonly {id:string;calls:readonly Call[]}[];
 }
 const recipe=validateRosefenArt(original);
+/** Preserve the exact original validated recipe bytes as provenance. The
+ * eligible near renderer uses a lower open collar and three dry reeds: remove
+ * one redundant six-facet flare strip (12 triangles), reinvest those triangles
+ * in a third closed reed. Existing foot, support pose, slot and atlas stay. */
 export const buildRosefenOriginalArt:RosefenEmitter=b=>{
- for(const {calls} of recipe)for(const q of calls){
-  if(q.kind==="box")b.box(...q.center,...q.size,q.rgb,q.band);
-  else b.quad(q.vertices[0],q.vertices[1],q.vertices[2],q.vertices[3],q.rgb,q.band);
+ const bowl=recipe[0],foot=recipe[1];
+ if(bowl.id!=="continuous-glazed-ceramic-bowl-with-bronze-collar"||bowl.calls.length!==42||
+    foot.id!=="grounded-closed-annular-ring-foot"||foot.calls.length!==24)
+  throw Error("Unexpected Rosefen presentation profile");
+ const lower=(p:XYZ):XYZ=>{
+  if(p[1]===.09)return [p[0],-.065,p[2]];
+  if(p[1]===.17)return [p[0]*(.5/.474),.06,p[2]*(.5/.474)];
+  if(p[1]===.23)return [p[0],.06,p[2]];
+  if(p[1]===-.05)return [p[0],-.14,p[2]];
+  return p;
+ };
+ for(let i=0;i<bowl.calls.length;i++){
+  const q=bowl.calls[i];if(q.kind!=="quad")throw Error("Unexpected Rosefen bowl call");
+  if(i>=12&&i<18)continue; // merge the two outer lip strips into one bronze collar
+  b.quad(lower(q.vertices[0]),lower(q.vertices[1]),lower(q.vertices[2]),lower(q.vertices[3]),q.rgb,q.band);
+ }
+ for(const q of foot.calls){
+  if(q.kind!=="quad")throw Error("Unexpected Rosefen foot call");
+  b.quad(q.vertices[0],q.vertices[1],q.vertices[2],q.vertices[3],q.rgb,q.band);
+ }
+ // Actual floor is y=-.14; each reed starts inside that closed shell.
+ for(const [x,z,top] of [[-.14,.02,.12],[0,.05,.13],[.14,.02,.124]] as const){
+  const bottom=-.17,y=top/.13-.5;
+  b.box(x,(y+bottom)/2,z,.0095/.24,y-bottom,.0095/.23,[177,137,85],2);
  }
 };
