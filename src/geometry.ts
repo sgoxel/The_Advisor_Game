@@ -26,6 +26,7 @@ import {watchhouseFront} from "./watchhouse-portal.ts";
 import { buildWindowWallFaces, residenceWindowPlan, stockUpperLeftResidenceWindowPlan } from "./residence-window-plan.ts";
 import { FACADE_WINDOW_OUTSET_M, facadeWindows } from "./street-lighting.ts";
 import { residenceInteriorSource, type ResidenceInteriorSource } from "./residence-interior-source.ts";
+import {nativeMasonryInteriorFaces} from "./native-masonry-faces.ts";
 import {planNativeKeepInterior,nativeKeepInteriorSource,type KeepBox} from "./keep-native-plan.ts";
 import {chateauEnvelope,planNativeChateau,nativeChateauSource,type ChateauBox} from "./chateau-native-plan.ts";
 export * from "./geometry-core.ts";
@@ -1804,13 +1805,16 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
     }
     if (close && (feature.shop === "cafe" || feature.shop === "restaurant")) addShopFront(frameOf(closeDetail, yaw), width, depth, bodyHeight, feature.shop, variant);
   } else if(feature.kind==="keep"&&chateau){
-    const box=(target:Builder,[l,b,n,r,t,f]:ChateauBox,tint:RGB)=>{
-      const q=offsetLocal(x,z,yaw,(l+r)/2,depth/2-(n+f)/2);
+    const box=(target:Builder,[l,b,n,r,t,f]:ChateauBox,tint:RGB,interiorFaces:readonly number[]=[])=>{
+      const q=offsetLocal(x,z,yaw,(l+r)/2,depth/2-(n+f)/2),start=target.c.length;
       target.boxYaw(q.x,y+b,q.z,r-l,t-b,f-n,yaw,tint);
+      // Exact uncut boxYaw emits five consecutive quads, six vertices apiece.
+      if(target.c.length-start===120)for(const face of interiorFaces)
+        for(let v=0;v<6;v++)target.c[start+face*24+v*4+3]=WORLD_SURFACE.interiorMasonry;
     };
     const exact=tileSize===2&&residence?.chateauInteriorPilot===true;
     if(exact){
-      for(const b of chateau.walls)box(structures,b,authoredSurface(color(157,149,134),"stone"));
+      for(const b of chateau.walls)box(structures,b,authoredSurface(color(157,149,134),"stone"),nativeMasonryInteriorFaces(b,chateau.wallThicknessM));
       for(const b of chateau.glass)box(layers.residenceGlass,b,color(171,212,226));
       // Exactly the existing shared hinge recipe, .34 recess and .04 reveal
       // overlap, centred on the projected authored entrance.
@@ -1827,11 +1831,15 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       if(ny>0)structures.triangle(a,b,c,slate);else structures.triangle(a,c,b,slate);
     }
   } else if(feature.kind==="keep"&&keep){
-    const box=(target:Builder,[l,b,n,r,t,f]:KeepBox,tint:RGB)=>{
-      const q=offsetLocal(x,z,yaw,(l+r)/2,depth/2-(n+f)/2);
+    const box=(target:Builder,[l,b,n,r,t,f]:KeepBox,tint:RGB,interiorFaces:readonly number[]=[])=>{
+      const q=offsetLocal(x,z,yaw,(l+r)/2,depth/2-(n+f)/2),start=target.c.length;
       target.boxYaw(q.x,y+b,q.z,r-l,t-b,f-n,yaw,tint);
+      // Exact uncut boxYaw emits five consecutive quads, six vertices apiece.
+      if(target.c.length-start===120)for(const face of interiorFaces)
+        for(let v=0;v<6;v++)target.c[start+face*24+v*4+3]=WORLD_SURFACE.interiorMasonry;
     };
-    for(const b of [...keep.walls,...keep.turrets])box(structures,b,authoredSurface(color(152,145,132),"stone"));
+    for(const b of keep.walls)box(structures,b,authoredSurface(color(152,145,132),"stone"),nativeMasonryInteriorFaces(b,keep.wallThicknessM));
+    for(const b of keep.turrets)box(structures,b,authoredSurface(color(152,145,132),"stone"));
     for(const b of keep.glass)box(layers.residenceGlass,b,color(171,212,226));
     structures.boxYaw(x,9.8,z,width+.6,.7,depth+.6,yaw,authoredSurface(color(113,107,96),"stone"));
     const d=keep.door,mid=(d.left+d.right)/2,start=detail.i.length;

@@ -92,6 +92,7 @@ import {windowDirectShadowIds} from "./residence-window-direct-shadow.ts";
 import {createEnclosedContactScene} from "./enclosed-contact-cue-scene.ts";
 import {residenceContactPatches,type InteriorContactPatch} from "./enclosed-contact-cues.ts";
 import {applyResidenceBounce,installResidenceBounce,roomBounce,type RoomBounce} from "./residence-room-bounce.ts";
+import {applyNativeMasonryBounce,installNativeMasonryBounce,nativeMasonryBounce,nativeMasonryOwnerExclusive} from "./residence-native-wall-bounce.ts";
 import {createResidenceDressingStream,createResidenceRoomLightSession,residenceDressingRooms,residenceCirculationLightRooms} from "./residence-dressing-stream.ts";
 import {createResidenceRoomLightDeltas} from "./residence-room-light-delta.ts";
 import {residenceDressingRuntime,type ResidenceDressingRuntimeReceipt} from "./residence-dressing-runtime.ts";
@@ -5496,6 +5497,7 @@ async function start() {
     return m;
   };
   const material = (worldMaterial = makeWorldMaterial());
+  if(inspectionDetail)installNativeMasonryBounce(material);
   material.update();
   // Authored home panel identities take priority over outdoor colour heuristics.
   // Keep the old plain underground template isolated: cave baked channels do
@@ -6911,6 +6913,7 @@ async function start() {
     for(const mesh of fungalGroundMeshes)if(!next.has(mesh))applyFungalGround(mesh,EMPTY_FUNGAL_GROUND);
     fungalGroundMeshes=next;
   }
+  let nativeMasonryInstance:pc.MeshInstance|undefined,nativeMasonryKey="";
   let windowContactSlots:readonly WindowContactShadow[]=[],windowDirectionKey="",windowDirectionSource:ThemedWorldSource|undefined,windowDirectIds:readonly string[]=[]; let windowContactKey="",windowContactSource:ThemedWorldSource|undefined,windowContactReceipt:{owner:string;room:string;ids:readonly string[]}|undefined; let bounceKey="",propRoomBounce:RoomBounce|undefined,windowSkyKey="",propWindowSky:ResidenceWindowSky|undefined,bounceReceipt:{id:string;roomKey:string;owner:string}|undefined;
   let residenceSourceRoster:readonly ThemedWorldSource[]=[];
   let caveThemedSerial=0;
@@ -7199,9 +7202,24 @@ async function start() {
       applyResidenceBounce(homeInteriorSurfaceMaterial,fill);
       propRoomBounce=fill;
     }
-    // Real current opened home, current room and native emitted glass only.
-    // Independent of lamp power, with no exterior/world-material modification.
     const open=residenceOpenDraw,viewer=inspection,tile=house&&tileCache.get(house.key);
+    // Only current installed native wall ownership can receive the original
+    // lamp's bounded reflected term. No extra draw or retained scene mesh.
+    const wallOwner=house&&lamp&&source===house.themed&&viewer&&open?.frame===viewer.frame&&open.id===house.id&&open.key===house.key&&open.serial===house.serial&&
+      tile?.entity.enabled&&tile.serial===house.serial&&tile.workerSeed===WORLD_SEED&&house.homeResidentPacket?.tileKey===house.key&&projectionTransition<=.001?
+      tile.residenceInteriorSources?.find(s=>s.interiorId===house.id):undefined;
+    const wallFill=house&&nativeMasonryOwnerExclusive(wallOwner,tile?.residenceInteriorSources)?nativeMasonryBounce(wallOwner,house.id,propRoomBounce):undefined;
+    const wallEntity=wallFill&&tile?.entity.findByName("structures") as pc.Entity|undefined;
+    const wallMesh=wallEntity?.enabled&&wallEntity.render?.enabled?wallEntity.render.meshInstances[0]:undefined;
+    const wallInstance=wallMesh?.visible&&wallMesh.node===wallEntity&&wallMesh.material===worldMaterial&&(wallMesh.mesh?.primitive[0]?.count??0)>0?wallMesh:undefined;
+    const wallKey=wallInstance?bounceKey:"";
+    if(wallInstance!==nativeMasonryInstance||wallKey!==nativeMasonryKey){
+      if(nativeMasonryInstance&&nativeMasonryInstance!==wallInstance)applyNativeMasonryBounce(nativeMasonryInstance,undefined);
+      if(wallInstance)applyNativeMasonryBounce(wallInstance,wallFill||undefined);
+      nativeMasonryInstance=wallInstance;nativeMasonryKey=wallKey;
+    }
+    // Real current opened home, current room and native emitted glass only.
+    // Independent of lamp power.
     const aperture=!underground&&house?.entity.enabled&&viewer&&projectionTransition<=.001&&open?.frame===viewer.frame&&open.id===house.id&&open.key===house.key&&open.serial===house.serial&&tile?.entity.enabled&&tile.serial===house.serial&&tile.workerSeed===WORLD_SEED&&tile.entity.findByName("residenceGlass")?.enabled?
       tile.residenceInteriorSources?.find(s=>s.interiorId===house.id&&(s.hasWindowOpenings||s.hasUpperLeftWindowOpenings)):undefined;
     const point=aperture&&viewer&&inspectionViewPoint(viewer.frame,viewer.pose),local=point&&house&&viewer?house.placement.fromWorld({...point,y:viewer.pose.feet.y}):undefined;
