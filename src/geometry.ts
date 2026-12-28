@@ -269,7 +269,7 @@ function pyramidRoofYaw(builder: Builder, x: number, y: number, z: number, width
   }
 }
 
-function addServiceGeometry(structures: Builder, detail: Builder, service: string | undefined, x: number, y: number, z: number, width: number, depth: number, yaw: number, close = false, hasMarketPlatform = false, farmDoor?:Readonly<{across:number;width:number;height:number;wallYaw:number;halfWidthM:number;halfDepthM:number}>,watchDoor?:Readonly<{across:number;width:number;height:number}>,forgeDoor?:Readonly<{across:number;width:number;height:number}>,butcherDoor?:Readonly<{across:number;width:number;height:number}>) {
+function addServiceGeometry(structures: Builder, detail: Builder, service: string | undefined, x: number, y: number, z: number, width: number, depth: number, yaw: number, close = false, hasMarketPlatform = false, farmDoor?:Readonly<{across:number;width:number;height:number;wallYaw:number;halfWidthM:number;halfDepthM:number}>,watchDoor?:Readonly<{across:number;width:number;height:number}>,forgeDoor?:Readonly<{across:number;width:number;height:number}>,butcherDoor?:Readonly<{across:number;width:number;height:number}>,innDoor?:Readonly<{across:number;width:number;height:number}>) {
   const timber = color(82, 60, 40), plaster = color(201, 183, 143), stone = color(154, 153, 136), roof = color(103, 67, 49), dark = color(75, 72, 64);
   if (service === "market" || service === "merchant") {
     if (!hasMarketPlatform) structures.boxYaw(x, y + .02, z, width, .16, depth, yaw, color(154, 132, 83));
@@ -372,7 +372,21 @@ function addServiceGeometry(structures: Builder, detail: Builder, service: strin
     return;
   }
   if (service === "inn") {
-    structures.boxYaw(x, y - .06, z, width, 5.7, depth, yaw, plaster);
+    if(innDoor){
+      const t=RESIDENCE_OUTER_THICKNESS_M,H=5.7,fr=depth*.5,a=innDoor.across,g=innDoor.width,doorH=innDoor.height;
+      const shell=(lx:number,lz:number,w:number,h:number,d:number,bottom=y-.06)=>{
+        const p=offsetLocal(x,z,yaw,lx,lz);structures.boxYaw(p.x,bottom,p.z,w,h,d,yaw,plaster);
+      };
+      shell(0,-fr+t*.5,width,H,t);
+      for(const side of [-1,1])shell(side*(width*.5-t*.5),0,t,H,depth-2*t);
+      const left=a-g*.5,right=a+g*.5;
+      shell((-width*.5+left)*.5,fr-t*.5,left+width*.5,H,t);
+      shell((width*.5+right)*.5,fr-t*.5,width*.5-right,H,t);
+      shell(a,fr-t*.5,g,H-doorH-.06,t,y+doorH);
+      const extension=.34-t;
+      for(const side of [-1,1])shell(a+side*(g*.5+.045),fr-t-extension*.5,.09,doorH,extension);
+      shell(a,fr-t-extension*.5,g,.10,extension,y+doorH);
+    }else structures.boxYaw(x, y - .06, z, width, 5.7, depth, yaw, plaster);
     structures.boxYaw(x, y + INN_ROOF.bottomM, z, width * INN_ROOF.footprintScale, INN_ROOF.thicknessM, depth * INN_ROOF.footprintScale, yaw, roof);
     const chimney = offsetLocal(x, z, yaw, width * INN_ROOF.chimneyXFraction, depth * INN_ROOF.chimneyZFraction), sign = offsetLocal(x, z, yaw, -width * .48, depth * .24);
     structures.boxYaw(chimney.x, y + INN_ROOF.chimneyBottomM, chimney.z, INN_ROOF.chimneyWidthM, INN_ROOF.chimneyHeightM, INN_ROOF.chimneyWidthM, yaw, stone);
@@ -1918,7 +1932,8 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
     const watch=residence?.watchhouseInteriorPilot?{across:residence.entranceAcrossM!,width:residence.openingWidthM,height:residence.openingHeightM}:undefined;
     const forge=residence?.forgeInteriorPilot?{across:residence.entranceAcrossM!,width:residence.openingWidthM,height:residence.openingHeightM}:undefined;
     const butcher=residence?.butcherInteriorPilot?{across:residence.entranceAcrossM!,width:residence.openingWidthM,height:residence.openingHeightM}:undefined;
-    addServiceGeometry(structures, detail, feature.service, x, y, z, width, depth, yaw, close, hasMarketPlatform,barn,watch,forge,butcher);
+    const inn=tileSize===2&&residence?.innInteriorPilot?{across:residence.entranceAcrossM!,width:residence.openingWidthM,height:residence.openingHeightM}:undefined;
+    addServiceGeometry(structures, detail, feature.service, x, y, z, width, depth, yaw, close, hasMarketPlatform,barn,watch,forge,butcher,inn);
     if(watch){
       const front=watchhouseFront(watch.across),t=RESIDENCE_OUTER_THICKNESS_M,normal=depth*.5-t*.58,wood=authoredSurface(color(98,71,52),"wood");
       for(const r of front?.windows??[]){
@@ -1932,7 +1947,7 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       }
     }
     const entrance = feature.serviceEntrance;
-    const serviceDoor=barn??watch??forge??butcher;if(serviceDoor){
+    const serviceDoor=barn??watch??forge??butcher??inn;if(serviceDoor){
       const wallYaw=yaw+(barn?.wallYaw??0),front=barn?.halfDepthM??depth*.5,back=front-.34,p=offsetLocal(x,z,wallYaw,serviceDoor.across,back),start=detail.i.length;
       detail.boxYaw(p.x,y-.075,p.z,serviceDoor.width+.04,serviceDoor.height+.095,.07,wallYaw,authoredSurface(color(81,53,36),"doorWood"));
       closedResidenceLeaf?.([start,detail.i.length]);

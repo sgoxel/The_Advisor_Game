@@ -2498,7 +2498,7 @@ function reachableResidenceDoor(view:InspectionSession,lockedFarmsteadOnly=false
     for(const source of owner.residenceInteriorSources??[]){
       if(!source.closedLeafDetailRange)continue;
       const d=residenceDoorReach(source,p.x,p.z);
-      if(d===undefined||(nearest&&d>=nearest.distance)||(lockedFarmsteadOnly&&!source.farmsteadInteriorPilot&&!source.watchhouseInteriorPilot&&!source.forgeInteriorPilot&&!source.butcherInteriorPilot))continue;
+      if(d===undefined||(nearest&&d>=nearest.distance)||(lockedFarmsteadOnly&&!source.farmsteadInteriorPilot&&!source.watchhouseInteriorPilot&&!source.forgeInteriorPilot&&!source.butcherInteriorPilot&&!source.innInteriorPilot))continue;
       const denied=residenceDoorMode(source)==="denied";
       if(lockedFarmsteadOnly?!denied:denied)continue;
       // Grounded outside approach must be physically clear to the real frame,
@@ -2865,7 +2865,7 @@ function syncResidenceDoorAction(){
   button.disabled=Boolean(pendingResidenceDoor)||Boolean(lockedBarn);
   if(!button.hidden){
     const lockedSource=lockedBarn?tileCache.get(lockedBarn.key)?.residenceInteriorSources?.find(s=>s.interiorId===lockedBarn.id):undefined;
-    const label=lockedBarn?(lockedSource?.watchhouseInteriorPilot?"Watchhouse locked":lockedSource?.forgeInteriorPilot?"Forge locked":lockedSource?.butcherInteriorPilot?"Butchery locked":"Barn locked"):pendingResidenceDoor?"Preparing room…":view.touch?"Open door":"Open door (E)";
+    const label=lockedBarn?(lockedSource?.watchhouseInteriorPilot?"Watchhouse locked":lockedSource?.forgeInteriorPilot?"Forge locked":lockedSource?.butcherInteriorPilot?"Butchery locked":lockedSource?.innInteriorPilot?"Inn locked":"Barn locked"):pendingResidenceDoor?"Preparing room…":view.touch?"Open door":"Open door (E)";
     if(button.textContent!==label)button.textContent=label;
   }
 }
@@ -2895,7 +2895,7 @@ function tryResidenceOpen(){
       const point=view.frame.renderToSource(x/CANONICAL_METRES_PER_SOURCE_UNIT,z/CANONICAL_METRES_PER_SOURCE_UNIT);
       return shell.placement.fromWorld({...point,y:0});
     },
-  },doorKey=>shell.hinges.get(doorKey)?.state.angle??0,source.hasWindowOpenings===true||source.farmsteadInteriorPilot===true||source.watchhouseInteriorPilot===true||source.forgeInteriorPilot===true||source.butcherInteriorPilot===true,
+  },doorKey=>shell.hinges.get(doorKey)?.state.angle??0,source.hasWindowOpenings===true||source.farmsteadInteriorPilot===true||source.watchhouseInteriorPilot===true||source.forgeInteriorPilot===true||source.butcherInteriorPilot===true||source.innInteriorPilot===true,
   shell.physicsProps?.length?bounds=>pilotPropSolids(view,shell.id,shell.serial,bounds):undefined):undefined;
   const fail=(reason:string)=>{const intent={key:shell.key,id:shell.id,serial:shell.serial,frame:view.frame};
     if(sameResidenceIntent(pendingResidenceDoor,intent))failedResidenceDraw={intent,reason};
@@ -2951,6 +2951,10 @@ function tryResidenceOpen(){
   shell.road=undefined; // transferred, not another retained copy
   residenceOpenDraw={key:shell.key,serial:shell.serial,id:shell.id,mesh,original,road,walk,frame:view.frame,debugOnly:residenceDoorMode(source)==="debug"};
   hinge.entity.enabled=true;
+  // This first inn slice exposes only the actual native two-floor route.
+  // Do not treat a workplace as a home, create an indoor resident, or persist
+  // unimplemented lodging/guest/light state under residential authority.
+  if(source.innInteriorPilot)return true;
   const lightActor=getProtagonistCode(),lightDebug=residenceOpenDraw.debugOnly;
   if(shell.themedPacket&&owner.workerSeed===WORLD_SEED&&(!shell.dressingStream||shell.lightViewActor!==lightActor||shell.lightViewDebug!==lightDebug)){
     const packet=shell.themedPacket;

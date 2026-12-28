@@ -1,3 +1,4 @@
+import {innPortalEligible,INN_CLEAR_SHELL_HEIGHT} from "./inn-portal.ts";
 import {butcherPortalEligible,BUTCHER_CLEAR_SHELL_HEIGHT} from "./butcher-portal.ts";
 import {forgePortalEligible,FORGE_CLEAR_SHELL_HEIGHT} from "./forge-portal.ts";
 import {residenceEntranceWidthM} from "./residence-dimensions.ts";
@@ -60,6 +61,7 @@ export interface ResidenceInteriorSource {
   readonly watchhouseInteriorPilot?:true;
   readonly forgeInteriorPilot?:true;
   readonly butcherInteriorPilot?:true;
+  readonly innInteriorPilot?:true;
   readonly entranceAcrossM?:number;
   readonly chateauInteriorPilot?:true;
   readonly openingWidthM: number;
@@ -76,10 +78,10 @@ const localOffset = (source: ResidenceInteriorSource, x: number, z: number) => {
 
 /** Use only canonical features emitted by the close detail tile, never a new world query. */
 export function residenceInteriorSource(feature: ResidenceFeature, tileSize: number): ResidenceInteriorSource | undefined {
-  const farmstead=farmsteadPortalFrame(feature),watchhouse=watchhousePortalEligible(feature),forge=forgePortalEligible(feature),butcher=butcherPortalEligible(feature);
-  if (!(tileSize > 0 && tileSize <= 8) || (feature.kind !== "residence"&&!farmstead&&!watchhouse&&!forge&&!butcher) || feature.fpsSupplement || !feature.code) return;
+  const farmstead=farmsteadPortalFrame(feature),watchhouse=watchhousePortalEligible(feature),forge=forgePortalEligible(feature),butcher=butcherPortalEligible(feature),inn=innPortalEligible(feature);
+  if (!(tileSize > 0 && tileSize <= 8) || (feature.kind !== "residence"&&!farmstead&&!watchhouse&&!forge&&!butcher&&!inn) || feature.fpsSupplement || !feature.code) return;
   const { x, y, z, widthM, depthM, yawRad, entranceX, entranceZ } = feature;
-  const wallHeightM = farmstead?4.8:watchhouse?WATCHHOUSE_HEIGHT:forge?FORGE_CLEAR_SHELL_HEIGHT:butcher?BUTCHER_CLEAR_SHELL_HEIGHT:feature.house?.wallHeightM;
+  const wallHeightM = farmstead?4.8:watchhouse?WATCHHOUSE_HEIGHT:forge?FORGE_CLEAR_SHELL_HEIGHT:butcher?BUTCHER_CLEAR_SHELL_HEIGHT:inn?INN_CLEAR_SHELL_HEIGHT:feature.house?.wallHeightM;
   if (widthM === undefined || depthM === undefined || yawRad === undefined ||
       entranceX === undefined || entranceZ === undefined || wallHeightM === undefined ||
       ![x, y, z, widthM, depthM, yawRad, entranceX, entranceZ, wallHeightM].every(Number.isFinite) ||
@@ -99,10 +101,11 @@ export function residenceInteriorSource(feature: ResidenceFeature, tileSize: num
     entranceX, entranceZ, authoredStoreys:feature.house?.storeys??1, authoredWallHeightM:wallHeightM,
     ...(roomCount !== undefined && Number.isSafeInteger(roomCount) && roomCount > 0 ? {authoredRoomCount:roomCount} : {}),
     // Match geometry.ts' existing close facade. Do not widen an authored opening here.
-    openingWidthM: (farmstead||watchhouse||forge||butcher)?feature.serviceEntrance!.width:residenceEntranceWidthM(widthM,depthM,feature.house),
-    openingHeightM: (farmstead||watchhouse||forge||butcher)?feature.serviceEntrance!.height:Math.min(2.2, wallHeightM - .3),
+    openingWidthM: (farmstead||watchhouse||forge||butcher||inn)?feature.serviceEntrance!.width:residenceEntranceWidthM(widthM,depthM,feature.house),
+    openingHeightM: (farmstead||watchhouse||forge||butcher||inn)?feature.serviceEntrance!.height:Math.min(2.2, wallHeightM - .3),
   };
   const [lx, lz] = localOffset(source, entranceX, entranceZ);
+  if(inn)return Math.abs(lx-feature.serviceEntrance!.x)<1e-5&&Math.abs(lz-source.halfDepthM)<1e-5?{...source,innInteriorPilot:true,entranceAcrossM:feature.serviceEntrance!.x,authoredStoreys:2}:undefined;
   if(butcher)return Math.abs(lx-feature.serviceEntrance!.x)<1e-5&&Math.abs(lz-source.halfDepthM)<1e-5?{...source,butcherInteriorPilot:true,entranceAcrossM:feature.serviceEntrance!.x,authoredStoreys:1,authoredRoomCount:1}:undefined;
   if(forge)return Math.abs(lx-feature.serviceEntrance!.x)<1e-5&&Math.abs(lz-source.halfDepthM)<1e-5?{...source,forgeInteriorPilot:true,entranceAcrossM:feature.serviceEntrance!.x,authoredStoreys:1,authoredRoomCount:1}:undefined;
   if(watchhouse)return watchhouseFront(feature.serviceEntrance!.x)&&Math.abs(lx-feature.serviceEntrance!.x)<1e-5&&Math.abs(lz-source.halfDepthM)<1e-5?{...source,watchhouseInteriorPilot:true,entranceAcrossM:feature.serviceEntrance!.x,authoredStoreys:1,authoredRoomCount:1}:undefined;
@@ -155,5 +158,5 @@ export function residenceDoorReach(source:ResidenceInteriorSource,x:number,z:num
 /** Shared render/contact authority. Do not erase the retained capped rear
  * shell simply because one facade side has real upper windows. */
 export function residenceFacadeWallOwnership(source:ResidenceInteriorSource):boolean|"left"{
- return source.hasWindowOpenings===true||source.farmsteadInteriorPilot===true||source.watchhouseInteriorPilot===true||source.forgeInteriorPilot===true||source.butcherInteriorPilot===true?true:source.hasUpperLeftWindowOpenings===true?"left":false;
+ return source.hasWindowOpenings===true||source.farmsteadInteriorPilot===true||source.watchhouseInteriorPilot===true||source.forgeInteriorPilot===true||source.butcherInteriorPilot===true||source.innInteriorPilot===true?true:source.hasUpperLeftWindowOpenings===true?"left":false;
 }

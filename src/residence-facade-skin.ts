@@ -18,6 +18,12 @@ export function residenceFrontFacadeCoverage(source:ResidenceInteriorSource,floo
    south=(source.entranceZ-source.centreZ)/source.unitsPerMetreZ,
    lx=east*source.cosYaw-south*source.sinYaw,lz=east*source.sinYaw+south*source.cosYaw;
  if(![lx,lz].every(Number.isFinite)||Math.abs(lz-d)>1e-5)return;
+ if(source.innInteriorPilot){
+   const door=source.entranceAcrossM;
+   if(door===undefined||!Number.isFinite(door)||Math.abs(door)>.65||Math.abs(lx-door)>1e-5||w!==8.5||d!==9.5||h!==5.35||a!==.65||b!==2.2)return;
+   const bottom=dy-.06,top=dy+5.64;
+   return [{left:-w-door,right:-a,bottom,top},{left:a,right:w-door,bottom,top},{left:-a,right:a,bottom:dy+b,top}];
+ }
  if(source.butcherInteriorPilot){
    const door=source.entranceAcrossM;
    if(door===undefined||!Number.isFinite(door)||Math.abs(door)>.9||Math.abs(lx-door)>1e-5||w!==5||d!==5.5||h!==3.95||a!==.65||b!==2.2)return;

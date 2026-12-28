@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {Worker,isMainThread,parentPort,workerData} from "node:worker_threads";
+import {readFile} from "node:fs/promises";
+const cases=[
+ {seed:"ADVISOR-0126-ALDERWICK",name:"The Hungry Pony",x:-49741.55308581757,z:11597.482725063695,negative:{x:-48955.12582917374,z:11614.671634287151}},
+ {seed:"ADVISOR-0126-KERRAN",name:"The Silver Barrel",x:-37448.67169055249,z:20919.804050838473,negative:{x:-30519.308664286702,z:15376.296735969087}},
+] as const;
+if(isMainThread){
+ for(const sample of cases)test("actual native city inn "+sample.seed+" "+sample.name+" has lawful two-floor route",async t=>{
+  const worker=new Worker(new URL(import.meta.url),{workerData:sample});
+  const receipt=await new Promise((resolve,reject)=>{worker.once("message",resolve);worker.once("error",reject);worker.once("exit",code=>{if(code!==0)reject(Error("worker "+code));});});t.diagnostic(JSON.stringify(receipt));
+ });
+}else{
+ const sample=workerData as typeof cases[number];(globalThis as {__ADVISOR_SEED__?:string}).__ADVISOR_SEED__=sample.seed;
+ const [{featuresFor,finalSurfaceAt,WORLD_SEED},{inspectionTile,inspectionHalo},{inspectionEntryPlanAt,beginDoorInspection},
+  {residenceInteriorSource,residenceDoorReach},{buildResidenceTileShell,planResidencePrewarmShell},{buildResidenceWalkContact},
+  {captureInspectionTileSource},{buildInspectionNativeIndex},{createInspectionNativeWorld},{inspectDoorMode},{LazySimulation},
+  {INSPECTION_BODY,stepInspection},{LocalRenderFrame},{CANONICAL_METRES_PER_SOURCE_UNIT:M},{buildResidenceEntryPlan},
+  {retainResidenceLeaf,prepareExteriorLeaf,splitResidenceDetailLeaf},{startRoomHinge,advanceRoomHinge},{sourceUnitsPerMetreAt},{buildPropForTest}]=await Promise.all([
+   import("../src/world.ts"),import("../src/inspection-view.ts"),import("../src/inspection-entry-target.ts"),import("../src/residence-interior-source.ts"),
+   import("../src/residence-tile-shell.ts"),import("../src/residence-walk-contact.ts"),import("../src/inspection-detail-cache.ts"),import("../src/inspection-native-index.ts"),
+   import("../src/inspection-native-world.ts"),import("../src/debug-mode.ts"),import("../src/simulation.ts"),import("../src/inspection-locomotion.ts"),
+   import("../src/render-frame.ts"),import("../src/planet.ts"),import("../src/residence-entry-plan.ts"),import("../src/residence-detail-leaf.ts"),import("../src/residence-door-hinge.ts"),import("../src/physical-scale.ts"),import("../src/geometry.ts")]);
+ assert.equal(WORLD_SEED,sample.seed);
+ const tile=inspectionTile(sample.x,sample.z)!,f=featuresFor(tile).find(f=>f.kind==="service"&&f.service==="inn"&&f.name===sample.name);assert(f?.ownerId&&f.serviceEntrance);
+ const deniedTile=inspectionTile(sample.negative.x,sample.negative.z)!,denied=featuresFor(deniedTile).find(q=>q.kind==="service"&&q.service==="inn");assert(denied?.serviceEntrance&&Math.abs(denied.serviceEntrance.wallYaw)>1);
+ assert.equal(residenceInteriorSource(denied,2),undefined);assert.equal(inspectionEntryPlanAt(denied).kind,"unavailable");
+ const sourcePlan=residenceInteriorSource(f,tile.size);assert(sourcePlan?.innInteriorPilot);
+ assert.equal(residenceInteriorSource({...f,serviceEntrance:{...f.serviceEntrance,x:1.8}},2),undefined);
+ assert.equal(residenceInteriorSource(f,16),undefined);assert.equal(residenceInteriorSource({...f,ownerId:undefined},2),undefined);
+ const plan=inspectionEntryPlanAt(f);assert(plan.kind==="door"&&plan.code===f.code);assert.deepEqual(plan.door,{x:f.entranceX,z:f.entranceZ});
+ const u=sourceUnitsPerMetreAt(f.z),c=Math.cos(f.yawRad!),s=Math.sin(f.yawRad!),at=(a:number,b:number)=>({x:plan.door.x+(a*c-b*s)*u.x,z:plan.door.z+(-a*s-b*c)*u.z});
+ const tiles=new Map<string,typeof tile>();for(const q of [...plan.candidates,f,at(0,-4),at(0,0),at(0,6),at(7.5,.6),at(7.5,5),at(0,10),at(0,17)])for(const t of inspectionHalo(inspectionTile(q.x,q.z)!)!)tiles.set(t.key,t);
+ type TileGeometry=import("../src/geometry-core.ts").TileGeometry;type P={data?:TileGeometry;natural?:{surfaceVertices:number};error?:string};type Native=NonNullable<ReturnType<typeof buildInspectionNativeIndex>>;
+ let data:P|undefined,owner:TileGeometry|undefined;const indices=new Map<string,Native>(),oldFetch=globalThis.fetch,self=Object.getOwnPropertyDescriptor(globalThis,"self");
+ Object.defineProperty(globalThis,"self",{configurable:true,value:{postMessage(p:P){data=p;}}});globalThis.fetch=async input=>{const url=typeof input==="string"?new URL(input):input instanceof URL?input:new URL(input.url);if(url.protocol!=="file:")throw Error("offline");return new Response(await readFile(url));};
+ try{const {renderTileJob}=await import("../src/tile-render-worker.ts");for(const [id,q] of tiles){data=undefined;await renderTileJob({tile:q,kind:"detail",includeResidenceInteriorSources:true},performance.now());const p=data as P|undefined;assert(p?.data&&p.natural,p?.error);const captured=captureInspectionTileSource(p.natural.surfaceVertices,p.data);assert(captured);const index=buildInspectionNativeIndex(...captured.layerArgs);assert(index);indices.set(id,index);if(id===tile.key)owner=p.data;}}
+ finally{globalThis.fetch=oldFetch;if(self)Object.defineProperty(globalThis,"self",self);else Reflect.deleteProperty(globalThis,"self");}
+ assert(owner);const source=owner.residenceInteriorSources?.find(q=>q.interiorId===f.code);assert(source?.innInteriorPilot&&source.closedLeafDetailRange);
+ const sim=new LazySimulation(),identity=sim.residentIdentityByCode(f.ownerId);assert.equal(identity?.role,"innkeeper");assert.equal(identity?.workplace,f.ownerId.replace("/RESIDENT/0","/SERVICE/INN"));
+ assert(sim.residenceCameraAccess(f.ownerId,source).ok);assert(!sim.residenceCameraAccess(undefined,source).ok);assert(!sim.residenceCameraAccess(f.ownerId.replace("/RESIDENT/0","/RESIDENT/1"),source).ok);
+ assert(!sim.residenceCameraAccess(f.ownerId,{...source,entranceX:source.entranceX+.01}).ok);assert(!sim.residenceCameraAccess(f.ownerId,{...source,innInteriorPilot:undefined}).ok);
+ assert.equal(inspectDoorMode(false,false,true),"denied");assert.equal(inspectDoorMode(false,true,true),"debug");
+ const leaf=retainResidenceLeaf(owner.detail,source.closedLeafDetailRange);assert(leaf&&leaf.indices.length===30);
+ const leaves=owner.residenceInteriorSources!.flatMap(s=>s.closedLeafDetailRange?[[...s.closedLeafDetailRange,s.interiorId] as const]:[]).sort((a,b)=>a[0]-b[0]);
+ const split=splitResidenceDetailLeaf(owner.detail.indices,leaves,source.interiorId);assert(split?.leaf.length===30&&split.remainder.length>0,"the unchanged stock sign remains in the detail mesh");
+ const frame=new LocalRenderFrame(plan.door.x,plan.door.z),project=(p:{x:number;z:number;y:number})=>{const q=frame.sourceToRender(p.x,p.z,p.y);return {x:q.x*M,y:p.y,z:q.z*M};};
+ let open=false,angle=0,active:ReturnType<typeof buildResidenceWalkContact>,motion:ReturnType<typeof prepareExteriorLeaf>;
+ const world=createInspectionNativeWorld({frame,index:q=>indices.get(q.key),tileAtSource:p=>inspectionTile(p.x,p.z),neighbourhood:inspectionHalo,isDryWalkable(p){const q=finalSurfaceAt(p.x,p.z);return q.walkable&&q.water.kind==="none"&&q.deckHeight===null;},openResidenceLeaf:(q,id)=>open&&q.key===tile.key&&id===source.interiorId,activeResidenceLeaf:b=>open&&motion?motion.solidsAt(angle,b):[],activeResidence:()=>active});
+ const floor=(b:number)=>{const q=project({...at(0,b),y:0});return world.portalSurfacePoint(q.x,q.z)?.heightM;};const outsideY=floor(-.2),insideY=floor(.2);assert(outsideY!==undefined&&insideY!==undefined);
+ const descriptor=buildResidenceEntryPlan(WORLD_SEED,source);assert(descriptor);
+ const warm=planResidencePrewarmShell(tile,WORLD_SEED,source,descriptor);assert(warm?.storeys===2&&warm.stairs.length===1);assert(!planResidencePrewarmShell(tile,WORLD_SEED,{...source,entranceAcrossM:source.entranceAcrossM!+.01},descriptor));
+ const exterior={tile,sourceId:source.interiorId,serial:1,geometry:leaf};
+ const seam={outsideY,insideY};assert(!buildResidenceTileShell(tile,WORLD_SEED,source,seam));assert(!buildResidenceTileShell(tile,WORLD_SEED,source,seam,{nativeExterior:{...exterior,serial:0}}));
+ const p=buildResidenceTileShell(tile,WORLD_SEED,source,seam,{groundFloorRenderLiftM:.035,nativeExterior:exterior,requireNativeExterior:true});assert(p?.shell.storeys===2);assert.deepEqual(warm,p.shell);
+ const [l,n,r,end]=p.shell.floors[0].panels[0];assert(Math.abs(r-l-16.4)<1e-8&&n===0&&end===18.7&&p.shell.roomPlan?.rooms[0].purpose==="shared-living");
+ const tf=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2),pivot=p.placement.toWorld(-p.placement.closedLeaf.widthM/2,.34,0);motion=prepareExteriorLeaf(leaf,tf.sourceToRender(pivot.x,pivot.z,pivot.y),frame.patchTransform(tile));
+ const point=(a:number,b:number,y=0)=>project(p.placement.toWorld(a,b,y));const first=beginDoorInspection(plan,frame,world);assert(first?.grounded);let pose=first;
+ const local=()=>p.placement.fromWorld({...frame.renderToSource(pose.feet.x/M,pose.feet.z/M),y:pose.feet.y});
+ const move=(a:number,b:number,max=900)=>{const target=point(a,b),dist=()=>Math.hypot(pose.feet.x-target.x,pose.feet.z-target.z);for(let k=0;k<max&&dist()>.075;k++){pose=stepInspection({...pose,yaw:Math.atan2(target.x-pose.feet.x,pose.feet.z-target.z)},{forward:true,back:false,left:false,right:false},1/60,world);assert(pose.feet.y>=p.floor.floorY-.05);}for(let k=0;k<60&&!pose.grounded;k++)pose=stepInspection(pose,{forward:false,back:false,left:false,right:false},1/60,world);return dist();};
+ assert(move(0,1.3,150)>.7);assert(move(0,-.52,150)<.095);
+ const start=local();assert(residenceDoorReach(source,...(()=>{const q=frame.renderToSource(pose.feet.x/M,pose.feet.z/M);return[q.x,q.z] as const;})())!==undefined);
+ open=true;active=buildResidenceWalkContact(p.shell,p.floor.floorY,{project:point,local(x,z){return p.placement.fromWorld({...frame.renderToSource(x/M,z/M),y:0});}},undefined,true);assert(active);
+ let hinge=startRoomHinge(start.inwardM,.34);for(let i=0;i<35;i++){const q=local();hinge=advanceRoomHinge(hinge,1/30,{across:q.acrossM+p.placement.closedLeaf.widthM/2,depth:q.inwardM-.34,dx:0,dz:0,radius:INSPECTION_BODY.radiusM*Math.SQRT2},p.placement.closedLeaf.widthM);angle=hinge.angle;}assert.equal(angle,86);
+ const walk=(a:number,b:number,y:number)=>{const gap=move(a,b);assert(gap<.095&&pose.grounded&&Math.abs(local().aboveFloorM-y)<.08,JSON.stringify({a,b,y,gap,actual:local()}));};
+ walk(0,1.6,0);walk(0,8,0);walk(0,.60,0);
+ const stair=p.shell.stairs[0],a=(stair.opening[0]+stair.opening[2])/2,top=p.shell.floors[1].yM;
+ const landing=()=>{const gap=move(a,.60);assert(gap<.095&&pose.grounded&&(Math.abs(local().aboveFloorM)<.08||Math.abs(local().aboveFloorM-stair.riseM)<.08),JSON.stringify({gap,actual:local()}));};
+ landing();walk(a,stair.endZM+.6,top);walk(0,stair.endZM+.6,top);walk(0,8,top);walk(0,stair.endZM+.6,top);walk(a,stair.endZM+.6,top);landing();walk(0,.60,0);walk(0,1.6,0);walk(0,-1.2,0);
+ open=false;angle=0;active=undefined;assert(move(0,1.3,150)>.7);
+ // Same stock roof/chimney/sign/terrace survives the exact front opening.
+ const native=buildPropForTest(f,2),far=buildPropForTest(f,16),stock=buildPropForTest(denied,2),oldClose=buildPropForTest({...f,ownerId:undefined},2);
+ const bytes=(g:import("../src/geometry-core.ts").Geometry,start:number,end:number)=>[...g.indices.slice(start,end)].flatMap(k=>[...g.positions.slice(k*3,k*3+3),...g.colors.slice(k*4,k*4+4)]);
+ assert.deepEqual(bytes(native.structures,native.structures.indices.length-66,native.structures.indices.length-6),bytes(far.structures,30,90),"roof and chimney untouched before native sill");
+ assert.deepEqual(native.closeDetail,oldClose.closeDetail,"entire stock terrace unchanged");assert.deepEqual(bytes(native.detail,0,60),bytes(oldClose.detail,0,60),"stock hanging sign unchanged");assert(stock.structures.indices.length>=90&&stock.detail.indices.length>0);
+ parentPort!.postMessage({sample,owner:f.code,role:identity?.role,tile:tile.key,tiles:indices.size,opening:f.serviceEntrance,leaf:leaf.indices.length,remainder:split.remainder.length,storeys:p.shell.storeys,returned:local()});
+}
