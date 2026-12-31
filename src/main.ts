@@ -96,7 +96,7 @@ import {applyNativeMasonryBounce,installNativeMasonryBounce,nativeMasonryBounce,
 import {createResidenceDressingStream,createResidenceRoomLightSession,residenceDressingRooms,residenceCirculationLightRooms} from "./residence-dressing-stream.ts";
 import {createResidenceRoomLightDeltas} from "./residence-room-light-delta.ts";
 import {residenceDressingRuntime,type ResidenceDressingRuntimeReceipt} from "./residence-dressing-runtime.ts";
-import {createHomeResidentPresentation,homeResidentEntryRoom} from "./resident-home-presentation.ts";
+import {createHomeResidentPresentation,homeResidentCameraRoom} from "./resident-home-presentation.ts";
 import type {DressingVolume} from "./residence-themed-dressing.ts";
 import {planGenericHomeDressing,debugHomeDressingView} from "./residence-dressing-generic.ts";
 import {visibleForestVerge} from "./forest-verge-presentation.ts";
@@ -5920,7 +5920,7 @@ async function start() {
   // exterior pool, terrain rebase, motion, picking or chatter path.
   const homeResidentPresentation=createHomeResidentPresentation();
   let homeResidentActor:pc.Entity|undefined,homeResidentCode="",homeResidentEvidence:ReturnType<typeof homeResidentPresentation.resolve>;
-  const homeFootRender=new pc.Vec3(),homeFootWorld=new pc.Vec3(),homeScreen=new pc.Vec3(),homeHeadWorld=new pc.Vec3();
+  const homeFootRender=new pc.Vec3();
   function syncHomeResident(){
     homeResidentEvidence=undefined;
     updateHomeResident();
@@ -5930,14 +5930,15 @@ async function start() {
     const v=inspection,d=residenceDraw,o=residenceOpenDraw,actorCode=getProtagonistCode(),owner=d&&tileCache.get(d.key),packet=d?.homeResidentPacket;
     if(!ready||!v?.pose.grounded||!d?.entity.enabled||!o||o.debugOnly||o.frame!==v.frame||!owner?.entity.enabled||
        owner.serial!==d.serial||owner.kind!=="detail"||owner.workerSeed!==WORLD_SEED||!inspectionDetail?.get(d.key,d.serial)||o.serial!==d.serial||o.key!==d.key||o.id!==d.id||!packet||
-       projectionTransition>.001||caveDraw?.open||residentFocusPreview||!actorCode||!d.dressingStream?.groundFixtureRows)return;
+       projectionTransition>.001||caveDraw?.open||!actorCode||
+       (residentFocusPreview&&simulation.carriesResidentFocusWalk(actorCode))||!d.dressingStream?.groundFixtureRows)return;
     const source=owner.residenceInteriorSources?.find(s=>s.interiorId===d.id);
     if(!source||source.ownerId!==actorCode)return;
     const access=residenceCameraAccess(source);
     if(!access.ok||access.scope!=="camera-only"||access.actor!==actorCode)return;
     const feet=inspectionViewPoint(v.frame,v.pose),local=d.placement.fromWorld({...feet,y:v.pose.feet.y});
     if(local.inwardM<=.28||local.inwardM>=d.room[3]||Math.abs(local.aboveFloorM)>.3)return;
-    const room=homeResidentEntryRoom(packet),rows=room&&d.dressingStream.groundFixtureRows(room.key);if(!rows)return;
+    const room=homeResidentCameraRoom(packet,local),rows=room&&d.dressingStream.groundFixtureRows(room.key);if(!room||!rows)return;
     // Bounded actual current prop roster; fail closed between async mount and
     // readiness, and for fracture debris whose full solid extent isn't known.
     const dynamic:DressingVolume[]=[];
@@ -5952,20 +5953,17 @@ async function start() {
     }
     const active=actors.filter(a=>a.enabled),stamp={tileKey:d.key,serial:d.serial,seed:WORLD_SEED,interiorId:d.id};
     const result=homeResidentPresentation.resolve({stamp,opened:{tileKey:o.key,serial:o.serial,seed:owner.workerSeed,interiorId:o.id},
-      source,packet,tile:owner.tile,current:true,cameraOnly:true,actorCode,tick:simulation.tick,camera:local,
+      source,packet,tile:owner.tile,current:true,cameraOnly:true,actorCode,tick:simulation.tick,camera:local,roomKey:room.key,
       receipt:simulation.homeIndoorArrivalByCode(actorCode),rows,dynamic,
       streetCodes:active.map(a=>actorResidents.get(a)?.code??""),actorLimit:residentQueryLimitForView(true)});
     if(!result||!camera.camera)return;
     const {resident,world}=result,height=characterHeightM(CHARACTER_TYPES[resident.character]||CHARACTER_TYPES.default,resident.appearance.silhouette);
     const p=renderFrame.sourceToRender(world.x,world.z,world.y);
     homeFootRender.set(p.x,p.y,p.z);
-    flatRoot.getWorldTransform().transformPoint(homeFootRender,homeFootWorld);
-    homeHeadWorld.copy(homeFootWorld);
-    homeHeadWorld.y+=height/CANONICAL_METRES_PER_SOURCE_UNIT*.5;
-    if(camera.camera.viewMatrix.transformPoint(homeHeadWorld,homeScreen).z>=0)return;
-    camera.camera.worldToScreen(homeHeadWorld,homeScreen);
-    const rect=canvas.getBoundingClientRect();
-    if(homeScreen.x<0||homeScreen.y<0||homeScreen.x>rect.width||homeScreen.y>rect.height)return;
+    // The real current room, certified resident, fixture roster and nearby
+    // body support already bound this single actor. Use the shared renderer's
+    // frustum/depth culling rather than a separate estimated head projection
+    // before the real 2D mesh even exists. Looking away never changes occupancy.
     if(!homeResidentActor){homeResidentActor=characterVisuals.create();flatRoot.addChild(homeResidentActor);}
     const entity=homeResidentActor;
     if(homeResidentCode!==resident.code){
@@ -8833,7 +8831,10 @@ async function start() {
         const result=homeResidentEvidence,actor=homeResidentActor;
         if(!result||!actor?.enabled||!hasResidentMesh(actor))return null;
         const actual=actor.getLocalPosition(),expected=renderFrame.sourceToRender(result.world.x,result.world.z,result.world.y);
-        return {code:result.resident.code,roomKey:result.pose.roomKey,floor:result.pose.floor,phase:result.pose.phase,
+        const rect=canvas.getBoundingClientRect(),head=new pc.Vec3(),screen=new pc.Vec3();
+        characterVisuals.headPoint(actor,head);camera.camera?.worldToScreen(head,screen);
+        const onScreen=!!camera.camera&&residentInFrontOfCamera(actor)&&screen.x>=0&&screen.x<=rect.width&&screen.y>=0&&screen.y<=rect.height;
+        return {code:result.resident.code,roomKey:result.pose.roomKey,floor:result.pose.floor,phase:result.pose.phase,onScreen,screen:{x:screen.x,y:screen.y},
           source:result.world,enabled:true,drawable:true,actualRender:{x:actual.x,y:actual.y,z:actual.z},
           gapM:Math.hypot(actual.x-expected.x,actual.y-expected.y,actual.z-expected.z)*CANONICAL_METRES_PER_SOURCE_UNIT,
           duplicateStreet:actors.some(a=>a.enabled&&actorResidents.get(a)?.code===result.resident.code)};
