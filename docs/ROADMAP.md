@@ -364,6 +364,7 @@ Reopened daylight regression: actual Kerran Valebrook House room 2 at 07:45 face
 - WP-S010-005-001 — Walk into and back out of a home without teleporting ([#358](https://github.com/sgoxel/The_Advisor_Game/issues/358))
 - WP-S010-005-002 — Let residents enter a public service and reach its workstation ([#359](https://github.com/sgoxel/The_Advisor_Game/issues/359))
 - WP-S010-005-003 — Keep the same NPC when crossing between outdoors and indoors ([#360](https://github.com/sgoxel/The_Advisor_Game/issues/360))
+- WP-S010-005-078 — Present the scheduled sleeping resident in the native single-storey bedroom using the existing 2D actor (bounded follow-up to #360). Acceptance: Hollowford #9 at 09:00, same canonical resident and authentic sleeping room/ground support, no duplicate exterior sprite, no through-wall display; test away/closed room/changed fixture negatives and normal WebGL2 PC input. No new art, bed animation or multi-storey traversal in this issue. Planned, implementation pending.
 - WP-S010-005-004 — Restore a real interior change after leaving and reloading ([#361](https://github.com/sgoxel/The_Advisor_Game/issues/361))
 
 ### Campaign & replay
