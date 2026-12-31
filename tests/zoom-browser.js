@@ -8,8 +8,10 @@ import { tickAtLocalTime, TIME_SCALE } from '../src/clock.ts';
 
 export function zoomTests(test, expect, webgl2) {
   test('same-focus mobile Country palette, every local LOD, handoff and seam/poles', async ({ page }) => {
-    // Preserve every pair on the slower hosted runner; shell limit is 66 min.
-    test.setTimeout(65*60_000);
+    // Hosted attempt captured all 264 local/wrap images before its global
+    // deadline at the first pole. Keep every assertion and per-wait limit.
+    // This 75-minute test envelope is not a runtime performance budget.
+    test.setTimeout(75*60_000);
     await page.setViewportSize({width:390,height:844});
     if(webgl2) await page.addInitScript(() => Object.defineProperty(navigator,'gpu',{value:undefined,configurable:true}));
     // Use the same seeded campaign on the ordinary page at a fixed local night
