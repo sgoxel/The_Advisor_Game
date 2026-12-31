@@ -64,14 +64,10 @@ test("WP #355 the loading overlay is released only by the composite readiness ga
   // about seven measured seconds. It must not be dismissed before the resident gate.
   const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
   const dismissals = [...main.matchAll(/loading"\)\.classList\.add\("done"\)/g)];
-  assert.equal(dismissals.length, 2,
-    "exactly two release paths: genuine readiness, and the bounded honesty fallback");
-  for (const match of dismissals) {
-    // Both release paths mark the startup overlay as complete, not all underlying work.
-    const before = main.slice(Math.max(0, match.index! - 900), match.index!);
-    assert.match(before, /initialWorldComplete\s*=\s*true/,
-      "a release only happens once the initial world is declared complete");
-  }
-  assert.match(main, /LOADING_READINESS_TIMEOUT_MS\s*=\s*120_000/,
-    "the wait is bounded to the two minutes the owner accepts, so a fault cannot hang");
+  assert.equal(dismissals.length, 1, "only genuine readiness may dismiss the loading overlay");
+  const before = main.slice(Math.max(0, dismissals[0].index! - 900), dismissals[0].index!);
+  assert.match(before, /if \(!initialWorldComplete && genuineInitialReady\)/);
+  assert.match(before, /initialWorldComplete\s*=\s*true/);
+  assert.doesNotMatch(main, /LOADING_READINESS_TIMEOUT_MS|readinessHeldSince/);
+
 });

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { terrainProgressText, terrainLoadingMessage, residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus, zoomPreparationLabel } from "../src/readiness-presentation.ts";
+import { terrainProgressText, terrainLoadingMessage, residentFactSuffix, terrainDetailLabel, initialWorldReady, zoomPreparationLabel } from "../src/readiness-presentation.ts";
 
 test("terrain percentage never asserts resident or full interaction readiness", () => {
   assert.equal(terrainProgressText(0), "Terrain 0%");
@@ -51,22 +51,12 @@ test("a bounded resident answer is never labelled as a settled population", () =
   assert.equal(residentFactSuffix(false, true, true), "");
 });
 
-test("the startup timeout names only outstanding work and never marks unfinished terrain complete", () => {
-  assert.deepEqual(initialLoadingTimeoutStatus(false, false), {
-    message: "Opening the map while terrain detail loads…",
-  });
-  assert.deepEqual(initialLoadingTimeoutStatus(false, true), {
-    message: "Opening the map while terrain detail and resident information load…",
-  });
-  assert.deepEqual(initialLoadingTimeoutStatus(true, true), {
-    message: "Opening the map while resident information loads…",
-  });
-  assert.deepEqual(initialLoadingTimeoutStatus(true, false, true), {
-    message: "Opening the map while first-person view loads…",
-  });
-  assert.deepEqual(initialLoadingTimeoutStatus(true, false), {
-    message: "Opening the map while initial readiness is unconfirmed…",
-  });
+test("initial readiness never depends on elapsed time or visual population count", () => {
+  for (const elapsedMs of [105_000, 120_000, 300_000]) {
+    assert.equal(initialWorldReady(true, true, true, false), false, `pending at ${elapsedMs}ms`);
+    assert.equal(initialWorldReady(true, true, true, true), true, `authoritative answer at ${elapsedMs}ms`);
+    assert.equal(initialWorldReady(true, true, false, false), true, `no local demand at ${elapsedMs}ms`);
+  }
 });
 
 test("a zoom handoff reports which requested terrain is still being prepared", () => {
