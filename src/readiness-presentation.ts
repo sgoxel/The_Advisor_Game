@@ -44,10 +44,3 @@ export function initialWorldReady(
   return coherentTerrain && requiredDetailSettled &&
     (!residentFactRequested || residentFactReady);
 }
-
-/** Opening the map after a bounded wait is not the same as finishing it. */
-export function initialLoadingTimeoutStatus(terrainReady: boolean, residentFactPending: boolean, inspectionPending=false) {
-  const outstanding=[...(terrainReady?[]:["terrain detail"]),...(residentFactPending?["resident information"]:[]),...(inspectionPending?["first-person view"]:[])];
-  const names=outstanding.length<2?outstanding[0]:outstanding.length===2?outstanding.join(" and "):outstanding.slice(0,-1).join(", ")+" and "+outstanding.at(-1);
-  return {message: names?`Opening the map while ${names} ${outstanding.length===1?"loads":"load"}…`:"Opening the map while initial readiness is unconfirmed…"};
-}

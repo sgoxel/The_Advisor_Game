@@ -6,7 +6,7 @@ export const STARTUP_HIDDEN_MARK="advisor-startup-hidden";
 export const STARTUP_HISTORY_KEY="advisor.startupTiming.v1";
 /** Nominal display-only estimate requested by the owner when no reliable
  * measured overall estimate is available. Never calibrate from this value. */
-export const DEFAULT_STARTUP_ESTIMATE_MS=65_000;
+export const DEFAULT_STARTUP_ESTIMATE_MS=105_000;
 /** A startup measurement subscriber only. It can mark an interrupted sample;
  * there is no network, recovery, reload or readiness action on visibility. */
 export function observeStartupVisibility(

@@ -153,7 +153,7 @@ import {closeLightingEnabled, closeLightingWeight, eveningLightWeight} from "./s
 import {emergencyTerrainRootVisible,nextForegroundTerrainJob,fpsDistantCanopyOwnsFrame, inspectionSceneryFringe} from "./inspection-terrain-streaming.ts";
 import {coverageKey, tileJobKey, progressiveDetailKeys, visibleCoverageKeys, type TileJobKind} from "./streaming-coverage.ts";
 import { StartupProgressTracker,StartupWorkRate,startupPhase,STARTUP_HISTORY_KEY,STARTUP_TIMING_MARK,STARTUP_HIDDEN_MARK,readComparableStartupHistory,writeStartupHistory,startupTimeText,defaultStartupTimeText,startupDisplay,type StartupState,type StartupProgress,type StartupWorkCount,type StartupPhase,type StartupObservedWork } from "./startup-progress.ts";
-import { residentFactSuffix, terrainDetailLabel, initialWorldReady, initialLoadingTimeoutStatus, zoomPreparationLabel } from "./readiness-presentation.ts";
+import { residentFactSuffix, terrainDetailLabel, initialWorldReady, zoomPreparationLabel } from "./readiness-presentation.ts";
 import {elevationToRenderY, visibleSurfaceElevation, tiltedGroundPickDistance, firstComposedSurfaceRayHitDistance} from "./render-frame.ts";
 import * as pc from "playcanvas";
 import { loadDefaultCharacter, DEFAULT_CHARACTER_HEIGHT_M } from "./default-character.ts";
@@ -455,12 +455,6 @@ let initialWorldComplete = false;
 let staleRecoveryReadyConfirmed = false;
 document.documentElement.dataset.advisorMain="started";
 window.dispatchEvent(new Event("advisor:main-started"));
-/** When terrain became coherent, i.e. when the loading overlay started waiting for
- * the first resident facts. Bounds that wait so a fault shows the real world state. */
-let readinessHeldSince: number | null = null;
-/** The owner accepts up to two minutes of honest loading rather than a half-built
- * town, so the overlay may hold this long before yielding to the real status line. */
-const LOADING_READINESS_TIMEOUT_MS = 120_000;
 // Measure the actual startup work after campaign selection. A previous
 // genuinely playable matching device/profile run calibrates elapsed/total;
 // the nominal default ETA does not constitute measured progress.
@@ -3979,9 +3973,8 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
     // up until the world is genuinely ready: required detail AND the first
     // authoritative resident facts. It used to fade out here, which showed a town
     // with nobody in it for about seven measured seconds. The dismissal moved to
-    // the initialWorldReady block below; readinessHeldSince bounds that wait so an
-    // unrecoverable resident failure cannot hold the screen forever.
-    readinessHeldSince = performance.now();
+    // the initialWorldReady block below. Elapsed time never substitutes for
+    // a required local resident answer; actual worker failures use fail().
     // The first rendered resident is player-facing state, not optional scenery.
     // At the exact frame coarse terrain becomes usable, reserve an idle worker
     // for the authoritative snapshot BEFORE filling it with detail/prefetch.
@@ -4185,16 +4178,6 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
     // Now that terrain detail AND the first authoritative resident facts exist there
     // is a real world to show, so the overlay may fade. A short delay lets 100% be
     // seen instead of flashing past.
-    setTimeout(() => $("loading").classList.add("done"), 350);
-  } else if (!initialWorldComplete && readinessHeldSince !== null &&
-      performance.now() - readinessHeldSince > LOADING_READINESS_TIMEOUT_MS) {
-    // Bound the wait without claiming that outstanding terrain or resident
-    // work is already complete. Both continue after the overlay fades.
-    const fallback = initialLoadingTimeoutStatus(coverageComplete && currentDetailSettled, residentFactPending,startupInspectionPending);
-    startupInspectionPending=false;touchInspectionRequested=false;
-    initialWorldComplete = true;
-    // Preserve the last truthful estimate (or indeterminate state), never100.
-    setText($("loading-text"),fallback.message);
     setTimeout(() => $("loading").classList.add("done"), 350);
   }
   const detailLabel = terrainDetailLabel(coverageComplete, currentDetailSettled);

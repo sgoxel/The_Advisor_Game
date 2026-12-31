@@ -27,19 +27,19 @@ test("measured 25 seconds of comparable 100 seconds is ~25% and residents reserv
  const finished=p.update(195_000,all,true);
  assert.equal(finished.percent,100);assert.equal(p.completedTiming()?.totalMs,195_000);
 });
-test("cold or incomparable history shows the 65s nominal default and actual phases without invented percentage",()=>{
+test("cold or incomparable history shows the 105s nominal default and actual phases without invented percentage",()=>{
  const p=new StartupProgressTracker();
  const cold=p.update(25_000,waiting);
- assert.equal(cold.percent,null);assert.equal(cold.estimatedTotalMs,null);assert.equal(startupTimeText(cold),"25s / ~65s default estimate");
- assert.equal(p.update(80_000,{...all,residents:false}).phase,"residents");
- const overDefault=p.update(80_000,{...all,residents:false});
+ assert.equal(cold.percent,null);assert.equal(cold.estimatedTotalMs,null);assert.equal(startupTimeText(cold),"25s / ~105s default estimate");
+ assert.equal(p.update(120_000,{...all,residents:false}).phase,"residents");
+ const overDefault=p.update(120_000,{...all,residents:false});
  assert.equal(overDefault.percent,null);assert.equal(overDefault.estimatedTotalMs,null);
- assert.equal(startupTimeText(overDefault),"80s / ~65s default estimate · taking longer");
+ assert.equal(startupTimeText(overDefault),"120s / ~105s default estimate · taking longer");
  assert.equal(p.completedTiming(),undefined);
- assert.equal(p.update(100_000,all,true).percent,100);
+ assert.equal(p.update(125_000,all,true).percent,100);
  const unstable=new StartupProgressTracker([observed,{totalMs:300_000,ends:{workers:60_000,terrain:200_000,detail:220_000,residents:280_000,inspection:300_000}}]);
  const invalid=unstable.update(25_000,waiting);
- assert.equal(invalid.estimatedTotalMs,null);assert.equal(startupTimeText(invalid),"25s / ~65s default estimate");
+ assert.equal(invalid.estimatedTotalMs,null);assert.equal(startupTimeText(invalid),"25s / ~105s default estimate");
 });
 test("actual earlier phase delay updates estimate, regressed readiness cannot lower displayed progress",()=>{
  const p=new StartupProgressTracker([observed]);
@@ -61,14 +61,16 @@ test("bounded same-profile history retains only valid measured completions",()=>
  for(let k=0;k<8;k++)raw=writeStartupHistory(raw,"profile"+k,observed);
  assert.equal(JSON.parse(raw).length,4);assert.deepEqual(readStartupHistory(raw,"actual-phone"),[]);
 });
-test("actual overlay updates are gated on genuine readiness; timeout never runs progress completion",()=>{
+test("actual overlay updates are gated on genuine readiness with no elapsed-time dismissal",()=>{
  const main=readFileSync(new URL("../src/main.ts",import.meta.url),"utf8");
  assert.match(main,/startupProgress\.update\(performance\.now\(\)-startupWorkStartedAt,state,genuineInitialReady,liveRate\)/);
  assert.match(main,/if \(!initialWorldComplete && genuineInitialReady\) \{[\s\S]{0,650}startupProgress\.completedTiming/);
  assert.doesNotMatch(main,/setLoadingProgress\(99\)|setLoadingProgress\(100\)|fallback\.terrainPercent/);
- const timeout=main.slice(main.indexOf("} else if (!initialWorldComplete && readinessHeldSince"),main.indexOf("  const detailLabel = terrainDetailLabel"));
- assert.doesNotMatch(timeout,/startupProgress\.update|completedTiming|Loading 100%/);
- assert.match(timeout,/LOADING_READINESS_TIMEOUT_MS/);
+ assert.doesNotMatch(main,/LOADING_READINESS_TIMEOUT_MS|readinessHeldSince|initialLoadingTimeoutStatus/);
+ assert.equal([...main.matchAll(/loading"\)\.classList\.add\("done"\)/g)].length,1);
+ const pending=new StartupProgressTracker();
+ assert.notEqual(pending.update(300_000,{...all,residents:false},false).percent,100);
+ assert.equal(pending.completedTiming(),undefined);
  assert.match(main,/batch\.completed\.size.*batch\.count/);
 });
 test("cold run uses actual stable measured tile rate only for phase ETA unless all other gates ready",()=>{
@@ -78,7 +80,7 @@ test("cold run uses actual stable measured tile rate only for phase ETA unless a
  const p=new StartupProgressTracker();
  const incomplete=p.update(25_000,{...all,detail:false,residents:false},false,measured);
  assert.equal(incomplete.percent,null);assert.equal(incomplete.estimatedTotalMs,null);assert.equal(incomplete.phaseRemainingMs,7000);
- assert.equal(startupTimeText(incomplete),"25s / ~65s default estimate · detail ~7s remaining");
+ assert.equal(startupTimeText(incomplete),"25s / ~105s default estimate · detail ~7s remaining");
  const last=p.update(25_000,{...all,detail:false},false,measured);
  assert.equal(last.estimatedTotalMs,32_000);assert.equal(last.percent,78);
  assert.equal(rate.update(5500,w(3)),undefined,"stalled roster");
@@ -139,7 +141,7 @@ test("unmeasured first-ever startup labels actual phase work independently of no
  const p=new StartupProgressTracker(),terrain={...waiting,workers:true};
  const r=p.update(18_000,terrain);
  assert.equal(r.estimatedTotalMs,null);assert.equal(r.percent,null);
- assert.equal(startupTimeText(r),"18s / ~65s default estimate");
+ assert.equal(startupTimeText(r),"18s / ~105s default estimate");
  assert.deepEqual(startupDisplay(r,terrain,{phase:"terrain",done:10,total:12,unit:"patches"}),{kind:"phase",percent:83,label:"Terrain work 83% - 1/5 readiness checks",ariaLabel:"Terrain phase progress only"});
  assert.equal(startupDisplay(r,terrain,{phase:"terrain",done:12,total:12,unit:"patches"}).percent,null);
  assert.equal(startupDisplay(r,terrain,{phase:"detail",done:2,total:12,unit:"tiles"}).percent,null);
@@ -151,14 +153,14 @@ test("unmeasured first-ever startup labels actual phase work independently of no
  assert.equal(startupDisplay(p.update(45_000,all,true),all).percent,100);
 });
 
-test("first paint, bootstrap and early main all use the same nominal 65s display",()=>{
+test("first paint, bootstrap and early main all use the same nominal 105s display",()=>{
  const html=readFileSync(new URL("../index.html",import.meta.url),"utf8");
  const bootstrap=readFileSync(new URL("../src/bootstrap.ts",import.meta.url),"utf8");
  const main=readFileSync(new URL("../src/main.ts",import.meta.url),"utf8");
- assert.equal(DEFAULT_STARTUP_ESTIMATE_MS,65000);
- assert.equal(defaultStartupTimeText(0),"0s / ~65s default estimate");
- assert.equal(defaultStartupTimeText(64999),"64s / ~65s default estimate");
- assert.equal(defaultStartupTimeText(65000),"65s / ~65s default estimate · taking longer");
+ assert.equal(DEFAULT_STARTUP_ESTIMATE_MS,105000);
+ assert.equal(defaultStartupTimeText(0),"0s / ~105s default estimate");
+ assert.equal(defaultStartupTimeText(104999),"104s / ~105s default estimate");
+ assert.equal(defaultStartupTimeText(105000),"105s / ~105s default estimate · taking longer");
  assert(html.includes('>'+defaultStartupTimeText(0)+'</p>'));
  assert(bootstrap.includes('time.textContent=defaultStartupTimeText(performance.now()-startupAt)'));
  assert(main.includes('setText($("loading-time"),defaultStartupTimeText(performance.now()-startupWorkStartedAt))'));
