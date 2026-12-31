@@ -14,7 +14,15 @@ test("opened native room retains the actual dressing packet until owner disposal
  assert.match(update,/packet=d\?\.homeResidentPacket;/);
  assert.doesNotMatch(update,/packet=d\?\.themedPacket/);
  assert.match(update,/owner\.serial!==d\.serial[\s\S]*?o\.serial!==d\.serial[\s\S]*?o\.id!==d\.id\|\|!packet/);
- assert.match(update,/homeResidentEntryRoom\(packet\),rows=room&&d\.dressingStream\.groundFixtureRows\(room\.key\)/);
+ assert.match(update,/homeResidentCameraRoom\(packet,local\),rows=room&&d\.dressingStream\.groundFixtureRows\(room\.key\)/);
+ assert.match(update,/roomKey:room\.key/);
+ // Default movement mode is enabled on the parameterless game. Only an
+ // actual focused walk of this resident can suppress its indoor actor;
+ // certified home arrival and duplicate checks remain independent gates.
+ assert.match(update,/residentFocusPreview&&simulation\.carriesResidentFocusWalk\(actorCode\)/);
+ assert.doesNotMatch(update,/\|\|residentFocusPreview\|\|/);
+ assert.match(update,/receipt:simulation\.homeIndoorArrivalByCode\(actorCode\)/);
+ assert.doesNotMatch(update,/worldToScreen\(/,"actual nearby room actor uses shared renderer culling, not a second estimated admission projection");
  const clear=source.slice(source.indexOf("function clearResidenceDraw()"),source.indexOf("function holdOpenResidence("));
  assert.match(clear,/draw\.homeResidentPacket=undefined;\s*residenceDraw=undefined;[\s\S]*?owner\?\.serial!==draw\.serial/);
 });

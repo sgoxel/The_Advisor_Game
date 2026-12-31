@@ -30,7 +30,7 @@ function validInventory(v:DressingVolume){return finite(v.x0,v.x1,v.y0,v.y1,v.z0
  * this pure query never toggles a live leaf or grants camera/guest access.
  * The caller must supply the full current admitted native fixture inventory
  * (including dynamic bodies), or there is no location receipt. */
-export function nativeHomeIndoorPath(seed:string,receipt:HomeIndoorArrivalReceipt,source:ResidenceInteriorSource,packet:ResidenceTileShellPacket,tile:Pick<Tile,"key"|"minX"|"minZ"|"size">,inventory:IndoorHomeInventory):Path|undefined{
+function nativeHomeContext(seed:string,receipt:HomeIndoorArrivalReceipt,source:ResidenceInteriorSource,packet:ResidenceTileShellPacket,tile:Pick<Tile,"key"|"minX"|"minZ"|"size">,inventory:IndoorHomeInventory){
  if(!isHomeIndoorArrivalReceipt(receipt))return;const {resident}=receipt;
  const timing=resident.homeIndoorTiming,shell=packet.shell,outer=shell.floors[0]?.panels[0];
  if(!timing||timing.arrivedTick===undefined||!timing.entryActivity||!finite(timing.arrivedTick,timing.dayStartTick)||!resident.grounded||!resident.indoors||
@@ -49,13 +49,10 @@ export function nativeHomeIndoorPath(seed:string,receipt:HomeIndoorArrivalReceip
  const [l,n,r,f]=outer;
  if(!finite(...outer)||n!==0||r-l<2*radius||f<1.2||!shell.roomPlan||shell.roomPlan.rooms.length>12)return;
  const rooms:Room[]=shell.roomPlan.rooms.map(q=>({id:q.id,purpose:q.purpose,rect:[q.lateral?.[0]??l,q.near,q.lateral?.[1]??r,q.far]}));
- const knownSleep=[...rooms,...(shell.upperRoomPlan?.rooms??[])].some(q=>q.purpose==="sleeping");
- // A known bedroom behind a closed interior leaf or on an unsupported upper
- // floor must remain pending; do not place a sleeping person in a fictitious room.
- if(resident.activity==="sleep"&&knownSleep&&timing.entryActivity!=="sleep")return; // later bedroom transition is separate authority
- const choices=timing.entryActivity==="sleep"&&knownSleep?rooms.filter(q=>q.purpose==="sleeping"):
-  rooms.filter(q=>q.purpose===undefined||q.purpose==="shared-living").sort((a,b)=>a.rect[1]-b.rect[1]||a.id.localeCompare(b.id));
- if(!choices.length)return;
+ return {resident,timing,shell,rooms,arrivalTick:timing.arrivedTick};
+}
+function nativeHomeCollision(packet:ResidenceTileShellPacket,tile:Pick<Tile,"key"|"minX"|"minZ"|"size">,inventory:IndoorHomeInventory){
+ const shell=packet.shell;
  // Include the exact retained native fixture boxes and stock physical props.
  // Duplicate conservative bounds are harmless; no object is moved or ignored.
  const extra:DressingVolume[]=[...inventory.fixtures,...(packet.retainedDressing??[]).map(q=>q.bounds),...(packet.millwellRetainedDressing??[]).map(q=>q.bounds)];
@@ -72,6 +69,20 @@ export function nativeHomeIndoorPath(seed:string,receipt:HomeIndoorArrivalReceip
  const frame=new LocalRenderFrame(tile.minX+tile.size/2,tile.minZ+tile.size/2);
  const support=(x:number,z:number)=>[-radius,0,radius].every(dx=>[-radius,0,radius].every(dz=>
   residenceFootSupport(shell,x+dx,z+dz,{minYM:0,maxYM:0})===0&&residenceActualPlane(packet,frame,x+dx,z+dz,0,true)));
+ return {world,point,support};
+}
+export function nativeHomeIndoorPath(seed:string,receipt:HomeIndoorArrivalReceipt,source:ResidenceInteriorSource,packet:ResidenceTileShellPacket,tile:Pick<Tile,"key"|"minX"|"minZ"|"size">,inventory:IndoorHomeInventory):Path|undefined{
+ const context=nativeHomeContext(seed,receipt,source,packet,tile,inventory);if(!context)return;
+ const {resident,timing,shell,rooms,arrivalTick}=context;
+ const knownSleep=[...rooms,...(shell.upperRoomPlan?.rooms??[])].some(q=>q.purpose==="sleeping");
+ // A known bedroom behind a closed interior leaf or on an unsupported upper
+ // floor must remain pending; do not place a sleeping person in a fictitious room.
+ if(resident.activity==="sleep"&&knownSleep&&timing.entryActivity!=="sleep")return; // later bedroom transition is separate authority
+ const choices=timing.entryActivity==="sleep"&&knownSleep?rooms.filter(q=>q.purpose==="sleeping"):
+  rooms.filter(q=>q.purpose===undefined||q.purpose==="shared-living").sort((a,b)=>a.rect[1]-b.rect[1]||a.id.localeCompare(b.id));
+ if(!choices.length)return;
+ const collision=nativeHomeCollision(packet,tile,inventory);if(!collision)return;
+ const {world,point,support}=collision;
  const valid=(a:Point,b:Point)=>{
   if(world.clear(point(a),point(b),body)!==true)return false;
   const count=Math.max(1,Math.ceil(length(a,b)/.1));
@@ -94,8 +105,33 @@ export function nativeHomeIndoorPath(seed:string,receipt:HomeIndoorArrivalReceip
    if(Math.abs(x)>.001)points.push([x,depth]);
    const distanceM=points.slice(1).reduce((sum,p,i)=>sum+length(points[i],p),0);
    if(distanceM<=.4||distanceM>12||!points.slice(1).every((p,i)=>valid(points[i],p)))continue;
-   const path=Object.freeze({roomKey:room.id,points:Object.freeze(points.map(p=>Object.freeze(p))),distanceM,residentCode:resident.code,interiorId:source.interiorId,arrivalTick:timing.arrivedTick,roomPurpose:room.purpose,knownSleep});nativePaths.set(path,{packet,inventory,rooms});return path;
+   const path=Object.freeze({roomKey:room.id,points:Object.freeze(points.map(p=>Object.freeze(p))),distanceM,residentCode:resident.code,interiorId:source.interiorId,arrivalTick,roomPurpose:room.purpose,knownSleep});nativePaths.set(path,{packet,inventory,rooms});return path;
   }
+ }
+}
+
+/** A settled sleeping-room anchor, not a reconstructed walk or historical
+ * room-transition receipt. The completed exterior home arrival remains the
+ * authority; the current authored sleeping room and full native fixture
+ * inventory establish a deterministic supported stationary 2D position. */
+export function nativeHomeSleepingPose(seed:string,receipt:HomeIndoorArrivalReceipt,source:ResidenceInteriorSource,packet:ResidenceTileShellPacket,tile:Pick<Tile,"key"|"minX"|"minZ"|"size">,inventory:IndoorHomeInventory,roomKey:string){
+ const context=nativeHomeContext(seed,receipt,source,packet,tile,inventory);if(!context)return;
+ const {resident,timing,rooms,shell}=context;
+ if(shell.storeys!==1||resident.activity!=="sleep"||timing.arrivedTick===undefined||receipt.tick<timing.arrivedTick||
+    timing.departureTick!==undefined&&receipt.tick>=timing.departureTick)return;
+ const room=rooms.filter(r=>r.purpose==="sleeping").sort((a,b)=>a.id.localeCompare(b.id))[0];
+ if(!room||room.id!==roomKey||!room.id.startsWith(source.interiorId+"/"))return;
+ const [l,n,r,f]=room.rect,margin=radius+.12;
+ if(!finite(...room.rect)||r-l<2*margin||f-n<2*margin)return;
+ const collision=nativeHomeCollision(packet,tile,inventory);if(!collision)return;
+ const {world,point,support}=collision;
+ // Bounded deterministic candidates independent of the camera. Never select
+ // a spot intersecting a bed/prop/wall, unsupported floor, or another room.
+ const fractions=[.5,.25,.75,.125,.875];
+ for(const v of fractions)for(const u of fractions){
+   const x=l+margin+(r-l-2*margin)*u,z=n+margin+(f-n-2*margin)*v,q:Point=[x,z];
+   if(!support(x,z)||world.clear(point(q),point(q),body)!==true)continue;
+   return Object.freeze({acrossM:x,inwardM:z,aboveFloorM:0,floor:0 as const,phase:"arrived" as const,roomKey:room.id,indoorFloorOwned:true});
  }
 }
 
