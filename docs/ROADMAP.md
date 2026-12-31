@@ -100,6 +100,15 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 #### [WP-S006-008-002 — Verify and restore visible morning street resident population](https://github.com/sgoxel/The_Advisor_Game/issues/1410)
 
+#### [WP-S006-008-003 — Research local spatial-temporal resident lookup and event-driven routes](https://github.com/sgoxel/The_Advisor_Game/issues/1456)
+- TOP PRIORITY (owner 31 December 2026): document reference architecture before changing Simulation. Stable SEED identity, authored day/anchor intervals and query-local index; separate immutable facts, temporary active actors, persistent player-interaction deltas. Compare production-proven spatial index, simulation LOD and invalidation patterns against native game authority. No global replay, no per-frame full-city population scan. Evidence/acceptance pending.
+
+#### [WP-S006-008-004 — Query only local scheduled NPCs using a spatial-temporal index](https://github.com/sgoxel/The_Advisor_Game/issues/1457)
+- TOP PRIORITY: generate/cache SEED-derived day/anchor records once per exact SEED/day/revision or bounded chunk, query only currently required region/time. A city of 10,000 does not cause 10,000 per-view schedule/route calculations. Retain persistent individual time/profile changes only for NPCs with accepted player interactions; immutable caches and temporary local state are not such records. Reuse authoritative current identity/anchor, do not invent people. Verify same-SEED repeat, two SEEDs, boundary and legitimate-empty controls; actual EVPC before/after local query and startup, exact WebGL2 release acceptance.
+
+#### [WP-S006-008-005 — Evaluate route obstacles only for active walkers that can enter the 1000 m player view](https://github.com/sgoxel/The_Advisor_Game/issues/1458)
+- TOP PRIORITY: no route-obstacle recomputation for stationary or provably remote NPCs. Use physical wrapped distance and conservative active-leg reach to determine potential intersection with the player's 1000 m area; if uncertainty intersects, evaluate only while actually walking. Keep ongoing local physical movement legal and grounded. Road mutation invalidates affected active routes once; subsequent walks use current graph. Reuse recorded changed state for interacted NPCs. No all-world scan or fabricated arrival. Verify boundary, road mutation, deterministic identity/time, local visual and real EVPC metrics; revert ineffective/regressive candidate.
+
 ## STAGE S007 — World Visuals, Vegetation & Atmosphere
 
 ### World models & character art
@@ -254,7 +263,22 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S009-001-003 — Make startup progress reflect measured work](https://github.com/sgoxel/The_Advisor_Game/issues/1131)
 
-- When no reliable measured overall ETA is available, display a nominal 65-second estimate (owner-reported Galaxy A55 startup); measured comparable history and current rates retain priority, overdue estimates are labeled honestly, and genuine readiness and timeout remain unchanged.
+- When no reliable measured overall ETA is available, display the owner-approved nominal 105-second estimate (not a completion deadline); measured comparable history and current rates retain priority, overdue estimates are labeled honestly, and genuine readiness stays authoritative; the separate #1455 removes the timeout-only dismissal.
+
+#### [WP-S009-001-002 — Keep verified Kerran cold starts within 120 seconds](https://github.com/sgoxel/The_Advisor_Game/issues/1130)
+- Retain the existing matched physical startup measurement protocol, separate resident/terrain/network/upload phases. The 105-second display estimate is not the completion gate. Owner 31 December: highest priority performance programme; measure each isolated candidate, optimize or restore the prior exact behavior if no net gain or a regression occurs. Do not fake readiness or weaken protected checks.
+
+#### [WP-S009-001-004 — Reduce duplicate native streaming coverage work without changing selection](https://github.com/sgoxel/The_Advisor_Game/issues/1449)
+- TOP PRIORITY: eliminate invariant overlap/availability recalculations with exact per-selection output parity, order, boundaries and budget unchanged. Confirm actual EVPC matched functional/performance impact, not just synthetic predicate count. Retain old path if no gain or regression.
+
+#### [WP-S009-001-005 — Keep startup loading visible until required local residents are ready](https://github.com/sgoxel/The_Advisor_Game/issues/1455)
+- TOP PRIORITY: replace elapsed-time-only dismissal with truthful waiting for required local NPC facts/current initial presentation and required terrain. Never wait for global population; accept a verified genuinely empty local query or a view with no NPC demand. Real failure gives recoverable retry/status, not premature playable or 100%. Source/unit, ordinary WebGL2 and actual startup checks.
+
+#### [WP-S009-001-006 — Bound native geometry and texture uploads to smooth foreground frame delivery](https://github.com/sgoxel/The_Advisor_Game/issues/1459)
+- TOP PRIORITY: instrument existing GPU upload queue and frame time on EVPC first; prioritize only current near-field essential uploads, spread optional distant uploads within existing measured frame/memory budgets. Do not reduce fidelity, hide required assets or change selected canonical tiles. Match exact scenes/renderers, p95 frame time, visible readiness, queue completion; optimize or revert if regression or no meaningful gain.
+
+#### [WP-S009-006-002 — Reuse verified immutable macro routes without stale game state](https://github.com/sgoxel/The_Advisor_Game/issues/1132)
+- TOP PRIORITY: validated cache once per exact SEED/generator version/parameters, avoid duplicate cross-realm regeneration. Never persist mutable NPC/game state in immutable cache. Cold/warm and cross-SEED invalidation proof; actual EVPC measurement; do not reopen historical #681 or #1129.
 
 ### Readiness, audits & release verification
 
@@ -483,6 +507,9 @@ Reopened daylight regression: actual Kerran Valebrook House room 2 at 07:45 face
 - Shared structure admission and deterministic interior assembly use canonical physical/semantic type, native authored entrances and current-SEED owner, never a named owner or SEED allowlist. Preserve locks, actual geometry and the shared proximity scheduler (#1135). First barn witness is historical evidence, not global completion.
 
 #### [WP-S010-005-066 - Populate large castle galleries with 25 varied mobile-friendly objects](https://github.com/sgoxel/The_Advisor_Game/issues/1372)
+
+#### [WP-S010-005-009 — Prepare enterable interiors with one shared 5 m proximity rule](https://github.com/sgoxel/The_Advisor_Game/issues/1135)
+- TOP PRIORITY: verify on-demand preparation and avoid repeated generation of unseen rooms, prop meshes and lights. Keep actual walls/entrances, current native owner, strictly under 5 m rule, legal access and existing decoration quality. Room/prop/light work links #1224 and #1376. Confirm near approach/entry/return, no far owner preloading and measured EVPC effect without delaying required first room; optimize or restore exact prior behavior.
 
 #### [WP-S010-005-067 — Synchronize occupied night windows with real interior illumination](https://github.com/sgoxel/The_Advisor_Game/issues/1376)
 
