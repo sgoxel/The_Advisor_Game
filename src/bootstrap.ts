@@ -1,3 +1,5 @@
+import {hydrateTransportExtensionFoundation} from "./transport-extension-foundation.ts";
+import {hydrateMacroRoadFoundation} from "./macro-road-foundation-cache.ts";
 /**
  * Browser bootstrap for WP-S009-006-001.
  *
@@ -264,7 +266,7 @@ async function start(): Promise<void> {
     if(!overlay||overlay.hidden||document.documentElement.dataset.advisorMain==="started"){clearInterval(waitingClock);return;}
     if(time)time.textContent=defaultStartupTimeText(performance.now()-startupAt);
   },1000);
-  const restored = await hydrateSettlementFoundation();
+  const [restored] = await Promise.all([hydrateSettlementFoundation(), hydrateMacroRoadFoundation(),hydrateTransportExtensionFoundation()]);
   provideHydratedSettlements(restored);
   if (restored) {
     (globalThis as Record<string, unknown>).__advisorFoundationHydrated = {

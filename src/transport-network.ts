@@ -1,3 +1,5 @@
+import {takeHydratedTransportExtensions,queueTransportExtensionFoundationSave} from "./transport-extension-foundation.ts";
+import {immutableWorldFoundationRealm} from "./immutable-seed-foundation.ts";
 import { INTERCITY_CITY_APPROACH_RESERVE_M, INTERCITY_FORK_MIN_DEGREES, cutAt, intercityRoutesShareFringe, roadArmOpening, sharedPolylineApproach } from "./intercity-approach.ts";
 import { roadWidthM } from "./road-dimensions.ts";
 import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
@@ -174,7 +176,7 @@ type BorderGateway = Readonly<{
   distanceM: number;
 }>;
 
-type ExtensionBuild = Readonly<{
+export type ExtensionBuild = Readonly<{
   roads: readonly Road[];
   borderCrossings: readonly TransportBorderCrossing[];
   harbors: readonly TransportHarbor[];
@@ -850,9 +852,16 @@ export function buildTransportExtensionsLive() {
 }
 function cachedOrLiveExtensions(): ExtensionBuild {
   const stored = extensionCache as unknown as { fingerprint: string; extensions: ExtensionBuild | null };
-  if (stored.extensions && stored.fingerprint === TRANSPORT_EXTENSIONS_FINGERPRINT) return stored.extensions;
+  const persisted=takeHydratedTransportExtensions(WORLD_SEED,TRANSPORT_EXTENSIONS_FINGERPRINT);
+  const bundled=stored.extensions&&stored.fingerprint===TRANSPORT_EXTENSIONS_FINGERPRINT?stored.extensions:undefined;
+  const source=bundled?"bundled":persisted?"persisted":"generated";
+  console.info("World cache: transport extension "+source+" "+WORLD_SEED+" "+TRANSPORT_EXTENSIONS_FINGERPRINT+" realm="+immutableWorldFoundationRealm());
+  if(bundled)return bundled;
+  if(persisted)return persisted;
   if (typeof console !== "undefined") console.warn(`World cache: transport extensions ${stored.extensions ? "are stale" : "missing"}; routing live (slow start).`);
-  return buildExtensions();
+  const made=buildExtensions();
+  queueTransportExtensionFoundationSave(WORLD_SEED,TRANSPORT_EXTENSIONS_FINGERPRINT,made);
+  return made;
 }
 function createTransportNetwork(install: boolean): TransportNetwork {
   const extensions = install ? cachedOrLiveExtensions() : buildExtensions();

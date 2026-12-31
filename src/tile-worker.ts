@@ -11,10 +11,16 @@ let residentSimulation: Promise<{
   endResidentRouteProbes: typeof import("./simulation.ts").endResidentRouteProbes;
 }> | undefined;
 let tileRendererReady: Promise<typeof import("./tile-render-worker.ts")> | undefined;
+let foundationReady: Promise<void> | undefined;
+function prepareWorkerFoundation(){
+  return foundationReady ??= import("./world-worker-foundation.ts").then(module=>module.prepareWorldWorkerFoundation());
+}
+
 self.onmessage = async (event: MessageEvent<TileJob | ResidentQueryJob | WolfAuthorityJob>) => {
   if(event.data.kind==="wolf-authority"){
     const task=event.data,started=performance.now();
     try{
+      await prepareWorkerFoundation();
       const {runWolfAuthority}=await import("./wolf-authority-worker-logic.ts");
       self.postMessage(runWolfAuthority(task));
     }catch(error){
@@ -29,6 +35,7 @@ self.onmessage = async (event: MessageEvent<TileJob | ResidentQueryJob | WolfAut
       // receipt against its OWN send clock without comparing worker epochs.
       self.postMessage({ kind:"resident-started", id:job.id, shard:job.shard?.index,
         mainSentEpochMs:job.mainSentEpochMs });
+      await prepareWorkerFoundation();
       const { places, nearbyPlaces } = await import("./geography.ts"),
         place = places.find(place => place.code === job.placeCode);
       if (!place) throw new Error("Unknown resident settlement");
@@ -84,6 +91,7 @@ self.onmessage = async (event: MessageEvent<TileJob | ResidentQueryJob | WolfAut
   }
   const job = event.data, started = performance.now();
   try {
+    await prepareWorkerFoundation();
     tileRendererReady ??= import("./tile-render-worker.ts");
     // Include first-use module initialization in the original end-to-end
     // worker tile duration; do not manufacture an apparent p95 speedup.

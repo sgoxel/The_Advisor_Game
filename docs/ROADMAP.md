@@ -250,6 +250,9 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 - Confirmed stale hashed release recovery is bounded and preserves saved campaign.
 
 - WP-S009-006-001 — Persist verified SEED/version-keyed terrain/geography foundations; measure real browser-restart reuse ([#681](https://github.com/sgoxel/The_Advisor_Game/issues/681))
+
+#### [WP-S009-006-004 — Reuse immutable transport extensions across SEED worker realms](https://github.com/sgoxel/The_Advisor_Game/issues/1469)
+- Reuse exact immutable SEED/build road and transport foundations across browser worker realms, with bounded validated reads and existing authoritative generation fallback. Preserve NPC and mutable route state, bridge and protected native geometry authority. Verify actual cold and repeated launches and publish only the scoped cache change.
 - WP-S010-006-001 — Measure close-up game performance on a real Galaxy A55 ([#362](https://github.com/sgoxel/The_Advisor_Game/issues/362))
 
 #### [WP-S009-001-003 — Make startup progress reflect measured work](https://github.com/sgoxel/The_Advisor_Game/issues/1131)
