@@ -26,7 +26,7 @@ export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,fram
  let desiredKey="";
  function start(){
    if(worker||fault)return;
-   worker=new Worker(new URL("./ground-billboard-worker.ts",import.meta.url),{type:"module",name:workerNameForSeed(WORLD_SEED)});
+   worker=new Worker(new URL("./ground-billboard-worker-bootstrap.ts",import.meta.url),{type:"module",name:workerNameForSeed(WORLD_SEED)});
    worker.onmessage=({data:r}:MessageEvent<GroundBillboardReply|ForestBillboardReply>)=>{
      if(!pending||r.id!==pending.id)return;
      if("kind" in pending){

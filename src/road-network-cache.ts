@@ -44,14 +44,14 @@ type Parts = ReturnType<typeof roadNetworkFingerprintParts>;
  * The shipped network when it was built from exactly these inputs, otherwise undefined. On a
  * mismatch the differing digests are logged and the inputs exposed as globalThis.__worldCacheInputs.
  */
-export function cachedRoadNetwork(fingerprint: string, parts?: Parts, inputs?: () => unknown): RoadNetwork | undefined {
+export function cachedRoadNetwork(fingerprint: string, parts?: Parts, inputs?: () => unknown, quietMiss=false): RoadNetwork | undefined {
   const stored = cache as { fingerprint: string; parts?: Parts; network: RoadNetwork | null };
   if (!stored.network || stored.fingerprint !== fingerprint) {
-    if (typeof console !== "undefined") {
+    if (!quietMiss && typeof console !== "undefined") {
       const differs = parts && stored.parts ? Object.keys(parts).filter(key => (parts as Record<string, unknown>)[key] !== (stored.parts as Record<string, unknown>)[key]) : [];
       console.warn(`World cache: road network ${stored.network ? "is stale" : "missing"}; routing roads live (slow start).${differs.length ? ` Differs: ${differs.map(key => `${key} ${(stored.parts as Record<string, unknown>)[key]} -> ${(parts as Record<string, unknown>)[key]}`).join(", ")}` : ""}`);
     }
-    if (inputs) (globalThis as Record<string, unknown>).__worldCacheInputs = inputs();
+    if (!quietMiss && inputs) (globalThis as Record<string, unknown>).__worldCacheInputs = inputs();
     return undefined;
   }
   // Fresh arrays per load: geography releases its edge list after deriving roads and the transport

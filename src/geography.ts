@@ -1,4 +1,5 @@
 import { cachedRoadNetwork, roadNetworkFingerprint, roadNetworkFingerprintParts } from "./road-network-cache.ts";
+import {takeHydratedMacroRoadFoundation,queueMacroRoadFoundationSave} from "./macro-road-foundation-cache.ts";
 import { createMacroRoadNetwork, MACRO_ROAD_VERSION } from "./macro-road-network.ts";
 import { climateSampleAt } from "./climate.ts";
 import { COARSE_GEOGRAPHY_VERSION as WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
@@ -622,7 +623,13 @@ export const ROAD_NETWORK_FINGERPRINT_PARTS = roadNetworkFingerprintParts(WORLD_
 export function generateRoadNetworkLive() {
   return createMacroRoadNetwork(places,backboneEdges,position=>{const c=countryAtPosition(position);return c?`${c.continent}/${c.id}`:undefined;},WORLD_SEED,macroSampleAt,drainageCoarseSegments,true);
 }
-const generatedRoadNetwork=cachedRoadNetwork(ROAD_NETWORK_FINGERPRINT,ROAD_NETWORK_FINGERPRINT_PARTS,()=>({places:places.map(p=>p.id),links:backboneEdges.map(([a,b])=>`${a.id}>${b.id}`)})) ?? generateRoadNetworkLive();
+const hydratedRoadNetwork=takeHydratedMacroRoadFoundation(WORLD_SEED,ROAD_NETWORK_FINGERPRINT,MACRO_ROAD_VERSION);
+const bundledRoadNetwork=cachedRoadNetwork(ROAD_NETWORK_FINGERPRINT,ROAD_NETWORK_FINGERPRINT_PARTS,
+  ()=>({places:places.map(p=>p.id),links:backboneEdges.map(([a,b])=>`${a.id}>${b.id}`)}),Boolean(hydratedRoadNetwork));
+export const macroRoadFoundationSource=bundledRoadNetwork?"bundled":hydratedRoadNetwork?"persisted":"generated";
+const generatedRoadNetwork=bundledRoadNetwork??hydratedRoadNetwork??generateRoadNetworkLive();
+if(macroRoadFoundationSource==="generated")queueMacroRoadFoundationSave(WORLD_SEED,ROAD_NETWORK_FINGERPRINT,generatedRoadNetwork);
+console.info("World cache: macro road "+macroRoadFoundationSource+" "+WORLD_SEED+" "+ROAD_NETWORK_FINGERPRINT+" realm="+(typeof document!=="undefined"?"page":typeof location!=="undefined"?location.pathname.split("/").at(-1):"node"));
 export const roadJunctions=generatedRoadNetwork.junctions;
 export const roadConnections=generatedRoadNetwork.connections;
 export const roadNetworkTelemetry=generatedRoadNetwork.telemetry;

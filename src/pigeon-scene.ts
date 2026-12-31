@@ -45,7 +45,7 @@ export function createPigeonScene(app:pc.AppBase,parent:pc.Entity,frame:LocalRen
     if(unavailable||pending!==null||cache.has(code))return;
     if(!worker){
       try{
-        worker=new Worker(new URL("./pigeon-worker.ts",import.meta.url),{type:"module",name:workerNameForSeed(WORLD_SEED)});
+        worker=new Worker(new URL("./pigeon-worker-bootstrap.ts",import.meta.url),{type:"module",name:workerNameForSeed(WORLD_SEED)});
         worker.onmessage=(event:MessageEvent<PigeonLookupResult>)=>{
           const message=event.data;
           if(message.code!==pending)return;

@@ -1625,7 +1625,7 @@ function freeRadius(): number {
 /** Start preparing the globe surface off the main thread; each pass runs once. */
 function prepareGlobe() {
   if (globeWorker || globePass >= GLOBE_PASSES.length || !globe) return;
-  globeWorker = new Worker(new URL("./globe-worker.ts", import.meta.url), {
+  globeWorker = new Worker(new URL("./globe-worker-bootstrap.ts", import.meta.url), {
     type: "module",
     name: workerNameForSeed(WORLD_SEED),
   });

@@ -109,7 +109,7 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
     const [id,point]=next;
     try {
       if (!worker) {
-        worker = new Worker(new URL("./gazelle-worker.ts",import.meta.url),{type:"module",name:workerNameForSeed(WORLD_SEED)});
+        worker = new Worker(new URL("./gazelle-worker-bootstrap.ts",import.meta.url),{type:"module",name:workerNameForSeed(WORLD_SEED)});
         worker.onerror = stop;
         worker.onmessage = ({data}: MessageEvent<GazelleLookupResult>) => {
           if (data.id !== pending) return;
