@@ -82,18 +82,37 @@ test("trail marker plaque contacts its original board in both variants",()=>{
  }
 });
 
-test("washstand bowl sits on its original wooden surface in both palettes",()=>{
- for(const variant of [0,1]){
-  const {boxes,faces,draw}=witness();
-  buildResidenceDressing(draw,residenceDressingRecipe("washstand",variant===0?"maintained":"worn"));
-  const table=boxes.find(b=>close(b.c[1],.202)&&close(b.s[1],.102));
-  const inner=boxes.find(b=>b.band===2&&close(b.s[1],.038));
-  assert(table&&inner);
-  const bowl=faces.filter(f=>f.band===2).flatMap(f=>f.p);
-  const bottom=Math.min(...bowl.map(p=>p[1]));
-  assert(close(hi(table,1)-bottom,.001)&&close(lo(inner,1)-bottom,.01));
-  assert(bowl.filter(p=>close(p[1],bottom)).every(p=>p[0]>lo(table,0)&&p[0]<hi(table,0)&&p[2]>lo(table,2)&&p[2]<hi(table,2)));
-  const g=themedArtGeometry({family:"residence",kind:"washstand",variant});assert(g);valid(g,260);
+test("maintained and worn washstand basins contact their actual wooden surfaces",()=>{
+ const {boxes,faces,draw}=witness();
+ buildResidenceDressing(draw,residenceDressingRecipe("washstand","maintained"));
+ const table=boxes.find(b=>close(b.c[1],.202)&&close(b.s[1],.102));
+ const inner=boxes.find(b=>b.band===2&&close(b.s[1],.038));
+ assert(table&&inner);
+ const bowl=faces.filter(f=>f.band===2).flatMap(f=>f.p);
+ const bottom=Math.min(...bowl.map(p=>p[1]));
+ assert(close(hi(table,1)-bottom,.001)&&close(lo(inner,1)-bottom,.01));
+ assert(bowl.filter(p=>close(p[1],bottom)).every(p=>p[0]>lo(table,0)&&p[0]<hi(table,0)&&p[2]>lo(table,2)));
+ const g=themedArtGeometry({family:"residence",kind:"washstand",variant:0});
+ const worn=themedArtGeometry({family:"residence",kind:"washstand",variant:1});
+ assert(g&&worn);valid(g,260);valid(worn,228);
+ assert.deepEqual(worn.sizeM,g.sizeM);assert.deepEqual(worn.sizeM,[.60,1.02,.43]);
+ // The worn emitter added by #1224 is a distinct mesh, not a second
+ // palette of the stock recipe. Its first 12 triangles are the tabletop
+ // and triangles 168–227 form the actual deep basin including its base.
+ const bounds=(mesh:typeof g,start:number,end:number,axis:number)=>{
+  const values:number[]=[];
+  for(let i=start*9+axis;i<end*9;i+=3)values.push(mesh.positions[i]*mesh.sizeM[axis]);
+  return [Math.min(...values),Math.max(...values)];
+ };
+ for(const axis of [0,1,2]){
+  const stock=bounds(g,0,260,axis),updated=bounds(worn,0,228,axis);
+  assert(updated.every((v,i)=>close(v,stock[i])));
+ }
+ const boardY=bounds(worn,0,12,1),basinY=bounds(worn,168,228,1);
+ assert(close(Math.min(boardY[1],basinY[1])-Math.max(boardY[0],basinY[0]),.001));
+ for(const axis of [0,2]){
+  const board=bounds(worn,0,12,axis),basin=bounds(worn,168,228,axis);
+  assert(basin[0]>board[0]&&basin[1]<board[1],"actual basin must sit within its wooden tabletop footprint");
  }
 });
 
