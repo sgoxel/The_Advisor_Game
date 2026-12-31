@@ -1,4 +1,3 @@
-import {prepareWorldWorkerFoundation} from "./world-worker-foundation.ts";
 import type {WolfAuthorityJob} from "./wolf-authority-job.ts";
 import type { TileJob } from "./streaming-coverage.ts";
 import type { ResidentQueryJob } from "./resident-query.ts";
@@ -12,8 +11,9 @@ let residentSimulation: Promise<{
   endResidentRouteProbes: typeof import("./simulation.ts").endResidentRouteProbes;
 }> | undefined;
 let tileRendererReady: Promise<typeof import("./tile-render-worker.ts")> | undefined;
+let foundationReady: Promise<void> | undefined;
 function prepareWorkerFoundation(){
-  return prepareWorldWorkerFoundation();
+  return foundationReady ??= import("./world-worker-foundation.ts").then(module=>module.prepareWorldWorkerFoundation());
 }
 
 self.onmessage = async (event: MessageEvent<TileJob | ResidentQueryJob | WolfAuthorityJob>) => {
