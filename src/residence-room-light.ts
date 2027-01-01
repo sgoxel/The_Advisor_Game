@@ -70,3 +70,19 @@ export function selectResidenceLight(props:readonly ThemedWorldProp[],room:strin
  }
  return best;
 }
+
+/** An admitted ordinary home has one true source per supported room. The
+ * camera may choose a room for contact/reflection detail, but cannot choose
+ * which other room lamps switch off. Native IDs and the render roster bound
+ * the pool to this house alone. */
+export function selectWholeResidenceLights(props:readonly ThemedWorldProp[],owner:string,active:ReadonlySet<string>){
+ const found=new Map<string,ThemedWorldProp>(),seen=new Set<string>();
+ if(!owner)return [];
+ for(const p of props){
+  const key=p.residenceLight?.roomKey;
+  if(p.art.family!=="residence-light"||!key||!key.startsWith(owner+"/FLOOR/")||p.id!==key+"/ceiling-lantern-v1"||
+     p.residenceLight?.enabled===false||!active.has(p.id)||seen.has(p.id))continue;
+  seen.add(p.id);if(!found.has(key))found.set(key,p);
+ }
+ return [...found.values()].sort((a,b)=>a.id.localeCompare(b.id)).slice(0,12);
+}

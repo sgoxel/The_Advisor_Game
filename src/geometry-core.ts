@@ -109,6 +109,9 @@ export type TileGeometry = {
   orchardWorkArea?:import("./orchard-work-dressing.ts").OrchardWorkArea;
   frontageDressing?:readonly import("./residence-frontage-dressing.ts").NativeResidenceFrontage[];
 };
+/** Exact original half-open index ranges emitted once with a facade pane.
+ * Solid and open-aperture spill share the semantic pane ID. */
+export type NightGlowPane=Readonly<{id:string;side:0|1|2|3;left:number;right:number;bottom:number;top:number;solid:readonly [number,number];spill?:readonly [number,number]}>;
 /** One rendered building's own window glow plus the facts needed to decide occupancy. */
 export type NightGlowBuilding = {
   code: string;
@@ -122,6 +125,7 @@ export type NightGlowBuilding = {
   yawRad: number;
   geometry: Geometry;
   interiorGeometry?: Geometry;
+  panes?: readonly NightGlowPane[];
 };
 
 /**

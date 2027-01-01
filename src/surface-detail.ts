@@ -55,7 +55,7 @@ export const PARTITION_PLASTER_NORMAL_Y=.2;
 export function litSurfaceKind(rgb: readonly [number, number, number], ny: number, alpha: number = WORLD_METAL.none): number {
   // Recipe identity wins over heuristics; old untagged/metal geometry is unchanged.
   if (alpha === WORLD_SURFACE.wood || alpha === WORLD_SURFACE.doorWood) return SURFACE_KIND.wood;
-  if (alpha === WORLD_SURFACE.plaster) return SURFACE_KIND.plaster;
+  if ((alpha === WORLD_SURFACE.plaster || alpha === WORLD_SURFACE.interiorPlaster)) return SURFACE_KIND.plaster;
   if (alpha === WORLD_SURFACE.stone || alpha === WORLD_SURFACE.interiorMasonry) return SURFACE_KIND.ashlar;
   if (alpha === WORLD_SURFACE.cloth) return SURFACE_KIND.cloth;
   if (alpha === WORLD_SURFACE.flagstone) return SURFACE_KIND.flagstone;
@@ -274,7 +274,7 @@ vec4 sdPattern(float kind, vec2 uv, float fp) {
 float sdKindLit(vec3 c, float ny, float tag) {
   if (abs(tag * 255.0 - ${WORLD_SURFACE.wood}.0) < 0.5) return 10.0;
   if (abs(tag * 255.0 - ${WORLD_SURFACE.doorWood}.0) < 0.5) return 10.0;
-  if (abs(tag * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5) return 9.0;
+  if ((abs(tag * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5 || abs(tag * 255.0 - ${WORLD_SURFACE.interiorPlaster}.0) < 0.5)) return 9.0;
   if (abs(tag * 255.0 - ${WORLD_SURFACE.stone}.0) < 0.5) return 13.0;
   if (abs(tag * 255.0 - ${WORLD_SURFACE.cloth}.0) < 0.5) return 22.0;
   float lum = dot(c, vec3(0.3, 0.59, 0.11)); float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
@@ -345,10 +345,10 @@ const glslMainStart = (mode: SurfaceDetailMode,partitionRelief=false) => `
   if (sdFp < 0.45 && sdKind > 0.5 && sdStrength > 0.0) {
     ${mode === "terrain"
       ? "if (sdKind > 2.5 && sdKind < 3.5) { sdPat = sdRock3D(sdP, sdFp); } else { sdPat = sdPattern(sdKind, sdUv, sdFp); }"
-       : partitionRelief ? `sdPat = sdPattern(sdKind, sdUv, sdFp); if (abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5) {
+       : partitionRelief ? `sdPat = sdPattern(sdKind, sdUv, sdFp); if ((abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5 || abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.interiorPlaster}.0) < 0.5)) {
         bool sdPartition = sdPartitionRelief > 0.5 && sdNy < ${PARTITION_PLASTER_NORMAL_Y} && all(lessThan(abs(sdC * 255.0 - vec3(${PARTITION_PLASTER_RGB.map(v=>v.toFixed(1)).join(", ")})), vec3(0.5)));
         sdPat.rgb = vec3(1.0) + (sdPat.rgb - vec3(1.0)) * (sdPartition ? 2.05 : 1.65); sdPat.a *= sdPartition ? 1.9 : 1.5;
-      }`: `sdPat = sdPattern(sdKind, sdUv, sdFp); if (abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5) { sdPat.rgb = vec3(1.0) + (sdPat.rgb - vec3(1.0)) * 1.65; sdPat.a *= 1.5; }`}
+      }`: `sdPat = sdPattern(sdKind, sdUv, sdFp); if ((abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5 || abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.interiorPlaster}.0) < 0.5)) { sdPat.rgb = vec3(1.0) + (sdPat.rgb - vec3(1.0)) * 1.65; sdPat.a *= 1.5; }`}
   }
   float sdBeachMask = ${mode === "terrain" ? "smoothstep(0.015, 0.20, vVertexColor.a) * (1.0 - smoothstep(0.56, 0.66, vVertexColor.a))" : "0.0"};
   float sdFade = (1.0 - smoothstep(0.2, 0.45, sdFp)) * sdStrength;
@@ -612,7 +612,7 @@ fn sdPattern(kind: f32, uv: vec2f, fp: f32) -> vec4f {
 fn sdKindLit(c: vec3f, ny: f32, tag: f32) -> f32 {
   if (abs(tag * 255.0 - ${WORLD_SURFACE.wood}.0) < 0.5) { return 10.0; }
   if (abs(tag * 255.0 - ${WORLD_SURFACE.doorWood}.0) < 0.5) { return 10.0; }
-  if (abs(tag * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5) { return 9.0; }
+  if ((abs(tag * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5 || abs(tag * 255.0 - ${WORLD_SURFACE.interiorPlaster}.0) < 0.5)) { return 9.0; }
   if (abs(tag * 255.0 - ${WORLD_SURFACE.stone}.0) < 0.5) { return 13.0; }
   if (abs(tag * 255.0 - ${WORLD_SURFACE.cloth}.0) < 0.5) { return 22.0; }
   let lum = dot(c, vec3f(0.3, 0.59, 0.11)); let sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
@@ -683,10 +683,10 @@ const wgslMainStart = (mode: SurfaceDetailMode,partitionRelief=false) => `
   if (sdFp < 0.45 && sdKind > 0.5 && uniform.sdStrength > 0.0) {
     ${mode === "terrain"
       ? "if (sdKind > 2.5 && sdKind < 3.5) { sdPat = sdRock3D(sdP, sdFp); } else { sdPat = sdPattern(sdKind, sdUv, sdFp); }"
-       : partitionRelief ? `sdPat = sdPattern(sdKind, sdUv, sdFp); if (abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5) {
+       : partitionRelief ? `sdPat = sdPattern(sdKind, sdUv, sdFp); if ((abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5 || abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.interiorPlaster}.0) < 0.5)) {
         let sdPartition = uniform.sdPartitionRelief > 0.5 && sdNy < ${PARTITION_PLASTER_NORMAL_Y} && all(abs(sdC * 255.0 - vec3f(${PARTITION_PLASTER_RGB.map(v=>v.toFixed(1)).join(", ")})) < vec3f(0.5));
         sdPat = vec4f(vec3f(1.0) + (sdPat.rgb - vec3f(1.0)) * select(1.65, 2.05, sdPartition), sdPat.a * select(1.5, 1.9, sdPartition));
-      }`: `sdPat = sdPattern(sdKind, sdUv, sdFp); if (abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5) { sdPat = vec4f(vec3f(1.0) + (sdPat.rgb - vec3f(1.0)) * 1.65, sdPat.a * 1.5); }`}
+      }`: `sdPat = sdPattern(sdKind, sdUv, sdFp); if ((abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.plaster}.0) < 0.5 || abs(vVertexColor.a * 255.0 - ${WORLD_SURFACE.interiorPlaster}.0) < 0.5)) { sdPat = vec4f(vec3f(1.0) + (sdPat.rgb - vec3f(1.0)) * 1.65, sdPat.a * 1.5); }`}
   }
   let sdBeachMask = ${mode === "terrain" ? "smoothstep(0.015, 0.20, vVertexColor.a) * (1.0 - smoothstep(0.56, 0.66, vVertexColor.a))" : "0.0"};
   let sdFade = (1.0 - smoothstep(0.2, 0.45, sdFp)) * uniform.sdStrength;

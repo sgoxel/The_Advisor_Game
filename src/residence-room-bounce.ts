@@ -12,7 +12,7 @@ import type {ThemedWorldProp,ThemedWorldSource} from "./themed-world-scene.ts";
 import type {ResidenceInteriorSource} from "./residence-interior-source.ts";
 type Packet=NonNullable<ReturnType<typeof buildResidenceTileShell>>;
 type V=readonly [number,number,number];
-export type RoomBounce=Readonly<{origin:V;across:V;inward:V;half:V;gain:V;lamp:V;otherLamps:readonly V[]}>;
+export type RoomBounce=Readonly<{origin:V;across:V;inward:V;half:V;gain:V;lamp:V;otherLamps:readonly V[];otherRooms?:readonly RoomBounce[]}>;
 export const ROOM_BOUNCE_MAX_LAMPS=4;
 export type RoomBounceRoster=Readonly<{source:ThemedWorldSource;presented:ReadonlySet<string>}>;
 /** Same renderer-admitted current source, not merely a matching lamp ID.
@@ -97,6 +97,42 @@ export function roomBounceContains(b:RoomBounce,p:V){
  const q=p.map((v,i)=>v-b.origin[i]),dot=(v:V)=>v.reduce((s,x,i)=>s+x*q[i],0);
  return Math.abs(dot(b.across))<=b.half[0]+.018&&Math.abs(q[1]*M)<=b.half[1]+.018&&Math.abs(dot(b.inward))<=b.half[2]+.018;
 }
+// One ordinary house has at most twelve supported room circuits. These
+// reflected terms are native room volumes from real, admitted lamp sources.
+// No extra meshes, shadow draws, window light or global ambient boost.
+export const HOME_ROOM_BOUNCE_MAX=12;
+const EXTRA_FIELDS=["Origin","Across","Inward","Half","Gain","Lamp"] as const;
+export function extraRoomBounceDeclarations(w:boolean){
+ return Array.from({length:HOME_ROOM_BOUNCE_MAX-1},(_,i)=>EXTRA_FIELDS.map(n=>w?`uniform homeExtra${i}${n}: vec3f;`:`uniform vec3 homeExtra${i}${n};`).join("\n")).join("\n");
+}
+export function extraRoomBounceShader(w:boolean,prop=false){
+ const u=w?"uniform.":"",v=w?"vec3f":"vec3",vd=w?"let":"vec3",d=w?"let":"float";
+ return Array.from({length:HOME_ROOM_BOUNCE_MAX-1},(_,i)=>{
+  const k=u+"homeExtra"+i;
+  const inside=prop?"smoothstep(0.0,.14,min(edgeR.x,min(edgeR.y,edgeR.z)))":"step(-.018,min(edgeR.x,min(edgeR.y,edgeR.z)))";
+  const shade=prop?"(.70+.30*clamp(min(edgeR.x,edgeR.z)*.65,0.0,1.0))*.72":`(${ROOM_BOUNCE_EDGE.toFixed(2)}+${ROOM_BOUNCE_NEAR.toFixed(2)}*clamp(min(edgeR.x,edgeR.z)*.65,0.0,1.0))*step(0.0,dot(dVertexNormalW,-qR))`;
+  return `if(${k}Gain.x>0.0){
+   ${vd} qR=vPositionW-${k}Origin;
+   ${vd} localR=${v}(dot(qR,${k}Across),qR.y*${M.toFixed(6)},dot(qR,${k}Inward));
+   ${vd} edgeR=${k}Half-abs(localR);
+   ${d} insideR=${inside};
+   if(insideR>0.0){
+    ${d} radiusR=clamp(min(${k}Half.x,${k}Half.z)*.5,1.5,2.4);
+    ${vd} deltaR=localR-${k}Lamp;
+    ${d} belowR=clamp((-deltaR.y+.20)*.8,0.0,1.0);
+    ${d} poolR=.08+.16*belowR+(.12+.64*belowR)/(1.0+dot(deltaR.xz,deltaR.xz)/(radiusR*radiusR));
+    dEmission=max(dEmission,dAlbedo*${k}Gain*insideR*poolR*${shade});
+   }
+  }`;
+ }).join("\n");
+}
+export function applyExtraRoomBounces(material:Pick<pc.Material,"setParameter">|Pick<pc.MeshInstance,"setParameter">,b:RoomBounce|undefined){
+ const zero=[0,0,0];
+ for(let i=0;i<HOME_ROOM_BOUNCE_MAX-1;i++){
+  const r=b?.otherRooms?.[i],values=[r?.origin,r?.across,r?.inward,r?.half,r?.gain,r?.lamp];
+  EXTRA_FIELDS.forEach((f,j)=>material.setParameter("homeExtra"+i+f,values[j]?[...values[j]!]:zero));
+ }
+}
 /** Reflected light on this home's interior-facing surfaces only. Bounds are
  * measured in the owning native room's oriented metres, not a global AABB.
  * The normal test prevents illuminating the other face of a partition/slab. */
@@ -104,7 +140,7 @@ export function residenceBounceEmission(w:boolean){
  const v=w?"vec3f":"vec3",d=w?"let":"float",vd=w?"let":"vec3",u=w?"uniform.":"";
  const sky=residenceWindowSkyShader(w,true),contact=windowContactShader(w);
  const declarations=["homeBounceOrigin","homeBounceAcross","homeBounceInward","homeBounceHalf","homeBounceGain","homeBounceLamp"].map(n=>w?`uniform ${n}: vec3f;`:`uniform vec3 ${n};`).join("\n");
- return `${declarations}\n${roomBounceOtherDeclarations(w,"homeBounce")}\n${sky.declarations}\n${contact.declarations}\n${w?"fn":"void"} getEmission(){
+ return `${declarations}\n${roomBounceOtherDeclarations(w,"homeBounce")}\n${extraRoomBounceDeclarations(w)}\n${sky.declarations}\n${contact.declarations}\n${w?"fn":"void"} getEmission(){
   ${vd} q=vPositionW-${u}homeBounceOrigin;
   ${vd} local=${v}(dot(q,${u}homeBounceAcross),q.y*${M.toFixed(6)},dot(q,${u}homeBounceInward));
   ${vd} edge=${u}homeBounceHalf-abs(local);
@@ -113,6 +149,7 @@ export function residenceBounceEmission(w:boolean){
   ${roomBouncePoolShader(w,"homeBounce")}
   ${d} shade=(${ROOM_BOUNCE_EDGE.toFixed(2)}+${ROOM_BOUNCE_NEAR.toFixed(2)}*clamp(min(edge.x,edge.z)*.65,0.0,1.0))*pool;
   dEmission=dAlbedo*${u}homeBounceGain*inside*toward*shade;
+  ${extraRoomBounceShader(w)}
   if(${u}homeSkyGain.x>0.0){${vd} contactPreSky=dEmission;${sky.body}${contact.body}}
  }`;
 }
@@ -125,5 +162,5 @@ export function applyResidenceBounce(material:pc.StandardMaterial,b:RoomBounce|u
  const value=(v:V|undefined)=>v?[...v]:zero;
  material.setParameter("homeBounceOrigin",value(b?.origin));material.setParameter("homeBounceAcross",value(b?.across));
  material.setParameter("homeBounceInward",value(b?.inward));material.setParameter("homeBounceHalf",value(b?.half));
- material.setParameter("homeBounceGain",value(b?.gain));material.setParameter("homeBounceLamp",value(b?.lamp));applyRoomBounceOtherLamps(material,"homeBounce",b);
+ material.setParameter("homeBounceGain",value(b?.gain));material.setParameter("homeBounceLamp",value(b?.lamp));applyRoomBounceOtherLamps(material,"homeBounce",b);applyExtraRoomBounces(material,b);
 }
