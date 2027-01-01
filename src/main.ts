@@ -139,6 +139,9 @@ import { emptyInventory, itemsHeldBy, parseInventory, seededItems, serializeInve
 import { performItemTransfer } from "./item-transfer.ts";
 import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, occupiedWindowGeometry, occupiedWindowCircuitGate, occupiedWindowTileKey, residenceLightingPeriod, GLOW_VISIBILITY_EPSILON } from "./night-lighting.ts";
 import {interiorWindowViewOwner} from "./residence-window-view.ts";
+import {residencePaneCircuitPlan} from "./residence-window-circuit-plan.ts";
+import {selectPaneGlow,validPaneGlowRanges} from "./residence-window-glow-ranges.ts";
+import {RESIDENCE_OUTER_THICKNESS_M} from "./residence-dimensions.ts";
 import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentMayTakeIdleWorker, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentStationaryPartialCarryover, selectedResidentVisibleInView, selectedResidentCurrentCarryover, inspectedResidentSource, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentViewSearchWindow, residentFpsViewport, residentGateWatchFocus, residentSnapshotDisplayTick, RESIDENT_SNAPSHOT_MAX_LAG_TICKS, RESIDENT_ACTOR_SCAN_BUDGET, RESIDENT_ACTOR_FIRST_LOOK_BUDGET, activeResidentWorkers, type ResidentQuery, type ResidentQueryJob, type ResidentQueryResult } from "./resident-query.ts";
 import { TIME_SCALE } from "./clock.ts";
 import { createWildernessOverlay } from "./wilderness-overlay.ts";
@@ -629,7 +632,7 @@ let residenceDraw: {key:string;serial:number;id:string;entity:pc.Entity;bytes:nu
   mesh:pc.Mesh;roomLeaves:ResidencePacket["mesh"]["roomLeaves"];geometry:Geometry;openedRooms:Set<string>;
   hinges:Map<string,{entity:pc.Entity;state:RoomHinge;portal:RoomPartition;width:number}>;
   exteriorHinge?:{entity:pc.Entity;state:RoomHinge;left:number;depth:number;width:number;contact:ReturnType<typeof prepareExteriorLeaf>;frame:LocalRenderFrame};
-  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;dressingStream?:{update:(point:{acrossM:number;inwardM:number;aboveFloorM:number},now:number,admit:boolean,night?:boolean)=>readonly ThemedWorldSource["props"][number][];activeRoom:(point:{acrossM:number;inwardM:number;aboveFloorM:number},night?:boolean)=>string|undefined;lightSwitches:()=>readonly {roomKey:string;label:string;enabled:boolean}[];setRoomLight:(key:string,enabled:boolean)=>boolean;hasEnabledLight:()=>boolean;groundFixtureRows?:(roomKey:string)=>readonly ResidenceDressingRuntimeReceipt[]|undefined;evidence:()=>unknown};roomLightAccess?:boolean;roomLightAppearance?:ReadOnlyResidenceLightAppearance;lightViewActor?:string;lightViewDebug?:boolean;doorSwitchPlans?:readonly DoorLightSwitch[];doorSwitchRetryAt?:number;doorSwitchDraw?:{entity:pc.Entity;mesh:pc.Mesh;geometry:ReturnType<typeof makeDoorSwitchGeometry>;signature:string};saveRoomLight?:(key:string,wasEnabled:boolean,enabled:boolean)=>void;themedPacket?:ResidencePacket;homeResidentPacket?:ResidencePacket}|undefined;
+  placement:ResidencePacket["placement"]; room:readonly [number,number,number,number];plan:ResidencePacket["shell"];floorYM:number;road?:ResidenceRoadDraw|null;physicsProps?:ResidencePacket["physicsProps"];livedIn?:ResidencePacket["livedIn"];themed?:ThemedWorldSource;dressingStream?:{update:(point:{acrossM:number;inwardM:number;aboveFloorM:number},now:number,admit:boolean,night?:boolean)=>readonly ThemedWorldSource["props"][number][];activeRoom:(point:{acrossM:number;inwardM:number;aboveFloorM:number},night?:boolean)=>string|undefined;lightSwitches:()=>readonly {roomKey:string;label:string;enabled:boolean}[];lightChoices?:()=>ReadonlyMap<string,boolean>|undefined;setRoomLight:(key:string,enabled:boolean)=>boolean;hasEnabledLight:()=>boolean;groundFixtureRows?:(roomKey:string)=>readonly ResidenceDressingRuntimeReceipt[]|undefined;evidence:()=>unknown};roomLightAccess?:boolean;roomLightAppearance?:ReadOnlyResidenceLightAppearance;lightViewActor?:string;lightViewDebug?:boolean;doorSwitchPlans?:readonly DoorLightSwitch[];doorSwitchRetryAt?:number;doorSwitchDraw?:{entity:pc.Entity;mesh:pc.Mesh;geometry:ReturnType<typeof makeDoorSwitchGeometry>;signature:string};saveRoomLight?:(key:string,wasEnabled:boolean,enabled:boolean)=>void;themedPacket?:ResidencePacket;homeResidentPacket?:ResidencePacket}|undefined;
 type ResidenceRoadDraw = { instance:pc.MeshInstance;original:pc.Mesh;replacement:pc.Mesh;
   bytes:number; triCount:number };
 let residenceOpenDraw:{key:string;serial:number;id:string;mesh:pc.Mesh;original:Uint32Array;exclusiveDetailInstance?:pc.MeshInstance;road?:ResidenceRoadDraw;
@@ -671,6 +674,17 @@ const buildingGlowTiles = new Map<string, {
   meshBytes: number;
 }>();
 let buildingGlowKey = "",lastWindowInteriorView="";
+type PaneCircuitRecord={signature:string;mapping:ReadonlyMap<string,string|undefined>;manual:ReadonlyMap<string,boolean>};
+const knownPaneCircuits=new Map<string,PaneCircuitRecord>();
+let paneCircuitScope="";
+const paneSignatures=new WeakMap<import("./geometry-core.ts").NightGlowBuilding,string>();
+const paneSignature=(b:import("./geometry-core.ts").NightGlowBuilding)=>{
+ const existing=paneSignatures.get(b);if(existing!==undefined)return existing;
+ const signature=b.panes?.map(p=>[p.id,p.side,p.left,p.right,p.bottom,p.top].join(":")).join("|")??"";
+ paneSignatures.set(b,signature);return signature;
+};
+let paneCircuitEvidence:readonly {owner:string;enabled:readonly string[];mapping:readonly [string,string|undefined][]}[]=[];
+
 /**
  * Re-bake the occupancy-gated window glow. Runs on a coarse timer (not every
  * frame) and only rebuilds a tile when its lit-building set actually changed.
@@ -719,10 +733,43 @@ function refreshBuildingGlow(tick: number, uploadStarted: number) {
     readOnlyResidencePower(appearance,lightingPeriod,occupied,all.some(b=>b.code===appearance.interiorId&&b.ownerId===appearance.ownerId),
       code=>simulation.projectedResidentForHomeLight(code,tick)));
   const stream=activeOpen&&(draw?.roomLightAccess||appearance)?draw?.dressingStream:undefined;
-  // Use the real circuit intent, not whether a streamed lamp has arrived yet.
-  const switches=stream?.lightSwitches();
-  const lit=occupiedWindowCircuitGate(occupied,activeInterior,switches?.length?switches.some(s=>s.enabled):null,lightingPeriod),
-    key = `${lightingPeriod ? "l" : "d"}/${night ? "n" : "d"}/${visible ? "v" : "h"}/${buildingGlowTiles.size}/${visibleTileKeys.join(",")}/${litSetKey(lit)}/${activeInterior ?? ""}/${interiorViewKey}`;
+  // A generated native home uses its actual pane circuits. Unopened homes
+  // retain the existing occupied facade fallback. Mapping is built once for
+  // the exact installed shell and only recent interacted homes are retained.
+  const switches=stream?.lightSwitches(),manual=stream?.lightChoices?.(),scope=(campaignIdentity?.id??"session")+"/"+WORLD_SEED;
+  if(scope!==paneCircuitScope){knownPaneCircuits.clear();paneCircuitScope=scope;}
+  if(manual&&draw&&activeInterior&&owner){
+    const building=buildingGlowTiles.get(draw.key)?.buildings.find(b=>b.code===activeInterior),
+      nativeSource=owner.residenceInteriorSources?.find(s=>s.interiorId===activeInterior&&ordinaryResidenceLightOwner(s));
+    if(building?.panes&&nativeSource){
+      const signature=paneSignature(building),old=knownPaneCircuits.get(building.code);
+      let mapping=old?.signature===signature?old.mapping:undefined;
+      if(!mapping&&validPaneGlowRanges(building.panes,building.geometry,"solid")&&
+        (!building.interiorGeometry||validPaneGlowRanges(building.panes,building.interiorGeometry,"spill"))){
+        const packet={shell:draw.plan},rooms=[...residenceDressingRooms(packet,draw.id),...residenceCirculationLightRooms(packet,draw.id)];
+        const p=residencePaneCircuitPlan({width:2*nativeSource.halfWidthM,depth:2*nativeSource.halfDepthM,
+          height:nativeSource.authoredWallHeightM??0,storeys:nativeSource.authoredStoreys??1,thickness:RESIDENCE_OUTER_THICKNESS_M,windows:[...building.panes]},rooms);
+        if(p)mapping=new Map(p.map(row=>[row.paneId,row.roomKey]));
+      }
+      if(mapping){
+        knownPaneCircuits.delete(building.code);knownPaneCircuits.set(building.code,{signature,mapping,manual});
+        if(knownPaneCircuits.size>48)knownPaneCircuits.delete(knownPaneCircuits.keys().next().value!);
+      }
+    }
+  }
+  const lit=new Set(occupiedWindowCircuitGate(occupied,activeInterior,switches?.length?switches.some(s=>s.enabled):null,lightingPeriod));
+  const masks=new Map<string,ReadonlySet<string>>(),activeSwitches=new Map(switches?.map(s=>[s.roomKey,s.enabled])??[]);
+  for(const building of all){
+    const record=knownPaneCircuits.get(building.code);
+    if(!record||!building.panes||record.signature!==paneSignature(building))continue;
+    const enabled=new Set<string>(),current=building.code===activeInterior&&Boolean(manual&&switches?.length);
+    for(const [pane,circuit] of record.mapping)if(circuit&&((current?activeSwitches.get(circuit):record.manual.get(circuit))??occupied.has(building.code)))enabled.add(pane);
+    masks.set(building.code,enabled);
+    if(enabled.size)lit.add(building.code);else lit.delete(building.code);
+  }
+  if(residenceLocalEvidence)paneCircuitEvidence=[...masks].map(([owner,enabled])=>({owner,enabled:[...enabled],mapping:[...knownPaneCircuits.get(owner)!.mapping]}));
+  const masksKey=[...masks].map(([id,panes])=>[id,[...panes].join(",")].join(":")).sort().join("|");
+  const key = `${lightingPeriod ? "l" : "d"}/${night ? "n" : "d"}/${visible ? "v" : "h"}/${buildingGlowTiles.size}/${visibleTileKeys.join(",")}/${litSetKey(lit)}/${activeInterior ?? ""}/${interiorViewKey}/${masksKey}`;
   if (key === buildingGlowKey) return;
   let rendered = 0, pendingUpload = false;
   let memory: ReturnType<typeof terrainAdmissionEstimate> | undefined;
@@ -748,7 +795,9 @@ function refreshBuildingGlow(tick: number, uploadStarted: number) {
     const shown = Boolean(visible && owner.entity.enabled);
     const tileLit = shown ? lit : EMPTY_LIT_BUILDINGS;
     const interiorViewCode=interiorView?.key===jobKey&&owner.serial===interiorView.serial?interiorView.id:undefined;
-    const meshKey = occupiedWindowTileKey(tile.buildings, tileLit, activeInterior,interiorViewCode);
+    const meshKeyBase = occupiedWindowTileKey(tile.buildings, tileLit, activeInterior,interiorViewCode);
+    const localMasks=tile.buildings.filter(b=>tileLit.has(b.code)&&masks.has(b.code)).map(b=>[b.code,[...masks.get(b.code)!].join(",")]);
+    const meshKey=localMasks.length?meshKeyBase+JSON.stringify(localMasks):meshKeyBase;
     if (tile.meshKey !== meshKey) {
       clearMesh(); // Never leave an old glow active while a new mode waits.
       tile.meshKey = undefined;
@@ -762,7 +811,10 @@ function refreshBuildingGlow(tick: number, uploadStarted: number) {
         continue;
       }
       const merged = mergeGlowGeometry(tile.buildings.flatMap(building => {
-        const selected = occupiedWindowGeometry(building, tileLit, activeInterior,interiorViewCode);
+        const mask=masks.get(building.code);
+        const selected=mask&&tileLit.has(building.code)?
+          selectPaneGlow(building,building.code===activeInterior&&building.interiorGeometry?"spill":"solid",mask,building.code===interiorViewCode):
+          occupiedWindowGeometry(building,tileLit,activeInterior,interiorViewCode);
         return selected ? [selected] : [];
       }));
       if (!merged) { tile.meshKey = meshKey; continue; }
@@ -3056,6 +3108,14 @@ function tryResidenceOpen(){
         open?.id===shell.id&&open.key===shell.key&&open.serial===shell.serial&&open.frame===inspection?.frame&&
         active===owner&&active.entity.enabled&&active.workerSeed===WORLD_SEED&&active.serial===shell.serial;
     };
+    const wholeHomeLights=ordinaryResidenceLightOwner(source)&&Boolean(shell.roomLightAccess||appearance);
+    // Native lamp support is checked once per room for this installed packet,
+    // shared between switch admission and the complete house lamp roster.
+    const nativeRoomLamps=new Map<string,ReturnType<typeof residenceRoomPendant>>();
+    const roomLamp=(room:Parameters<typeof residenceRoomPendant>[2])=>{
+      if(!nativeRoomLamps.has(room.key))nativeRoomLamps.set(room.key,residenceRoomPendant(packet,owner.tile,room,shell.id));
+      return nativeRoomLamps.get(room.key);
+    };
     const lightCirculation=!source.keepInteriorPilot&&!source.watchhouseInteriorPilot&&!source.forgeInteriorPilot&&!source.butcherInteriorPilot&&!source.chateauInteriorPilot;
     const lightCampaign=campaignIdentity?.seed===WORLD_SEED?campaignIdentity:undefined;
     const lightDeltas=lightCampaign&&lightCirculation&&(appearance||access.ok&&access.scope==="camera-only"&&!residenceOpenDraw.debugOnly)
@@ -3070,8 +3130,8 @@ function tryResidenceOpen(){
         // Logical switch may precede admission. Verify the actual native lamp
         // support only on this explicit action; do not stream the rear room.
         const room=[...residenceDressingRooms(packet,shell.id),...residenceCirculationLightRooms(packet,shell.id)].find(r=>r.key===key);
-        if(!room||residenceRoomPendant(packet,owner.tile,room,shell.id)?.residenceLight?.roomKey!==key)return "refused";
-        return durableLight.set(key,wasEnabled,enabled,true);
+        if(!room||roomLamp(room)?.residenceLight?.roomKey!==key)return "refused";
+        return wholeHomeLights?durableLight.setChoice(key,enabled,true):durableLight.set(key,wasEnabled,enabled,true);
       });
       evidenceClock=write.state;
       if(write.result==="refused")debugLog.record("room-light-save-refused");
@@ -3083,18 +3143,20 @@ function tryResidenceOpen(){
         ? {family:"residence",kind:"low-stool",variant,visual:d.visual} as const
         : {family:"residence" as const,kind:d.recipe.key,variant};
       return {id:d.id,art,x:c.x,z:c.z,y:c.y,yaw:Math.atan2(wrapX(q.x-c.x)/u.x,(q.z-c.z)/u.z)};
-    },room=>shell.roomLightAccess||appearance?residenceRoomPendant(packet,owner.tile,room,shell.id):undefined,false,
+    },room=>shell.roomLightAccess||appearance?roomLamp(room):undefined,false,
       lightCirculation,shell.roomLightAccess||appearance?residenceRoomLightSession.bind(shell.id,appearance?()=>false:lightCurrent,
-        lightDeltas?keys=>lightDeltas.initialOff(keys):undefined):undefined,appearance?()=>appearance.powered:undefined,dressingProvider);
+        lightDeltas&&!wholeHomeLights?keys=>lightDeltas.initialOff(keys):undefined,
+        lightDeltas&&wholeHomeLights?keys=>lightDeltas.initialChoices(keys):undefined):undefined,appearance?()=>appearance.powered:undefined,dressingProvider,wholeHomeLights);
     // Only native room-side plates with an actual supported lamp circuit;
     // planning does not admit furniture or manufacture lamp state.
     if(access.ok&&access.scope==="camera-only"&&!residenceOpenDraw.debugOnly&&!shell.doorSwitchDraw)
-      shell.doorSwitchPlans=planDoorLightSwitches(packet,shell.id,room=>residenceRoomPendant(packet,owner.tile,room,shell.id)?.residenceLight?.roomKey===room.key);
+      shell.doorSwitchPlans=planDoorLightSwitches(packet,shell.id,room=>roomLamp(room)?.residenceLight?.roomKey===room.key);
     // The player just opened the near native leaf; prewarm only the entrance
     // room while outside, not every rear room. The actual source still obeys
     // the existing inside-only camera/owner admission and draw budget.
     if(shell.dressingStream&&point.inwardM<.12&&point.inwardM>=-2&&Math.abs(point.acrossM)<=1.3){
-      const props=shell.dressingStream.update({...point,inwardM:.13},performance.now(),true);
+      const period=residenceLightingPeriod(localSecondOfDay(simulation.tick,flatToLonLat(source.centreX,source.centreZ).lon),eveningGlow);
+      const props=shell.dressingStream.update({...point,inwardM:.13},performance.now(),true,period);
       if(props.length)shell.themed={id:"residence/"+shell.id,serial:shell.serial,props};
     }
   }
@@ -7038,10 +7100,10 @@ async function start() {
     if(local.inwardM<=.12||local.inwardM>=draw.room[3]||local.acrossM<draw.room[0]||local.acrossM>draw.room[2])return;
     const lightingPeriod=residenceLightingPeriod(localSecondOfDay(simulation.tick,flatToLonLat(feet.x,feet.z).lon),eveningGlow);
     const props=draw.dressingStream.update(local,performance.now(),uploadsThisFrame<streamingBudget.maxUploadsPerFrame,lightingPeriod);
-    const room=draw.dressingStream.activeRoom(local,lightingPeriod);
+    const room=draw.dressingStream.activeRoom(local,lightingPeriod),wholeHomeLights=ordinaryResidenceLightOwner(nativeSource);
     if(!props.length)draw.themed=undefined;
-    else if(draw.themed?.props!==props||draw.themed.residenceLightRoom!==room)
-      draw.themed={id:"residence/"+draw.id,serial:draw.serial,props,residenceLightRoom:room};
+    else if(draw.themed?.props!==props||draw.themed.residenceLightRoom!==room||draw.themed.wholeHomeLights!==wholeHomeLights)
+      draw.themed={id:"residence/"+draw.id,serial:draw.serial,props,residenceLightRoom:room,wholeHomeLights};
     return draw.themed;
   }
   let towerDressingCache:{key:string;index:object;source:ThemedWorldSource|undefined}|undefined;
@@ -7256,18 +7318,24 @@ async function start() {
     themedScene?.update(sources,inspection?inspectionViewPoint(inspection.frame,inspection.pose):view,graphicsPreferences.quality,
       uploadsThisFrame<streamingBudget.maxUploadsPerFrame);
     syncFungalGround();
-    // Only the current rendered room roster supplies bounded shell reflection.
-    // One dynamic fixture stays selected; fake pools also follow presented OFF/ON, roster and rebase.
+    // Every physically admitted lamp in an ordinary open home owns its
+    // own bounded reflected room volume. The active room no longer gates
+    // visible adjacent rooms. Caches rebuild only for lamp state/owner/rebase.
     const activeLamp=themedScene?.activeResidenceLightId(),house=residenceDraw;
-    const lamp=!underground&&source?.residenceLightRoom&&house?.themed===source&&activeLamp?source.props.find(p=>p.id===activeLamp&&p.residenceLight?.roomKey===source.residenceLightRoom&&p.residenceLight?.enabled!==false):undefined;
-    const bounceRoster=lamp&&source&&themedScene?{source,presented:themedScene.presentedIds()}:undefined;
-    const rosterKey=lamp?roomBounceRoster(lamp,bounceRoster).map(p=>[p.id,p.x,p.y,p.z].join(":")).join("|"):"";
+    const allHome=!underground&&source?.wholeHomeLights&&house?.themed===source&&themedScene;
+    const allIds=allHome?new Set(themedScene?.activeResidenceLightIds()??[]):undefined;
+    const allLamps=allIds?source!.props.filter(p=>allIds.has(p.id)&&p.residenceLight?.enabled!==false).sort((a,b)=>a.id.localeCompare(b.id)):[];
+    const primaryCurrent=!underground&&source?.residenceLightRoom&&house?.themed===source&&activeLamp?source.props.find(p=>p.id===activeLamp&&p.residenceLight?.roomKey===source.residenceLightRoom&&p.residenceLight?.enabled!==false):undefined;
+    const lamp=allHome?allLamps[0]:primaryCurrent;
+    const bounceRoster=lamp&&source&&themedScene&&!allHome?{source,presented:themedScene.presentedIds()}:undefined;
+    const rosterKey=allHome?allLamps.map(p=>[p.id,p.x,p.y,p.z].join(":")).join("|"):lamp?roomBounceRoster(lamp,bounceRoster).map(p=>[p.id,p.x,p.y,p.z].join(":")).join("|"):"";
     const key=lamp&&house?house.serial+":"+lamp.id+":"+renderFrame.stats.rebases+":"+rosterKey:"";
     if(key!==bounceKey&&homeInteriorSurfaceMaterial){
       bounceKey=key;
       const nativeOwner=house&&tileCache.get(house.key),packet=house?.homeResidentPacket;
       const nativeSource=house&&nativeOwner?.entity.enabled&&nativeOwner.serial===house.serial&&nativeOwner.workerSeed===WORLD_SEED?nativeOwner.residenceInteriorSources?.find(s=>s.interiorId===house.id&&s.keepInteriorPilot):undefined;
-      const fill=house&&lamp?roomBounce(house,house.id,lamp,renderFrame,packet&&nativeSource&&packet.tileKey===house.key?{packet,source:nativeSource}:undefined,bounceRoster):undefined;
+      const fills=house&&allHome?allLamps.map(p=>roomBounce(house,house.id,p,renderFrame)).filter((p):p is RoomBounce=>!!p):[];
+      const fill=allHome?(fills.length?{...fills[0],otherRooms:fills.slice(1)}:undefined):house&&lamp?roomBounce(house,house.id,lamp,renderFrame,packet&&nativeSource&&packet.tileKey===house.key?{packet,source:nativeSource}:undefined,bounceRoster):undefined;
       bounceReceipt=fill&&house&&lamp?.residenceLight?{id:lamp.id,roomKey:lamp.residenceLight.roomKey,owner:house.id}:undefined;
       applyResidenceBounce(homeInteriorSurfaceMaterial,fill);
       propRoomBounce=fill;
@@ -8710,6 +8778,7 @@ async function start() {
           renderedTiles: buildingGlowStats.rendered,
           tiles: buildingGlowStats.tiles,
           buildings: buildingGlowEvidence.slice(0, 24),
+          ...(residenceLocalEvidence?{paneCircuits:paneCircuitEvidence}:{}),
         });
       },
       cellAt,

@@ -64,7 +64,7 @@ export function residenceCirculationLightRooms(packet:Pick<Packet,"shell">,inter
 export function createResidenceRoomLightSession(){
  const choices=new Map<string,Map<string,boolean>>();
  let latest:object|undefined;
- return {bind(interiorId:string,current:()=>boolean,hydrate?:(keys:readonly string[])=>ReadonlySet<string>){
+ return {bind(interiorId:string,current:()=>boolean,hydrate?:(keys:readonly string[])=>ReadonlySet<string>,hydrateChoices?:(keys:readonly string[])=>ReadonlyMap<string,boolean>){
   const token={};latest=token;
   return {
    initialOff:(keys:readonly string[]=[])=>{
@@ -73,6 +73,11 @@ export function createResidenceRoomLightSession(){
      if(enabled)off.delete(key);else off.add(key);
     }
     return off;
+   },
+   initialChoices:(keys:readonly string[]=[])=>{
+    const result=new Map(hydrateChoices?.(keys)??[...hydrate?.(keys)??[]].map(key=>[key,false] as const));
+    for(const [key,enabled] of choices.get(interiorId)??[])if(keys.includes(key))result.set(key,enabled);
+    return result;
    },
    write(key:string,enabled:boolean){
     if(latest!==token||!current())return false;
@@ -97,13 +102,29 @@ export type ResidenceDressingAsyncProvider<T>=Readonly<{
  * Generated placements stay admitted for this exact open owner; never delete
  * or recreate a room because the camera turned or moved across its boundary. */
 export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,"shell">,interiorId:string,
- generate:(roomKeys?:ReadonlySet<string>)=>readonly T[],toProp:(row:T)=>ThemedWorldProp,roomFixture?:(room:ResidenceDressingStreamRoom)=>ThemedWorldProp|readonly ThemedWorldProp[]|undefined,perRoom=false,lightCirculation=false,lightSession?:RoomLightSessionLease,readOnlyPower?:()=>boolean,asyncProvider?:ResidenceDressingAsyncProvider<T>){
+ generate:(roomKeys?:ReadonlySet<string>)=>readonly T[],toProp:(row:T)=>ThemedWorldProp,roomFixture?:(room:ResidenceDressingStreamRoom)=>ThemedWorldProp|readonly ThemedWorldProp[]|undefined,perRoom=false,lightCirculation=false,lightSession?:RoomLightSessionLease,readOnlyPower?:()=>boolean,asyncProvider?:ResidenceDressingAsyncProvider<T>,wholeHomeLights=false){
  const rooms=residenceDressingRooms(packet,interiorId),groundRoomKeys=new Set(rooms.filter(r=>r.storey===0).map(r=>r.key)),independent=perRoom||packet.shell.roomPlan?.layout==="circulation-rects"||(!packet.shell.roomPlan&&packet.shell.storeys===2);
  const halls=lightCirculation&&roomFixture?residenceCirculationLightRooms(packet,interiorId):[],
   circuits=[...rooms,...halls],hallKeys=new Set(halls.map(r=>r.key));
  const generated=new Set<string>(),ids=new Set<string>(),lightsOff=new Set([...lightSession?.initialOff(circuits.map(r=>r.key))??[]].filter(key=>circuits.some(r=>r.key===key)));let groundRows:readonly ResidenceDressingRuntimeReceipt[]=[],groundRowsComplete=true,legacy:readonly T[]|undefined,props:readonly ThemedWorldProp[]=[],next=0;
  type Pending={key:string;lease:object;settled:boolean;rows?:readonly T[]};
  let pending:Pending|undefined;
+ const manualChoices=new Map(wholeHomeLights?lightSession?.initialChoices(circuits.map(r=>r.key)):undefined);
+ let defaultPower=false,wholeFixturesInstalled=false,lightRevision=0,wholeShownSource:readonly ThemedWorldProp[]|undefined,wholeShown:readonly ThemedWorldProp[]=[],wholeShownPower:boolean|undefined,wholeShownRevision=-1;
+ const effective=(key:string)=>manualChoices.get(key)??defaultPower;
+ const installWholeFixtures=()=>{
+  if(!wholeHomeLights||wholeFixturesInstalled)return;
+  wholeFixturesInstalled=true;
+  const additions:ThemedWorldProp[]=[];
+  for(const c of circuits){
+   const f=roomFixture?.(c),rows=f?("id" in f?[f]:f):[];
+   for(const row of rows)if(row.residenceLight?.roomKey===c.key&&!ids.has(row.id)){
+    ids.add(row.id);additions.push(row);
+   }
+  }
+  if(additions.length)props=[...props,...additions];
+ };
+
  let daylightSource:readonly ThemedWorldProp[]|undefined,daylight:readonly ThemedWorldProp[]=[],unpoweredSource:readonly ThemedWorldProp[]|undefined,unpowered:readonly ThemedWorldProp[]=[];
  const beginRead=(r:ResidenceDressingStreamRoom,lease:object)=>{
   const record:Pending={key:r.key,lease,settled:false};pending=record;
@@ -111,6 +132,14 @@ export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,
    value=>{record.rows=value;record.settled=true;},()=>{record.settled=true;});
  };
  const shown=(night:boolean)=>{
+  if(wholeHomeLights){
+   defaultPower=night&&(!readOnlyPower||readOnlyPower());
+   if(wholeShownSource!==props||wholeShownPower!==defaultPower||wholeShownRevision!==lightRevision){
+    wholeShownSource=props;wholeShownPower=defaultPower;wholeShownRevision=lightRevision;
+    wholeShown=props.map(p=>p.residenceLight?{...p,residenceLight:{...p.residenceLight,enabled:effective(p.residenceLight.roomKey)}}:p);
+   }
+   return wholeShown;
+  }
   let visible=props;
   if(!night&&halls.length){
    if(daylightSource!==props){daylightSource=props;daylight=props.filter(p=>!p.residenceLight||!hallKeys.has(p.residenceLight.roomKey));}
@@ -122,6 +151,7 @@ export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,
  };
  return {update(point:Point,now:number,admit:boolean,night=false){
   if(!admit||![point.acrossM,point.inwardM,point.aboveFloorM,now].every(Number.isFinite)||(now<next&&!pending?.settled)||point.inwardM<=.12)return shown(night);
+  installWholeFixtures();
   const dist=(r:ResidenceDressingStreamRoom)=>{const [l,n,R,f]=r.rect,dx=Math.max(l-point.acrossM,0,point.acrossM-R),dz=Math.max(n-point.inwardM,0,point.inwardM-f),dy=Math.abs(point.aboveFloorM-r.floorYM);return {r,h:Math.hypot(dx,dz),v:dy};};
   const candidate=(night?circuits:rooms).map(dist).filter(q=>!generated.has(q.r.key)&&q.h<=HOME_DRESSING_STREAM.lookaheadM&&q.v<=HOME_DRESSING_STREAM.verticalLookaheadM)
     .sort((a,b)=>(a.h*a.h+4*a.v*a.v)-(b.h*b.h+4*b.v*b.v)||(a.r.key<b.r.key?-1:1))[0];
@@ -159,21 +189,26 @@ export function createResidenceDressingStream<T extends Row>(packet:Pick<Packet,
   const own=rows.filter(q=>q.storey===r.storey&&(q.roomKey===key||(!independent&&rooms.length===1)));
   const add:ThemedWorldProp[]=[];
   for(const row of own){if(ids.has(row.id))continue;const prop=toProp(row);if(prop.id!==row.id)continue;ids.add(prop.id);add.push(prop);if(row.storey===0){if("owner" in row&&"bounds" in row)groundRows=[...groundRows,row as T & ResidenceDressingRuntimeReceipt];else groundRowsComplete=false;}}
-  const fixture=roomFixture?.(r),fixtures=fixture?("id" in fixture?[fixture]:fixture):[];for(const f of fixtures)if(!ids.has(f.id)){ids.add(f.id);add.push(f.residenceLight?{...f,residenceLight:{...f.residenceLight,enabled:!lightsOff.has(key)}}:f);}
+  const fixture=wholeHomeLights?undefined:roomFixture?.(r),fixtures=fixture?("id" in fixture?[fixture]:fixture):[];for(const f of fixtures)if(!ids.has(f.id)){ids.add(f.id);add.push(f.residenceLight?{...f,residenceLight:{...f.residenceLight,enabled:!lightsOff.has(key)}}:f);}
   generated.add(key);if(add.length)props=[...props,...add];
   return shown(night);
  },activeRoom(point:Point,night=false){
   if(![point.acrossM,point.inwardM,point.aboveFloorM].every(Number.isFinite))return;
-  const inside=(night?circuits:rooms).filter(r=>Math.abs(point.aboveFloorM-r.floorYM)<=1.2&&
+  const inside=(night||wholeHomeLights?circuits:rooms).filter(r=>Math.abs(point.aboveFloorM-r.floorYM)<=1.2&&
     point.acrossM>=r.rect[0]&&point.acrossM<=r.rect[2]&&point.inwardM>=r.rect[1]&&point.inwardM<=r.rect[3]);
   if(inside.length)return inside[0].key;
   if(Math.abs(point.aboveFloorM)<=1.2&&packet.shell.roomPlan?.circulation?.some(([l,n,r,f])=>point.acrossM>=l&&point.acrossM<=r&&point.inwardM>=n&&point.inwardM<=f))return rooms[0]?.key;
- },hasEnabledLight(){return (!readOnlyPower||readOnlyPower())&&props.some(p=>p.residenceLight&&p.residenceLight.enabled!==false);},
+ },hasEnabledLight(){return wholeHomeLights?circuits.some(c=>effective(c.key)):(!readOnlyPower||readOnlyPower())&&props.some(p=>p.residenceLight&&p.residenceLight.enabled!==false);},
+ lightChoices():ReadonlyMap<string,boolean>|undefined{return wholeHomeLights?manualChoices:undefined;},
  lightSwitches(){return circuits.map((r,i)=>{
    const purpose=(r.storey===1?packet.shell.upperRoomPlan:packet.shell.roomPlan)?.rooms.find(q=>q.id===r.key)?.purpose;
    const label=hallKeys.has(r.key)?`Floor ${r.storey+1} hall ${i-rooms.length+1}`:purpose?purpose.replaceAll("-"," "):`Floor ${r.storey+1} room ${i+1}`;
-   return {roomKey:r.key,label,enabled:!lightsOff.has(r.key)};
+   return {roomKey:r.key,label,enabled:wholeHomeLights?effective(r.key):!lightsOff.has(r.key)};
   });},setRoomLight(key:string,enabled:boolean){
+  if(wholeHomeLights){
+   if(readOnlyPower||!circuits.some(r=>r.key===key)||typeof enabled!=="boolean"||enabled===effective(key)||lightSession&&!lightSession.write(key,enabled))return false;
+   manualChoices.set(key,enabled);lightRevision++;return true;
+  }
   if(readOnlyPower||!circuits.some(r=>r.key===key)||typeof enabled!=="boolean"||enabled===!lightsOff.has(key)||
      lightSession&&!lightSession.write(key,enabled))return false;
   if(enabled)lightsOff.delete(key);else lightsOff.add(key);

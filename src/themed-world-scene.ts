@@ -12,7 +12,7 @@ import * as pc from "playcanvas";
 import {applyResidenceWindowSky,windowSkyBatch,windowSkySource,type ResidenceWindowSky} from "./residence-window-skylight.ts";
 import {applyResidenceBounce,type RoomBounce} from "./residence-room-bounce.ts";
 import {installResidencePropBounce,residencePropBounceBatch,residencePropBounceSource} from "./residence-prop-bounce.ts";
-import {selectResidenceLight,type ResidenceLight} from "./residence-room-light.ts";
+import {selectResidenceLight,selectWholeResidenceLights,type ResidenceLight} from "./residence-room-light.ts";
 import {enclosedPendantTone} from "./enclosed-light-tone.ts";
 import {activeNativeFungalLights,type CaveFungalWorldLight} from "./cave-fungal-runtime.ts";
 import {CAFE_SERVING_RADIUS_M} from "./cafe-table-dressing.ts";
@@ -31,9 +31,9 @@ export type ThemedWorldProp=Readonly<{
  marshReplacement?:Readonly<{y:number;owner:string;serial:number;wetness:number}>;
 }>;
 import {selectMountedCaveRouteLights,type MountedCaveRouteLight} from "./ordinary-cave-route-lights.ts";
-export type ThemedWorldSource=Readonly<{id:string;serial:number;props:readonly ThemedWorldProp[];residenceLightRoom?:string;fungalLights?:readonly CaveFungalWorldLight[];routeLights?:readonly MountedCaveRouteLight[]}>;
+export type ThemedWorldSource=Readonly<{id:string;serial:number;props:readonly ThemedWorldProp[];residenceLightRoom?:string;wholeHomeLights?:boolean;fungalLights?:readonly CaveFungalWorldLight[];routeLights?:readonly MountedCaveRouteLight[]}>;
 type Location=Readonly<{x:number;z:number}>;
-type VisibleProp={row:ThemedWorldProp;point:RenderPoint;group:string;triangles:number;ald?:AldSlot;harbor?:number;harborNet?:number;rosefen?:RosefenSlot};
+type VisibleProp={row:ThemedWorldProp;point:RenderPoint;group:string;triangles:number;essential?:true;ald?:AldSlot;harbor?:number;harborNet?:number;rosefen?:RosefenSlot};
 type Batch={entity:pc.Entity;mesh:pc.Mesh;instance:pc.MeshInstance;capacity:number;data:Float32Array;buffer:pc.VertexBuffer;rows:readonly VisibleProp[]};
 const CELL=elevationToRenderY(16),UNIT=elevationToRenderY(1),ATLAS_BASE_BYTES=24576;
 const order=(a:string,b:string)=>a<b?-1:a>b?1:0;
@@ -93,6 +93,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  function releaseDirectCaster(id:string){const c=directCasters.get(id);if(!c)return;destroyResidenceShadowOnlyCaster(c.layer,c);directCasters.delete(id);}
  function clearDirectCasters(){for(const id of directCasters.keys())releaseDirectCaster(id);}
  let pendantMaterial:pc.StandardMaterial|undefined,pendantLight:pc.Entity|undefined,pendantId:string|undefined;
+ const pendantPool:pc.Entity[]=[];let residenceLampIds:readonly string[]=[];
  const fungalLights:pc.Entity[]=[];let fungalLightIds:string[]=[],fungalCandidates:readonly CaveFungalWorldLight[]=[],routeCandidates:readonly MountedCaveRouteLight[]=[];
  let groundLights=EMPTY_FUNGAL_GROUND,groundKey="";
  let sources=new Map<string,ThemedWorldSource>(),active=new Set<string>(),nextOwned=0,duplicates=0;
@@ -124,7 +125,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
     const x=Math.floor(point.x/CELL),z=Math.floor(point.z/CELL);
     let byX=buckets.get(z);if(!byX){byX=new Map();buckets.set(z,byX);}
     let rows=byX.get(x);if(!rows){rows=[];byX.set(x,rows);}
-    rows.push({point,row,group,triangles,ald,harbor:harborArtSlot(source,row),harborNet:harborNetSlot(source,row),rosefen:rosefenStockSlot(source,row)});
+    rows.push({point,row,group,triangles,...(source.wholeHomeLights&&row.art.family==="residence-light"?{essential:true as const}:{}),ald,harbor:harborArtSlot(source,row),harborNet:harborNetSlot(source,row),rosefen:rosefenStockSlot(source,row)});
    }
   }
   nextOwned=ids.size;
@@ -196,7 +197,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
  function update(roster:readonly ThemedWorldSource[],focus:Location,quality:ThemedPropQuality,uploadAvailable=true){
   if(disposed)return;
   const changed=roster.length!==sources.size||roster.some(s=>{
-   const p=sources.get(s.id);return !p||p.serial!==s.serial||p.props!==s.props||p.residenceLightRoom!==s.residenceLightRoom||p.fungalLights!==s.fungalLights||p.routeLights!==s.routeLights;
+   const p=sources.get(s.id);return !p||p.serial!==s.serial||p.props!==s.props||p.residenceLightRoom!==s.residenceLightRoom||p.wholeHomeLights!==s.wholeHomeLights||p.fungalLights!==s.fungalLights||p.routeLights!==s.routeLights;
   });
   if(changed){sources=new Map(roster.map(s=>[s.id,s]));fungalCandidates=roster.flatMap(s=>s.fungalLights??[]);routeCandidates=roster.flatMap(s=>s.routeLights??[]);}
   const moved=lastRebase!==frame.stats.rebases;
@@ -314,20 +315,27 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   }
   active=new Set([...groups.values()].flatMap(b=>b.rows.map(p=>p.row.id)));
   root.enabled=active.size>0||routeCandidates.length>0;
-  // Only one actual visible lantern in the current authorized native room.
-  // This is not the outdoor night-light roster and never crosses an inactive home.
-  const house=[...sources.values()].find(s=>s.residenceLightRoom);
+  // The current physical home has a bounded reusable light pool. Moving
+  // between its rooms changes only the reflection detail selection, not
+  // which already-admitted lanterns are lit. Legacy specialised interiors
+  // keep their existing single-primary roster.
+  const house=[...sources.values()].find(s=>s.residenceLightRoom||s.wholeHomeLights);
   const lamp=house&&selectResidenceLight(house.props,house.residenceLightRoom,active,p=>{const q=frame.sourceToRender(p.x,p.z,p.y);return Math.hypot(q.x-at.x,q.z-at.z);});
-  if(lamp?.residenceLight){
-   const l=lamp.residenceLight;if(!pendantLight){pendantLight=new pc.Entity("Current residence candle",app);
-    pendantLight.addComponent("light",{type:"spot",castShadows:false,layers:[pc.LAYERID_WORLD]});root.addChild(pendantLight);}
-   const p=frame.sourceToRender(lamp.x,lamp.z,lamp.y-.12);pendantLight.setLocalPosition(p.x,p.y,p.z);
-   pendantLight.setLocalEulerAngles(0,0,0);
+  const houseLamps=house?.wholeHomeLights&&house.id.startsWith("residence/")?selectWholeResidenceLights(house.props,house.id.slice("residence/".length),active):lamp?[lamp]:[];
+  pendantLight=undefined;pendantId=undefined;
+  residenceLampIds=houseLamps.map(p=>p.id);
+  for(let i=0;i<houseLamps.length;i++){
+   const row=houseLamps[i],l=row.residenceLight!;
+   let entity=pendantPool[i];
+   if(!entity){entity=new pc.Entity("Residence candle "+i,app);entity.addComponent("light",{type:"spot",castShadows:false,layers:[pc.LAYERID_WORLD]});root.addChild(entity);pendantPool[i]=entity;}
+   const p=frame.sourceToRender(row.x,row.z,row.y-.12);entity.setLocalPosition(p.x,p.y,p.z);entity.setLocalEulerAngles(0,0,0);
    const tone=enclosedPendantTone(l.intensity,l.outerConeDeg);
-   pendantLight.light!.range=elevationToRenderY(l.rangeM);pendantLight.light!.intensity=tone.intensity;
-   pendantLight.light!.outerConeAngle=l.outerConeDeg;pendantLight.light!.innerConeAngle=tone.innerConeDeg;
-   pendantLight.light!.color=new pc.Color(...l.color);pendantLight.enabled=true;pendantId=lamp.id;
-  }else{if(pendantLight)pendantLight.enabled=false;pendantId=undefined;}
+   entity.light!.range=elevationToRenderY(l.rangeM);entity.light!.intensity=tone.intensity;
+   entity.light!.outerConeAngle=l.outerConeDeg;entity.light!.innerConeAngle=tone.innerConeDeg;
+   entity.light!.color=new pc.Color(...l.color);entity.enabled=true;
+   if(row.id===lamp?.id){pendantLight=entity;pendantId=row.id;}
+  }
+  for(let i=houseLamps.length;i<pendantPool.length;i++)pendantPool[i].enabled=false;
   const distance=(l:{x:number;z:number;y:number})=>{const p=frame.sourceToRender(l.x,l.z,l.y);return Math.hypot(p.x-at.x,p.z-at.z)/UNIT;};
   const lights=activeNativeFungalLights(routeCandidates.length?fungalCandidates.filter(l=>l.domain==="cave"&&distance(l)<=l.rangeM):fungalCandidates,active,distance);
   // Exactly the same three pooled omni nodes: genuine admitted fungal light
@@ -383,7 +391,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   }
  }
  function setResidencePropBounce(source:ThemedWorldSource|undefined,b:RoomBounce|undefined,sky:ResidenceWindowSky|undefined){
-  const allowed=residencePropBounceSource(source,source&&sources.get(source.id),pendantId,!!(root.enabled&&pendantLight?.enabled&&pendantLight.light?.enabled),b);
+  const allowed=source?.wholeHomeLights?!!(b&&source===sources.get(source.id)&&root.enabled&&residenceLampIds.length):residencePropBounceSource(source,source&&sources.get(source.id),pendantId,!!(root.enabled&&pendantLight?.enabled&&pendantLight.light?.enabled),b);
   const dayAllowed=windowSkySource(source,source&&sources.get(source.id),sky);
   const current=allowed||dayAllowed?source:undefined,fill=allowed?b:undefined,day=dayAllowed?sky:undefined;
   if(current===propBounceSource&&fill===propBounceFill&&day===propSkyFill&&propBounceRevision===groupRevision)return;
@@ -410,7 +418,7 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
   dimensions.clear();sources.clear();active.clear();stats.clear();buckets.clear();nextOwned=0;
  }
  app.once("destroy",dispose);
- return {update,dispose,setResidencePropBounce,setResidenceDirectionalShadows,residenceShadowRows,residenceShadowRevision:()=>groupRevision,presentedIds:()=>active as ReadonlySet<string>,activeFungalGround:()=>groundLights,activeResidenceLightId:()=>pendantId,hasDeferredUploads:()=>deferred,fungalPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="fungal").map(p=>p.row):[]),marshPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="marsh").map(p=>p.row):[]),evidence(){
+ return {update,dispose,setResidencePropBounce,setResidenceDirectionalShadows,residenceShadowRows,residenceShadowRevision:()=>groupRevision,presentedIds:()=>active as ReadonlySet<string>,activeFungalGround:()=>groundLights,activeResidenceLightId:()=>pendantId,activeResidenceLightIds:()=>residenceLampIds,hasDeferredUploads:()=>deferred,fungalPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="fungal").map(p=>p.row):[]),marshPresented:()=>[...groups.values()].flatMap(b=>b.entity.enabled?b.rows.filter(p=>p.row.art.family==="marsh").map(p=>p.row):[]),evidence(){
   let triangles=0,instanceBytes=0;
   for(const b of groups.values()){
    triangles+=b.rows.length*(b.rows[0]?.triangles??0);instanceBytes+=b.data.byteLength;
@@ -419,6 +427,6 @@ export function createThemedWorldScene(app:pc.AppBase,parent:pc.Entity,frame:Loc
    ids:[...active].sort(order),
    models:[...groups].filter(([,b])=>b.rows.length>0).map(([,b])=>({key:themedArtId(b.rows[0].row.art),mineLightTier:themedMineLightTier(b.rows[0].row),count:b.rows.length,
     first:{x:b.rows[0].row.x,z:b.rows[0].row.z,y:b.rows[0].row.y}})).sort((a,b)=>order(a.key,b.key)),
-   residenceLightId:pendantId,residenceDirectionalShadowIds:[...directCasters.keys()].sort(order),residenceDirectionalShadowTriangles:[...directCasters.values()].reduce((n,c)=>n+c.triangles,0),fungalLightIds,ownedReceipts:nextOwned,duplicateReceipts:duplicates,atlasBaseBytes:surface?ATLAS_BASE_BYTES:0};
+   residenceLightId:pendantId,residenceLightIds:residenceLampIds,residenceDirectionalShadowIds:[...directCasters.keys()].sort(order),residenceDirectionalShadowTriangles:[...directCasters.values()].reduce((n,c)=>n+c.triangles,0),fungalLightIds,ownedReceipts:nextOwned,duplicateReceipts:duplicates,atlasBaseBytes:surface?ATLAS_BASE_BYTES:0};
  }};
 }

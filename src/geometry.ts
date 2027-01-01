@@ -36,7 +36,7 @@ import {
   terrainTint as coreTerrainTint,
   type Geometry,
   type TileGeometry,
-  type NightGlowBuilding,
+  type NightGlowBuilding, type NightGlowPane,
   type StructureSurfaceRange,
 } from "./geometry-core.ts";
 import { featuresFor, tileForPosition, type Tile } from "./world.ts";
@@ -1640,7 +1640,7 @@ type MarketNativeRanges = {paving(start:number,end:number):void; tread?(start:nu
   cornCounter?:CornCounterQueue};
 
 /** Draws one feature into the builders (already placed at the feature origin). */
-function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void, closedResidenceLeaf?: (range: StructureSurfaceRange) => void, residence?: ResidenceInteriorSource, market?: MarketNativeRanges, windowSpill?: Builder, nativeGardenOnlyTile = false, ring14?:RingFlowerQueue, squareWest?:SquareWestGeometry,keep?:NonNullable<ReturnType<typeof planNativeKeepInterior>>,chateau?:NonNullable<ReturnType<typeof chateauEnvelope>>) {
+function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, windowGlow?: Builder, groundOverlay?: (start: number, end: number) => void, closedResidenceLeaf?: (range: StructureSurfaceRange) => void, residence?: ResidenceInteriorSource, market?: MarketNativeRanges, windowSpill?: Builder, nativeGardenOnlyTile = false, ring14?:RingFlowerQueue, squareWest?:SquareWestGeometry,keep?:NonNullable<ReturnType<typeof planNativeKeepInterior>>,chateau?:NonNullable<ReturnType<typeof chateauEnvelope>>,windowPanes?:NightGlowPane[]) {
   const { structures, nature, detail, closeDetail, nightGlow, lampPools } = layers, close = tileSize <= 8;
   const x = 0, z = 0, y = 0, yaw = feature.yawRad || 0,
     width = feature.widthM ?? feature.footprintWidth ?? 8, depth = feature.depthM ?? feature.footprintDepth ?? 8, variant = feature.variant || 0;
@@ -1675,6 +1675,7 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
       const edge=(left:number,bottom:number,right:number,top:number)=>
         glow.quad(q(left,bottom),q(right,bottom),q(right,top),q(left,top),tint);
       const half=window.width/2, bottom=window.y, top=window.y+window.height;
+      const solidStart=glow.i.length,spillStart=windowSpill?.i.length;
       edge(-half,bottom,half,top);
       if(open&&windowSpill){
         const point=(x:number,y:number,d:number):Point=>{
@@ -1693,6 +1694,12 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
           return point(Math.cos(theta)*xx*.98,Math.max(.11,bottom+.12-.39*d),d);
         };
         for(let i=0;i<12;i++)windowSpill.triangleGradient(spillCentre,spillEdge(i),spillEdge(i+1),ray,dark,dark);
+      }
+      if(windowPanes&&windowGlow===glow){
+        const side=(Math.round(window.yaw/(Math.PI*.5))%4) as 0|1|2|3,
+          along=window.x*Math.cos(window.yaw)-window.z*Math.sin(window.yaw);
+        windowPanes.push({id:"window/"+side+"/"+index,side,left:along-half,right:along+half,bottom,top,solid:[solidStart,glow.i.length],
+          ...(open&&windowSpill&&spillStart!==undefined?{spill:[spillStart,windowSpill.i.length] as const}:{})});
       }
     }
   }
@@ -1735,7 +1742,10 @@ function drawFeature(feature: any, tileSize: number, layers: LayerBuilders, wind
           const angle=yaw+surface.yaw;
           const rect=(target:Builder,span:number,bottom:number,normal:number,w:number,h:number,d:number,tint:RGB,revealCut?:ApertureRevealCut)=>{
             const p=offsetLocal(x,z,angle,span,normal);
+            const first=target.c.length;
             target.boxYaw(p.x,y+bottom,p.z,w,h,d,angle,tint,revealCut);
+            if(target===structures&&residence?.ownerId&&tint[3]===WORLD_SURFACE.plaster)
+              for(let v=0;v<6;v++)target.c[first+v*4+3]=WORLD_SURFACE.interiorPlaster;
           };
           for(const r of surface.bands)
             rect(structures,(r.left+r.right)*.5,r.bottom,surface.outer-thickness*.5,r.right-r.left,r.top-r.bottom,thickness,authoredSurface(wall,"plaster"),
@@ -2150,7 +2160,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     inspectionGroundOverlays:StructureSurfaceRange[]=[],
     inspectionCloseGroundOverlays:StructureSurfaceRange[]=[],
     inspectionStairTreads:StructureSurfaceRange[]=[],
-    windowGlows = new Map<string, { builder: Builder; spill?: Builder; building: Omit<NightGlowBuilding, "geometry" | "interiorGeometry"> }>();
+    windowGlows = new Map<string, { builder: Builder; spill?: Builder; panes?:NightGlowPane[]; building: Omit<NightGlowBuilding, "geometry" | "interiorGeometry"> }>();
   const fpsDistantHomes = new Builder();
   const roadside: Parameters<typeof buildFpsLeafyRoadside>[1][number][]=[];
   const interiorSources: ResidenceInteriorSource[] | undefined =
@@ -2189,7 +2199,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
     const chateau=feature.kind==="keep"?chateauEnvelope(WORLD_SEED,feature):undefined,
       exactChateau=chateau&&planNativeChateau(WORLD_SEED,tile,feature);
     const source = feature.kind==="residence"||feature.kind==="service" ? residenceInteriorSource(feature, tile.size) : keep?nativeKeepInteriorSource(keep,feature):exactChateau?nativeChateauSource(exactChateau,feature):undefined;
-    let windowGlow: Builder | undefined, windowSpill: Builder | undefined;
+    let windowGlow: Builder | undefined, windowSpill: Builder | undefined,windowPanes:NightGlowPane[]|undefined;
     if (tile.size <= 8 && ["residence", "service", "keep", "guard-post"].includes(feature.kind) && feature.code) {
       windowGlow = new Builder();
       windowGlow.placeAt(feature.x - originX, elevationToRenderY(feature.y), feature.z - originZ, feature.z, true);
@@ -2197,8 +2207,9 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
         windowSpill = new Builder();
         windowSpill.placeAt(feature.x - originX, elevationToRenderY(feature.y), feature.z - originZ, feature.z, true);
       }
+      if(feature.kind==="residence"&&source?.ownerId)windowPanes=[];
       windowGlows.set(feature.code, {
-        builder: windowGlow, spill: windowSpill,
+        builder: windowGlow, spill: windowSpill,panes:windowPanes,
         building: {
           code: feature.code, kind: feature.kind, service: feature.service, ownerId: feature.ownerId,
           x: feature.x, z: feature.z,
@@ -2248,7 +2259,7 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       westEntry?{entry:westEntry,tread:(a,b)=>{
         const base=result.structures.indices.length;
         inspectionStairTreads.push([base+a,base+b]);
-      }}:undefined,keep,chateau);
+      }}:undefined,keep,chateau,windowPanes);
     if(cafeOwners.length===1&&feature===cafeOwners[0])nativeCafe={owner:feature,start:closeStart,end:layers.closeDetail.i.length};
     if(city&&feature.kind==="park"&&feature.label==="square"&&feature.widthM!==undefined&&feature.depthM!==undefined){
       civicDressing.push(...nativeTownSquareDressing({seed:WORLD_SEED,plan:city.plan,feature,tile,
@@ -2402,10 +2413,10 @@ export function buildTile(tile: Tile, options: { terrainOnly?: boolean; skipBase
       ...(frontageDressing.length?{frontageDressing}:{}),
       ...(orchardWorkArea?{orchardWorkArea}:{}),
       nightGlowByBuilding: [...windowGlows.values()]
-        .map(({ builder, spill, building }): NightGlowBuilding => {
+        .map(({ builder, spill, building,panes }): NightGlowBuilding => {
           const interiorGeometry = spill?.finish();
           return { ...building, geometry: builder.finish(),
-            ...(interiorGeometry?.indices.length ? { interiorGeometry } : {}) };
+            ...(interiorGeometry?.indices.length ? { interiorGeometry } : {}),...(panes?.length?{panes}:{}) };
         })
         .filter((entry) => entry.geometry.positions.length > 0),
     }:{}),
