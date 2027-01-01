@@ -1,35 +1,8 @@
 name: Validate S006 living residents
 on:
+  # Optional evidence: run on EVPC, sgserver (non-performance), or Cloud PC.
+  # Keep this hosted workflow available only for an explicit manual dispatch.
   workflow_dispatch:
-  # Capture actual current-main actor evidence separately per viewport/backend.
-  # WP-S006-001-001: exact-main actor click then camera-only SEED home-door proof, both real screencast PNGs (2026-10-25).
-  push:
-    branches: [main]
-    paths:
-      # Acceptance needs screenshots of deployed gameplay, not only edits to this workflow.
-      - 'src/main.ts'
-      - 'src/render-resolution.ts'
-      - 'src/npc-popup.ts'
-      - 'src/simulation.ts'
-      - 'src/settlement-exterior.ts'
-      - 'src/settlement-exterior-core.ts'
-      - 'src/world.ts'
-      # WP-S009-001-001: changes to real worker/terrain hot paths also need
-      # exact-main cold resident/worker/upload measurements. Prior changes to
-      # geography.ts and natural-surface-mesh.ts silently skipped this evidence.
-      - 'src/geography.ts'
-      - 'src/natural-surface-mesh.ts'
-      - 'src/surface-refinement.ts'
-      - 'src/vegetation-render.ts'
-      - 'src/tile-worker.ts'
-      - 'src/hydrology.ts'
-      - 'src/world-core.ts'
-      - 'src/resident-inspector.css'
-      - 'src/default-character.ts'
-      - 'src/resident-query.ts'
-      - 'src/resident-foot-ring.ts'
-      - 'tools/screenshot_tool.py'
-      - '.github/workflows/agent1-s006-resident-evidence.yml'
 concurrency:
   group: s006-resident-${{ github.ref }}
   cancel-in-progress: true

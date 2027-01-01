@@ -1,19 +1,8 @@
 name: Validate S005 real resident bridge and home journey
 on:
+  # Optional evidence: run on EVPC, sgserver (non-performance), or Cloud PC.
+  # Keep this hosted workflow available only for an explicit manual dispatch.
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'src/resident-transport-events.ts'
-      - 'src/resident-transport-journey.ts'
-      - 'src/simulation.ts'
-      - 'src/main.ts'
-      - 'src/geometry.ts'
-      - 'src/npc-popup.ts'
-      - 'src/site-geometry.ts'
-      - 'src/site-visit-advice.ts'
-      - 'tests/resident-transport-journey.test.ts'
-      - '.github/workflows/agent1-s005-real-journey-evidence.yml'
 permissions:
   contents: read
 concurrency:

@@ -1,16 +1,7 @@
 name: S008 accessible atlas visual evidence
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'index.html'
-      - 'src/main.ts'
-      - 'src/npc-popup.ts'
-      - 'src/style.css'
-      - 'src/popup-panels.ts'
-      - 'src/popup-panels.css'
-      - 'tests/browser/accessibility.spec.js'
-      - '.github/workflows/s008-accessibility-evidence.yml'
+  # Optional evidence: run on EVPC, sgserver (non-performance), or Cloud PC.
+  # Keep this hosted workflow available only for an explicit manual dispatch.
   workflow_dispatch:
 permissions:
   contents: read

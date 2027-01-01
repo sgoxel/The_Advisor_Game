@@ -1,38 +1,8 @@
 name: Validate continuous surface zoom
 on:
+  # Optional evidence: run on EVPC, sgserver (non-performance), or Cloud PC.
+  # Keep this hosted workflow available only for an explicit manual dispatch.
   workflow_dispatch:
-  pull_request:
-    types: [opened, synchronize, reopened, closed]
-    paths:
-      - 'src/continuity*.ts'
-      - 'src/final-surface.ts'
-      - 'src/globe*.ts'
-      - 'src/grass-preview-driver.ts'
-      - 'src/ground-billboard-driver.ts'
-      - 'tests/grass-*.test.ts'
-      - 'tests/ground-billboard.test.ts'
-      - 'tests/billboard-edge-guard.test.ts'
-      - 'tests/fixtures/grass-release/browser.mjs'
-      - 'tools/classify-zoom-scope.mjs'
-      - 'tests/zoom-scope-routing.test.mjs'
-      - 'src/geometry*.ts'
-      - 'src/handoff.ts'
-      - 'src/main.ts'
-      - 'src/natural-surface-mesh.ts'
-      - 'src/navigation.ts'
-      - 'src/planet.ts'
-      - 'src/render-frame.ts'
-      - 'src/renderer*.ts'
-      - 'src/streaming*.ts'
-      - 'src/surface*.ts'
-      - 'src/tile-worker.ts'
-      - 'src/world*.ts'
-      - 'tests/*zoom*'
-      - 'tests/*surface*'
-      - 'tests/browser/zoom.spec.js'
-      - 'tests/webgpu/zoom.spec.js'
-      - 'tools/verify-zoom-images.py'
-      - '.github/workflows/zoom-validation.yml'
 permissions:
   contents: read
 concurrency:
