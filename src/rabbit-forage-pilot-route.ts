@@ -22,7 +22,15 @@ export function deriveRabbitForagePilotRoute(rabbit:Rabbit, territory:string,sam
  road:(a:ReturnType<typeof lonLatToSource>,b:ReturnType<typeof lonLatToSource>)=>boolean){
  const authorized= WORLD_SEED===KERRAN_RABBIT_SEED ? rabbit.code===KERRAN_RABBIT_FORAGE_OWNER
    : rabbit.code===FORAGE_CERT_OWNER || rabbit.code===FORAGE_CERT_SIBLING;
- if(!authorized||!rabbit.code.startsWith(territory+"/WILD/")||!isRabbitHabitat(sample(rabbit.position)))return null;
+ return authorized?deriveRabbitForageCandidate(rabbit,territory,sample,road):null;
+}
+
+/** A proposed local lane only, never an admission or a render certificate.
+ * The caller must verify actual emitted support and collision before use. */
+export function deriveRabbitForageCandidate(rabbit:Rabbit, territory:string,sample:(p:CanonicalPosition)=>RabbitSite,
+ road:(a:ReturnType<typeof lonLatToSource>,b:ReturnType<typeof lonLatToSource>)=>boolean){
+ if(!rabbit.code.startsWith(territory+"/WILD/")||!isRabbitHabitat(sample(rabbit.position))||
+    canonicalCell(rabbit.position.lon,rabbit.position.lat,RABBIT_TERRITORY_LEVEL,WORLD_SEED,WORLD_FOUNDATION_VERSION).id!==territory)return null;
  const degrees=rabbitForageDigest(rabbit.code+"/FORAGE")%360, bearing=degrees*Math.PI/180;
  const e=Math.sin(bearing),n=Math.cos(bearing),knots:CanonicalPosition[]=[rabbit.position];
  for(let i=1;i<=STEPS;i++){

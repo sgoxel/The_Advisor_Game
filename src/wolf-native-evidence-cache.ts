@@ -17,6 +17,7 @@ export type NativeEvidenceReply=Readonly<{
 type Failure="timeout"|"transport"|"malformed-receipt"|"budget";
 type Group={
   key:string;tiles:readonly Tile[];bits:Map<string,WolfNativeTile>;bytes:number;failure?:Failure;
+  pinned:boolean;consumers:Set<string>;cancelled?:boolean;
 };
 const hard={queued:3,terminals:4,bytes:4*1024*1024,tileBytes:256*1024,jobMs:30_000,tiles:24};
 const layers=["terrain","structures","detail","nature","closeDetail","streetTrees"] as const;
@@ -99,19 +100,26 @@ export function createNativeEvidenceCache(initial:NativeEvidenceRevision,options
     terminal.set(g.key,g);
   };
   const touch=(g:Group)=>{terminal.delete(g.key);terminal.set(g.key,g)};
-  function request(required:readonly Tile[]){
+  function request(required:readonly Tile[],consumer?:string){
     const tiles=canonicalHalo(required);
     if(!tiles)return {state:"invalid" as const};
     const key=JSON.stringify([...revisionParts(revision),tiles.map(t=>t.key)]);
     const old=queued.get(key)??terminal.get(key);
     if(old){
       if(!old.tiles.every((a,i)=>eqTile(a,tiles[i])))return {state:"invalid" as const};
+      if(!terminal.has(key)){if(consumer)old.consumers.add(consumer);else old.pinned=true;}
       if(terminal.has(key)){touch(old);return {state:old.failure?"failed" as const:"ready" as const,key}}
       return {state:"pending" as const,key};
     }
     if(queued.size>=limit.queued)return {state:"busy" as const};
-    queued.set(key,{key,tiles,bits:new Map(),bytes:0});
+    queued.set(key,{key,tiles,bits:new Map(),bytes:0,pinned:!consumer,consumers:new Set(consumer?[consumer]:[])});
     return {state:"pending" as const,key};
+  }
+  /** Cancel only a departing local consumer; other owners keep a shared group.
+   * An in-flight physical lease remains occupied until its real completion. */
+  function release(key:string,consumer:string){
+    const group=queued.get(key);if(!group||!group.consumers.delete(consumer)||group.pinned||group.consumers.size)return false;
+    queued.delete(key);drop(group);group.cancelled=true;return true;
   }
   /** Call only when the existing shared native scheduler has capacity. */
   function leaseNext(nowMs:number):NativeEvidenceLease|null{
@@ -131,7 +139,7 @@ export function createNativeEvidenceCache(initial:NativeEvidenceRevision,options
     // A matching ticket is the scheduler's *completed* callback. A different
     // key/geometry is a failed job, not permission to try another tile.
     active=undefined;
-    if(own.epoch!==epoch)return "stale" as const;
+    if(own.epoch!==epoch||own.group.cancelled)return "stale" as const;
     const group=own.group, wanted=own.lease.job.tile;
     if(own.expired||nowMs>=own.lease.deadlineMs){
       finish(group,"timeout");return "timeout" as const;
@@ -161,7 +169,7 @@ export function createNativeEvidenceCache(initial:NativeEvidenceRevision,options
   function retire(ticket:number){
     if(!active||ticket!==active.lease.ticket)return false;
     const {epoch:ownEpoch,expired,group}=active;active=undefined;
-    if(ownEpoch===epoch)finish(group,expired?"timeout":"transport");
+    if(ownEpoch===epoch&&!group.cancelled)finish(group,expired?"timeout":"transport");
     return true;
   }
   function replaceRevision(next:NativeEvidenceRevision){
@@ -175,7 +183,9 @@ export function createNativeEvidenceCache(initial:NativeEvidenceRevision,options
     return true;
   }
   return {
-    request,leaseNext,acknowledge,expiredLease,retire,replaceRevision,
+    request,release,leaseNext,acknowledge,expiredLease,retire,replaceRevision,
+    // Status probes do not copy retained geometry; read is reserved for the actual certificate lease.
+    status(key:string){const g=terminal.get(key);return g?g.failure?"failed" as const:"ready" as const:queued.has(key)?"pending" as const:"missing" as const;},
     read(key:string){
       const g=terminal.get(key);
       if(!g)return null;

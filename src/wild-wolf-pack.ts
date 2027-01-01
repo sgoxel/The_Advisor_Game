@@ -1,5 +1,6 @@
 import type { TerrainClass } from "./climate.ts";
 import { localDayIndex, localSecondOfDay } from "./clock.ts";
+import {livingWindowPhase} from "./living-schedule-window.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { SOURCE_PRESENTATION_POLE_DISTANCE, SOURCE_PRESENTATION_WIDTH, sourceToLonLat, wrapSourceX } from "./planet.ts";
 
@@ -103,9 +104,10 @@ export function wildWolfPackAt(pack: WildWolfPack, tick: number) {
   return pack.members.map(wolf => {
     const t = second - start - wolf.delay;
     let f = 0, action: "rest" | "roam" | "watch" | "return" = "rest";
-    if (t >= 0 && t < leg) { action = "roam"; f = t / leg; }
-    else if (t >= leg && t < leg + WOLF_WATCH_TICKS) { action = "watch"; f = 1; }
-    else if (t >= leg + WOLF_WATCH_TICKS && t < 2 * leg + WOLF_WATCH_TICKS) {
+    const phase=livingWindowPhase(t,leg,WOLF_WATCH_TICKS);
+    if (phase === "outbound") { action = "roam"; f = t / leg; }
+    else if (phase === "dwell") { action = "watch"; f = 1; }
+    else if (phase === "returning") {
       action = "return"; f = (2 * leg + WOLF_WATCH_TICKS - t) / leg;
     }
     const p = wolfLanePointAt(wolf.lane, f);

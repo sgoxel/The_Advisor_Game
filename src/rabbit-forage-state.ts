@@ -2,6 +2,7 @@ import {WORLD_FOUNDATION_VERSION,WORLD_SEED} from "./config.ts";
 import {localSecondOfDay} from "./clock.ts";
 import {enuToPosition,greatCircleDistance,type CanonicalPosition} from "./planet.ts";
 import {rabbitActionAt,type Rabbit} from "./rabbit-warren.ts";
+import {livingWindowPhase} from "./living-schedule-window.ts";
 
 export type RabbitForageRoute=Readonly<{knots:readonly CanonicalPosition[];east:number;north:number;yaw:number;duration:number}>;
 export type RabbitForageCertificate=Readonly<{
@@ -37,6 +38,10 @@ function certifiedRoute(rabbit:Rabbit,certificate:RabbitForageCertificate|null) 
 export function certifiedKerranRabbitFocusRoute(rabbit:Rabbit) {
  return hasKerranRabbitFocusRoute?certifiedRoute(rabbit,kFocus):null;
 }
+/** Preserve existing native routes before asking for any new corridor in the warren. */
+export function existingRabbitForageRoute(rabbit:Rabbit){
+ return certifiedRoute(rabbit,certificates[rabbit.code]??null)??certifiedKerranRabbitFocusRoute(rabbit);
+}
 
 type RabbitPhase="home"|"outbound"|"inbound"|"feeding";
 export function rabbitForageIntentAt(rabbit:Rabbit,route:RabbitForageRoute,tick:number) {
@@ -45,7 +50,12 @@ export function rabbitForageIntentAt(rabbit:Rabbit,route:RabbitForageRoute,tick:
  const second=localSecondOfDay(tick,rabbit.position.lon)+digest(rabbit.code)%601-300;
  const from=second<8*3600?5*3600:16*3600,until=second<8*3600?8*3600:20*3600;
  const out=second-from,remaining=until-second;
- const phase=out<route.duration?"outbound" as const:remaining<=route.duration?"inbound" as const:"feeding" as const;
+ // The actual certified lane uses whole Fantasy seconds. For an unknown
+ // custom duration preserve the original unrounded boundary comparison.
+ const shared=Number.isSafeInteger(route.duration)&&route.duration>0&&2*route.duration<=until-from
+   ?livingWindowPhase(out,route.duration,until-from-2*route.duration):undefined;
+ const phase=shared==="outbound"?"outbound" as const:shared==="returning"?"inbound" as const:shared==="dwell"?"feeding" as const:
+   out<route.duration?"outbound" as const:remaining<=route.duration?"inbound" as const:"feeding" as const;
  return {portion:Math.min(out,remaining,route.duration)/route.duration,target:phase==="inbound"?0 as const:1 as const,phase};
 }
 

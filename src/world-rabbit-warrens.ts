@@ -1,11 +1,10 @@
 import { climateSampleAt } from "./climate.ts";
 import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
-import { places } from "./geography.ts";
 import { freshwaterAccessAt } from "./hydrology.ts";
 import { macroSampleAt } from "./macro-geography.ts";
-import { CANONICAL_METRES_PER_SOURCE_UNIT, CANONICAL_PLANET_RADIUS, greatCircleDistance, lonLatToSource, type LonLat } from "./planet.ts";
+import { CANONICAL_METRES_PER_SOURCE_UNIT, CANONICAL_PLANET_RADIUS, lonLatToSource, type LonLat } from "./planet.ts";
 import { resolveRabbitWarren, type RabbitSite } from "./rabbit-warren.ts";
-import { settlementExteriorFor } from "./settlement-exterior.ts";
+import { outsideWildlifeSettlement } from "./wildlife-settlement-buffer.ts";
 import { finalSurfaceAt, finalSurfaceLocalSlopeAt, outsideIntercityWildlifeExclusion } from "./world-core.ts";
 
 // Freshwater distance normally addresses a centreline, not its wet edge.
@@ -24,10 +23,7 @@ export function rabbitSiteAt(point: LonLat): RabbitSite {
     waterClearanceM: 0, gradient: Infinity, elevation: surface.surfaceHeight };
   // The claimed exterior radius alone is not the full settlement border:
   // keep a wider no-wildlife buffer beyond its most extended branches.
-  const outsideSettlement = !places.some(place => {
-    const distance = greatCircleDistance(point, place.canonicalPosition);
-    return distance <= 3500 && distance <= settlementExteriorFor(place).radiusM * 1.4 + 40;
-  });
+  const outsideSettlement = outsideWildlifeSettlement(point);
   return {
     terrain,
     dryNaturalGround,

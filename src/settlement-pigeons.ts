@@ -1,3 +1,4 @@
+import {livingWindowContains} from "./living-schedule-window.ts";
 import {localDayIndex,localSecondOfDay} from "./clock.ts";
 import {enuToPosition,type CanonicalPosition} from "./planet.ts";
 
@@ -89,7 +90,7 @@ export function pigeonFlightIntents(flock:PigeonFlock,tick:number){
   const daylight=second>=7*3600 && second<18*3600,phase=second% CYCLE;
   return flock.members.map(bird=>{
     const depart=15+digest(`${bird.code}/${day}/DEPART`)%91,
-      elapsed=phase-depart,airborne=daylight && elapsed>=0 && elapsed<FLIGHT;
+      elapsed=phase-depart,airborne=daylight && livingWindowContains(elapsed,0,FLIGHT);
     return {airborne,progress:airborne?elapsed/FLIGHT:0};
   });
 }

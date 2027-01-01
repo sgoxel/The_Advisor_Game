@@ -1,3 +1,4 @@
+import {livingWindowPhase} from "./living-schedule-window.ts";
 import { localDayIndex, localSecondOfDay } from "./clock.ts";
 import type { TerrainClass } from "./climate.ts";
 import { canonicalCell, enuToPosition, type CanonicalPosition, type LonLat } from "./planet.ts";
@@ -92,11 +93,12 @@ export function wildFrogIntentAt(chorus:WildFrogChorus,tick:number) {
   const seconds=localSecondOfDay(tick,chorus.shore.lon),day=localDayIndex(tick,chorus.shore.lon);
   return chorus.members.map(frog=>{
     const phase=(seconds+digest(`${frog.code}/${day}/HOP`)%17)%90;
-    const away = phase >= 23 && phase < 56;
+    const window=livingWindowPhase(phase-23,FROG_NATIVE_HOP_SECONDS,27),
+      away=window==="outbound"||window==="dwell";
     let action:FrogAction="bask",fraction=0;
-    if(phase>=23&&phase<29){action="hop";fraction=(phase-23)/FROG_NATIVE_HOP_SECONDS;}
-    else if(phase>=29&&phase<56){action="croak";fraction=1;}
-    else if(phase>=56&&phase<62){action="hop";fraction=1-(phase-56)/FROG_NATIVE_HOP_SECONDS;}
+    if(window==="outbound"){action="hop";fraction=(phase-23)/FROG_NATIVE_HOP_SECONDS;}
+    else if(window==="dwell"){action="croak";fraction=1;}
+    else if(window==="returning"){action="hop";fraction=1-(phase-56)/FROG_NATIVE_HOP_SECONDS;}
     return {action, fraction, away, target: away ? 1 : 0};
   });
 }

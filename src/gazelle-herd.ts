@@ -1,4 +1,5 @@
 import { localSecondOfDay } from "./clock.ts";
+import {livingWindowPhase} from "./living-schedule-window.ts";
 import type { TerrainClass } from "./climate.ts";
 import { canonicalCell, cubeFaceToUnit, enuToPosition, greatCircleDistance, unitToLonLat,
   type CanonicalPosition, type LonLat } from "./planet.ts";
@@ -115,7 +116,8 @@ export function gazelleForageIntentAt(member:Gazelle, tick:number):GazelleIntent
   if (!route || !active || elapsed < 0) return atBase;
   const phase = elapsed % CYCLE_SECONDS;
   if (second - phase + FEED_SECONDS + WALK_SECONDS > end || phase >= FEED_SECONDS + WALK_SECONDS) return atBase;
-  const outbound = phase < WALK_SECONDS, inbound = phase >= FEED_SECONDS;
+  const window=livingWindowPhase(phase,WALK_SECONDS,FEED_SECONDS-WALK_SECONDS);
+  const outbound=window==="outbound",inbound=window==="returning";
   const portion = outbound ? phase / WALK_SECONDS : inbound ? (FEED_SECONDS + WALK_SECONDS - phase) / WALK_SECONDS : 1;
   return {portion,destination:inbound?0:1,onLane:true,
     yaw:inbound ? (route.yaw+180)%360 : route.yaw, action:outbound || inbound ? "walk" : "graze"};
