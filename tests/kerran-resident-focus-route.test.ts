@@ -57,6 +57,14 @@ test("Kerran ordinary commute consumes its authorized route at the two real rate
   assert.deepEqual(near.position, observed.position);
   assert.equal(tracked.replaceLeg({ ...leg, startTick: laterTick, distanceM: 0 }), false);
   assert.deepEqual(tracked.advanceTo(laterTick).position, near.position);
+  const restoredHold = trackResidentRoutineWalk(place,leg,tick);
+  assert.ok(restoredHold.replayTo(laterTick,near.cursor));
+  const held = restoredHold.read();
+  assert.equal(restoredHold.replayHeldTo(laterTick+TIME_SCALE,{...held.cursor,segmentDistanceM:held.cursor.segmentDistanceM+0.001}),false);
+  assert.deepEqual(restoredHold.read(),held);
+  assert.equal(restoredHold.replayHeldTo(laterTick+TIME_SCALE,held.cursor),true);
+  assert.deepEqual(restoredHold.read().position,held.position);
+  assert.equal(restoredHold.read().tick,laterTick+TIME_SCALE);
   const far = tracked.advanceTo(laterTick + TIME_SCALE);
   assert.deepEqual(far.position, unobserved.position);
   assert.throws(() => tracked.advanceTo(tick), RangeError);
@@ -64,6 +72,10 @@ test("Kerran ordinary commute consumes its authorized route at the two real rate
   const remaining = leg.lengthM - beforeReplan.position.distanceM;
   const tail = [{ eastM: beforeReplan.position.eastM, northM: beforeReplan.position.northM },
     ...leg.path.slice(beforeReplan.cursor.segment + 1)];
+  const remainingPath=tracked.remainingPath();
+  assert.deepEqual(remainingPath[0],tail[0]);assert.deepEqual(remainingPath.at(-1),leg.path.at(-1));
+  assert.ok(Math.abs(remainingPath.slice(1).reduce((m,p,i)=>m+Math.hypot(p.eastM-remainingPath[i].eastM,p.northM-remainingPath[i].northM),0)-remaining)<1e-6);
+  assert.deepEqual(tracked.read(),beforeReplan); // read-only event dependency, never changes feet or tick.
   assert.equal(tracked.replaceLeg({ ...leg, startTick: beforeReplan.tick, path: tail,
     distanceM: 0, lengthM: remaining, durationFantasySeconds: Math.max(60, remaining) }), true);
   const resumed = tracked.read();
@@ -71,6 +83,8 @@ test("Kerran ordinary commute consumes its authorized route at the two real rate
   assert.equal(resumed.position.z, beforeReplan.position.z);
   assert.equal(resumed.position.arrived, false);
   assert.equal(resumed.tick, beforeReplan.tick);
+  assert.deepEqual(tracked.remainingPath()[0],tail[0]);
+  assert.deepEqual(tracked.remainingPath().at(-1),tail.at(-1));
 });
 
 test("Kerran Simulation carries unselected resident feet across worker lag, missing snapshots and focus loss", async () => {

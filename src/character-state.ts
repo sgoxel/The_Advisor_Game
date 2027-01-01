@@ -338,6 +338,7 @@ let scopeResolver: (() => string | undefined) | undefined;
 export function setCharacterScopeResolver(resolver: (() => string | undefined) | undefined): void {
   scopeResolver = resolver;
   stateCache.clear();
+  resetAdviceChanges();
 }
 
 export function characterScope(): string {
@@ -405,6 +406,7 @@ export function characterStore(): CharacterStore {
 export function setCharacterStore(store: CharacterStore | undefined): void {
   activeStore = store;
   stateCache.clear();
+  resetAdviceChanges();
 }
 
 /** Loads a character's saved state, or a neutral one when none is saved. */
@@ -415,8 +417,10 @@ export function loadCharacter(code: string, day = 0): CharacterState {
 
 /** Persists a character's state. */
 export function saveCharacter(state: CharacterState): void {
+  const previous = stateCache.get(state.code);
   characterStore().write(state);
   stateCache.set(state.code, state);
+  if (!previous || previous.evening?.destination !== state.evening?.destination) noteAdviceChange(state.code);
 }
 
 /* ------------------------------------------------------------------ */
@@ -459,6 +463,25 @@ export function trustShortfall(state: CharacterState): number {
  * It is populated on read/write and never bypasses validation on load.
  */
 const stateCache = new Map<string, CharacterState>();
+// Session-only invalidation records; no NPC action history is persisted here.
+// A stale consumer falls back to rebuilding only the area it actually queries.
+let adviceRevision = 0, adviceResetRevision = 0;
+const adviceChanges: { revision: number; code: string }[] = [];
+function resetAdviceChanges(): void {
+  adviceResetRevision = ++adviceRevision;
+  adviceChanges.length = 0;
+}
+function noteAdviceChange(code: string): void {
+  adviceChanges.push({ revision: ++adviceRevision, code });
+  if (adviceChanges.length > 2048) adviceResetRevision = adviceChanges.shift()!.revision;
+}
+export function characterAdviceChangesSince(revision: number): { revision: number; codes: readonly string[] | null } {
+  if (revision === adviceRevision) return { revision: adviceRevision, codes: [] };
+  if (revision < adviceResetRevision || revision > adviceRevision)
+    return { revision: adviceRevision, codes: null };
+  return { revision: adviceRevision, codes: [...new Set(adviceChanges.filter(change => change.revision > revision).map(change => change.code))] };
+}
+
 
 /** Shorthand the Simulation uses: the saved destination, or undefined. */
 export function eveningAdviceFor(code: string): { destination: EveningDestination } | undefined {
@@ -478,6 +501,7 @@ export function eveningAdviceFor(code: string): { destination: EveningDestinatio
 /** Drops a cached entry, so the next read comes from storage. */
 export function forgetCachedCharacter(code: string): void {
   stateCache.delete(code);
+  noteAdviceChange(code);
 }
 
 /** Records a post-duty destination the character agreed to adopt. */

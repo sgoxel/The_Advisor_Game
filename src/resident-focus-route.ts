@@ -71,6 +71,12 @@ export function residentFocusRoute(place: Place, leg: ResidentRoutineLeg) {
   }
   return {
     start, at, pace,
+    /** Only an accepted road change or newly admitted active walk asks for
+     * its exact remaining geometry. Never reconstruct the traversed prefix. */
+    remaining(cursor:MetricRouteCursor){
+      const point=metricRoutePosition(route,cursor);
+      return [{eastM:point.eastM,northM:point.northM},...route.points.slice(cursor.segment+1)];
+    },
     advance(cursor: MetricRouteCursor, elapsedRealSeconds: number, area?: FocusFootprint) {
       const next = advanceFocusRoute(route, cursor, elapsedRealSeconds, pace, area);
       const position = at(next);
@@ -104,6 +110,7 @@ export function trackResidentRoutineWalk(place: Place, initial: ResidentRoutineL
   });
   return {
     read,
+    remainingPath:()=>walker.remaining(cursor),
     replayTo(nextTick: number, proof: ResidentFocusCursorReceipt): boolean {
       if (!proof || !Number.isSafeInteger(nextTick) || nextTick < reachedTick) return false;
       const candidate = { segment: proof.segment, segmentDistanceM: proof.segmentDistanceM, insideFocus: false };
@@ -116,6 +123,15 @@ export function trackResidentRoutineWalk(place: Place, initial: ResidentRoutineL
       cursor = candidate;
       reachedTick = nextTick;
       blocked = false;
+      return true;
+    },
+    /** A certified held interval consumes time, never spatial distance.
+     * Restore cannot exploit the ordinary replay speed allowance to move
+     * an actor through a closed edge while it was waiting. */
+    replayHeldTo(nextTick:number, proof:ResidentFocusCursorReceipt):boolean {
+      if(!proof||!Number.isSafeInteger(nextTick)||nextTick<reachedTick||
+        proof.segment!==cursor.segment||proof.segmentDistanceM!==cursor.segmentDistanceM)return false;
+      reachedTick=nextTick;
       return true;
     },
     advanceTo(nextTick: number, priorFootprint?: FocusFootprint, hold = false) {

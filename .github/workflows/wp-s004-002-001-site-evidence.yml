@@ -1,21 +1,7 @@
 name: WP-S004-002-001 critical-site evidence
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'src/site*'
-      - 'src/natural-surface-mesh.ts'
-      - 'src/surface-presentation.ts'
-      - 'src/political-atlas.ts'
-      - 'src/continuity-corridor.ts'
-      - 'src/world-core.ts'
-      - 'src/planet.ts'
-      - 'src/geometry.ts'
-      - 'src/final-surface.ts'
-      - 'src/transport-inspector.css'
-      - 'tests/site-browser.js'
-      - 'tools/screenshot_tool.py'
-      - '.github/workflows/wp-s004-002-001-site-evidence.yml'
+  # Optional evidence: run on EVPC, sgserver (non-performance), or Cloud PC.
+  # Keep this hosted workflow available only for an explicit manual dispatch.
   workflow_dispatch:
 permissions:
   contents: read

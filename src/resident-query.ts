@@ -494,9 +494,26 @@ export class ResidentQueryQueue {
     this.maxAgeTicks = maxAgeTicks;
     this.sampleIntervalTicks = sampleIntervalTicks;
   }
+  /** The first-look budget is deliberately smaller than the existing warm
+   * actor cap. A paused clock must not strand a bounded first answer forever.
+   * Permit only the single promotion to the caller's full existing budget;
+   * no retry after a full-budget answer, no other view and no non-actor work. */
+  private needsWarmRefinement(query: ResidentQuery) {
+    const snapshot=this.current;
+    const evaluations=(budget:ResidentActorBudget|undefined)=>typeof budget==="number"?budget:budget?.evaluations??RESIDENT_ACTOR_SCAN_BUDGET;
+    return query.actors===true&&snapshot?.actors===true&&!snapshot.partial&&snapshot.query.bounded===true&&
+      snapshot.key===query.key&&snapshot.tick===query.tick&&
+      evaluations(snapshot.actorBudget)<RESIDENT_ACTOR_SCAN_BUDGET&&evaluations(query.actorBudget)===RESIDENT_ACTOR_SCAN_BUDGET;
+  }
   offer(query: ResidentQuery) {
     if (this.desired?.key === query.key && query.tick >= this.desired.tick &&
-      this.sampleIntervalTicks > 0 && Math.floor(query.tick / this.sampleIntervalTicks) === Math.floor(this.desired.tick / this.sampleIntervalTicks)) return;
+      this.sampleIntervalTicks > 0 && Math.floor(query.tick / this.sampleIntervalTicks) === Math.floor(this.desired.tick / this.sampleIntervalTicks)) {
+      // Same clock sample: retain its exact tick and view, changing only the
+      // existing budget once a completed bounded first look has arrived.
+      const promoted={...this.desired,actorBudget:query.actorBudget};
+      if(this.needsWarmRefinement(promoted))this.desired=promoted;
+      return;
+    }
     this.desired = query;
   }
   clear() { this.desired = undefined; this.snapshot = undefined; }
@@ -549,7 +566,7 @@ export class ResidentQueryQueue {
     };
   }
   take(allowLatestBesideObsolete = false): ResidentQueryJob | undefined {
-    if (!this.desired || this.current?.tick === this.desired.tick) return;
+    if (!this.desired || this.current?.tick === this.desired.tick&&!this.needsWarmRefinement(this.desired)) return;
     if (this.flights.size >= (allowLatestBesideObsolete ? 2 : 1)) return;
     // Never duplicate a still-computing view; bounded overtaking is only for
     // a different focus, never for a newer tick at the same expensive focus.

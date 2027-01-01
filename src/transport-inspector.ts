@@ -23,7 +23,10 @@ import { finalSurfaceAt, finalSurfaceLocalSlopeAt } from "./world-core.ts";
 import { residentWalkableSurface } from "./simulation.ts";
 import { createSiteRouteTimings } from "./transport-answer-timings.ts";
 
+type LocalStreetState=import("./native-local-road-action.ts").LocalRoadControlState;
 type AdvisorWorld = {
+  localStreetAtFocus?:()=>LocalStreetState;
+  acceptLocalStreetClosure?:(id:string,blocked:boolean)=>LocalStreetState;
   setHalfHeight(height: number): void;
   setBridgeInspectionAngle(enabled: boolean): void;
   state: {
@@ -164,7 +167,7 @@ panel.innerHTML = `
     </div>
     <button type="button" id="transport-close" aria-label="Close transport network inspector">×</button>
   </div>
-  <p class="hint">Map inspection only · roads are walking links; sea links are explicitly separate ferry edges.</p>
+  <p class="hint">Canonical network inspection · roads are walking links; sea links are separate ferry edges. Local NPC walking closures are separate.</p>
   <div class="transport-summary" id="transport-summary"></div>
   <div class="transport-actions">
     <button type="button" id="transport-nearest">Inspect nearest road</button>
@@ -176,6 +179,15 @@ panel.innerHTML = `
     <button type="button" id="transport-bridge-closeup" hidden>Inspect bridge from low 3D angle</button>
     <button type="button" id="transport-bridge-clearview" hidden>View bridge without inspector</button>
   </div>
+  <div class="divider"></div>
+  <section aria-label="Local NPC walking closure">
+    <p class="hint">At close map scale, centre the map on a native local street (within 3 m). Only the selected local walking segment can be closed; macro roads and ferries are unchanged.</p>
+    <div class="transport-actions">
+      <button type="button" id="transport-local-inspect">Inspect local street at map focus</button>
+      <button type="button" id="transport-local-close" disabled aria-pressed="false">Close selected street to NPC walking</button>
+    </div>
+    <p id="transport-local-status" aria-live="polite">No local street selected.</p>
+  </section>
   <div class="divider"></div>
   <!-- Put the requested first route answer before verbose SEED selection
        details; both regions retain all canonical facts and live semantics. -->
@@ -208,6 +220,33 @@ openButton.className = "transport-open-button";
 function world(): AdvisorWorld | undefined {
   return (window as unknown as { advisorWorld?: AdvisorWorld }).advisorWorld;
 }
+
+const localInspect=panel.querySelector<HTMLButtonElement>("#transport-local-inspect")!,
+ localToggle=panel.querySelector<HTMLButtonElement>("#transport-local-close")!,
+ localStatus=panel.querySelector<HTMLElement>("#transport-local-status")!;
+let localSelection:Extract<LocalStreetState,{state:"ready"}>|undefined;
+function showLocalStreet(result:LocalStreetState){
+ localSelection=result.state==="ready"?result:undefined;
+ localToggle.disabled=!localSelection;
+ localToggle.setAttribute("aria-pressed",String(localSelection?.blocked===true));
+ localToggle.textContent=localSelection?.blocked?"Reopen selected street to NPC walking":"Close selected street to NPC walking";
+ if(localSelection){
+   const {edge,blocked}=localSelection;
+   localStatus.textContent=(blocked?"NPC walking closed":"NPC walking open")+": "+edge.streetId+" / segment "+edge.segment+" ("+edge.owner+").";
+ }else localStatus.textContent=({
+   "read-only":"Local closure unavailable: use close map view with the writable campaign (not an evidence session).",
+   none:"No unambiguous native local street within 3 m of map focus.",
+   ambiguous:"Several segments are equally near; focus a single street segment.",
+   "shared-road":"Shared macro road: local walking closure is not available.",
+   invalid:"Selection or storage changed; inspect the current local street again."
+ } as const)[result.state as Exclude<LocalStreetState["state"],"ready">];
+}
+localInspect.onclick=()=>showLocalStreet(world()?.localStreetAtFocus?.()??{state:"read-only"});
+localToggle.onclick=()=>{
+ const selected=localSelection;if(!selected)return;
+ const result=world()?.acceptLocalStreetClosure?.(selected.edge.entity,!selected.blocked)??{state:"read-only"};
+ showLocalStreet(result);
+};
 
 function scaleDenominator(value?: string) {
   const parsed = Number((value ?? "").replace("1/", ""));

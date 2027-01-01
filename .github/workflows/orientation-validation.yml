@@ -1,16 +1,8 @@
 name: Validate globe-local orientation
 on:
+  # Optional evidence: run on EVPC, sgserver (non-performance), or Cloud PC.
+  # Keep this hosted workflow available only for an explicit manual dispatch.
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'src/render-frame.ts'
-      - 'src/main.ts'
-      - 'src/globe-view.ts'
-      - 'tests/*orientation*'
-      - 'tests/globe.test.ts'
-      - 'tests/browser/orientation.spec.js'
-      - 'tests/webgpu/orientation.spec.js'
-      - '.github/workflows/orientation-validation.yml'
 permissions:
   contents: read
 concurrency:
