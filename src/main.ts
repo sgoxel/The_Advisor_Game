@@ -233,7 +233,10 @@ import {createLocalEncounterProvider,type EncounterProvider,type EncounterReques
 import {createCampaignPlayerInvitationAuthority,type InvitationVerifiedFrame} from "./campaign-player-invitation.ts";
 import {INVITATION_OBSERVED_MS,INVITATION_REACH_M,type InvitationObservation,type InvitationConsequence} from "./resident-invitation.ts";
 import { getProtagonistCode, restoreProtagonist, setProtagonistCode, subscribeProtagonist } from "./protagonist.ts";
-import { adviceVerdict, eveningAdviceFor, loadCharacter, saveCharacter } from "./character-state.ts";
+import { adviceVerdict, eveningAdviceFor, loadCharacter, saveCharacter, cachedResidentProfileEvidence,restoreResidentProfileExceptionScope,residentProfileExceptionScope,invalidateResidentProfileExceptionScope } from "./character-state.ts";
+import {captureMainResidentProvenance,mainResidentPolicyStillCurrent,MAIN_SPARSE_READ_LIMIT,type CapturedResidentAuthority,type ResidentWorkerAuthority} from "./resident-main-provenance.ts";
+import type {ResidentProvenanceContext} from "./resident-provenance-packet.ts";
+import {readLocalResidentExceptionScope} from "./resident-local-exception-scope.ts";
 import { dailyPlan } from "./routines.ts";
 import { resolveCampaign,readCampaign, type CampaignRecord } from "./campaign.ts";
 import { WORLD_FOUNDATION_VERSION, workerNameForSeed } from "./config.ts";
@@ -971,6 +974,7 @@ function residentRequestForView(tick: number, limit: number, actors: boolean): R
   return { ...residentSearchWindow, tick };
 }
 function offerResidentQuery(query: ResidentQuery) {
+  simulation.retargetLocalResidentAuthority(query.key,{x:query.viewport?.x??query.x,z:query.viewport?.z??query.z});
   const now = performance.now();
   if (firstResidentQueryOfferedAt === null) firstResidentQueryOfferedAt = now;
   if (firstResidentOfferSinceWorkersMs === null) firstResidentOfferSinceWorkersMs = now - workerStartedAt;
@@ -990,7 +994,30 @@ type ResidentBatch = {
   job: ResidentQueryJob; unsent: Set<number>; assignments: Map<number, number>;
   results: ResidentQueryResult[]; completed: Set<number>; count: number;
   dispatchedAtMs: number;
+  authority:Map<number,{capture:CapturedResidentAuthority;job:ResidentQueryJob;revision:number}>;
+  policyShards:Set<number>;
+  authorityRejected?:boolean;
 };
+let residentAuthorityHost: {
+ capture:(job:ResidentQueryJob)=>{capture:CapturedResidentAuthority;revision:number;transport:ResidentWorkerAuthority}|null;
+ accept:(capture:CapturedResidentAuthority,job:ResidentQueryJob,revision:number)=>boolean;
+}|undefined;
+function residentBatchAuthorityCurrent(batch:ResidentBatch,shard:number,used:boolean){
+ if(batch.authorityRejected)return false;
+ if(!used&&!batch.policyShards.has(shard))return true;
+ const saved=batch.authority.get(shard);
+ if(used&&saved&&residentAuthorityHost?.accept(saved.capture,saved.job,saved.revision)){
+   batch.policyShards.add(shard);
+   simulation.setLocalResidentAuthority({key:batch.job.key,tick:batch.job.tick,classify:saved.capture.classify,
+     closureIds:owner=>saved.capture.closures.find(row=>row.owner===owner)?.entities,
+     player:{x:saved.job.viewport?.x??saved.job.x,z:saved.job.viewport?.z??saved.job.z}});
+   return true;
+ }
+ batch.authorityRejected=true;
+ residentQueries.invalidateAuthority(batch.job.id);
+ simulation.clearLocalResidentAuthority(batch.job.key);
+ return false;
+}
 const residentBatches = new Map<number, ResidentBatch>();
 /** Tiles, ready uploads and active resident shards share the same device admission. */
 const residentRunningWorkers = () => activeResidentWorkers(residentBatches.values());
@@ -1022,7 +1049,7 @@ function dispatchResidentQuery() {
         residentBatches.set(job.id, { job, count, dispatchedAtMs: now,
           unsent: new Set(shards.map(shard => shard.workerId)),
           assignments: new Map(shards.map(shard => [shard.workerId, shard.shardIndex])),
-          results: [], completed: new Set() });
+          results: [], completed: new Set(),authority:new Map(),policyShards:new Set() });
       }
     }
   }
@@ -1037,11 +1064,15 @@ function dispatchResidentQuery() {
     batch.unsent.delete(workerId);
     idleWorkers.splice(index, 1);
     // Explicit capture URL only; ordinary play never runs route-probe counters.
-    worker.postMessage({ ...batch.job,
-      routeProbes: new URLSearchParams(window.location.search).has("resident-route-probes"),
-      mainSentEpochMs: performance.timeOrigin + performance.now(), shard: {
-      index: batch.assignments.get(workerId)!, count: batch.count,
-    } });
+    const job:ResidentQueryJob={...batch.job,
+      routeProbes:new URLSearchParams(window.location.search).has("resident-route-probes"),
+      mainSentEpochMs:performance.timeOrigin+performance.now(),shard:{index:batch.assignments.get(workerId)!,count:batch.count}};
+    const authority=batch.authorityRejected?null:residentAuthorityHost?.capture(job);
+    if(authority){
+      batch.authority.set(job.shard!.index,{capture:authority.capture,job,revision:authority.revision});
+      job.authority=authority.transport;
+    }
+    worker.postMessage(job);
   }
   maxGenerationReadyObserved = Math.max(maxGenerationReadyObserved, generationReadyInUse());
 }
@@ -5728,7 +5759,9 @@ async function start() {
         // Preview does not make this worker idle or finish a shard. Final
         // actor membership and all streaming admission remain unchanged.
         if (batch && !$("travel-panel").hidden && !batch.completed.has(event.data.shard) &&
-            residentQueries.acceptsPreview(event.data.id, effectiveTick(Date.now()))) {
+            batch.assignments.get(workers.indexOf(worker))===event.data.shard &&
+            residentQueries.acceptsPreview(event.data.id, effectiveTick(Date.now())) &&
+            residentBatchAuthorityCurrent(batch,event.data.shard,event.data.authorityUsed===true)) {
           const first = simulation.projectResidentView([event.data.resident as Resident], batch.job.tick, batch.job);
           if (first.length) {
             simulation.acceptResidentQuery(first, {
@@ -5746,7 +5779,10 @@ async function start() {
         const batch = residentBatches.get(event.data.id), prior = residentQueries.latest;
         const retained = batch && prior && prior.id !== event.data.id
           ? stationaryForView(prior, batch.job) : [];
-        if (residentQueries.appendPartial(event.data.id, event.data.residents as Resident[],
+        if (batch&&batch.assignments.get(workers.indexOf(worker))===event.data.shard&&
+            residentQueries.acceptsPreview(event.data.id,effectiveTick(Date.now()))&&
+            residentBatchAuthorityCurrent(batch,event.data.shard,event.data.authorityUsed===true)&&
+            residentQueries.appendPartial(event.data.id, event.data.residents as Resident[],
             effectiveTick(Date.now()), retained)) {
           if (firstResidentFactMs === null && firstResidentQueryOfferedAt !== null)
             firstResidentFactMs = performance.now() - firstResidentQueryOfferedAt;
@@ -5761,10 +5797,23 @@ async function start() {
         const wasWarm = warmedResidentWorkers.has(workers.indexOf(worker));
         warmedResidentWorkers.add(workers.indexOf(worker));
         const residentBatch = residentBatches.get(event.data.id);
-        if (residentBatch && !residentBatch.completed.has(event.data.shard)) {
+        if (residentBatch && !residentBatch.completed.has(event.data.shard)&&
+          residentBatch.assignments.get(workers.indexOf(worker))===event.data.shard) {
           residentBatch.completed.add(event.data.shard);
-          residentBatch.results.push(event.data);
+          if(residentQueries.acceptsPreview(event.data.id,effectiveTick(Date.now()))&&
+             residentBatchAuthorityCurrent(residentBatch,event.data.shard,event.data.authorityUsed===true))
+            residentBatch.results.push(event.data);
           if (residentBatch.completed.size === residentBatch.count) {
+            const current=residentQueries.acceptsPreview(event.data.id,effectiveTick(Date.now()))&&
+              residentBatch.results.length===residentBatch.count&&
+              [...residentBatch.policyShards].every(shard=>residentBatchAuthorityCurrent(residentBatch,shard,true));
+            if(!current){
+              residentBatches.delete(residentBatch.job.id);
+              if(residentBatch.authorityRejected)residentQueries.rejectAuthority(residentBatch.job.id);
+              else residentQueries.discard(residentBatch.job.id);
+              residentPhaseTimings.complete(event.data.id,false,performance.now(),event.data.residentTiming,wasWarm);
+              residentResultReady();return;
+            }
             const merged = mergeResidentQueries(residentBatch.results,
               residentBatch.job.actors ? Infinity : residentBatch.job.limit,
               resident => residentOrder.get(resident.settlement)!(resident.index));
@@ -5893,6 +5942,7 @@ async function start() {
     try { return globalThis.localStorage ?? undefined; } catch { return undefined; }
   })();
   let loadedVisits: readonly unknown[] = [];
+  let legacyJourneyAbsenceVerified=false;
   /** True when every stored event arrived by migration, so rejection can discard it. */
   let journalIsLegacyImport = false;
   let journalPendingPromotion=false,journalStorageTrusted=false,journalWritable=false;
@@ -5913,6 +5963,7 @@ async function start() {
       if (journalStorageTrusted&&campaignJournal.events.length === 0) {
         try {
           const legacyRaw = journalStorage.getItem(LEGACY_SITE_VISITS_KEY);
+          legacyJourneyAbsenceVerified=legacyRaw===null;
           if (legacyRaw && legacyRaw.length <= 24_576) {
             const imported = importLegacySiteVisits(campaignJournal, JSON.parse(legacyRaw));
             if (imported.imported > 0) {
@@ -5935,6 +5986,8 @@ async function start() {
   // rejected or unreadable save never looks like a saved campaign.
   if (journalStatus.problem) showCampaignNotice(journalStatus.problem);
   let pendingSiteVisitHistory: unknown;
+  let residentJourneyProvenanceRestored=journalWritable&&journalStorageTrusted&&journalStatus.saved&&
+    (campaignJournal.events.length>0||legacyJourneyAbsenceVerified);
   if (loadedVisits.length) {
     pendingSiteVisitHistory = {
       version: 1, seed: WORLD_SEED, foundation: WORLD_FOUNDATION_VERSION, visits: loadedVisits,
@@ -6682,6 +6735,73 @@ async function start() {
     localRoadMarker={a:{...from,y:localVisibleSurfaceHeight(from.x,from.z)+.35},
       b:{...to,y:localVisibleSurfaceHeight(to.x,to.z)+.35},centre};
   };
+  /** Actual main source owner: same existing resident batch and sampled
+   * clock. Revision is the independently issued sample sequence, and current
+   * sparse source witness revalidates protection/closure events at receipt.
+   * Natural clock/cursor progress does not invalidate a protected main actor. */
+  let profileScopeAttempted=false;
+  const readMainResidentProvenance=(job:ResidentQueryJob,context:ResidentProvenanceContext)=>{
+    const campaign=campaignIdentity;
+    if(!campaign||campaign.id!==context.campaignId||campaign.seed!==WORLD_SEED||context.seed!==WORLD_SEED||
+      context.foundation!==WORLD_FOUNDATION_VERSION||Math.abs(simulation.tick-context.tick)>RESIDENT_SNAPSHOT_MAX_LAG_TICKS||job.tick!==context.tick||
+      job.id!==context.jobId||job.key!==context.viewKey||!job.shard||
+      job.shard.index!==context.shard.index||job.shard.count!==context.shard.count)return null;
+    // Context is independently derived once by residentContextForJob for
+    // capture/acceptance; do not repeat the same local bucket enumeration.
+    const owners=context.owners;
+    const scope=new Set(owners),profileScope=campaign.id+"/";
+    if(!profileScopeAttempted){
+      profileScopeAttempted=true;
+      restoreResidentProfileExceptionScope(profileScope,MAIN_SPARSE_READ_LIMIT);
+      // A concurrent change invalidates the existing snapshot, not a repeated
+      // full key scan on every query. New page/campaign restore may reopen it.
+      window.addEventListener("storage",event=>{
+        if(event.key===null||event.key?.startsWith("advisor.character.v1."+profileScope))invalidateResidentProfileExceptionScope();
+        // External sparse mutation requires fresh local authority before another
+        // predictive pose. No scan or write from the event handler.
+        if(event.key===null||event.key?.includes(campaign.id))simulation.clearLocalResidentAuthority();
+      });
+    }
+    const profileEvidence=residentProfileExceptionScope(profileScope,scope,MAIN_SPARSE_READ_LIMIT),
+      profiles=profileEvidence?.profiles??cachedResidentProfileEvidence(profileScope,scope,MAIN_SPARSE_READ_LIMIT),
+      actual=simulation.residentSparseMovementEvidence(scope,MAIN_SPARSE_READ_LIMIT),
+      local=readLocalResidentExceptionScope(journalStorage,campaign,WORLD_FOUNDATION_VERSION,owners,focusPreviewReady&&Boolean(writeFocusSave));
+    if(!profiles||!actual)return null;
+    // A valid empty sparse store means no accepted exception. Corrupt,
+    // unavailable or unrestored legacy changes remain conservative local cases.
+    const journeysRestored=journalCampaign===campaign&&journalWritable&&journalStorageTrusted&&journalStatus.saved&&
+      residentJourneyProvenanceRestored;
+    const profileComplete=new Set(profileEvidence?.completeOwners??[]);
+    return {profiles,...actual,journeysRestored,completeOwners:owners.map(owner=>{
+      const row=local?.find(value=>value.owner===owner);
+      return {owner,profiles:profileComplete.has(owner),movement:row?.movement??false,closures:row?.closures??false,closureWitness:row?.closureWitness,closureEntities:row?.closureEntities};
+    })};
+  };
+  const authorityEpoch=(campaignIdentity?.id??"unavailable")+"-"+Math.floor(performance.timeOrigin);
+  let authoritySampleRevision=0;
+  const residentContextForJob=(job:ResidentQueryJob,revision:number):ResidentProvenanceContext|null=>{
+    const campaign=campaignIdentity;
+    if(!campaign||!job.shard||campaign.seed!==WORLD_SEED)return null;
+    const place=nearestPlace(job.x,job.z);
+    if(!place||place.code!==job.placeCode)return null;
+    const country=countries.find(entry=>entry.continent===place.continent&&entry.id===place.country);
+    const owners=country&&simulation.residentProvenanceOwners(job.x,job.z,job.radius,country.code);
+    if(!owners)return null;
+    return {campaignId:campaign.id,seed:WORLD_SEED,foundation:WORLD_FOUNDATION_VERSION,epoch:authorityEpoch,
+      revision,jobId:job.id,viewKey:job.key,tick:job.tick,shard:job.shard,owners};
+  };
+  residentAuthorityHost={
+    capture(job){
+      const revision=++authoritySampleRevision,context=residentContextForJob(job,revision);
+      if(!context)return null;
+      const capture=captureMainResidentProvenance(context,readMainResidentProvenance(job,context));
+      return capture?{capture,revision,transport:{campaignId:context.campaignId,epoch:context.epoch,revision,packet:capture.packet,closures:capture.closures}}:null;
+    },
+    accept(capture,job,revision){
+      const context=residentContextForJob(job,revision);
+      return !!context&&mainResidentPolicyStillCurrent(capture,context,readMainResidentProvenance(job,context));
+    },
+  };
   let nextFocusSaveMs = 0;
   let hadCarriedFocus = false;
   const focusSaveUnavailable = (reason: string) => {
@@ -6822,7 +6942,7 @@ async function start() {
     void simulation.restoreSiteVisitHistory(pendingSiteVisitHistory).then(restored => {
       if (restored) {
         residentPhaseTimings.clearPending();
-        residentQueries.clear();
+        residentQueries.clear();simulation.clearLocalResidentAuthority();
         lastSimulationRealSecond = -1;
         // Only now, after Simulation has revalidated every stored journey, may
         // the history be promoted to durable authority.
@@ -6837,6 +6957,7 @@ async function start() {
           }
         }
         journalWritable=journalStorageTrusted;
+        residentJourneyProvenanceRestored=journalStorageTrusted&&journalStatus.saved;
       } else if (campaignJournal.events.length > 0) {
         // Stored history exists but the world refuses it. Do not apply it, do not
         // pretend it was saved, and never repair it into something plausible.
@@ -6863,7 +6984,7 @@ async function start() {
       const problem=saveSiteVisits(code,result.started);
       if(problem)result.message+=" "+problem;
       residentPhaseTimings.clearPending();
-      residentQueries.clear();
+      residentQueries.clear();simulation.clearLocalResidentAuthority();
       lastSimulationRealSecond = -1;
     }
     return result;
@@ -6903,7 +7024,7 @@ async function start() {
       const problem=saveSiteVisits(code,result.started);
       if(problem)result.message+=" "+problem;
       residentPhaseTimings.clearPending();
-      residentQueries.clear();
+      residentQueries.clear();simulation.clearLocalResidentAuthority();
       lastSimulationRealSecond = -1;
     }
     return result;
@@ -7792,7 +7913,7 @@ async function start() {
         offerResidentQuery(query);
       } else {
         residentPhaseTimings.clearPending();
-        residentQueries.clear();
+        residentQueries.clear();simulation.clearLocalResidentAuthority();
       }
       const retainedSnapshot = currentResidentSnapshot(residentQueries.current, previousSnapshot, query?.placeCode, simulation.tick, TIME_SCALE * 2, query);
       // Broad overlap permits real retained residents to keep rendering, but

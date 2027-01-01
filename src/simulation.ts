@@ -1,7 +1,9 @@
+import {untouchedRoutineDecision,currentUntouchedWalkReach} from "./resident-untouched-routine.ts";
+import type {ResidentProvenance} from "./resident-provenance-packet.ts";
 import { setText } from "./idle-write-guard.ts";
 import { isHeroScale } from "./handoff.ts";
 import { compareText } from "./compare-text.ts";
-import { residentActorSearchContinues, residentActorScanContinues, residentFirstPreviewVisible, residentViewportDistance, type ResidentViewport, type ResidentActorBudget, RESIDENT_ACTOR_SCAN_BUDGET } from "./resident-query.ts";
+import { residentActorSearchContinues, residentActorScanContinues, residentFirstPreviewVisible, residentViewportDistance, type ResidentViewport, type ResidentActorBudget, RESIDENT_ACTOR_SCAN_BUDGET,RESIDENT_SNAPSHOT_MAX_LAG_TICKS } from "./resident-query.ts";
 import { climateSampleAt } from "./climate.ts";
 import { countries, places, type Place } from "./geography.ts";
 import { characterForRole, type CharacterAge, type CharacterSex } from "./characters.ts";
@@ -2158,7 +2160,8 @@ type ResidentFocusIntent = {
   activityEnd: number;
   activityProgress: number;
 };
-type ResidentFocusAdmission = { tick: number; routeStamp: number };
+type ResidentFocusAdmission = { tick: number; routeStamp: number;
+  currentSchedule?:true;initialClosureEdges?:readonly string[] };
 type ResidentFocusReplan = ResidentFocusAdmission & { from: ResidentFocusCursorReceipt };
 type ResidentRoadReplayBase = { tick:number; cursor:ResidentFocusCursorReceipt; replans:ResidentFocusReplan[] };
 type ResidentFocusReceipt = ResidentFocusAdmission & {
@@ -2206,12 +2209,12 @@ type FocusedRoutineWalk = {
   projected: Resident;
 };
 
-function residentRoutineContext(place: Place, foundation: ResidentFoundation, tick: number) {
+function residentRoutineContext(place: Place, foundation: ResidentFoundation, tick: number,replyAdvice?:{destination:"inn"|"market"|"home"}) {
   const lon = place.canonicalPosition.lon, day = localDayIndex(tick, lon),
     weekday = localWeekday(tick, lon), second = daySecond(tick, place),
     subject = { code: foundation.code, role: foundation.role, ageGroup: foundation.ageGroup, guardShift: foundation.guardShift },
     // Advice changes only the planned evening destination, not the schedule clock.
-    plan = cachedDailyPlan(subject, foundation.traits, day, weekday, eveningAdviceFor(foundation.code));
+    plan = cachedDailyPlan(subject, foundation.traits, day, weekday, replyAdvice??eveningAdviceFor(foundation.code));
   const indoorsAtDestination = (step: number) => {
     const entry = plan[step], next = plan[step + 1];
     return entry.indoors || (entry.kind === "commute" && entry.anchor === "home" &&
@@ -2337,7 +2340,11 @@ function localScheduleWithoutArrival(result: ScheduledResidentState): ScheduledR
   const h=result.homeIndoorTiming;
   return h ? {...result,homeIndoorTiming:{dayStartTick:h.dayStartTick,...(h.departureTick!==undefined?{departureTick:h.departureTick}:{})}} : result;
 }
-function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, phases?: ResidentEvaluationPhases, inspectLeg = false, scheduledStationary = false, preparedContext?:ReturnType<typeof residentRoutineContext>): ScheduledResidentState {
+// Only the scoped evaluator below can construct this internal policy token.
+const VERIFIED_UNTOUCHED=Symbol("verified-untouched");
+type VerifiedUntouchedPolicy={token:typeof VERIFIED_UNTOUCHED;closure?:StreetClosureFilter};
+function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, phases?: ResidentEvaluationPhases, inspectLeg = false, scheduledStationary = false, preparedContext?:ReturnType<typeof residentRoutineContext>,policy?:VerifiedUntouchedPolicy): ScheduledResidentState {
+  const verifiedUntouched=policy?.token===VERIFIED_UNTOUCHED;
   // Current intent is independent of physical arrival. The final activity of
   // one day can continue into the next at the same anchor (e.g., night watch).
   const { second, plan, activity, index, indoorsAtDestination, timing, mood } = preparedContext ?? residentRoutineContext(place, foundation, tick);
@@ -2345,19 +2352,44 @@ function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, 
   // stationary resident. Replaying today's historic routes for this query is
   // neither required nor evidence of a witnessed journey. Explicit native
   // arrival/leg inspection and carried/journal state use the separate path.
-  const memoKey=foundation.code, prior=scheduledStationary&&!inspectLeg?settledScheduleMemo.get(memoKey):undefined;
+  const memoKey=foundation.code, prior=!verifiedUntouched&&scheduledStationary&&!inspectLeg?settledScheduleMemo.get(memoKey):undefined;
   if(prior&&prior.plan===plan&&prior.index===index&&tick>=prior.since)
     return localScheduleWithoutArrival({...prior.result,mood,...timing});
-  if (scheduledStationary && !inspectLeg && activity.kind !== "commute" &&
-      !routineHasAnchorChange(plan.slice(0,index+1))) {
+  // Verified policy may place current non-walking intent directly even after
+  // earlier anchor changes. Never reuse a legacy hypothetical-overdue memo.
+  const sameAnchorCommute=verifiedUntouched&&activity.kind==="commute"&&(index===0||plan[index-1].anchor===activity.anchor);
+  if ((!inspectLeg||verifiedUntouched) && (sameAnchorCommute || activity.kind!=="commute"&&
+      (verifiedUntouched||scheduledStationary&&!routineHasAnchorChange(plan.slice(0,index+1))))) {
     const indoors=indoorsAtDestination(index),
       offset=standingSpot(place,foundation,activity.anchor,anchorOffset(place,foundation,activity.anchor),!activity.indoors);
     const nextAway=indoors&&activity.anchor==="home"?plan.slice(index+1).find(step=>step.anchor!=="home"):undefined;
     const homeIndoorTiming=indoors&&activity.anchor==="home"?{dayStartTick:tick-second,
       ...(nextAway?{departureTick:tick-second+nextAway.start}:{})}:undefined;
-    return {task:activity.anchor==="work"&&activity.kind==="work"&&(foundation.workOffset as ActivitySite).label?workTask(foundation):activity.task,
-      route:anchorRoute(place,foundation,activity.anchor),offset,activity:activity.kind,indoors,mood,...timing,
+    return {task:sameAnchorCommute?(indoors?"At home":`Waiting at ${activity.anchor}`):activity.anchor==="work"&&activity.kind==="work"&&(foundation.workOffset as ActivitySite).label?workTask(foundation):activity.task,
+      route:anchorRoute(place,foundation,activity.anchor),offset,activity:sameAnchorCommute?"rest":activity.kind,indoors,mood,...timing,
       ...(homeIndoorTiming?{homeIndoorTiming}:{})};
+  }
+
+  // A proven untouched current commute begins at the previous authoritative
+  // scheduled anchor, not the start of today's hypothetical travel history.
+  // Caller must have already applied the physical current-leg relevance gate.
+  if(verifiedUntouched&&activity.kind==="commute"&&index>0){
+    const previous=plan[index-1],origin=standingSpot(place,foundation,previous.anchor,anchorOffset(place,foundation,previous.anchor),!previous.indoors),
+      destination=standingSpot(place,foundation,activity.anchor,anchorOffset(place,foundation,activity.anchor),!activity.indoors),
+      path=routinePath(place,origin,destination,fieldEntry(place,foundation,previous.anchor),fieldEntry(place,foundation,activity.anchor),policy?.closure);
+    if(phases)phases.currentRouteChecks=(phases.currentRouteChecks??0)+1;
+    if(!path)return {task:`Blocked: no legal walking route to ${activity.anchor}`,route:`BLOCKED: ${anchorRoute(place,foundation,previous.anchor)} → ${anchorRoute(place,foundation,activity.anchor)}`,
+      offset:origin,activity:"rest",indoors:previous.indoors,mood,...timing};
+    const elapsed=second-activity.start,moved=timedWalkOnPath(path,elapsed);
+    if(moved.progress<1)return {task:activity.task,route:`${anchorRoute(place,foundation,previous.anchor)} → ${anchorRoute(place,foundation,activity.anchor)}`,
+      offset:moved.offset,activity:"commute",indoors:false,mood,...timing,travelProgress:moved.progress,travelDistanceM:moved.lengthM,
+      walkAhead:walkWindowOnPath(path,elapsed,TIME_SCALE),...(inspectLeg?{routineLeg:{
+        residentCode:foundation.code,startTick:tick-elapsed,destination:activity.anchor,path:path.map(p=>({...p})),lengthM:moved.lengthM,
+        distanceM:moved.progress*moved.lengthM,durationFantasySeconds:moved.durationSeconds,indoorsOnArrival:indoorsAtDestination(index)
+      }}:{})};
+    const indoors=indoorsAtDestination(index);
+    return {task:indoors?"At home":`Waiting at ${activity.anchor}`,route:anchorRoute(place,foundation,activity.anchor),
+      offset:moved.offset,activity:"rest",indoors,mood,...timing};
   }
 
   // Begin at today's deterministic first anchor without replaying yesterday's
@@ -2611,13 +2643,15 @@ export type ResidentEvaluationPhases = {
   overnightStopsMs?: number;
   overnightRoutesMs?: number;
   historicalRouteChecks?: number;
+  currentRouteChecks?: number;
+  directStationary?:number;deferredWalks?:number;protectedEvaluations?:number;legacyEvaluations?:number;
   groundingMs: number;
   evaluated: number;
 };
 
 /** State is reconstructed only from immutable SEED foundation + absolute Fantasy Game Time. */
 export function residentAt(place: Place, index: number, tick: number, phases?: ResidentEvaluationPhases,
-  inspectRoutineLeg?: (leg: ResidentRoutineLeg) => void, scheduledStationary = false, preparedContext?:ReturnType<typeof residentRoutineContext>): Resident {
+  inspectRoutineLeg?: (leg: ResidentRoutineLeg) => void, scheduledStationary = false, preparedContext?:ReturnType<typeof residentRoutineContext>,policy?:VerifiedUntouchedPolicy): Resident {
   const started = phases ? performance.now() : 0;
   const seeded = residentFoundationAt(place, index),
     foundationDone = phases ? performance.now() : 0,
@@ -2629,7 +2663,7 @@ export function residentAt(place: Place, index: number, tick: number, phases?: R
     homeOffset = door ? offsetForSource(place, door.x, door.z) : seeded.homeOffset,
     foundation = door ? { ...seeded, homeOffset,
       workOffset: seeded.workOffset === seeded.homeOffset ? homeOffset : seeded.workOffset } : seeded,
-    schedule = scheduleAt(place, foundation, tick, phases, Boolean(inspectRoutineLeg), scheduledStationary, preparedContext),
+    schedule = scheduleAt(place, foundation, tick, phases, Boolean(inspectRoutineLeg), scheduledStationary, preparedContext,policy),
     scheduleDone = phases ? performance.now() : 0,
     location = legalPosition(place, schedule.offset.eastM, schedule.offset.northM),
     groundingDone = phases ? performance.now() : 0,
@@ -2670,6 +2704,49 @@ export function residentAt(place: Place, index: number, tick: number, phases?: R
  * observed historical arrival. Active commute handling remains physical here. */
 export function scheduledResidentAt(place:Place,index:number,tick:number,phases?:ResidentEvaluationPhases):Resident{
  return residentAt(place,index,tick,phases,undefined,true);
+}
+/** Bounded actual source implementation for an independently verified
+ * untouched actor. Explicitly unknown/recorded results are NOT regenerated
+ * here: caller retains original protected projection/legacy authority.
+ * No actor is fabricated when current walk is provably out of reach. */
+export function evaluateVerifiedUntouchedResident(place:Place,index:number,tick:number,provenance:ResidentProvenance,
+ player:Readonly<{x:number;z:number}>,phases?:ResidentEvaluationPhases,
+ currentClosure?:()=>Readonly<{owner:string;state:OwnerClosures}>|undefined,
+ inspectRoutineLeg?:(leg:ResidentRoutineLeg)=>void):
+ {kind:"resolved";resident:Resident}|{kind:"deferred"}|{kind:"protected-main"}|{kind:"legacy-authority"}{
+  if(provenance.kind==="protected")return {kind:"protected-main"};
+  if(provenance.kind!=="known-untouched")return {kind:"legacy-authority"};
+  const seeded=residentFoundationAt(place,index),context=residentRoutineContext(place,seeded,tick),
+    decision=untouchedRoutineDecision(provenance,context.plan,context.index);
+  if(decision==="legacy-authority"||decision==="protected-main")return {kind:decision};
+  let closure:StreetClosureFilter|undefined;
+  if(decision==="current-walk"){
+    const door=resolvedSettlementHomeDoorFor(place,index);
+    // No invented origin when the house has no physically resolved door.
+    if(!door)return {kind:"legacy-authority"};
+    const homeOffset=offsetForSource(place,door.x,door.z),foundation={...seeded,homeOffset,workOffset:seeded.workOffset===seeded.homeOffset?homeOffset:seeded.workOffset},
+      previous=context.plan[context.index-1],origin=anchorOffset(place,foundation,previous.anchor),
+      ground=!previous.indoors&&previous.anchor!=="home"&&!(foundation.role==="guard"&&previous.anchor==="work")
+        ?settlementAnchors(place).areas.get(coordKey(origin)):undefined,
+      reach=currentUntouchedWalkReach(context.plan,context.index,FANTASY_DAY_SECONDS,GOOD_ROAD_WALK_SPEED_MPS,TIME_SCALE);
+    // Same proven standing-slot displacement bound as current focus admission.
+    // A remote walk must not build the standing ranks merely to reject it.
+    const local=offsetForSource(place,player.x,player.z);
+    if(untouchedRoutineDecision(provenance,context.plan,context.index,{player:local,from:origin,travelReachM:reach===undefined?undefined:reach+(ground?4*ground.radiusM:0)+.01})==="deferred-walk")return {kind:"deferred"};
+    // Actual open/blocked owner authority must come from the main native
+    // closure host; a missing/corrupt snapshot is not an open-road fact.
+    const current=currentClosure?.();
+    if(!current||current.owner!==place.code||current.state.state==="invalid"||
+      current.state.edges.some(edge=>edge.owner!==place.code)||
+      (current.state.state==="open")!==(current.state.edges.length===0))return {kind:"legacy-authority"};
+    const filters=current.state.edges.map(edge=>nativeStreetClosureAllows(edge,p=>offsetForSource(place,p.x,p.z)));
+    if(filters.length)closure=(a,b)=>filters.every(allow=>allow(a,b));
+  }
+  // Existing door and native grounding remain mandatory; the new explicit
+  // policy is never fed into old settled schedule memo or arrival inspection.
+  if(phases){phases.historicalRouteChecks??=0;phases.currentRouteChecks??=0;}
+  const resident=residentAt(place,index,tick,phases,inspectRoutineLeg,false,context,{token:VERIFIED_UNTOUCHED,closure});
+  return {kind:"resolved",resident};
 }
 export function summaryAt(code: string, tick: number): CountryState {
   const baseline = digest(code) % 5000;
@@ -2828,6 +2905,8 @@ function residentIndexFor(place: Place, shard?: { index: number; count: number }
   return { bounds, population };
 }
 
+type ResidentLocalPolicy=Readonly<{key:string;tick:number;player:{x:number;z:number};
+  classify:(owner:string,code:string)=>ResidentProvenance;closureIds:(owner:string)=>readonly string[]|undefined}>;
 export class LazySimulation {
   tick = 0;
   activeCountry = "";
@@ -2877,6 +2956,7 @@ export class LazySimulation {
     const event=host.events.set(selection,blocked,accepted);if(event.status!=="saved"||!event.edge)return event;
     const place=host.owners.get(selection.owner);if(!place)return event;
     this.roadChanges++;
+    this.clearLocalResidentAuthority();
     const affected=host.routes.assess(event.edge,p=>offsetForSource(place,p.x,p.z)),hits=new Set(affected.routes);
     // Remote currently carried routes are deferred until relevant, not
     // reconstructed. Checked unaffected routes need no geometry recheck.
@@ -2983,6 +3063,74 @@ export class LazySimulation {
   get residentFocusAdmissionEvidence(){return {noDepartureSkips:this.focusNoDepartureSkips,outOfReachSkips:this.focusOutOfReachSkips,physicalInspections:this.focusPhysicalInspections,settledReuseSkips:this.focusSettledReuseSkips};}
   get residentFocusWalkCount() { return this.focusedRoutineWalks.size; }
   carriesResidentFocusWalk(code: string) { return this.focusedRoutineWalks.has(code); }
+  /** Read only existing local positive state. No schedule, route or terrain
+   * recomputation, no checkpoint synthesis, no global population traversal.
+   * Existing valid sparse absence is the ordinary SEED state. Only actual
+   * tracked/recorded exceptions are exported; no invented observation history. */
+  residentSparseMovementEvidence(owners:ReadonlySet<string>,limit:number){
+    if(!Number.isSafeInteger(limit)||limit<0||this.focusedRoutineWalks.size>limit||this.restoringSiteVisits)return null;
+    const movement:import("./resident-main-provenance.ts").MainMovementEvidence[]=[];
+    for(const [code,state] of this.focusedRoutineWalks){
+      if(!owners.has(state.place.code))continue;
+      const road=state.road,projected=state.projected;
+      if(state.unsupportedHistory||road?.historyOverflow)return null;
+      movement.push({code,movement:road?.held?"held":state.blockedGoal?"blocked":"carried",
+        closure:road?.held?"held":road?.pending?"pending":road?.affected?"affected":"none",
+        stamp:JSON.stringify([state.admission.tick,state.admission.routeStamp,state.replans.length,
+          state.nextBoundaryTick,projected.x,projected.z,projected.activity,projected.route,
+          state.blockedGoal??null,road?.history.length??0,road?.pending??false,road?.held??false])});
+    }
+    // focusSettled is merely a discarded analytic negative cache, NOT an
+    // observed/carried actor event. Its eviction neither creates nor erases
+    // a sparse actual exception.
+    // Journal is bounded to 16 accepted trips by its existing authority.
+    const journeys=(this.siteVisitJournal?.savedVisits()??[]).filter(row=>owners.has(row.residentCode.slice(0,row.residentCode.lastIndexOf("/RESIDENT/"))))
+      .map(({residentCode,decidedTick,homeReturnTick})=>({code:residentCode,decidedTick,...(homeReturnTick===undefined?{}:{homeReturnTick})}));
+    return {movement,journeys,roadRevision:this.roadChanges};
+  }
+  /** Same existing local bucket and country predicate as focusedResidents.
+   * Refuse very broad/invalid diagnostic requests instead of scanning a world.
+   * expectedCountry comes from the actual job's selected Place. */
+  residentProvenanceOwners(x:number,z:number,radius:number,expectedCountry:string){
+    if(![x,z,radius].every(Number.isFinite)||radius<0||this.activeCountry!==expectedCountry||
+      Math.ceil((radius+MAX_RESIDENT_ROAM_SOURCE/Math.max(.05,Math.cos(sourceToLonLat(x,z).lat)))/PLACE_BUCKET_SOURCE)>16)return null;
+    const owners=nearbyPlaces(x,z,radius).filter(place=>countries.find(entry=>entry.continent===place.continent&&entry.id===place.country)?.code===expectedCountry).map(place=>place.code);
+    return owners.length<=64?owners:null;
+  }
+
+  // One accepted local worker scope, not a global authority cache. Explicit
+  // historical inspection/restore still uses residentAt unchanged.
+  private localResidentAuthority?:ResidentLocalPolicy;
+  private localResidentClosureOwners=new Map<string,OwnerClosures|undefined>();
+  setLocalResidentAuthority(value:ResidentLocalPolicy){
+    if(this.localResidentAuthority?.key!==value.key||this.localResidentAuthority.tick!==value.tick)this.localResidentClosureOwners.clear();
+    this.localResidentAuthority=value;
+  }
+  clearLocalResidentAuthority(key?:string){
+    if(key!==undefined&&this.localResidentAuthority?.key!==key)return;
+    this.localResidentAuthority=undefined;this.localResidentClosureOwners.clear();
+  }
+  retargetLocalResidentAuthority(key:string,player:{x:number;z:number}){
+    const local=this.localResidentAuthority;
+    if(!local)return;
+    if(local.key!==key){this.clearLocalResidentAuthority();return;}
+    this.localResidentAuthority={...local,player};
+  }
+  private localResidentPolicy(place:Place,code:string,tick:number){
+    const local=this.localResidentAuthority;
+    if(!local||Math.abs(local.tick-tick)>RESIDENT_SNAPSHOT_MAX_LAG_TICKS||eveningAdviceFor(code))return undefined;
+    return local.classify(place.code,code).kind==="known-untouched"?local:undefined;
+  }
+  private localResidentClosure(place:Place){
+    if(this.roadClosureHost)return {owner:place.code,state:this.roadClosureHost.events.ownerState(place.code)};
+    if(!this.localResidentClosureOwners.has(place.code)){
+      const ids=this.localResidentAuthority?.closureIds(place.code);
+      this.localResidentClosureOwners.set(place.code,ids===undefined?undefined:historicalOwnerClosures(WORLD_SEED,place.code,ids,
+        owner=>owner===place.code?{owner,streets:settlementExteriorFor(place).streets}:undefined));
+    }
+    const state=this.localResidentClosureOwners.get(place.code);
+    return state?{owner:place.code,state}:undefined;
+  }
   private selectedResidentCode = "";
   private siteVisitJournal?: ResidentSiteVisitJournal;
   /** Validating a saved ledger must never publish partially restored actors. */
@@ -3225,7 +3373,7 @@ export class LazySimulation {
     )!.code;
     if (this.activeCountry && this.activeCountry !== next) {
       this.reconstructionCount++;
-      this.residentIndexes.clear();
+      this.residentIndexes.clear();this.clearLocalResidentAuthority();
     }
     this.activeCountry = next;
   }
@@ -3266,6 +3414,7 @@ export class LazySimulation {
      * budget, while a first look passes a smaller one so the player sees people
      * sooner and the view fills in afterwards. */
     actorScan: ResidentActorBudget = RESIDENT_ACTOR_SCAN_BUDGET,
+    authority?:Readonly<{classify:(owner:string,code:string)=>ResidentProvenance;closureIds:(owner:string)=>readonly string[]|undefined}>,
   ) {
     const actorBudget = typeof actorScan === "number" ? actorScan : actorScan.evaluations,
       viewport = typeof actorScan === "number" ? undefined : actorScan.viewport;
@@ -3292,10 +3441,42 @@ export class LazySimulation {
       evaluatedResidents: 0,
       returnedResidents: 0,
     };
+    // Actual source-local policy; one decoded owner closure per job only
+    // when a CURRENT eligible walk requires it. No new worker or roster.
+    const closureOwners=new Map<string,OwnerClosures|undefined>();
+    const resolveClosure=(place:Place)=>{
+      if(!closureOwners.has(place.code)){
+        const ids=authority?.closureIds(place.code);
+        const state=ids===undefined?undefined:historicalOwnerClosures(WORLD_SEED,place.code,ids,owner=>
+          owner===place.code?{owner,streets:settlementExteriorFor(place).streets}:undefined);
+        closureOwners.set(place.code,state);
+      }
+      const state=closureOwners.get(place.code);return state?{owner:place.code,state}:undefined;
+    };
+    const evaluate=(place:Place,index:number)=>{
+      if(authority){
+        const code=`${place.code}/RESIDENT/${index}`,provenance=authority.classify(place.code,code),priorCurrent=phases?.currentRouteChecks??0;
+        const evaluated=evaluateVerifiedUntouchedResident(place,index,this.tick,provenance,viewport?{x:viewport.x,z:viewport.z}:{x,z},phases,()=>resolveClosure(place));
+        if(evaluated.kind==="resolved"){
+          if(phases&&(phases.currentRouteChecks??0)===priorCurrent)phases.directStationary=(phases.directStationary??0)+1;
+          return evaluated.resident;
+        }
+        if(evaluated.kind==="deferred"){if(phases)phases.deferredWalks=(phases.deferredWalks??0)+1;return undefined;}
+        if(phases){if(provenance.kind==="protected")phases.protectedEvaluations=(phases.protectedEvaluations??0)+1;
+          else phases.legacyEvaluations=(phases.legacyEvaluations??0)+1;}
+        // Actual carried/accepted state remains projected by main. Preserve
+        // recorded advice during worker baseline, not the worker's absent store.
+        if(provenance.kind==="protected"&&provenance.record.advice){
+          const foundation=residentFoundationAt(place,index),prepared=residentRoutineContext(place,foundation,this.tick,{destination:provenance.record.advice});
+          return residentAt(place,index,this.tick,phases,undefined,false,prepared);
+        }
+      }
+      return this.residentViewAt(place,index,this.tick,phases);
+    };
     const visible: Resident[] = [], indoorOrUnresolved: Resident[] = [];
     const fullOutdoorView = prioritizeActors && !!onOutdoorBatch;
     const seenOutdoor = new Set<string>();
-    const earlyGuards = new Map<string, Resident>();
+    const earlyGuards = new Map<string, Resident|undefined>();
     const pendingOutdoor: Resident[] = [];
     const publishOutdoor = (resident: Resident) => {
       if (!onOutdoorBatch) return;
@@ -3321,10 +3502,10 @@ export class LazySimulation {
           const post = canonicalOffset(place, foundation.workOffset.eastM, foundation.workOffset.northM);
           const source = lonLatToSource(post.lon, post.lat);
           if (sourceDistance(source.x, source.z, x, z) > radius + 3 / CANONICAL_METRES_PER_SOURCE_UNIT) continue;
-          const resident = this.residentViewAt(place, residentIndex, this.tick, phases);
+          const resident = evaluate(place,residentIndex);
           earlyGuards.set(`${place.code}/${residentIndex}`, resident);
           query.evaluatedResidents++;
-          if (sourceDistance(resident.x, resident.z, x, z) > radius ||
+          if (!resident || sourceDistance(resident.x, resident.z, x, z) > radius ||
               !resident.grounded || resident.indoors || resident.activity !== "guard" ||
               seenOutdoor.has(resident.code)) continue;
           seenOutdoor.add(resident.code);
@@ -3350,10 +3531,10 @@ export class LazySimulation {
           if (earlyGuards.has(`${place.code}/${index}`)) continue;
           priorityEvaluated.add(index);
           query.candidateResidents++;
-          const resident = this.residentViewAt(place, index, this.tick, phases);
+          const resident = evaluate(place,index);
           query.evaluatedResidents++;
           this.residentEvaluationsSinceAdvance++;
-          if (sourceDistance(resident.x, resident.z, x, z) > radius) continue;
+          if (!resident || sourceDistance(resident.x, resident.z, x, z) > radius) continue;
           if (!firstValidated && onFirstValidated && residentFirstPreviewVisible(resident, true)) {
             firstValidated = true;
             onFirstValidated(resident);
@@ -3401,11 +3582,10 @@ export class LazySimulation {
             exhausted = true;
             return true;
           }
-          const resident = earlyGuards.get(`${place.code}/${index}`) ??
-            this.residentViewAt(place, index, this.tick, phases);
+          const guardKey=`${place.code}/${index}`,resident=earlyGuards.has(guardKey)?earlyGuards.get(guardKey):evaluate(place,index);
           query.evaluatedResidents++;
           this.residentEvaluationsSinceAdvance++;
-          if (sourceDistance(resident.x, resident.z, x, z) <= radius) {
+          if (resident && sourceDistance(resident.x, resident.z, x, z) <= radius) {
             if (!firstValidated && onFirstValidated && residentFirstPreviewVisible(resident, prioritizeActors)) {
               firstValidated = true;
               onFirstValidated(resident);
@@ -3447,12 +3627,12 @@ export class LazySimulation {
       // Cold query: publish the first canonical, fully validated fact in final
       // rank order before completing unrelated immutable spatial bounds.
       // Reuse each early evaluation once the normal full batch resumes.
-      const early = new Map<number, Resident>();
+      const early = new Map<number, Resident|undefined>();
       const candidates = this.residentCandidates(place, x, z, radius, shard,
         onFirstValidated && !firstValidated ? index => {
-          const resident = this.residentViewAt(place, index, this.tick, phases);
+          const resident = evaluate(place,index);
           early.set(index, resident);
-          if (sourceDistance(resident.x, resident.z, x, z) > radius ||
+          if (!resident || sourceDistance(resident.x, resident.z, x, z) > radius ||
               !residentFirstPreviewVisible(resident, prioritizeActors)) return false;
           firstValidated = true;
           onFirstValidated(resident);
@@ -3475,11 +3655,10 @@ export class LazySimulation {
           exhausted = true;
           break;
         }
-        const resident = early.get(index) ?? earlyGuards.get(`${place.code}/${index}`) ??
-          this.residentViewAt(place, index, this.tick, phases);
+        const guardKey=`${place.code}/${index}`,resident=early.has(index)?early.get(index):earlyGuards.has(guardKey)?earlyGuards.get(guardKey):evaluate(place,index);
         query.evaluatedResidents++;
         this.residentEvaluationsSinceAdvance++;
-        if (sourceDistance(resident.x, resident.z, x, z) > radius) continue;
+        if (!resident || sourceDistance(resident.x, resident.z, x, z) > radius) continue;
         // This is a complete SEED/Simulation/ground/route fact, not a guessed
         // candidate. The final deterministic actor/inspector batch is untouched.
         if (!firstValidated && onFirstValidated && residentFirstPreviewVisible(resident, prioritizeActors)) {
@@ -3665,8 +3844,20 @@ export class LazySimulation {
         continue;
       }
       this.focusSettled.delete(code);
-      const seeded=residentFoundationAt(actor.place,actor.index), context=residentRoutineContext(actor.place,seeded,tick),
-        envelope=scheduleTravelEnvelope(context.plan,context.index,FANTASY_DAY_SECONDS,GOOD_ROAD_WALK_SPEED_MPS);
+      const seeded=residentFoundationAt(actor.place,actor.index), context=residentRoutineContext(actor.place,seeded,tick);
+      const local=this.localResidentPolicy(actor.place,code,tick);
+      let leg:ResidentRoutineLeg|undefined,resident:Resident|undefined,currentSchedule=false,initialClosureEdges:readonly string[]|undefined;
+      if(local){
+        const intent=untouchedRoutineDecision(local.classify(actor.place.code,code),context.plan,context.index);
+        if(intent==="stationary"||intent==="stationary-commute-same-anchor"){this.focusNoDepartureSkips++;continue;}
+        const current=evaluateVerifiedUntouchedResident(actor.place,actor.index,tick,local.classify(actor.place.code,code),{x:nextView.x,z:nextView.z},undefined,
+          ()=>{const owner=this.localResidentClosure(actor.place);if(owner)initialClosureEdges=owner.state.edges.map(edge=>edge.entity).sort();return owner;},
+          value=>{leg=value;});
+        if(current.kind==="deferred"){this.focusOutOfReachSkips++;continue;}
+        if(current.kind==="resolved"){resident=current.resident;currentSchedule=true;this.focusPhysicalInspections++;}
+      }
+      if(!resident){
+      const envelope=scheduleTravelEnvelope(context.plan,context.index,FANTASY_DAY_SECONDS,GOOD_ROAD_WALK_SPEED_MPS);
       // No anchor transition so far: this replay cannot produce an active leg.
       // A changed anchor may still be overdue in an errand/rest, so the nominal
       // activity name cannot be used as a negative proof.
@@ -3687,9 +3878,9 @@ export class LazySimulation {
             travelReachM:envelope.reachM+(ground?4*ground.radiusM:0)+.01})){this.focusOutOfReachSkips++;continue;}
         }
       }
-      let leg: ResidentRoutineLeg | undefined;
       this.focusPhysicalInspections++;
-      const resident = residentAt(actor.place, actor.index, tick, undefined, value => { leg = value; },false,context);
+      resident = residentAt(actor.place, actor.index, tick, undefined, value => { leg = value; },false,context);
+      }
       if (!leg) {
         if(resident.grounded&&resident.travelProgress===undefined&&!resident.route.startsWith("BLOCKED:")&&context.nextBoundaryTick>tick){
           this.focusSettled.set(code,{since:tick,until:context.nextBoundaryTick,advice});
@@ -3701,7 +3892,7 @@ export class LazySimulation {
       if (!inFocusAdmissionArea(position, footprint, this.residentFocusAdmissionLeadM)) continue;
       const state:FocusedRoutineWalk={ place: actor.place, foundation: resident,
         walk: trackResidentRoutineWalk(actor.place, leg, tick), projected: resident,
-        admission: { tick, routeStamp: residentFocusRouteStamp(leg) }, replans: [],
+        admission: { tick, routeStamp: residentFocusRouteStamp(leg),...(currentSchedule?{currentSchedule:true,initialClosureEdges:initialClosureEdges??[]} as const:{}) }, replans: [],
         nextBoundaryTick: residentRoutineContext(actor.place, resident, tick).nextBoundaryTick };
       // A mutable-road pilot carries the authoritative route projection from
       // the admission tick itself, exactly as its restored cursor does.
@@ -3829,12 +4020,22 @@ export class LazySimulation {
         }else if(actual.state!=="open")return false;
       }
       let leg: ResidentRoutineLeg | undefined;
-      const foundation = residentAt(actor.place, actor.index, row.tick, undefined, value => { leg = value; });
+      if(row.currentSchedule!==undefined&&row.currentSchedule!==true||row.currentSchedule!==true&&row.initialClosureEdges!==undefined)return false;
+      let initialFilter:StreetClosureFilter|undefined;
+      if(row.currentSchedule){
+        const initial=historicalOwnerClosures(WORLD_SEED,actor.place.code,row.initialClosureEdges,
+          owner=>owner===actor.place.code?{owner,streets:settlementExteriorFor(actor.place).streets}:undefined);
+        if(!initial)return false;
+        const filters=initial.edges.map(edge=>nativeStreetClosureAllows(edge,p=>offsetForSource(actor.place,p.x,p.z)));
+        if(filters.length)initialFilter=(a,b)=>filters.every(allow=>allow(a,b));
+      }
+      const foundation = residentAt(actor.place, actor.index, row.tick, undefined, value => { leg = value; },
+        false,undefined,row.currentSchedule?{token:VERIFIED_UNTOUCHED,closure:initialFilter}:undefined);
       if (!leg || foundation.code !== row.code || !foundation.grounded || residentFocusRouteStamp(leg) !== row.routeStamp)
         return false;
       try {
         const state: FocusedRoutineWalk = { place: actor.place, foundation,
-          admission: { tick: row.tick, routeStamp: row.routeStamp }, replans: [], projected: foundation,
+          admission: { tick: row.tick, routeStamp: row.routeStamp,...(row.currentSchedule?{currentSchedule:true,initialClosureEdges:row.initialClosureEdges}: {}) }, replans: [], projected: foundation,
           nextBoundaryTick: row.roadHistory?residentRoutineContext(actor.place,foundation,row.tick).nextBoundaryTick:savedTick,
           walk: trackResidentRoutineWalk(actor.place, leg, row.tick) };
         if(row.roadHistory){
@@ -4031,6 +4232,15 @@ export class LazySimulation {
   projectedResidentByCode(code: string, tick = this.tick) {
     const actual = tick === this.tick && this.focusedRoutineWalks.get(code);
     if (actual && !this.siteVisitJournal?.eventFor(code)) return actual.projected;
+    if(tick===this.tick&&!this.siteVisitJournal?.eventFor(code)&&this.localResidentAuthority){
+      const identity=this.routineResidentIdentity(code),policy=identity&&this.localResidentPolicy(identity.place,code,tick);
+      if(identity&&policy){
+        const result=evaluateVerifiedUntouchedResident(identity.place,identity.index,tick,policy.classify(identity.place.code,code),
+          policy.player,undefined,()=>this.localResidentClosure(identity.place));
+        if(result.kind==="resolved")return result.resident;
+        if(result.kind==="deferred")return undefined;
+      }
+    }
     const resident = this.residentByCode(code, tick);
     return resident && this.siteVisitJournal ? this.siteVisitJournal.project(resident, tick) : resident;
   }
