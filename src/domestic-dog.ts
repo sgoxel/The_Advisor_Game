@@ -1,4 +1,5 @@
 import { localDayIndex, localSecondOfDay } from "./clock.ts";
+import {livingWindowPhase} from "./living-schedule-window.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { SOURCE_PRESENTATION_POLE_DISTANCE, SOURCE_PRESENTATION_WIDTH, sourceToLonLat, wrapSourceX } from "./planet.ts";
 
@@ -97,11 +98,13 @@ export function dogNativeWalkAt(dog:DomesticDog,tick:number,fraction=0) {
   const period = second < afternoon ? "morning" : "afternoon";
   const t = second - dogWalkStart(dog, day, period) + fraction;
   let distance = 0, action:DogAction = "home";
-  if (t >= 0 && t < travelSeconds) {
+  const phase=livingWindowPhase(t,travelSeconds,DOG_SNIFF_TICKS);
+  // Preserve native multiply-then-divide distance and fractional precision.
+  if (phase === "outbound") {
     action = "outbound"; distance = end.distance * t / travelSeconds;
-  } else if (t >= travelSeconds && t < travelSeconds + DOG_SNIFF_TICKS) {
+  } else if (phase === "dwell") {
     action = "sniff"; distance = end.distance;
-  } else if (t >= travelSeconds + DOG_SNIFF_TICKS && t < 2 * travelSeconds + DOG_SNIFF_TICKS) {
+  } else if (phase === "returning") {
     action = "returning"; distance = end.distance * (2 * travelSeconds + DOG_SNIFF_TICKS - t) / travelSeconds;
   }
   return {distance,action,second,day,period,t};

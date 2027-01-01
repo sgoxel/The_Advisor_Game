@@ -4131,9 +4131,17 @@ function processStreaming(material: pc.StandardMaterial,uploadStarted=performanc
             coverageComplete&&!selectionDirty&&pending.size===0&&uploads.length===0&&inFlight===0&&
             activeKeys.length===wanted.length&&wanted.every(t=>enabledFine.has(t.key))&&
             inspectionFocusKeys.length>0&&inspectionFocusKeys.every(k=>{const t=tileCache.get(k);return t?.entity.enabled&&inspectionDetail?.get(k,t.serial);}));
-          const residentRequest=settledFps&&mode.inspect?residentRequestForView(simulation.tick,residentQueryLimitForView(mode.actors),mode.actors):undefined;
+          // Hero-scale map views also request mandatory resident facts but have
+          // no FPS pose. Do not strand local native authority waiting for one.
+          // Keep the existing foreground, idle, resident and memory gates.
+          const settledHeroMap=Boolean(pendingWolf&&mode.actors&&!inspection&&!inspectionPending&&!inspectionArmed&&
+            (!inspectionLock||inspectionLock.phase==="map")&&!startupInspectionPending&&!touchInspectionRequested&&!vrPreparationRequested&&!vrInspection?.busy&&
+            !document.hidden&&!deepSurfacePaused&&!panelOpen&&projectionTransition<=.001&&
+            coverageComplete&&!selectionDirty&&pending.size===0&&uploads.length===0&&inFlight===0&&
+            activeKeys.length===wanted.length&&wanted.every(t=>enabledFine.has(t.key)));
+          const residentRequest=(settledFps||settledHeroMap)&&mode.inspect?residentRequestForView(simulation.tick,residentQueryLimitForView(mode.actors),mode.actors):undefined;
           const residentReady=!residentRequest||residentQueries.readyFor(residentRequest.key,residentRequest.tick);
-          const wolfTaken=wolfSpareViewAllowed(mode.inspect,settledFps,residentReady)&&!residentQueries.busy&&residentBatches.size===0&&tryWolfNative();
+          const wolfTaken=wolfSpareViewAllowed(mode.inspect,settledFps||settledHeroMap,residentReady)&&!residentQueries.busy&&residentBatches.size===0&&tryWolfNative();
           // Ordinary terrain prefetch stays map-only; the FPS exception is just
           // the existing wolf authority lease, not a new background workload.
           if(!wolfTaken&&!mode.inspect&&measuredStreamingFps>=30)prefetchNext(root);
@@ -7624,7 +7632,7 @@ async function start() {
     });
     if ((rabbitDetail || animalFocus) && !rabbitSceneRequested) {
       rabbitSceneRequested = true;
-      void import("./rabbit-scene.ts").then(({ createRabbitScene }) => createRabbitScene(app, flatRoot, renderFrame, animalFocusPreview))
+      void import("./rabbit-scene.ts").then(({ createRabbitScene }) => createRabbitScene(app, flatRoot, renderFrame, animalFocusPreview,()=>wolfGame?.rabbits))
         .then(scene => { rabbitScene = scene; })
         .catch(error => console.warn("Wild rabbits could not be displayed", error));
     }

@@ -4,6 +4,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {build} from "vite";
 import {crowProofReady} from "./crow-proof-inputs.mjs";
+import {livingNativeProofInputHash} from "./living-native-proof-inputs.mjs";
 
 // Certify each exact route against current native geometry independently,
 // without propagating a failure to an already-certified sibling.
@@ -46,4 +47,6 @@ try {
 const crowReady=crowProofReady();
 if(!crowReady)console.warn("[crow] Native proof missing or stale: no fixed conifer flock in this build.");
 else console.info("[crow] Verified native conifer proof fingerprint.");
-await build({define:{__RABBIT_NATIVE_ROUTES__:JSON.stringify(certificates),__CROW_NATIVE_INPUTS_AGREE__:JSON.stringify(crowReady),__KERRAN_RABBIT_FOCUS_ROUTE__:JSON.stringify(kFocusCertificate)}});
+const rabbitNativeRevision=livingNativeProofInputHash("rabbit");
+console.info("[rabbit] Durable native revision "+rabbitNativeRevision);
+await build({define:{__LIVING_RABBIT_NATIVE_REVISION__:JSON.stringify(rabbitNativeRevision),__RABBIT_NATIVE_ROUTES__:JSON.stringify(certificates),__CROW_NATIVE_INPUTS_AGREE__:JSON.stringify(crowReady),__KERRAN_RABBIT_FOCUS_ROUTE__:JSON.stringify(kFocusCertificate)}});

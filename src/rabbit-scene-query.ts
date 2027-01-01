@@ -45,15 +45,16 @@ export function createRabbitSceneQuery(resolve: (p: LonLat) => RabbitWarren | nu
       }
     });
   }
-  const members=()=>[...requested.keys()].flatMap(id=>cache.get(id)?.rabbits??[]);
+  const warrens=()=>[...requested.keys()].flatMap(id=>{const w=cache.get(id);return w?[w]:[];});
+  const members=()=>warrens().flatMap(w=>w.rabbits);
   return {
-    members,
+    members,warrens,
     get revision() { return version; },
     request(focus: LonLat | null) { requested = focus ? rabbitTerritoriesNear(focus) : new Map(); },
     step,
     get routesCertified(){return hasRabbitForageCertificates},
-    visibleAt(focus:LonLat,tick:number,state?:(rabbit:Rabbit)=>ReturnType<typeof rabbitForageStateAt>) {
-      return members()
+    visibleAt(focus:LonLat,tick:number,state?:(rabbit:Rabbit)=>ReturnType<typeof rabbitForageStateAt>,admit?:(rabbit:Rabbit)=>boolean) {
+      return members().filter(rabbit=>!admit||admit(rabbit))
         .map(rabbit=>state?.(rabbit)??rabbitForageStateAt(rabbit,tick))
         .map(rabbit=>({rabbit,distance:greatCircleDistance(focus,rabbit.position)}))
         .filter(result=>result.distance<=radiusM)

@@ -159,6 +159,15 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
           if(walk&&areaFor(focusArea,{origin,walk})) movement.set(member.code,{origin,walk});
         }
       }
+      // Presentation toggles must take effect even if the fantasy tick and
+      // spatial focus are unchanged. Keep the local movement cursor above,
+      // but do not re-query or react for a hidden presentation.
+      if(!enabled){
+        if(root.enabled||animals.length||focusBefore){
+          root.enabled=false;animals=[];focusBefore=null;resetVisuals();
+        }
+        return;
+      }
       const now=wanted==="hero"?performance.now():0,slot=Math.floor(now/GAZELLE_VISUAL_SAMPLE_MS);
       const visualDue=wanted==="hero"&&enabled&&animals.length>0&&slot!==visualSlot;
       const baseDue=dirty||!focusBefore||greatCircleDistance(focusBefore,focus)>=.5||tick!==fantasyTick||revision!==frame.stats.rebases||tier!==wanted;
@@ -172,7 +181,7 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
           if(!r)return base;reactions.set(member.code,r);
           return {...base,position:r.position,yaw:(180-r.bearing*180/Math.PI+360)%360,action:r.moving?"walk":"rest"};
         });
-        if(!enabled){root.enabled=false;animals=[];focusBefore=null;resetVisuals();return;}animals=nextAnimals;
+        animals=nextAnimals;
       }
       if(tier!=="hero"||!animals.length)resetVisuals();
       else if(slot!==visualSlot){

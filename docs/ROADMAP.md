@@ -536,6 +536,14 @@ First slice: native public wall name plates; street-junction directions and open
 ## STAGE S011 — Living Fauna
 
 ### SEED habitats, animals & behavior
+#### [WP-S011-001-002 - Unify SEED-driven fauna admission, movement and behavior through species profiles](https://github.com/sgoxel/The_Advisor_Game/issues/1460)
+
+Candidate: common canonical habitat spatial buckets, shared schedule windows and native land corridor/authority queue; retain existing species identity, legal ground/water/air behavior and player-local bounds. Cache durable exact native route certificates, no fixed runtime owner/coordinate allowlist. Seven-profile subset (rabbit/gazelle/dog/wolf/duck/frog/pigeon) verified locally on two SEEDs, ready for mandatory source release and public behavior checks. Missing baseline wolves were a real admission defect rather than an equal FPS workload. Parent stays open for camera-local wolf regions beyond the startup region and generic legacy eagle/crow residency; no full-world per-species simulation. [Current candidate evidence](validation/shared-fauna-1460-2027-01-01.md).
+
+- [WP-S011-001-003 - Migrate rabbit and gazelle to shared living entity profiles](https://github.com/sgoxel/The_Advisor_Game/issues/1462): two SEEDs, actual eligible habitats and native supports, invalid/blocked route negatives, identical local identity/position and visible movement; same-settings EVPC performance gate.
+- [WP-S011-001-004 - Migrate dog and wolf to shared living entity profiles](https://github.com/sgoxel/The_Advisor_Game/issues/1463): actual registered dwelling/pack authority, no foreign or absent sources, native movement and timing, equivalent local performance.
+- [WP-S011-001-005 - Migrate pigeon, duck and frog to shared living entity profiles](https://github.com/sgoxel/The_Advisor_Game/issues/1464): actual SEED water, roof and habitat support, per-profile phase/movement, no fixed eligible-owner quota; equivalent ordinary scene and frame/work counts.
+
 
 #### [WP-S010-009-005 - Add lightweight species-specific wildlife idle animation and short roaming](https://github.com/sgoxel/The_Advisor_Game/issues/1374)
 

@@ -1,3 +1,4 @@
+import {livingWindowPhase} from "./living-schedule-window.ts";
 import { localDayIndex, localSecondOfDay } from "./clock.ts";
 import type { TerrainClass } from "./climate.ts";
 import { CANONICAL_PLANET_RADIUS, canonicalCell, type CanonicalPosition, type LonLat } from "./planet.ts";
@@ -106,13 +107,13 @@ export function duckSwimCycleAt(raft:WildDuckRaft,code:string,tick:number) {
 export function wildDucksAt(raft: WildDuckRaft, fantasyTick: number): WildDuckState[] {
   if (!Number.isSafeInteger(fantasyTick) || fantasyTick < 0) throw new RangeError("Expected a non-negative Fantasy tick");
   return raft.members.map(member => {
-    const phase=duckSwimCycleAt(raft,member.code,fantasyTick);
-    const [fraction, action] = (phase < DUCK_SWIM_START_TICK ? [0, "preen"] :
-      phase < DUCK_SWIM_START_TICK + LEG_SECONDS ? [(phase - DUCK_SWIM_START_TICK) / LEG_SECONDS, "swim"] :
-      phase < DUCK_RETURN_TICK ? [1, "dabble"] :
-      phase < DUCK_RETURN_TICK + LEG_SECONDS ? [1 - (phase - DUCK_RETURN_TICK) / LEG_SECONDS, "swim"] : [0, "preen"]) as [number, WildDuckState["action"]];
+    const phase=duckSwimCycleAt(raft,member.code,fantasyTick),
+      window=livingWindowPhase(phase-DUCK_SWIM_START_TICK,LEG_SECONDS,DUCK_DABBLE_TICKS);
+    const [fraction, action] = (window==="outbound" ? [(phase - DUCK_SWIM_START_TICK) / LEG_SECONDS, "swim"] :
+      window==="dwell" ? [1, "dabble"] :
+      window==="returning" ? [1 - (phase - DUCK_RETURN_TICK) / LEG_SECONDS, "swim"] : [0, "preen"]) as [number, WildDuckState["action"]];
     const point = duckOffset(member.bankward, raft.inwardBearing, raft.firstWetOffsetM + fraction * SWIM_LEG_M);
-    const bearing = raft.inwardBearing + (phase >= DUCK_RETURN_TICK && phase < DUCK_RETURN_TICK + LEG_SECONDS ? Math.PI : 0);
+    const bearing = raft.inwardBearing + (window==="returning" ? Math.PI : 0);
     return { code: member.code, action, bearing, position: { ...point, elevation: raft.waterElevation } };
   });
 }

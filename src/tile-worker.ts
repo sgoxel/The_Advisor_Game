@@ -1,4 +1,5 @@
 import type {WolfAuthorityJob} from "./wolf-authority-job.ts";
+import type {RabbitAuthorityJob} from "./rabbit-native-authority-job.ts";
 import type { TileJob } from "./streaming-coverage.ts";
 import type { ResidentQueryJob } from "./resident-query.ts";
 
@@ -16,13 +17,18 @@ function prepareWorkerFoundation(){
   return foundationReady ??= import("./world-worker-foundation.ts").then(module=>module.prepareWorldWorkerFoundation());
 }
 
-self.onmessage = async (event: MessageEvent<TileJob | ResidentQueryJob | WolfAuthorityJob>) => {
+self.onmessage = async (event: MessageEvent<TileJob | ResidentQueryJob | WolfAuthorityJob | RabbitAuthorityJob>) => {
   if(event.data.kind==="wolf-authority"){
     const task=event.data,started=performance.now();
     try{
       await prepareWorkerFoundation();
-      const {runWolfAuthority}=await import("./wolf-authority-worker-logic.ts");
-      self.postMessage(runWolfAuthority(task));
+      if(task.phase==="rabbit-nominate"||task.phase==="rabbit-certify"){
+        const {runRabbitAuthority}=await import("./rabbit-native-authority-worker.ts");
+        self.postMessage(await runRabbitAuthority(task));
+      }else{
+        const {runWolfAuthority}=await import("./wolf-authority-worker-logic.ts");
+        self.postMessage(runWolfAuthority(task));
+      }
     }catch(error){
       self.postMessage({kind:"wolf-authority",ticket:task.ticket,seed:"",result:null,workerMs:performance.now()-started,error:String(error)});
     }

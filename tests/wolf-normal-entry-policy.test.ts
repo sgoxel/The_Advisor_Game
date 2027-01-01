@@ -26,7 +26,11 @@ test("native wolf admission never outranks an outstanding mandatory terrain or r
   assert.match(loop,/activeKeys\.length===wanted\.length&&wanted\.every\(t=>enabledFine\.has\(t\.key\)\)/);
   assert.match(loop,/inspectionFocusKeys\.every\(k=>\{const t=tileCache\.get\(k\);return t\?\.entity\.enabled&&inspectionDetail\?\.get\(k,t\.serial\)/);
   assert.match(loop,/residentQueries\.readyFor\(residentRequest\.key,residentRequest\.tick\)/);
-  assert.match(loop,/wolfSpareViewAllowed\(mode\.inspect,settledFps,residentReady\)/);
+  assert.match(loop,/const settledHeroMap=Boolean\(pendingWolf&&mode\.actors&&!inspection&&!inspectionPending&&!inspectionArmed&&/);
+  assert.match(loop,/!startupInspectionPending&&!touchInspectionRequested&&!vrPreparationRequested&&!vrInspection\?\.busy/);
+  assert.match(loop,/!document\.hidden&&!deepSurfacePaused&&!panelOpen&&projectionTransition<=\.001&&/);
+  assert.match(loop,/const residentRequest=\(settledFps\|\|settledHeroMap\)&&mode\.inspect\?/);
+  assert.match(loop,/wolfSpareViewAllowed\(mode\.inspect,settledFps\|\|settledHeroMap,residentReady\)/);
   assert.match(loop,/!wolfTaken&&!mode\.inspect&&measuredStreamingFps>=30\)prefetchNext\(root\)/);
   assert.match(main,/combinedResourcePressureBytes\(\)\+NATURAL_WORKER_SCRATCH_RESERVE_BYTES\+game\.copyLimit\+WOLF_READY_NATIVE_LIMIT>\s*streamingBudget\.cacheTrimStartBytes\*\.85/);
   assert.match(main,/if\(now-wolfIdleSince<900\)return false/);

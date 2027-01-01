@@ -781,6 +781,47 @@ for (const place of places)
     buckets.set(key, bucket);
   }
 
+// Reuse the existing source buckets for canonical spherical-radius queries.
+// Preserve canonical places order (including original short-circuit order).
+// Only derived bucket neighbourhoods are cached, never settlement radii.
+const canonicalPlaceOrdinals=new Map(places.map((p,i)=>[p.id,i]));
+const canonicalRadiusFallback=places.filter(p=>{
+  const q=lonLatToSource(p.canonicalPosition.lon,p.canonicalPosition.lat);
+  return !Number.isFinite(p.x)||!Number.isFinite(p.z)||Math.abs(wrapSourceX(p.x-q.x))>1e-7||Math.abs(p.z-q.z)>1e-7;
+});
+const canonicalRadiusNeighbourhoods=new Map<string,readonly Place[]>();
+const CANONICAL_RADIUS_NEIGHBOURHOODS=96;
+/** Conservative superset from existing buckets, then exact canonical metric.
+ * A shortest path of length <=R stays inside the spherical cap. Latitude
+ * never exceeds |phi|+R/planetRadius; its east-west path scale is at least
+ * cos(worstLatitude) times the equatorial scale. Expand, never round inward.
+ * A cap touching a pole uses all canonical longitude buckets only in its
+ * bounded latitude band. No settlement radius calculation or population scan.
+ */
+export function canonicalPlaceCandidates(point:LonLat,radiusM:number):readonly Place[]{
+  if(!Number.isFinite(radiusM)||radiusM<0||!Number.isFinite(point.lon)||!Number.isFinite(point.lat))return [];
+  const q=lonLatToSource(point.lon,point.lat),theta=Math.min(Math.PI,(radiusM+.001)/CANONICAL_PLANET_RADIUS),
+    phi=Math.abs(Math.max(-Math.PI/2,Math.min(Math.PI/2,point.lat))),worst=phi+theta,
+    halfWidth=SOURCE_PRESENTATION_WIDTH/2,halfHeight=SOURCE_PRESENTATION_WIDTH/4,
+    dz=(radiusM+.001)/CANONICAL_METRES_PER_SOURCE_UNIT+1e-7,
+    dx=worst>=Math.PI/2?halfWidth:Math.min(halfWidth,dz/Math.cos(worst)),
+    minZ=Math.floor(Math.max(-halfHeight,q.z-dz)/2048),maxZ=Math.floor(Math.min(halfHeight,q.z+dz)/2048),
+    minX=dx>=halfWidth?Math.floor(-halfWidth/2048):Math.floor((q.x-dx)/2048),
+    maxX=dx>=halfWidth?Math.ceil(halfWidth/2048)-1:Math.floor((q.x+dx)/2048),key=`${minX}/${maxX}/${minZ}/${maxZ}`;
+  let result=canonicalRadiusNeighbourhoods.get(key);
+  if(result){canonicalRadiusNeighbourhoods.delete(key);canonicalRadiusNeighbourhoods.set(key,result);return result;}
+  const found=new Map<string,Place>();
+  for(let z=minZ;z<=maxZ;z++)for(let x=minX;x<=maxX;x++)for(const p of buckets.get(`${x}/${z}`)??[])found.set(p.id,p);
+  for(const p of canonicalRadiusFallback)found.set(p.id,p);
+  result=Object.freeze([...found.values()].sort((a,b)=>canonicalPlaceOrdinals.get(a.id)!-canonicalPlaceOrdinals.get(b.id)!));
+  canonicalRadiusNeighbourhoods.set(key,result);
+  while(canonicalRadiusNeighbourhoods.size>CANONICAL_RADIUS_NEIGHBOURHOODS)canonicalRadiusNeighbourhoods.delete(canonicalRadiusNeighbourhoods.keys().next().value!);
+  return result;
+}
+export function someCanonicalPlaceWithin(point:LonLat,radiusM:number,accept:(place:Place,distanceM:number)=>boolean):boolean{
+  return canonicalPlaceCandidates(point,radiusM).some(place=>{const distance=greatCircleDistance(point,place.canonicalPosition);return distance<=radiusM&&accept(place,distance);});
+}
+
 const neighbourhoods = new Map<string, readonly Place[]>();
 export function nearbyPlaces(x: number, z: number): readonly Place[] {
   const bx = Math.floor(x / 2048),
