@@ -381,9 +381,12 @@ SETTLED_JS = """() => {
   };
   const loading = document.getElementById('loading');
   if (!world || (loading && !loading.hidden && getComputedStyle(loading).opacity !== '0')) return false;
-  return world.state.ready && world.state.settled;
+  // Use the same authoritative snapshot already read above. A full state
+  // getter traverses scene and resource diagnostics; repeatedly requesting it
+  // in one polling callback adds work without observing another frame.
+  return state.ready && state.settled;
 }"""
-READY_JS = SETTLED_JS.replace("world.state.ready && world.state.settled", "world.state.ready")
+READY_JS = SETTLED_JS.replace("state.ready && state.settled", "state.ready")
 TWO_FRAMES_JS = "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))"
 # An owned-home PNG is admissible only after both the authoritative state
 # and the *painted* tile-status element remain settled over two genuine
