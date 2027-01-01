@@ -1,3 +1,5 @@
+import {untouchedRoutineDecision,currentUntouchedWalkReach} from "./resident-untouched-routine.ts";
+import type {ResidentProvenance} from "./resident-provenance-packet.ts";
 import { setText } from "./idle-write-guard.ts";
 import { isHeroScale } from "./handoff.ts";
 import { compareText } from "./compare-text.ts";
@@ -2337,7 +2339,11 @@ function localScheduleWithoutArrival(result: ScheduledResidentState): ScheduledR
   const h=result.homeIndoorTiming;
   return h ? {...result,homeIndoorTiming:{dayStartTick:h.dayStartTick,...(h.departureTick!==undefined?{departureTick:h.departureTick}:{})}} : result;
 }
-function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, phases?: ResidentEvaluationPhases, inspectLeg = false, scheduledStationary = false, preparedContext?:ReturnType<typeof residentRoutineContext>): ScheduledResidentState {
+// Only the scoped evaluator below can construct this internal policy token.
+const VERIFIED_UNTOUCHED=Symbol("verified-untouched");
+type VerifiedUntouchedPolicy={token:typeof VERIFIED_UNTOUCHED;closure?:StreetClosureFilter};
+function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, phases?: ResidentEvaluationPhases, inspectLeg = false, scheduledStationary = false, preparedContext?:ReturnType<typeof residentRoutineContext>,policy?:VerifiedUntouchedPolicy): ScheduledResidentState {
+  const verifiedUntouched=policy?.token===VERIFIED_UNTOUCHED;
   // Current intent is independent of physical arrival. The final activity of
   // one day can continue into the next at the same anchor (e.g., night watch).
   const { second, plan, activity, index, indoorsAtDestination, timing, mood } = preparedContext ?? residentRoutineContext(place, foundation, tick);
@@ -2345,19 +2351,41 @@ function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, 
   // stationary resident. Replaying today's historic routes for this query is
   // neither required nor evidence of a witnessed journey. Explicit native
   // arrival/leg inspection and carried/journal state use the separate path.
-  const memoKey=foundation.code, prior=scheduledStationary&&!inspectLeg?settledScheduleMemo.get(memoKey):undefined;
+  const memoKey=foundation.code, prior=!verifiedUntouched&&scheduledStationary&&!inspectLeg?settledScheduleMemo.get(memoKey):undefined;
   if(prior&&prior.plan===plan&&prior.index===index&&tick>=prior.since)
     return localScheduleWithoutArrival({...prior.result,mood,...timing});
-  if (scheduledStationary && !inspectLeg && activity.kind !== "commute" &&
-      !routineHasAnchorChange(plan.slice(0,index+1))) {
+  // Verified policy may place current non-walking intent directly even after
+  // earlier anchor changes. Never reuse a legacy hypothetical-overdue memo.
+  const sameAnchorCommute=verifiedUntouched&&activity.kind==="commute"&&(index===0||plan[index-1].anchor===activity.anchor);
+  if (!inspectLeg && (sameAnchorCommute || activity.kind!=="commute"&&
+      (verifiedUntouched||scheduledStationary&&!routineHasAnchorChange(plan.slice(0,index+1))))) {
     const indoors=indoorsAtDestination(index),
       offset=standingSpot(place,foundation,activity.anchor,anchorOffset(place,foundation,activity.anchor),!activity.indoors);
     const nextAway=indoors&&activity.anchor==="home"?plan.slice(index+1).find(step=>step.anchor!=="home"):undefined;
     const homeIndoorTiming=indoors&&activity.anchor==="home"?{dayStartTick:tick-second,
       ...(nextAway?{departureTick:tick-second+nextAway.start}:{})}:undefined;
-    return {task:activity.anchor==="work"&&activity.kind==="work"&&(foundation.workOffset as ActivitySite).label?workTask(foundation):activity.task,
-      route:anchorRoute(place,foundation,activity.anchor),offset,activity:activity.kind,indoors,mood,...timing,
+    return {task:sameAnchorCommute?(indoors?"At home":`Waiting at ${activity.anchor}`):activity.anchor==="work"&&activity.kind==="work"&&(foundation.workOffset as ActivitySite).label?workTask(foundation):activity.task,
+      route:anchorRoute(place,foundation,activity.anchor),offset,activity:sameAnchorCommute?"rest":activity.kind,indoors,mood,...timing,
       ...(homeIndoorTiming?{homeIndoorTiming}:{})};
+  }
+
+  // A proven untouched current commute begins at the previous authoritative
+  // scheduled anchor, not the start of today's hypothetical travel history.
+  // Caller must have already applied the physical current-leg relevance gate.
+  if(verifiedUntouched&&!inspectLeg&&activity.kind==="commute"&&index>0){
+    const previous=plan[index-1],origin=standingSpot(place,foundation,previous.anchor,anchorOffset(place,foundation,previous.anchor),!previous.indoors),
+      destination=standingSpot(place,foundation,activity.anchor,anchorOffset(place,foundation,activity.anchor),!activity.indoors),
+      path=routinePath(place,origin,destination,fieldEntry(place,foundation,previous.anchor),fieldEntry(place,foundation,activity.anchor),policy?.closure);
+    if(phases)phases.currentRouteChecks=(phases.currentRouteChecks??0)+1;
+    if(!path)return {task:`Blocked: no legal walking route to ${activity.anchor}`,route:`BLOCKED: ${anchorRoute(place,foundation,previous.anchor)} → ${anchorRoute(place,foundation,activity.anchor)}`,
+      offset:origin,activity:"rest",indoors:previous.indoors,mood,...timing};
+    const elapsed=second-activity.start,moved=timedWalkOnPath(path,elapsed);
+    if(moved.progress<1)return {task:activity.task,route:`${anchorRoute(place,foundation,previous.anchor)} → ${anchorRoute(place,foundation,activity.anchor)}`,
+      offset:moved.offset,activity:"commute",indoors:false,mood,...timing,travelProgress:moved.progress,travelDistanceM:moved.lengthM,
+      walkAhead:walkWindowOnPath(path,elapsed,TIME_SCALE)};
+    const indoors=indoorsAtDestination(index);
+    return {task:indoors?"At home":`Waiting at ${activity.anchor}`,route:anchorRoute(place,foundation,activity.anchor),
+      offset:moved.offset,activity:"rest",indoors,mood,...timing};
   }
 
   // Begin at today's deterministic first anchor without replaying yesterday's
@@ -2611,13 +2639,14 @@ export type ResidentEvaluationPhases = {
   overnightStopsMs?: number;
   overnightRoutesMs?: number;
   historicalRouteChecks?: number;
+  currentRouteChecks?: number;
   groundingMs: number;
   evaluated: number;
 };
 
 /** State is reconstructed only from immutable SEED foundation + absolute Fantasy Game Time. */
 export function residentAt(place: Place, index: number, tick: number, phases?: ResidentEvaluationPhases,
-  inspectRoutineLeg?: (leg: ResidentRoutineLeg) => void, scheduledStationary = false, preparedContext?:ReturnType<typeof residentRoutineContext>): Resident {
+  inspectRoutineLeg?: (leg: ResidentRoutineLeg) => void, scheduledStationary = false, preparedContext?:ReturnType<typeof residentRoutineContext>,policy?:VerifiedUntouchedPolicy): Resident {
   const started = phases ? performance.now() : 0;
   const seeded = residentFoundationAt(place, index),
     foundationDone = phases ? performance.now() : 0,
@@ -2629,7 +2658,7 @@ export function residentAt(place: Place, index: number, tick: number, phases?: R
     homeOffset = door ? offsetForSource(place, door.x, door.z) : seeded.homeOffset,
     foundation = door ? { ...seeded, homeOffset,
       workOffset: seeded.workOffset === seeded.homeOffset ? homeOffset : seeded.workOffset } : seeded,
-    schedule = scheduleAt(place, foundation, tick, phases, Boolean(inspectRoutineLeg), scheduledStationary, preparedContext),
+    schedule = scheduleAt(place, foundation, tick, phases, Boolean(inspectRoutineLeg), scheduledStationary, preparedContext,policy),
     scheduleDone = phases ? performance.now() : 0,
     location = legalPosition(place, schedule.offset.eastM, schedule.offset.northM),
     groundingDone = phases ? performance.now() : 0,
@@ -2670,6 +2699,47 @@ export function residentAt(place: Place, index: number, tick: number, phases?: R
  * observed historical arrival. Active commute handling remains physical here. */
 export function scheduledResidentAt(place:Place,index:number,tick:number,phases?:ResidentEvaluationPhases):Resident{
  return residentAt(place,index,tick,phases,undefined,true);
+}
+/** Bounded actual source implementation for an independently verified
+ * untouched actor. Explicitly unknown/recorded results are NOT regenerated
+ * here: caller retains original protected projection/legacy authority.
+ * No actor is fabricated when current walk is provably out of reach. */
+export function evaluateVerifiedUntouchedResident(place:Place,index:number,tick:number,provenance:ResidentProvenance,
+ player:Readonly<{x:number;z:number}>,phases?:ResidentEvaluationPhases,
+ currentClosure?:Readonly<{owner:string;state:OwnerClosures}>):
+ {kind:"resolved";resident:Resident}|{kind:"deferred"}|{kind:"protected-main"}|{kind:"legacy-authority"}{
+  if(provenance.kind==="protected")return {kind:"protected-main"};
+  if(provenance.kind!=="known-untouched")return {kind:"legacy-authority"};
+  const seeded=residentFoundationAt(place,index),context=residentRoutineContext(place,seeded,tick),
+    decision=untouchedRoutineDecision(provenance,context.plan,context.index);
+  if(decision==="legacy-authority"||decision==="protected-main")return {kind:decision};
+  let closure:StreetClosureFilter|undefined;
+  if(decision==="current-walk"){
+    const door=resolvedSettlementHomeDoorFor(place,index);
+    // No invented origin when the house has no physically resolved door.
+    if(!door)return {kind:"legacy-authority"};
+    const homeOffset=offsetForSource(place,door.x,door.z),foundation={...seeded,homeOffset,workOffset:seeded.workOffset===seeded.homeOffset?homeOffset:seeded.workOffset},
+      previous=context.plan[context.index-1],origin=anchorOffset(place,foundation,previous.anchor),
+      ground=!previous.indoors&&previous.anchor!=="home"&&!(foundation.role==="guard"&&previous.anchor==="work")
+        ?settlementAnchors(place).areas.get(coordKey(origin)):undefined,
+      reach=currentUntouchedWalkReach(context.plan,context.index,FANTASY_DAY_SECONDS,GOOD_ROAD_WALK_SPEED_MPS,TIME_SCALE);
+    // Same proven standing-slot displacement bound as current focus admission.
+    // A remote walk must not build the standing ranks merely to reject it.
+    const local=offsetForSource(place,player.x,player.z);
+    if(untouchedRoutineDecision(provenance,context.plan,context.index,{player:local,from:origin,travelReachM:reach===undefined?undefined:reach+(ground?4*ground.radiusM:0)+.01})==="deferred-walk")return {kind:"deferred"};
+    // Actual open/blocked owner authority must come from the main native
+    // closure host; a missing/corrupt snapshot is not an open-road fact.
+    if(!currentClosure||currentClosure.owner!==place.code||currentClosure.state.state==="invalid"||
+      currentClosure.state.edges.some(edge=>edge.owner!==place.code)||
+      (currentClosure.state.state==="open")!==(currentClosure.state.edges.length===0))return {kind:"legacy-authority"};
+    const filters=currentClosure.state.edges.map(edge=>nativeStreetClosureAllows(edge,p=>offsetForSource(place,p.x,p.z)));
+    if(filters.length)closure=(a,b)=>filters.every(allow=>allow(a,b));
+  }
+  // Existing door and native grounding remain mandatory; the new explicit
+  // policy is never fed into old settled schedule memo or arrival inspection.
+  if(phases){phases.historicalRouteChecks??=0;phases.currentRouteChecks??=0;}
+  const resident=residentAt(place,index,tick,phases,undefined,false,context,{token:VERIFIED_UNTOUCHED,closure});
+  return {kind:"resolved",resident};
 }
 export function summaryAt(code: string, tick: number): CountryState {
   const baseline = digest(code) % 5000;

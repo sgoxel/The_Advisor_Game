@@ -233,9 +233,10 @@ import {createLocalEncounterProvider,type EncounterProvider,type EncounterReques
 import {createCampaignPlayerInvitationAuthority,type InvitationVerifiedFrame} from "./campaign-player-invitation.ts";
 import {INVITATION_OBSERVED_MS,INVITATION_REACH_M,type InvitationObservation,type InvitationConsequence} from "./resident-invitation.ts";
 import { getProtagonistCode, restoreProtagonist, setProtagonistCode, subscribeProtagonist } from "./protagonist.ts";
-import { adviceVerdict, eveningAdviceFor, loadCharacter, saveCharacter, cachedResidentProfileEvidence } from "./character-state.ts";
+import { adviceVerdict, eveningAdviceFor, loadCharacter, saveCharacter, cachedResidentProfileEvidence,restoreResidentProfileExceptionScope,residentProfileExceptionScope,invalidateResidentProfileExceptionScope } from "./character-state.ts";
 import {captureMainResidentProvenance,mainResidentProvenanceStillCurrent,MAIN_SPARSE_READ_LIMIT} from "./resident-main-provenance.ts";
 import type {ResidentProvenanceContext} from "./resident-provenance-packet.ts";
+import {readLocalResidentExceptionScope} from "./resident-local-exception-scope.ts";
 import { dailyPlan } from "./routines.ts";
 import { resolveCampaign,readCampaign, type CampaignRecord } from "./campaign.ts";
 import { WORLD_FOUNDATION_VERSION, workerNameForSeed } from "./config.ts";
@@ -5895,6 +5896,7 @@ async function start() {
     try { return globalThis.localStorage ?? undefined; } catch { return undefined; }
   })();
   let loadedVisits: readonly unknown[] = [];
+  let legacyJourneyAbsenceVerified=false;
   /** True when every stored event arrived by migration, so rejection can discard it. */
   let journalIsLegacyImport = false;
   let journalPendingPromotion=false,journalStorageTrusted=false,journalWritable=false;
@@ -5915,6 +5917,7 @@ async function start() {
       if (journalStorageTrusted&&campaignJournal.events.length === 0) {
         try {
           const legacyRaw = journalStorage.getItem(LEGACY_SITE_VISITS_KEY);
+          legacyJourneyAbsenceVerified=legacyRaw===null;
           if (legacyRaw && legacyRaw.length <= 24_576) {
             const imported = importLegacySiteVisits(campaignJournal, JSON.parse(legacyRaw));
             if (imported.imported > 0) {
@@ -5937,7 +5940,8 @@ async function start() {
   // rejected or unreadable save never looks like a saved campaign.
   if (journalStatus.problem) showCampaignNotice(journalStatus.problem);
   let pendingSiteVisitHistory: unknown;
-  let residentJourneyProvenanceRestored=false;
+  let residentJourneyProvenanceRestored=journalWritable&&journalStorageTrusted&&journalStatus.saved&&
+    (campaignJournal.events.length>0||legacyJourneyAbsenceVerified);
   if (loadedVisits.length) {
     pendingSiteVisitHistory = {
       version: 1, seed: WORLD_SEED, foundation: WORLD_FOUNDATION_VERSION, visits: loadedVisits,
@@ -6691,6 +6695,7 @@ async function start() {
    * for each preview/progress/final acceptance, never the echoed old packet.
    * Main source revalidation is bounded local positive evidence, not a new
    * persistent or frame-loop subsystem. */
+  let profileScopeAttempted=false;
   const readMainResidentProvenance=(job:ResidentQueryJob,context:ResidentProvenanceContext)=>{
     const campaign=campaignIdentity;
     if(!campaign||campaign.id!==context.campaignId||campaign.seed!==WORLD_SEED||context.seed!==WORLD_SEED||
@@ -6706,15 +6711,28 @@ async function start() {
     if(!country)return null;
     const owners=simulation.residentProvenanceOwners(job.x,job.z,job.radius,country.code);
     if(!owners||owners.length!==context.owners.length||owners.some((owner,index)=>owner!==context.owners[index]))return null;
-    const scope=new Set(owners),profiles=cachedResidentProfileEvidence(campaign.id+"/",scope,MAIN_SPARSE_READ_LIMIT),
-      actual=simulation.residentSparseMovementEvidence(scope,MAIN_SPARSE_READ_LIMIT);
+    const scope=new Set(owners),profileScope=campaign.id+"/";
+    if(!profileScopeAttempted){
+      profileScopeAttempted=true;
+      restoreResidentProfileExceptionScope(profileScope,MAIN_SPARSE_READ_LIMIT);
+      // A concurrent change invalidates the existing snapshot, not a repeated
+      // full key scan on every query. New page/campaign restore may reopen it.
+      addEventListener("storage",event=>{if(event.key===null||event.key?.startsWith("advisor.character.v1."+profileScope))invalidateResidentProfileExceptionScope();});
+    }
+    const profileEvidence=residentProfileExceptionScope(profileScope,scope,MAIN_SPARSE_READ_LIMIT),
+      profiles=profileEvidence?.profiles??cachedResidentProfileEvidence(profileScope,scope,MAIN_SPARSE_READ_LIMIT),
+      actual=simulation.residentSparseMovementEvidence(scope,MAIN_SPARSE_READ_LIMIT),
+      local=readLocalResidentExceptionScope(journalStorage,campaign,WORLD_FOUNDATION_VERSION,owners,focusPreviewReady&&Boolean(writeFocusSave));
     if(!profiles||!actual)return null;
-    // Existing journal trust+write gate is true only after validated restore;
-    // malformed legacy blobs can still be missing, so require actual
-    // successful durable save state and no migration awaiting promotion.
+    // A valid empty sparse store means no accepted exception. Corrupt,
+    // unavailable or unrestored legacy changes remain conservative local cases.
     const journeysRestored=journalCampaign===campaign&&journalWritable&&journalStorageTrusted&&journalStatus.saved&&
       residentJourneyProvenanceRestored;
-    return {profiles,...actual,journeysRestored};
+    const profileComplete=new Set(profileEvidence?.completeOwners??[]);
+    return {profiles,...actual,journeysRestored,completeOwners:owners.map(owner=>{
+      const row=local?.find(value=>value.owner===owner);
+      return {owner,profiles:profileComplete.has(owner),movement:row?.movement??false,closures:row?.closures??false,closureWitness:row?.closureWitness};
+    })};
   };
   const stagedMainResidentProvenance={
     capture:(job:ResidentQueryJob,context:ResidentProvenanceContext)=>captureMainResidentProvenance(context,readMainResidentProvenance(job,context)),

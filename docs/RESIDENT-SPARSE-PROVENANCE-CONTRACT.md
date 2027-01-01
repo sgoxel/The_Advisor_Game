@@ -136,3 +136,95 @@ check on EVPC and actual root diagnostic verifying source reads and
 restore/event lifecycle; then stage actual source completeness before
 any worker policy activation. This candidate intentionally leaves
 cold-reload and non-persisted observations unknown.
+
+## Owner correction: sparse exception absence is normal (#1478 next source)
+
+This supersedes the earlier conservative all-absence-unknown rule. The game
+does not reconstruct unobserved lives. Actual character changes and accepted
+movement/road/journey records are **exceptions** to the current SEED schedule.
+When the existing scoped exception stores load validly, an ordinary missing
+record is known untouched. No evidence of every previous home/market visit,
+global actor registry, new persistence layer, or proof of historical events
+that never materialized is required.
+
+- One bounded scan of existing browser **keys** restores the current
+  campaign's sparse saved profile exceptions into its existing state cache;
+  it does not enumerate or generate NPCs. Existing session writes continue
+  to update that cache. Foreign/corrupt records mark the affected owner
+  incomplete (unreadable overall scope refuses); a cross-tab profile change
+  invalidates the snapshot, not a recurrent storage scan. A later valid
+  page/campaign restore reopens it. Only matching owner positive rows reach
+  the worker.
+- `readLocalResidentExceptionScope` reads the existing single focus key,
+  existing pending road/focus transaction key, and exact local owner
+  closure keys. Valid absent focus/road keys are normal defaults. A valid
+  old checkpoint with un-restored walks marks only those owners uncertain;
+  ordinary other owners still use current schedule. Corrupt focus or
+  pending recovery refuses the scope. A corrupt road record is isolated to
+  its owner. Current closure envelope checksum is included in the private
+  acceptance witness, not transmitted geometry.
+- A trusted empty journal with no legacy site-visit blob, or a trusted
+  actual replay, provides journey completeness. A corrupt/unreadable
+  legacy blob, failed replay or pending promotion does not.
+- `LazySimulation` sparse actual carried/held/blocked states, accepted
+  journeys and current settled proofs are still protected. Incomplete
+  source does not delete a known positive old record.
+
+`evaluateVerifiedUntouchedResident` is the narrow actual source evaluator.
+The old `scheduleAt` direct-anchor path had erroneously required no anchor
+change earlier that day. Under the new internal verified-policy token,
+current noncommute (including genuine home/work/watch) goes directly to
+its current scheduled standing anchor, existing resolved native door and
+legal ground, independent of earlier trips; no synthetic arrival receipt.
+The old legacy settled memo is not consulted or populated by this branch.
+The ordinary existing code path and historical-leg inspection are unchanged.
+
+For an actual current commute, use only previous/current scheduled anchor.
+An identical repeated homeward anchor has no walk. The relevant physical
+1000m envelope uses only the current scheduled leg window, existing
+walk speed, standing-slot displacement bound, and interpolation window;
+remote candidates defer without building standing ranks or route work.
+A relevant current leg uses exactly one existing `routinePath` operation
+(with its existing closure detour behavior, if needed); it must receive
+an actual native open/blocked owner closure snapshot, never infer open
+because no worker data. Missing/invalid native closure authority refuses
+that candidate path. Native ground, doors, actual route geometry and
+current time interpolation remain. No prior morning leg replay and no
+new per-species or per-actor framework.
+
+### Finite next activation gate (no indefinite dormant iteration)
+1. Typecheck/build the isolated candidate on EVPC. Bind the host adapter
+   at resident batch dispatch with independently derived current owner
+   scope, campaign epoch/revision; worker validates exactly same context.
+   At each incoming preview/progress/final response revalidate actual
+   authority snapshot. Use the existing native closure owner identity
+   and its exact edge IDs to independently resolve current owner closure
+   geometry on demand for a relevant walk (the existing
+   `historicalOwnerClosures` resolver); no geometry demand for stationary
+   or proven far walking actors. Do not change legacy outside this verified
+   local scope and do not add a second worker queue.
+2. Connect the local evaluator to existing candidate visit/return logic.
+   Deferred far walks contribute no pose/actor, no synthetic membership;
+   protected identities retain their existing main projection even if
+   absent from the worker's nominal scan. Direct stationary residents may
+   legitimately differ from old hypothetical overdue results. Actual
+   carried/blocked/delayed/accepted-journal actor history must not change.
+3. Actual EVPC A/K at 03:00,09:00,15:00,21:00 and close current commute:
+   local scheduled home/work/watch exists at lawful position; stationary
+   historicalRouteChecks=0, currentRouteChecks=0; relevant walk has
+   currentRouteChecks=1 and historicalRouteChecks=0; proven remote walk
+   zero route checks and no fake position. Existing late/held/blocked
+   closure event and reopening must preserve exact old recorded state,
+   accepted profile/advice/visits remain, no duplicate actor or hidden
+   indoor/outdoor duplicate. Verify actual native owner closure and
+   actor-specific event dependency retention. Compare first/second
+   query/cache reuse and frame cadence, not first-load time alone.
+4. If those pass, publish through normal live gates. No scope-wide
+   completeness or historical-simulation expansion is an acceptance
+   criterion; conservative fallback is only corrupt/unavailable/migration
+   cases and real existing exceptions.
+
+17/17 focused CPU source-light tests passed (5 new, 12 prior); no actual
+native/world/browser performance test run on Cloud. Current commit does
+not activate worker dispatch; the remaining gate is explicit integration
+and native reproduction, not additional conceptual architecture.

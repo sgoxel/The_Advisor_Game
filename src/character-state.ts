@@ -338,6 +338,7 @@ let scopeResolver: (() => string | undefined) | undefined;
 export function setCharacterScopeResolver(resolver: (() => string | undefined) | undefined): void {
   scopeResolver = resolver;
   stateCache.clear();
+  invalidateResidentProfileExceptionScope();
   resetAdviceChanges();
 }
 
@@ -406,6 +407,7 @@ export function characterStore(): CharacterStore {
 export function setCharacterStore(store: CharacterStore | undefined): void {
   activeStore = store;
   stateCache.clear();
+  invalidateResidentProfileExceptionScope();
   resetAdviceChanges();
 }
 
@@ -463,6 +465,46 @@ export function trustShortfall(state: CharacterState): number {
  * It is populated on read/write and never bypasses validation on load.
  */
 const stateCache = new Map<string, CharacterState>();
+let provenanceScope:string|undefined,provenanceIncompleteOwners=new Set<string>();
+/** Refresh sparse existing profile-key registry only once after campaign restore
+ * or actual cross-tab change. No NPC population lookup or generated records.
+ * Cache is the existing game cache, not a second persistence layer. */
+export function restoreResidentProfileExceptionScope(scope:string,limit:number):boolean{
+  provenanceScope=undefined;provenanceIncompleteOwners.clear();
+  if(!scope||characterScope()!==scope||!Number.isSafeInteger(limit)||limit<0)return false;
+  try{
+    const storage=globalThis.localStorage;
+    if(!storage||storage.length>limit)return false;
+    const prefix=CHARACTER_STATE_STORAGE_PREFIX+scope,keys:string[]=[],count=storage.length;
+    // One bounded scan of EXISTING browser keys, never generated NPCs.
+    for(let i=0;i<count;i++){const key=storage.key(i);if(key===null)return false;if(key.startsWith(prefix))keys.push(key);}
+    if(keys.length>limit||storage.length!==count)return false;
+    const staged:CharacterState[]=[];
+    for(const key of keys){
+      const code=key.slice(prefix.length),owner=code.slice(0,code.lastIndexOf("/RESIDENT/")),raw=storage.getItem(key);
+      if(!isResidentCode(code)||!owner)return false;
+      let value:unknown;try{value=raw&&raw.length<=32768?JSON.parse(raw):undefined;}catch{}
+      if(!validateCharacterState(value,code)){provenanceIncompleteOwners.add(owner);continue;}
+      staged.push(value as CharacterState);
+    }
+    if(storage.length!==count)return false;
+    // Do not replace newer session state with the stored older record.
+    for(const value of staged)if(!stateCache.has(value.code))stateCache.set(value.code,value);
+    provenanceScope=scope;return true;
+  }catch{return false;}
+}
+export function invalidateResidentProfileExceptionScope(){provenanceScope=undefined;provenanceIncompleteOwners.clear();}
+export function residentProfileExceptionScope(scope:string,owners:ReadonlySet<string>,limit:number){
+  if(provenanceScope!==scope||characterScope()!==scope||stateCache.size>limit)return null;
+  const rows:{code:string;advice?:EveningDestination}[]=[];
+  for(const [code,state] of stateCache){
+    const owner=code.slice(0,code.lastIndexOf("/RESIDENT/"));
+    if(!owners.has(owner))continue;
+    if(!validateCharacterState(state,code))return null;
+    rows.push({code,...(state.evening?{advice:state.evening.destination}:{})});
+  }
+  return {profiles:rows,completeOwners:[...owners].filter(owner=>!provenanceIncompleteOwners.has(owner))};
+}
 // Session-only invalidation records; no NPC action history is persisted here.
 // A stale consumer falls back to rebuilding only the area it actually queries.
 let adviceRevision = 0, adviceResetRevision = 0;
