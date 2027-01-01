@@ -48,3 +48,21 @@ export function evaluateUntouchedRoutine<T>(decision:UntouchedRoutineDecision,ha
   case "deferred-walk":return {kind:"deferred"};
  }
 }
+
+
+/** A verified protected record with a live movement cursor belongs to MAIN,
+ * not the worker's analytic routine. Profile-only/accepted-journey records
+ * retain separate compatibility paths pending their own current authority. */
+export function workerDefersToCarriedResident(provenance:ResidentProvenance):boolean{
+ return provenance.kind==="protected"&&!provenance.record.acceptedJourney&&
+   (provenance.record.movement==="carried"||provenance.record.movement==="held"||provenance.record.movement==="blocked");
+}
+
+/** A current-schedule admission can merge only into an actually reached,
+ * independently grounded, NON-walking current appointment. A carried actor
+ * may finish its actual leg before the nominal commute ends: retain its
+ * authoritative cursor until the next settled appointment. Legacy checkpoint
+ * convergence remains explicitly separate, not an inferred current proof. */
+export function mayMergeCarriedCurrentSchedule(currentSchedule:boolean|undefined,activityKind:string):boolean{
+ return currentSchedule===true&&activityKind!=="commute";
+}

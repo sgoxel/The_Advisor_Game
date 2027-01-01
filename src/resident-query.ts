@@ -709,6 +709,21 @@ export function activeResidentWorkers(batches: Iterable<{ count: number; complet
   return occupied;
 }
 
+/** A worker may fill unused outdoor-query slots with indoor or unresolved
+ * inspector facts. If an actual carried resident is then added by main, that
+ * filler cannot take priority over already admitted grounded outdoor facts.
+ * Keep the existing exact quota, carry priority and surviving relative order.
+ * Inspection-only views retain their original ordered limit. */
+export function trimCarriedResidentProjection<T extends {grounded:boolean;indoors:boolean}>(
+ rows:readonly T[],limit:number,actors:boolean,
+):T[]{
+  if(!actors||rows.length<=limit)return rows.slice(0,limit);
+  const drop=new Set<number>(),excess=rows.length-limit;
+  for(let i=rows.length-1;i>=0&&drop.size<excess;i--)
+    if(!rows[i].grounded||rows[i].indoors)drop.add(i);
+  return rows.filter((_,i)=>!drop.has(i)).slice(0,limit);
+}
+
 /** Reconstruct the same stable first-N query order regardless of worker completion order. */
 export function mergeResidentQueries(results: ResidentQueryResult[], limit: number, rank: (resident: Resident) => number): ResidentQueryResult {
   const residents = results.flatMap(result => result.residents).sort((a, b) =>
