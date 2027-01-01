@@ -498,6 +498,8 @@ Reopened daylight regression: actual Kerran Valebrook House room 2 at 07:45 face
 
 #### [WP-S010-005-067 — Synchronize occupied night windows with real interior illumination](https://github.com/sgoxel/The_Advisor_Game/issues/1376)
 
+Dusk correction: the real occupied Pineley House (ALDERWICK, 19:47) exposed a facade/interior period mismatch. Use one existing twilight presentation threshold for interior lamps, circulation fixtures and the facade's circuit gate without changing canonical 22:00–05:00 night, resident schedules, ambient exposure or switch authorization. Use the saved circuit intent even before its fixture streams in; preserve the occupied ungenerated fallback and fail dark on unknown occupancy. Keep #1376 open for exact individual aperture-to-room switch correspondence on all supported floors. See [dusk verification](validation/residence-twilight-1376-2027-01-01.md).
+
 #### [WP-S010-005-068 — Avoid redundant cold resident route reconstruction for window lighting](https://github.com/sgoxel/The_Advisor_Game/issues/1392)
 
 Proven-negative current residence occupancy skips redundant route reconstruction; possible occupancy and actual journey/focus authority keep full projection. Verify native occupancy parity across activity boundaries and the unchanged ordinary FullHD portrait readiness gate, with EVPC CPU sampling against the recorded live baseline. Preserve day/twilight, window spill and room circuits; public verification remains required.

@@ -26,6 +26,13 @@ export function isNightSecond(localSecondOfDay: number): boolean {
   return second >= NIGHT_START_SECOND || second < NIGHT_END_SECOND;
 }
 
+/** The facade and its occupied interior use the same dusk/dawn presentation
+ * period. The canonical night remains unchanged for simulation/schedules. */
+export const GLOW_VISIBILITY_EPSILON = 1e-4;
+export function residenceLightingPeriod(localSecond: number, eveningWeight: number): boolean {
+  return isNightSecond(localSecond) || (Number.isFinite(eveningWeight) && eveningWeight > GLOW_VISIBILITY_EPSILON);
+}
+
 /** The subset of a rendered building the light decision needs. */
 export type LitBuilding = {
   readonly code: string;
@@ -153,7 +160,7 @@ export function mergeGlowGeometry(parts: readonly Geometry[]): Geometry | undefi
 
 /** Merged facade spill is house-wide. An ungenerated neighbour keeps its
  * occupied fallback; only the exact generated home follows its real circuits. */
-export function occupiedWindowCircuitGate(lit:ReadonlySet<string>,generatedHome:string|undefined,enabled:boolean|null,night:boolean):ReadonlySet<string>{
- if(!night||!generatedHome||enabled!==false||!lit.has(generatedHome))return lit;
+export function occupiedWindowCircuitGate(lit:ReadonlySet<string>,generatedHome:string|undefined,enabled:boolean|null,lightingPeriod:boolean):ReadonlySet<string>{
+ if(!lightingPeriod||!generatedHome||enabled!==false||!lit.has(generatedHome))return lit;
  const safe=new Set(lit);safe.delete(generatedHome);return safe;
 }
