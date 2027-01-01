@@ -107,7 +107,7 @@ export function residentViewSearchWindow(
   return { ...next, x, z, radius,
     key: `${next.placeCode}|${x}|${z}|${radius}|${next.limit}|${next.actors}${viewport ? `|${viewport.x}|${viewport.z}|${viewport.halfWidth}|${viewport.halfDepth}|${viewport.yaw}${viewport.perspectiveFovRad===undefined?"":`|fps|${viewport.perspectiveFovRad}`}` : ""}` };
 }
-export type ResidentQueryJob = ResidentQuery & { kind: "residents"; id: number; shard?: { index: number; count: number }; mainSentEpochMs?: number; routeProbes?: boolean };
+export type ResidentQueryJob = ResidentQuery & { kind: "residents"; id: number; shard?: { index: number; count: number }; mainSentEpochMs?: number; routeProbes?: boolean; authority?:import("./resident-main-provenance.ts").ResidentWorkerAuthority };
 export type ResidentQueryResult = { residents: Resident[]; query: QueryStats };
 /** The initially coherent world may supply resident facts during later zoom
  * refinement; optional current-view detail must not indefinitely starve a
@@ -626,6 +626,22 @@ export class ResidentQueryQueue {
     } };
     return true;
   }
+  /** Drop only the stale affected local view/job; unrelated flights remain.
+   * A prior settled snapshot may have had partial facts appended, so never
+   * leave this same view's potentially changed authority marked complete. */
+  invalidateAuthority(id:number){
+    const flight=this.flights.get(id);if(!flight)return false;
+    if(this.snapshot?.key===flight.key)this.snapshot=undefined;
+    return true; // keep flight until workers finish; never duplicate same view
+  }
+  rejectAuthority(id:number){
+    if(!this.invalidateAuthority(id))return false;
+    this.flights.delete(id);return true;
+  }
+  /** Ordinary obsolete camera/tick response: no authority mutation and no
+   * unrelated retained-snapshot invalidation. */
+  discard(id:number){return this.flights.delete(id);}
+
   complete(id: number, result: ResidentQueryResult, currentTick = this.desired?.tick) {
     const finished = this.flights.get(id);
     if (!finished) return false;

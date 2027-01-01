@@ -26,15 +26,16 @@ export function readLocalResidentExceptionScope(storage:Pick<Storage,"getItem">|
     seen.add(code);if(!focusRestored)unrestored.add(code.slice(0,code.lastIndexOf("/RESIDENT/")));
    }
   }
-  const rows:{owner:string;movement:boolean;closures:boolean;closureWitness:string}[]=[];
+  const rows:{owner:string;movement:boolean;closures:boolean;closureWitness:string;closureEntities?:readonly string[]}[]=[];
   for(const owner of owners){
    const key=roadClosureOwnerStorageKey(campaign.id,campaign.seed,owner);
    if(!key)return null;
    const raw=storage.getItem(key),valid=validRoadClosureOwnerStorageValue(campaign.id,campaign.seed,owner,raw);
    // Exact validated envelope checksum (not route geometry) distinguishes a
    // changed owner delta in the main-only acceptance witness.
-   const witness=raw===null?"open":valid?JSON.parse(raw).checksum:"invalid";
-   rows.push({owner,movement:!unrestored.has(owner),closures:valid&&!unrestored.has(owner),closureWitness:witness});
+   const decoded=raw!==null&&valid?JSON.parse(raw):undefined,witness=raw===null?"open":valid?decoded.checksum:"invalid";
+   rows.push({owner,movement:!unrestored.has(owner),closures:valid&&!unrestored.has(owner),closureWitness:witness,
+     ...(valid&&!unrestored.has(owner)?{closureEntities:decoded?decoded.value.edges.map((suffix:string)=>owner+suffix):[]}: {})});
   }
   return rows;
  }catch{return null;}

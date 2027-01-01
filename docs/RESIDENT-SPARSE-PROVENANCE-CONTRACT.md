@@ -228,3 +228,75 @@ new per-species or per-actor framework.
 native/world/browser performance test run on Cloud. Current commit does
 not activate worker dispatch; the remaining gate is explicit integration
 and native reproduction, not additional conceptual architecture.
+
+## Actual production wiring candidate
+
+The preceding activation step is now wired in the isolated source branch.
+Current game runtime dispatches the existing `ResidentQueryJob` shards with
+a validated local sparse authority packet when the actual local stores are
+readable. There is no URL feature flag, second worker, new persistent
+registry, global resident scan or readiness timeout. Workers independently
+derive their local owner scope from their actual SEED/country/job, validate
+exact job/shard/seed/foundation and authority binding, and receive only
+the existing exact closure edge identities for those owners. One native
+`historicalOwnerClosures` resolution per owner per job is lazy, triggered
+only by current physically relevant walking. Actual valid open rows have an
+explicit empty edge list; missing/invalid authority falls back conservatively.
+
+All existing focusedResidents candidate paths (priority guard/standing,
+cold prefix, indexed early and ordinary candidate) use the same evaluator.
+Deferred walkers return no actor and do not replay historical route; old
+protected/unknown records use the old path. Protected advice is passed to
+the existing routine context. Main existing carried/accepted-journey
+projection remains authoritative, including still-local carried identities
+outside nominal worker membership.
+
+Sampled query age remains the existing ResidentQueryQueue's 3600-tick
+freshness rule: a naturally ticking clock does NOT introduce exact-tick
+deadlock. Each first/partial/final worker result validates its assigned
+shard and independently recreated dispatch binding plus current local
+source witness. Changes to profile/advice, protection, accepted journey,
+closure or storage scope invalidate affected batch; ordinary movement
+cursor progress of already protected actors does not invalidate its
+main-owned authority. The same-view flight remains occupied until its
+worker(s) finish; no duplicate retry or fabricated complete/empty-ready
+result. Other view flights retain original behavior. Main local projection
+uses the latest accepted scope, clearing it on changed view, actual road
+event, relevant external storage mutation or cleared query. Actual current
+focus admission skips stationary records without recomputation and
+constructs only the current leg. Existing exact current-route admission
+receipt carries a narrowly scoped marker and initial native closure edge
+identities for future restore, so that route stamp is independently
+reconstructed from its original current schedule without old morning
+routes. Old v2/v3 receipt and explicit historical inspection code remains
+unchanged for its legacy contract. No persistent new subsystem.
+
+Actual worker count receipt on the existing resident timing summary:
+`lastAcceptedResidentPolicy` includes authorityUsed, historicalRouteChecks,
+currentRouteChecks, directStationary, deferredWalks, protectedEvaluations,
+legacyEvaluations. For multiple shards this timing receipt describes the
+last completing shard, not a summed whole-batch count; use actual worker
+messages for complete per-shard verification. No FPS claim from CPU tests.
+
+### Remaining finite gate
+- EVPC TSC and existing focused/legacy stationary, movement/road/checkpoint
+  regressions, protected bird/native manifests and build. Cloud had no
+  TypeScript compiler/dependencies; syntax and diff checks passed.
+- Same actual public candidate A/K 03/09/15/21 current native door/ground,
+  stationary home/work/watch zero historical checks for ordinary valid
+  scope; current nearby commute exactly current leg, remote deferred no
+  historical path/pose, no stale empty-ready or same-view duplicate.
+- Actual current focus checkpoint save/reload of a newly observed current
+  walk, closure-held/reopening and prior carried/accepted trips. Confirm
+  exact real route cursor, no duplicated actor. Source-only test did not
+  execute this real native persistence path.
+- Matched repeated warm query/cache and frame cadence, then release by
+  existing verification procedure if correct. No new world-wide
+  observation-history or extra architecture gate.
+
+21/21 focused CPU source-light tests pass (4 new worker/queue integration
+tests plus 17 prior). These assert exact binding, actual transport closure
+scope, source policy zero/one/zero route callback shape, old recorded
+overdue vs current ordinary duty distinction, protected cursor progression
+vs actual source mutation, and no duplicate same-view stale retry. They do
+not replace the actual native replay or game-frame checks.
