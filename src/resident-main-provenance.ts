@@ -110,7 +110,7 @@ export function decodeResidentWorkerAuthority(raw:ResidentWorkerAuthority|undefi
  for(const r of raw.closures){
   if(!r||typeof r.owner!=="string"||!expected.owners.includes(r.owner)||closures.has(r.owner)||!Array.isArray(r.entities)||r.entities.length>24||
     !decoded.packet.owners.find(owner=>owner.owner===r.owner)?.complete.closures||
-    r.entities.some((id,i)=>typeof id!=="string"||id.length>2048||!id.startsWith(r.owner+"/STREET/")||i>0&&r.entities[i-1]>=id))return null;
+    r.entities.some((id:unknown,i:number)=>typeof id!=="string"||id.length>2048||!id.startsWith(r.owner+"/STREET/")||i>0&&r.entities[i-1]>=id))return null;
   closures.set(r.owner,Object.freeze([...r.entities]));
  }
  if(new TextEncoder().encode(JSON.stringify(raw.closures)).byteLength>RESIDENT_PROVENANCE_LIMITS.bytes)return null;

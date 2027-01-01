@@ -6755,7 +6755,7 @@ async function start() {
       restoreResidentProfileExceptionScope(profileScope,MAIN_SPARSE_READ_LIMIT);
       // A concurrent change invalidates the existing snapshot, not a repeated
       // full key scan on every query. New page/campaign restore may reopen it.
-      addEventListener("storage",event=>{
+      window.addEventListener("storage",event=>{
         if(event.key===null||event.key?.startsWith("advisor.character.v1."+profileScope))invalidateResidentProfileExceptionScope();
         // External sparse mutation requires fresh local authority before another
         // predictive pose. No scan or write from the event handler.
