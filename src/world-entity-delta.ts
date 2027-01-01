@@ -23,7 +23,7 @@ function canonical(s:WorldDeltaScope):boolean{
    p.every(e=>bounded(e,1024))&&JSON.stringify(p)===s.entity;
  }catch{return false;}
 }
-function key<T>(scope:WorldDeltaScope,codec:DeltaCodec<T>):string|undefined{
+export function worldDeltaStorageKey<T>(scope:WorldDeltaScope,codec:DeltaCodec<T>):string|undefined{
  if(!canonical(scope)||!bounded(codec.kind,64)||!/^[-a-z0-9]+$/.test(codec.kind))return;
  try{return [PREFIX,scope.campaign,scope.seed,scope.owner,scope.entity,codec.kind].map(encodeURIComponent).join(":");}
  catch{return;}
@@ -36,7 +36,7 @@ function payload<T>(scope:WorldDeltaScope,codec:DeltaCodec<T>,value:T):string{
  return JSON.stringify({...body,checksum:(hash>>>0).toString(16).padStart(8,"0")});
 }
 export function readWorldDelta<T>(storage:DeltaStorage|undefined,scope:WorldDeltaScope,codec:DeltaCodec<T>):DeltaRead<T>{
- const k=key(scope,codec);
+ const k=worldDeltaStorageKey(scope,codec);
  if(!storage||!k)return {state:"invalid"};
  try{
   const raw=storage.getItem(k);
@@ -56,7 +56,7 @@ export function readWorldDelta<T>(storage:DeltaStorage|undefined,scope:WorldDelt
 export function commitTerminalWorldDelta<T>(storage:DeltaStorage|undefined,scope:WorldDeltaScope,
  codec:DeltaCodec<T>,candidate:unknown,accepted:boolean):DeltaWrite{
  if(!accepted||!storage)return "refused";
- const k=key(scope,codec);if(!k)return "refused";
+ const k=worldDeltaStorageKey(scope,codec);if(!k)return "refused";
  try{
   const value=codec.decode(candidate);if(value===undefined)return "refused";
   const raw=payload(scope,codec,value);
@@ -77,7 +77,7 @@ export function commitTerminalWorldDelta<T>(storage:DeltaStorage|undefined,scope
 export function commitDefaultRelativeWorldDelta<T>(storage:MutableDeltaStorage|undefined,scope:WorldDeltaScope,
  codec:DeltaCodec<T>,expected:T|undefined,next:T|undefined,accepted:boolean):DeltaWrite{
  if(!accepted||!storage)return "refused";
- const k=key(scope,codec);if(!k)return "refused";
+ const k=worldDeltaStorageKey(scope,codec);if(!k)return "refused";
  try{
   const before=expected===undefined?undefined:codec.decode(expected);
   const after=next===undefined?undefined:codec.decode(next);

@@ -271,6 +271,33 @@ export function dailyPlan(subject: RoutineSubject, traits: Pick<ResidentTraits, 
   return standingOnly ? plan : plan.sort((a, b) => a.start - b.start);
 }
 
+/** Disposable, bounded immutable schedule records, keyed by the exact inputs.
+ * View queries read the relevant record instead of regenerating minute rolls.
+ * A different day or accepted advice destination never reuses the old plan.
+ * This is not persistent NPC state and never stores an actual walk/position. */
+export function createDailyPlanMemo(maxEntries=6400){
+  const entries=new Map<string,readonly Activity[]>();
+  let builds=0,hits=0;
+  return {
+    read(subject:RoutineSubject,traits:Pick<ResidentTraits,"personality">,day:number,weekday:number,advice?:EveningAdvice):readonly Activity[]{
+      const p=traits.personality,values=[p.diligence,p.sociability,p.piety,p.temper,p.curiosity];
+      if(!Number.isFinite(day)||!Number.isFinite(weekday)||!values.every(Number.isFinite)) return dailyPlan(subject,traits,day,weekday,false,advice);
+      const key=JSON.stringify([subject.code,subject.role,subject.ageGroup,subject.guardShift??null,day,weekday,...values,advice?.destination??null]);
+      const known=entries.get(key);
+      if(known){hits++;entries.delete(key);entries.set(key,known);return known;}
+      builds++;
+      const plan=Object.freeze(dailyPlan(subject,traits,day,weekday,false,advice).map(row=>Object.freeze(row)));
+      if(maxEntries>0){entries.set(key,plan);while(entries.size>maxEntries)entries.delete(entries.keys().next().value!);}
+      return plan;
+    },
+    counts(){return {builds,hits,entries:entries.size};},
+  };
+}
+const residentDailyPlanMemo=createDailyPlanMemo();
+export function cachedDailyPlan(subject:RoutineSubject,traits:Pick<ResidentTraits,"personality">,day:number,weekday:number,advice?:EveningAdvice){
+  return residentDailyPlanMemo.read(subject,traits,day,weekday,advice);
+}
+
 /** Deterministic roster-only view of the SAME day planner. Outdoor ranks do
  * not depend on event times or indoor activities, so omit their expensive
  * minute hashes, materialization and sort while preserving every actual

@@ -11,8 +11,9 @@ import { digest, finalSurfaceAt, GENERATOR_VERSION, resolvedSettlementHomeDoorFo
 import { drainageSegmentsInBounds, RIVER_BANK_HALF_WIDTH_SOURCE } from "./hydrology.ts";
 import type { FinalSurface } from "./final-surface.ts";
 import { settlementExteriorFor, settlementHomeAnchorFor, GUARD_POST_BUILDING_WIDTH_M } from "./settlement-exterior.ts";
-import { eveningAdviceFor } from "./character-state.ts";
-import { activityAt, dailyPlan, dailyStandingActivities, moodAt, personalityFor, scheduledActivitySpanEnd, traitsFor, type ActivityKind, type Mood, type ResidentTraits, type RoutineAnchor } from "./routines.ts";
+import { characterAdviceChangesSince, characterScope, eveningAdviceFor } from "./character-state.ts";
+import { createStandingAreaSchedule, createStandingRosterCache, type ResidentTimeRow } from "./resident-local-time-index.ts";
+import { activityAt, cachedDailyPlan, dailyStandingActivities, moodAt, personalityFor, scheduledActivitySpanEnd, traitsFor, type ActivityKind, type Mood, type ResidentTraits, type RoutineAnchor } from "./routines.ts";
 import { FANTASY_DAY_SECONDS, localDayIndex, localSecondOfDay, localWeekday, TIME_SCALE } from "./clock.ts";
 import { familyName, personName } from "./names.ts";
 import { sourceUnitsPerMetreAt } from "./physical-scale.ts";
@@ -37,6 +38,11 @@ import { WORLD_FOUNDATION_VERSION, WORLD_SEED } from "./config.ts";
 import { campaignIdFor, validateCampaign, type CampaignRecord } from "./campaign.ts";
 import { inFocusAdmissionArea, type FocusFootprint } from "./focus-locomotion.ts";
 import { residentFocusFootprint, trackResidentRoutineWalk, type ResidentFocusCursorReceipt, type ResidentFocusView } from "./resident-focus-route.ts";
+import { LivingActiveRouteDependencies, needsLivingRouteObstacleCheck, scheduleTravelEnvelope } from "./living-route-admission.ts";
+import {createRouteObstacleEvents,nativeStreetEdge,historicalOwnerClosures,type StreetSelection,type OwnerClosures} from "./route-obstacle-delta.ts";
+import {decodeResidentRoadHistory,MAX_ROAD_HISTORY_EVENTS,MAX_ROAD_HISTORY_BYTES,type ResidentRoadHistoryEvent} from "./resident-road-history.ts";
+import {ActiveOwnerRoadRoutes,nativeStreetClosureAllows} from "./native-street-route-dependencies.ts";
+import type {MutableDeltaStorage} from "./world-entity-delta.ts";
 
 export type ResidentRole =
   | "innkeeper"
@@ -256,8 +262,9 @@ type StandTable = {
   users: Map<string, number[]>;
   slots: Map<string, Map<number, number>>;
 };
+type NatureCatalog=Readonly<{fishing:readonly ActivitySite[];woodland:readonly ActivitySite[];maintenance:readonly ActivitySite[]}>;
 type SettlementAnchors = {
-  markets: ActivitySite[]; gardens: ActivitySite[]; fieldsSites: ActivitySite[]; nature?: { fishing: ActivitySite[]; woodland: ActivitySite[]; maintenance: ActivitySite[] }; inn: Offset; market: Offset; plaza: Offset; keep: Offset; services: Map<string, Offset>; posts: Offset[][];
+  markets: ActivitySite[]; gardens: ActivitySite[]; fieldsSites: ActivitySite[]; nature?: NatureCatalog; inn: Offset; market: Offset; plaza: Offset; keep: Offset; services: Map<string, Offset>; posts: Offset[][];
   /** Standing grounds by anchor coordinates, all of them (each once), the slots generated so far, street segments in metres and the resident-to-slot table. */
   areas: Map<string, StandArea>; areaList: StandArea[]; slots: Map<string, SlotState>; streetCells?: Map<string, StreetSegment[]>; stand?: StandTable;
 };
@@ -354,10 +361,23 @@ function outdoorSiteLegal(place: Place, offset: Offset) {
   const ll = canonicalOffset(place, offset.eastM, offset.northM), source = lonLatToSource(ll.lon, ll.lat), surface = finalSurfaceAt(source.x, source.z);
   return surface.walkable && surface.water.kind === "none" && surface.groundHeight > .1;
 }
+// Bounded shared cache of the original, physically verified immutable nature
+// site catalog. Geometry anchor eviction need not repeat route searches. This
+// is current-process SEED foundation data only, not a persistent route receipt.
+const retainedNatureSites=createStandingRosterCache<NatureCatalog>(64,1024*1024);
+let natureSiteBuilds=0;
+export function residentNatureCatalogCacheEvidence(){return {...retainedNatureSites.stats(),builds:natureSiteBuilds};}
+function installNatureCatalog(anchors:SettlementAnchors,catalog:NatureCatalog){
+  for(const site of [...catalog.fishing,...catalog.woodland,...catalog.maintenance])standArea(anchors,site,2.5);
+  return anchors.nature=catalog;
+}
 /** Bounded, lazy habitat search; no fishing inland without a shore, no invented hunting site. */
-function natureSites(place: Place) {
+export function natureSites(place: Place):NatureCatalog {
   const anchors = settlementAnchors(place);
   if (anchors.nature) return anchors.nature;
+  const retained=retainedNatureSites.read(place.code);
+  if(retained)return installNatureCatalog(anchors,retained);
+  natureSiteBuilds++;
   const fishing: ActivitySite[] = [], woodland: ActivitySite[] = [], plan = settlementExteriorFor(place);
   // A streetless plan must stay unreachable, even when the gate corridor is dry.
   // Convert/scan street vertices only if no verified gate corridor reaches the
@@ -475,8 +495,13 @@ function natureSites(place: Place) {
     }
   }
   // Shared real outdoor slots remain SEED-indexed; no fabricated workers.
-  for (const site of [...fishing, ...woodland, ...maintenance]) standArea(anchors, site, 2.5);
-  return anchors.nature = { fishing, woodland, maintenance };
+  // Freeze only the small generated facts, not the native mutable anchor/slot
+  // maps. Reinstall the exact same order against fresh local anchors.
+  const immutable=(sites:ActivitySite[])=>Object.freeze(sites.map(site=>Object.freeze({...site}))),
+    catalog=Object.freeze({fishing:immutable(fishing),woodland:immutable(woodland),maintenance:immutable(maintenance)});
+  let weight=128;for(const site of [...catalog.fishing,...catalog.woodland,...catalog.maintenance])weight+=192+2*(site.id.length+site.label.length);
+  retainedNatureSites.remember(place.code,catalog,weight);
+  return installNatureCatalog(anchors,catalog);
 }
 /** Select the identical nearest three as stable distance-sort, without sorting
  * and allocating a full settlement-wide garden/market list for every resident. */
@@ -934,9 +959,17 @@ export function orderedPackedResidentIndicesByStandingRank(pairs: readonly numbe
   return ordered;
 }
 
+// Raw standing membership is immutable world/SEED data, not a geometry cache.
+// It must not be generated again just because a transient anchor record aged out.
+const standingRosterCache=createStandingRosterCache<StandTable>();
+let standingRosterBuilds=0;
+export function residentStandingRosterCacheEvidence(){return {...standingRosterCache.stats(),builds:standingRosterBuilds};}
 function standTableFor(place: Place): StandTable {
   const anchors = settlementAnchors(place);
   if (anchors.stand) return anchors.stand;
+  const retained=standingRosterCache.read(place.code);
+  if(retained)return anchors.stand=retained;
+  standingRosterBuilds++;
   const exteriorPlan = settlementExteriorFor(place);
   // Flat rank/index pairs avoid thousands of short-lived arrays on a cold city roster.
   const users = new Map<string, number[]>(),
@@ -975,7 +1008,11 @@ function standTableFor(place: Place): StandTable {
   // This first cold resident typically visits only a few of the many SEED
   // public grounds. Retain every original rank/index pair but defer its exact
   // stable rank ordering and slot map until a resident actually visits it.
-  return anchors.stand = { users, slots: new Map() };
+  const table:StandTable={users,slots:new Map()};
+  let estimate=128; // estimated table/map overhead plus reserved rank-slot entries
+  for(const [key,pairs] of users)estimate+=128+2*key.length+8*pairs.length+48*(pairs.length/2);
+  standingRosterCache.remember(place.code,table,estimate);
+  return anchors.stand=table;
 }
 /** Resolve a canonical ground's rank slot without expanding unrelated public
  * grounds. The original counting-sort order (rank, then index) is unchanged. */
@@ -1006,6 +1043,7 @@ const outdoorStandingSpotCache = new Map<string, Offset>();
  * evaluations. Planned slots are NOT current resident positions: blocked or
  * incomplete routes still go through residentAt, and renderer occlusion is unchanged.
  * The very first outdoor resident already builds this same standing roster. */
+const standingAreaSchedules=new Map<string,{ table: StandTable; memo: ReturnType<typeof createStandingAreaSchedule> }>();
 function viewportStandingCandidates(place: Place, tick: number, viewport: ResidentViewport): number[] {
   const anchors = settlementAnchors(place), focus = offsetForSource(place, viewport.x, viewport.z),
     reachM = 1.1 * Math.hypot(viewport.halfWidth, viewport.halfDepth) * CANONICAL_METRES_PER_SOURCE_UNIT,
@@ -1013,18 +1051,36 @@ function viewportStandingCandidates(place: Place, tick: number, viewport: Reside
   if (!areas.length) return [];
   const table = standTableFor(place), candidates = new Map<number, number>(), rank = residentOrderFor(place),
     day = localDayIndex(tick, place.canonicalPosition.lon), weekday = localWeekday(tick, place.canonicalPosition.lon),
-    second = daySecond(tick, place), exteriorPlan = settlementExteriorFor(place);
+    second = daySecond(tick, place), exteriorPlan = settlementExteriorFor(place), scope=characterScope();
   for (const area of areas) {
     const members = table.users.get(area.key);
     if (!members) continue;
-    for (let i = 1; i < members.length; i += 2) {
-      const index = members[i], spatial = residentSpatialFactsAt(place, index, exteriorPlan),
-        subject = { code: spatial.code, role: spatial.role, ageGroup: spatial.character.age,
-          guardShift: spatial.assignment?.shift },
-        traits = residentFoundationCache.get(spatial.code)?.traits ?? { personality: personalityFor(spatial.code, spatial.role) },
-        { activity } = activityAt(dailyPlan(subject, traits, day, weekday, false, eveningAdviceFor(spatial.code)), second);
-      if (activity.indoors || activity.anchor === "home" ||
-          anchors.areas.get(coordKey(anchorOffset(place, spatial, activity.anchor))) !== area) continue;
+    const key=JSON.stringify([place.code,day,weekday,scope,area.key]);
+    let cached=standingAreaSchedules.get(key);
+    const buildMember=(index:number)=>{
+      const spatial=residentSpatialFactsAt(place,index,exteriorPlan),
+        subject={code:spatial.code,role:spatial.role,ageGroup:spatial.character.age,guardShift:spatial.assignment?.shift},
+        traits=residentFoundationCache.get(spatial.code)?.traits ?? {personality:personalityFor(spatial.code,spatial.role)},
+        plan=cachedDailyPlan(subject,traits,day,weekday,eveningAdviceFor(spatial.code)),
+        rows:ResidentTimeRow[]=[];
+      for (let i=0;i<plan.length;i++) {
+        const activity=plan[i], end=plan[i+1]?.start ?? 24*HOUR;
+        if (end<=activity.start || activity.indoors || activity.anchor==="home" ||
+            anchors.areas.get(coordKey(anchorOffset(place,spatial,activity.anchor)))!==area) continue;
+        rows.push({id:spatial.code,cell:area.key,start:activity.start,end});
+      }
+      return {code:spatial.code,rows};
+    };
+    const changed=characterAdviceChangesSince(cached?.memo.revision ?? -1);
+    if (!cached || cached.table!==table || changed.codes===null) {
+      const indices:number[]=[];
+      for(let i=1;i<members.length;i+=2)indices.push(members[i]);
+      cached={table,memo:createStandingAreaSchedule(indices,buildMember,changed.revision)};
+    } else if (cached.memo.revision!==changed.revision) cached.memo.refresh({revision:changed.revision,codes:changed.codes},buildMember);
+    standingAreaSchedules.delete(key);standingAreaSchedules.set(key,cached);
+    while(standingAreaSchedules.size>24)standingAreaSchedules.delete(standingAreaSchedules.keys().next().value!);
+    for (const index of cached.memo.query(area.key,second).indices) {
+      const spatial=residentSpatialFactsAt(place,index,exteriorPlan);
       const { slot, total } = residentStandingRankSlot(table, area.key, index),
         spot = slotOffset(place, anchors, area, slot ?? total + digest(`${spatial.code}/VISIT/${area.key}`) % 509),
         source = relativeSourceForOffset(place, spot),
@@ -1746,26 +1802,27 @@ export function routeEndpointsWalkable(
   return walkable(from) && walkable(to);
 }
 /** A missing graph route or illegal connecting segment must never become straight-line travel. */
-function streetPath(place: Place, from: Offset, to: Offset, allowGateDetour = true): Offset[] | null {
+type StreetClosureFilter=(a:Offset,b:Offset)=>boolean;
+function streetPath(place: Place, from: Offset, to: Offset, allowGateDetour = true, closure?:StreetClosureFilter): Offset[] | null {
   // Surface, enclosure and street links are bidirectional. Resolve the same
   // canonical orientation regardless of query order, then reverse that exact
   // lawful path for return travel. This avoids a second graph search for every
   // homecoming without making path choice depend on cache visitation order.
   const fromId = `${from.eastM},${from.northM}`, toId = `${to.eastM},${to.northM}`;
   if (compareText(fromId, toId) > 0) {
-    const reverse = streetPath(place, to, from, allowGateDetour);
+    const reverse = streetPath(place, to, from, allowGateDetour,closure);
     return reverse ? [...reverse].reverse() : null;
   }
   const key = residentStreetPathKey(place.code, from, to, allowGateDetour),
-    cached = pathCache.get(key);
+    cached = closure?undefined:pathCache.get(key);
   if (cached !== undefined) return cached;
   if (activeResidentRouteProbes) activeResidentRouteProbes.streetPathSearches++;
   // A home-work pair at the same lawful doorway is already at its destination.
   // Do not invent a trip out to a street vertex and back before allowing work.
   if (Math.hypot(to.eastM - from.eastM, to.northM - from.northM) <= 1e-6) {
-    const stationary = legalStreetSegment(place, from, to) ? [from, to] : null;
-    pathCache.set(key, stationary);
-    while (pathCache.size > 4000) pathCache.delete(pathCache.keys().next().value!);
+    const stationary = (!closure||closure(from,to))&&legalStreetSegment(place, from, to) ? [from, to] : null;
+    if(!closure){pathCache.set(key, stationary);
+    while (pathCache.size > 4000) pathCache.delete(pathCache.keys().next().value!);}
     return stationary;
   }
   // Every candidate street connector, exterior detour and gate approach
@@ -1774,23 +1831,23 @@ function streetPath(place: Place, from: Offset, to: Offset, allowGateDetour = tr
   // preflight the destination: t=1 interpolation can differ by one ULP from
   // its exact coordinate, so a valid route still needs its original checks.
   if (!residentEndpointWalkable(place, from)) {
-    pathCache.set(key, null);
-    while (pathCache.size > 4000) pathCache.delete(pathCache.keys().next().value!);
+    if(!closure){pathCache.set(key, null);
+    while (pathCache.size > 4000) pathCache.delete(pathCache.keys().next().value!);}
     return null;
   }
   const graph = streetGraphFor(place),
-    legalConnector = (a: Offset, b: Offset) => legalStreetSegment(place, a, b),
+    legalConnector = (a: Offset, b: Offset) => (!closure||closure(a,b))&&legalStreetSegment(place, a, b),
     // The settlement graph, source offsets and legal final surface are
     // immutable within this SEED. Reuse exact directed connector verdicts
     // for home/public/work endpoints across distinct legal route searches.
     nearest = (point: Offset) => {
       const pointKey = `${point.eastM},${point.northM}`,
-        cached = graph.nearestLegal.get(pointKey);
+        cached = closure?undefined:graph.nearestLegal.get(pointKey);
       if (cached !== undefined) return cached; // -1 is also a lawful blocked result.
       const chosen = nearestLegalStreetNode(graph, point, legalConnector);
-      graph.nearestLegal.set(pointKey, chosen);
+      if(!closure){graph.nearestLegal.set(pointKey, chosen);
       while (graph.nearestLegal.size > 2048)
-        graph.nearestLegal.delete(graph.nearestLegal.keys().next().value!);
+        graph.nearestLegal.delete(graph.nearestLegal.keys().next().value!);}
       return chosen;
     },
     start = nearest(from),
@@ -1810,7 +1867,7 @@ function streetPath(place: Place, from: Offset, to: Offset, allowGateDetour = tr
       // A failed inner graph search is also a stable SEED fact. Its
       // exact node pair can recur for other residents or the next day;
       // remember rejection without caching an endpoint-specific connector.
-      const nodeKey = `${start}/${goal}`, shared = graph.nodePaths.get(nodeKey);
+      const nodeKey = `${start}/${goal}`, shared = closure?undefined:graph.nodePaths.get(nodeKey);
       if (shared !== undefined) {
         if (shared) path = [from, ...shared, to];
       } else {
@@ -1837,6 +1894,7 @@ function streetPath(place: Place, from: Offset, to: Offset, allowGateDetour = tr
         const neighbours = graph.edges[current];
         for (let i = 0; i < neighbours.length; i++) {
           const next = neighbours[i];
+          if(closure&&!closure(graph.nodes[current],graph.nodes[next]))continue;
           // Accepted SEED streets already own legal connectivity and grades.
           // Search the fixed graph without rechecking whether each road is
           // blocked/disabled; character-specific access remains validated.
@@ -1854,13 +1912,13 @@ function streetPath(place: Place, from: Offset, to: Offset, allowGateDetour = tr
         // every preceding point on each hop; retain identical canonical nodes.
         route.reverse();
         path = [from, ...route, to];
-        graph.nodePaths.set(nodeKey, route);
+        if(!closure)graph.nodePaths.set(nodeKey, route);
       } else {
         // Only the exhaustive A* failure is reused. Physical fallback paths,
         // gate legality and this resident's exact connectors still run below.
-        graph.nodePaths.set(nodeKey, null);
+        if(!closure)graph.nodePaths.set(nodeKey, null);
       }
-      while (graph.nodePaths.size > 512)
+      while (!closure&&graph.nodePaths.size > 512)
         graph.nodePaths.delete(graph.nodePaths.keys().next().value!);
       }
     }
@@ -1869,23 +1927,24 @@ function streetPath(place: Place, from: Offset, to: Offset, allowGateDetour = tr
   // The canonical origin was already checked above; a blocked destination
   // still cannot be made walkable by the physically validated fallbacks.
   if (!path && !residentEndpointWalkable(place, to)) {
-    pathCache.set(key, null);
-    while (pathCache.size > 4000) pathCache.delete(pathCache.keys().next().value!);
+    if(!closure){pathCache.set(key, null);
+    while (pathCache.size > 4000) pathCache.delete(pathCache.keys().next().value!);}
     return null;
   }
   // Some outdoor work sites are reached over open walkable ground rather than a
   // settlement street. Allow that physical corridor only after checking EVERY
   // segment sample; a disconnected graph is never permission to cross obstacles.
-  if (!path && exteriorGroundCorridor(from, to, graph.border, graph.gates) && legalStreetSegment(place, from, to)) path = [from, to];
+  if (!path && exteriorGroundCorridor(from, to, graph.border, graph.gates) && legalConnector(from, to)) path = [from, to];
   // Exterior gate-to-habitat corridors can wind around small dry-land
   // obstacles. Only nonrecursive detour legs use this extra bounded search;
   // the main route must still connect through a legal SEED gate.
   if (!path && !allowGateDetour && exteriorGroundCorridor(from, to, graph.border, graph.gates))
-    path = legalOpenGroundDetour(from, to, (a, b) => legalStreetSegment(place, a, b));
+    path = legalOpenGroundDetour(from, to, legalConnector);
   // A disconnected local footpath may reach an existing bridge by following
   // its actual SEED macro road, never by cutting across the river.
   if (!path && !allowGateDetour && exteriorGroundCorridor(from, to, graph.border, graph.gates))
     path = residentTransportBridgePath(place, from, to);
+  if(closure&&path&&!path.slice(1).every((p,i)=>closure(path![i],p)))path=null;
   // Outside farm/woodland/shore sites may lie beyond the enclosure. A direct
   // dry chord through the wall is forbidden, but an actual SEED gate can join
   // an internal street approach to a separately verified exterior corridor.
@@ -1893,17 +1952,32 @@ function streetPath(place: Place, from: Offset, to: Offset, allowGateDetour = tr
   // discovery or treat a missing/impassable side as successful arrival.
   if (!path && allowGateDetour) {
     for (const gate of graph.gates) {
-      const approach = streetPath(place, from, gate, false);
+      const approach = streetPath(place, from, gate, false,closure);
       if (!approach) continue;
-      const exterior = streetPath(place, gate, to, false);
+      const exterior = streetPath(place, gate, to, false,closure);
       if (!exterior) continue;
       const candidate = [...approach, ...exterior.slice(1)];
       if (!path || pathLength(candidate) < pathLength(path)) path = candidate;
     }
   }
-  pathCache.set(key, path);
-  while (pathCache.size > 4000) pathCache.delete(pathCache.keys().next().value!);
+  if(closure&&path&&!path.slice(1).every((p,i)=>closure(path![i],p)))return null;
+  if(!closure){pathCache.set(key, path);
+  while (pathCache.size > 4000) pathCache.delete(pathCache.keys().next().value!);}
   return path;
+}
+/** Replan only after the actual accepted selected native street closure.
+ * Existing immutable routes stay byte-identical if unaffected. A filtered
+ * path never enters the shared static path/node/connector caches. */
+export function residentLocalRouteAvoidingNativeClosure(place:Place,from:Offset,to:Offset,selection:StreetSelection){
+ const plan={owner:place.code,streets:settlementExteriorFor(place).streets};
+ const edge=nativeStreetEdge(WORLD_SEED,plan,selection);
+ if(!edge)return {status:"invalid" as const,path:null};
+ const baseline=streetPath(place,from,to);
+ if(!baseline)return {status:"unreachable" as const,path:null};
+ const allow=nativeStreetClosureAllows(edge,p=>offsetForSource(place,p.x,p.z));
+ if(baseline.slice(1).every((p,i)=>allow(baseline[i],p)))return {status:"unchanged" as const,path:baseline};
+ const path=streetPath(place,from,to,true,allow);
+ return {status:path?"rerouted" as const:"blocked" as const,path};
 }
 /**
  * The real resident's existing street/enclosure planner owns the local
@@ -1966,7 +2040,18 @@ export function fieldConnectorsAllowCore<T>(
   return (!fromEntry || legalSegment(from, fromEntry)) &&
     (!toEntry || legalSegment(toEntry, to));
 }
-function routinePath(place: Place, from: Offset, to: Offset, fromEntry?: Offset, toEntry?: Offset): Offset[] | null {
+function routinePath(place: Place, from: Offset, to: Offset, fromEntry?: Offset, toEntry?: Offset, closure?:StreetClosureFilter): Offset[] | null {
+  // No event: preserve the exact original static route and cache. A real
+  // owner closure filters the native route only when it intersects.
+  if(closure){
+    const baseline=routinePath(place,from,to,fromEntry,toEntry);
+    if(!baseline||baseline.slice(1).every((p,i)=>closure(baseline[i],p)))return baseline;
+    const connectorsLegal=fieldConnectorsAllowCore(from,to,fromEntry,toEntry,
+      (a,b)=>closure(a,b)&&legalStreetSegment(place,a,b));
+    const core=connectorsLegal?streetPath(place,fromEntry??from,toEntry??to,true,closure):null;
+    const path=core?[...(fromEntry?[from]:[]),...core,...(toEntry?[to]:[])]:streetPath(place,from,to,true,closure);
+    return path&&path.slice(1).every((p,i)=>closure(path[i],p))?path:null;
+  }
   if (!fromEntry && !toEntry) return streetPath(place, from, to);
   const key = residentStreetPathKey(place.code, from, to, true) +
     `|${fromEntry?.eastM},${fromEntry?.northM}|${toEntry?.eastM},${toEntry?.northM}`,
@@ -2075,10 +2160,14 @@ type ResidentFocusIntent = {
 };
 type ResidentFocusAdmission = { tick: number; routeStamp: number };
 type ResidentFocusReplan = ResidentFocusAdmission & { from: ResidentFocusCursorReceipt };
+type ResidentRoadReplayBase = { tick:number; cursor:ResidentFocusCursorReceipt; replans:ResidentFocusReplan[] };
 type ResidentFocusReceipt = ResidentFocusAdmission & {
   code: string;
   cursor: ResidentFocusCursorReceipt;
   replans: ResidentFocusReplan[];
+  roadHistory?: readonly ResidentRoadHistoryEvent[];
+  roadBase?: ResidentRoadReplayBase;
+  pendingRoadEdges?: readonly string[];
 };
 const MAX_RESIDENT_FOCUS_REPLANS = 128;
 const MAX_CHECKPOINT_FOCUS_REPLANS = 1024;
@@ -2086,7 +2175,7 @@ function residentFocusCursorReceipt({ segment, segmentDistanceM }: ResidentFocus
   return { segment, segmentDistanceM };
 }
 type ResidentFocusCheckpoint = {
-  version: "resident-focus-checkpoint-v2";
+  version: "resident-focus-checkpoint-v2"|"resident-focus-checkpoint-v3";
   campaignId: string;
   seed: string;
   foundation: string;
@@ -2110,6 +2199,9 @@ type FocusedRoutineWalk = {
   foundation: ResidentFoundation;
   walk: ReturnType<typeof trackResidentRoutineWalk>;
   blockedGoal?: string;
+  /** Optional mutable-road host only. Normal SEED routes retain their
+   * original checkpoint path until this pilot's affected history is proven. */
+  road?:{pending:boolean;held:boolean;goal?:string;filter?:StreetClosureFilter;ownerState?:OwnerClosures;knownCrossing?:boolean;retryAfterTick?:number;history:ResidentRoadHistoryEvent[];historyBytes:number;affected:boolean;historyOverflow?:boolean;base?:ResidentRoadReplayBase};
   nextBoundaryTick: number;
   projected: Resident;
 };
@@ -2119,7 +2211,7 @@ function residentRoutineContext(place: Place, foundation: ResidentFoundation, ti
     weekday = localWeekday(tick, lon), second = daySecond(tick, place),
     subject = { code: foundation.code, role: foundation.role, ageGroup: foundation.ageGroup, guardShift: foundation.guardShift },
     // Advice changes only the planned evening destination, not the schedule clock.
-    plan = dailyPlan(subject, foundation.traits, day, weekday, false, eveningAdviceFor(foundation.code));
+    plan = cachedDailyPlan(subject, foundation.traits, day, weekday, eveningAdviceFor(foundation.code));
   const indoorsAtDestination = (step: number) => {
     const entry = plan[step], next = plan[step + 1];
     return entry.indoors || (entry.kind === "commute" && entry.anchor === "home" &&
@@ -2235,10 +2327,39 @@ export function provablyLateWithStandingBounds(
     (remainingSeconds < 60 || minimumMetres > remainingSeconds * GOOD_ROAD_WALK_SPEED_MPS);
 }
 
-function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, phases?: ResidentEvaluationPhases, inspectLeg = false): ScheduledResidentState {
+// Only a physically settled outcome may be reused in the exact current
+// immutable plan and step. A nominal stroll can still be an actual commute.
+const settledScheduleMemo = new Map<string, {
+  plan: ReturnType<typeof residentRoutineContext>["plan"]; index: number; since: number;
+  result: ScheduledResidentState;
+}>();
+function localScheduleWithoutArrival(result: ScheduledResidentState): ScheduledResidentState {
+  const h=result.homeIndoorTiming;
+  return h ? {...result,homeIndoorTiming:{dayStartTick:h.dayStartTick,...(h.departureTick!==undefined?{departureTick:h.departureTick}:{})}} : result;
+}
+function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, phases?: ResidentEvaluationPhases, inspectLeg = false, scheduledStationary = false, preparedContext?:ReturnType<typeof residentRoutineContext>): ScheduledResidentState {
   // Current intent is independent of physical arrival. The final activity of
   // one day can continue into the next at the same anchor (e.g., night watch).
-  const { second, plan, activity, index, indoorsAtDestination, timing, mood } = residentRoutineContext(place, foundation, tick);
+  const { second, plan, activity, index, indoorsAtDestination, timing, mood } = preparedContext ?? residentRoutineContext(place, foundation, tick);
+  // The owner's SEED schedule is direct location authority for an untouched
+  // stationary resident. Replaying today's historic routes for this query is
+  // neither required nor evidence of a witnessed journey. Explicit native
+  // arrival/leg inspection and carried/journal state use the separate path.
+  const memoKey=foundation.code, prior=scheduledStationary&&!inspectLeg?settledScheduleMemo.get(memoKey):undefined;
+  if(prior&&prior.plan===plan&&prior.index===index&&tick>=prior.since)
+    return localScheduleWithoutArrival({...prior.result,mood,...timing});
+  if (scheduledStationary && !inspectLeg && activity.kind !== "commute" &&
+      !routineHasAnchorChange(plan.slice(0,index+1))) {
+    const indoors=indoorsAtDestination(index),
+      offset=standingSpot(place,foundation,activity.anchor,anchorOffset(place,foundation,activity.anchor),!activity.indoors);
+    const nextAway=indoors&&activity.anchor==="home"?plan.slice(index+1).find(step=>step.anchor!=="home"):undefined;
+    const homeIndoorTiming=indoors&&activity.anchor==="home"?{dayStartTick:tick-second,
+      ...(nextAway?{departureTick:tick-second+nextAway.start}:{})}:undefined;
+    return {task:activity.anchor==="work"&&activity.kind==="work"&&(foundation.workOffset as ActivitySite).label?workTask(foundation):activity.task,
+      route:anchorRoute(place,foundation,activity.anchor),offset,activity:activity.kind,indoors,mood,...timing,
+      ...(homeIndoorTiming?{homeIndoorTiming}:{})};
+  }
+
   // Begin at today's deterministic first anchor without replaying yesterday's
   // routes on camera/inspection; only actual requested walks validate geometry.
   const initialAnchor: RoutineAnchor = plan[0].anchor,
@@ -2271,6 +2392,7 @@ function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, 
     advance(plan[step].start);
     if (!leg && !blocked && actualAnchor === plan[step - 1].anchor)
       actuallyIndoors = indoorsAtDestination(step - 1);
+    if(phases)phases.historicalRouteChecks=(phases.historicalRouteChecks??0)+1;
     const next = plan[step],
       destination = standingSpot(place, foundation, next.anchor, anchorOffset(place, foundation, next.anchor), !next.indoors),
       // advance() mutates actualAnchor in its closure. TypeScript cannot see
@@ -2326,7 +2448,7 @@ function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, 
       entryActivity:arrivedStep.kind==="commute"?"rest":arrivedStep.kind}:{}),
       ...(nextAway?{departureTick:dayStartTick+nextAway.start}:{})};
   }
-  return {
+  const result:ScheduledResidentState = {
     ...(homeIndoorTiming?{homeIndoorTiming}:{}),
     task: arrived && indoors ? "At home" : arrived ? `Waiting at ${activity.anchor === "work" ? "work" : activity.anchor === "home" ? "home" : `the ${activity.anchor}`}` :
       activity.anchor === "work" && activity.kind === "work" && (foundation.workOffset as ActivitySite).label ? workTask(foundation) : activity.task,
@@ -2336,6 +2458,13 @@ function scheduleAt(place: Place, foundation: ResidentFoundation, tick: number, 
     travelProgress: undefined as number | undefined, travelDistanceM: undefined as number | undefined,
     walkAhead: undefined as Offset[] | undefined,
   };
+  if(scheduledStationary&&!inspectLeg&&activity.kind!=="commute"){
+    settledScheduleMemo.delete(memoKey);
+    settledScheduleMemo.set(memoKey,{plan,index,since:tick,result});
+    while(settledScheduleMemo.size>2048)settledScheduleMemo.delete(settledScheduleMemo.keys().next().value!);
+    return localScheduleWithoutArrival(result);
+  }
+  return result;
 }
 /** Preserve the exact scheduled point. Invalid ground is reported, not
  * "corrected" by moving a resident radially toward the settlement centre. */
@@ -2481,13 +2610,14 @@ export type ResidentEvaluationPhases = {
   overnightRiskMs: number;
   overnightStopsMs?: number;
   overnightRoutesMs?: number;
+  historicalRouteChecks?: number;
   groundingMs: number;
   evaluated: number;
 };
 
 /** State is reconstructed only from immutable SEED foundation + absolute Fantasy Game Time. */
 export function residentAt(place: Place, index: number, tick: number, phases?: ResidentEvaluationPhases,
-  inspectRoutineLeg?: (leg: ResidentRoutineLeg) => void): Resident {
+  inspectRoutineLeg?: (leg: ResidentRoutineLeg) => void, scheduledStationary = false, preparedContext?:ReturnType<typeof residentRoutineContext>): Resident {
   const started = phases ? performance.now() : 0;
   const seeded = residentFoundationAt(place, index),
     foundationDone = phases ? performance.now() : 0,
@@ -2499,7 +2629,7 @@ export function residentAt(place: Place, index: number, tick: number, phases?: R
     homeOffset = door ? offsetForSource(place, door.x, door.z) : seeded.homeOffset,
     foundation = door ? { ...seeded, homeOffset,
       workOffset: seeded.workOffset === seeded.homeOffset ? homeOffset : seeded.workOffset } : seeded,
-    schedule = scheduleAt(place, foundation, tick, phases, Boolean(inspectRoutineLeg)),
+    schedule = scheduleAt(place, foundation, tick, phases, Boolean(inspectRoutineLeg), scheduledStationary, preparedContext),
     scheduleDone = phases ? performance.now() : 0,
     location = legalPosition(place, schedule.offset.eastM, schedule.offset.northM),
     groundingDone = phases ? performance.now() : 0,
@@ -2535,6 +2665,11 @@ export function residentAt(place: Place, index: number, tick: number, phases?: R
       }),
     }),
   };
+}
+/** Unmodified scheduled projection; a stationary anchor is not a receipt of
+ * observed historical arrival. Active commute handling remains physical here. */
+export function scheduledResidentAt(place:Place,index:number,tick:number,phases?:ResidentEvaluationPhases):Resident{
+ return residentAt(place,index,tick,phases,undefined,true);
 }
 export function summaryAt(code: string, tick: number): CountryState {
   const baseline = digest(code) % 5000;
@@ -2715,7 +2850,137 @@ export class LazySimulation {
   // handoff are wired and verified. Workers never own a committed focus cursor.
   private focusedRoutineWalks = new Map<string, FocusedRoutineWalk>();
   private residentFocusView?: ResidentFocusView;
+  private roadClosureHost?:{events:ReturnType<typeof createRouteObstacleEvents>;routes:ActiveOwnerRoadRoutes;owners:Map<string,Place>;filters:WeakMap<OwnerClosures,StreetClosureFilter|undefined>};
+  private roadChecks=0;private roadReplans=0;private roadHolds=0;private roadChanges=0;
+  /** The campaign host explicitly enables the mutable road authority. Until
+   * physical producer and closure-history restore are wired, it remains a
+   * source-only pilot; ordinary game startup does not instantiate it. */
+  configureResidentRoadClosures(campaign:CampaignRecord,storage:MutableDeltaStorage):boolean{
+    if(!focusCheckpointCampaign(campaign)||this.roadClosureHost||this.focusedRoutineWalks.size)return false;
+    const owners=new Map<string,Place>(),resolve=(code:string)=>{
+      const p=owners.get(code)??places.find(x=>x.code===code);if(!p)return;owners.set(code,p);return {owner:code,streets:settlementExteriorFor(p).streets};
+    };
+    this.roadClosureHost={events:createRouteObstacleEvents(campaign.id,campaign.seed,storage,resolve,new LivingActiveRouteDependencies()),routes:new ActiveOwnerRoadRoutes(),owners,filters:new WeakMap()};
+    return true;
+  }
+  /** Only a deliberate, current map selection uses this read. No frame-wide
+   * enumeration or route evaluation is performed by the inspection action. */
+  readResidentRoadClosure(selection:StreetSelection){
+    return this.roadClosureHost?.events.read(selection)??{state:"invalid" as const};
+  }
+  get residentRoadClosureEvidence(){return {checks:this.roadChecks,replans:this.roadReplans,holds:this.roadHolds,changes:this.roadChanges};}
+  /** Accept an already-authorized native road mutation only. No scan of all
+   * NPCs or static schedules. Reopening a potential alternate for a held
+   * local walker is a legitimate reason to replan its current goal once. */
+  setResidentRoadClosure(selection:StreetSelection,blocked:boolean,accepted:boolean){
+    const host=this.roadClosureHost;if(!host)return {status:"refused" as const,routes:[],examined:0};
+    const event=host.events.set(selection,blocked,accepted);if(event.status!=="saved"||!event.edge)return event;
+    const place=host.owners.get(selection.owner);if(!place)return event;
+    this.roadChanges++;
+    const affected=host.routes.assess(event.edge,p=>offsetForSource(place,p.x,p.z)),hits=new Set(affected.routes);
+    // Remote currently carried routes are deferred until relevant, not
+    // reconstructed. Checked unaffected routes need no geometry recheck.
+    for(const code of affected.deferred){const s=this.focusedRoutineWalks.get(code);if(s?.road){s.road.pending=true;s.road.retryAfterTick=undefined;}}
+    const ownerState=host.events.ownerState(place.code);
+    for(const code of affected.checked){const s=this.focusedRoutineWalks.get(code);if(!s?.road)continue;
+      if(hits.has(code)||s.road.held){s.road.pending=true;s.road.retryAfterTick=undefined;s.road.knownCrossing=blocked&&hits.has(code);}
+      else {
+        const prior=s.road.ownerState;this.updateRoadFilter(s,ownerState);s.road.pending=false;
+        if(prior!==ownerState&&(prior?.edges.length||ownerState.edges.length))
+          this.recordRoadHistory(s,s.walk.read(),"filter","unchanged");
+      }
+    }
+    const changed=affected.checked.filter(code=>this.focusedRoutineWalks.get(code)?.road?.pending);
+    for(const code of changed){const s=this.focusedRoutineWalks.get(code)!;const area=this.residentFocusView&&residentFocusFootprint(s.place,this.residentFocusView);this.checkRoadWalk(s,area);}
+    return {...event,routes:changed,examined:1,activeExamined:affected.active,segmentsExamined:affected.segments};
+  }
+  private roadRelevant(state:FocusedRoutineWalk,area?:FocusFootprint){
+    if(!area)return false;const at=state.walk.read();
+    if(at.position.arrived&&!state.road?.held||state.projected.activity!=="commute"&&!state.road?.held)return false;
+    return needsLivingRouteObstacleCheck({active:true,player:area.origin,from:at.position,travelReachM:Math.max(0,at.lengthM-at.position.distanceM)});
+  }
+  private registerRoadWalk(state:FocusedRoutineWalk,area?:FocusFootprint){
+    const host=this.roadClosureHost;if(!host)return;
+    state.road??={pending:true,held:false,history:[],historyBytes:0,affected:false};
+    host.routes.register(state.place.code,state.foundation.code,()=>{
+      const footprint=this.residentFocusView&&residentFocusFootprint(state.place,this.residentFocusView);
+      return this.roadRelevant(state,footprint)?state.walk.remainingPath():undefined;
+    });
+    this.checkRoadWalk(state,area);
+  }
+  private removeRoadWalk(code:string){this.roadClosureHost?.routes.remove(code);this.focusedRoutineWalks.delete(code);}
+  private updateRoadFilter(state:FocusedRoutineWalk,ownerState:OwnerClosures){
+    const road=state.road!,host=this.roadClosureHost!;if(road.ownerState===ownerState)return;road.ownerState=ownerState;
+    if(host.filters.has(ownerState)){road.filter=host.filters.get(ownerState);return;}
+    if(ownerState.state==="invalid")road.filter=()=>false;
+    else {const filters=ownerState.edges.map(edge=>nativeStreetClosureAllows(edge,p=>offsetForSource(state.place,p.x,p.z)));
+      road.filter=filters.length?(a,b)=>filters.every(allow=>allow(a,b)):undefined;}
+    host.filters.set(ownerState,road.filter);
+  }
+  private recordRoadHistory(state:FocusedRoutineWalk,current:ReturnType<FocusedRoutineWalk["walk"]["read"]>,
+    operation:ResidentRoadHistoryEvent["operation"],outcome:ResidentRoadHistoryEvent["outcome"],routeStamp?:number){
+    const road=state.road!;if(road.ownerState?.state==="invalid"){state.unsupportedHistory=true;return;}
+    road.affected ||= operation==="check"&&outcome!=="unchanged"||
+      operation==="routine"&&Boolean(road.ownerState?.edges.length)&&outcome!=="unchanged";
+    if(road.historyOverflow){if(road.affected)state.unsupportedHistory=true;return;}
+    const event:ResidentRoadHistoryEvent={tick:current.tick,from:residentFocusCursorReceipt(current.cursor),
+      edges:road.ownerState?.edges.map(e=>e.entity).sort()??[],operation,outcome,pending:road.pending,
+      ...(outcome==="replan"?{routeStamp}: {})};
+    // An ordinary empty check never needs a record. Changed routes, including
+    // open transitions, keep exact event order; no per-frame log.
+    if(operation==="check"&&outcome==="unchanged"&&!road.history.length&&!event.edges.length)return;
+    const bytes=JSON.stringify(event).length;
+    if(road.history.length>=MAX_ROAD_HISTORY_EVENTS||road.historyBytes+bytes>MAX_ROAD_HISTORY_BYTES){road.historyOverflow=true;if(road.affected)state.unsupportedHistory=true;return;}
+    road.history.push(event);road.historyBytes+=bytes;
+  }
+  /** A pending closure is inspected only while a real current route may
+   * meet the player's physical 1000 m area. Never infer past travel. */
+  private checkRoadWalk(state:FocusedRoutineWalk,area?:FocusFootprint){
+    const road=state.road,host=this.roadClosureHost;
+    if(!road?.pending||!host||road.retryAfterTick!==undefined&&state.walk.read().tick<=road.retryAfterTick||
+      !this.roadRelevant(state,area))return;
+    this.roadChecks++;
+    this.applyRoadWalkCheck(state,host.events.ownerState(state.place.code),road.knownCrossing===true);
+  }
+  /** Same native decision used by the live admission and actor-local replay. */
+  private applyRoadWalkCheck(state:FocusedRoutineWalk,ownerState:OwnerClosures,knownCrossing=false,replay=false){
+    const road=state.road!,current=state.walk.read(),intent=currentResidentFocusIntent(state.place,state.foundation,current.tick),
+      goal=`${intent.destination}/${intent.target.eastM}/${intent.target.northM}`;
+    this.updateRoadFilter(state,ownerState);
+    const path=state.walk.remainingPath(),blocked=knownCrossing||Boolean(road.filter&&!path.slice(1).every((p,i)=>road.filter!(path[i],p)));
+    const changingGoal=road.held&&road.goal!==goal;road.knownCrossing=false;road.pending=false;road.retryAfterTick=undefined;
+    if(!blocked&&!changingGoal){
+      if(road.held){road.held=false;road.goal=undefined;state.blockedGoal=undefined;this.recordRoadHistory(state,current,"check","release");
+        state.projected={...state.projected,activity:"commute"};state.projected=this.projectFocusedRoutine(state,current);}
+      else if(ownerState.edges.length||road.history.length)this.recordRoadHistory(state,current,"check","unchanged");
+      return;
+    }
+    const alternate=routinePath(state.place,current.position,intent.target,undefined,fieldEntry(state.place,state.foundation,intent.destination),road.filter),
+      lengthM=alternate?pathLength(alternate):0;
+    const nextLeg=alternate&&lengthM>1e-6?{residentCode:state.foundation.code,startTick:current.tick,destination:intent.destination,path:alternate,lengthM,distanceM:0,durationFantasySeconds:Math.max(60,lengthM/GOOD_ROAD_WALK_SPEED_MPS),indoorsOnArrival:intent.indoors}:undefined;
+    if(nextLeg&&state.walk.replaceLeg(nextLeg)){road.held=false;road.goal=undefined;state.blockedGoal=undefined;if(!replay)this.roadReplans++;
+      this.recordRoadHistory(state,current,"check","replan",residentFocusRouteStamp(nextLeg));
+      state.projected={...state.projected,activity:"commute"};state.projected=this.projectFocusedRoutine(state,state.walk.read());return;}
+    if(!road.held&&!replay)this.roadHolds++;road.held=true;road.goal=goal;
+    // Same-tick admission cannot legally replace a leg; hold one tick and
+    // retry without moving, but do not continuously retry impossible routes.
+    road.pending=Boolean(nextLeg&&current.tick===current.legStartTick);
+    if(road.pending)road.retryAfterTick=current.tick;
+    this.recordRoadHistory(state,current,"check","hold");
+    state.projected=this.projectFocusedRoutine(state,current);
+  }
   private readonly residentFocusAdmissionLeadM = 2 * TIME_SCALE * GOOD_ROAD_WALK_SPEED_MPS;
+  private focusNoDepartureSkips=0;
+  private focusOutOfReachSkips=0;
+  private focusPhysicalInspections=0;
+  private focusSettledReuseSkips=0;
+  // Exact negative result of a legal route inspection. The immutable SEED
+  // surface and scheduleAt introduce trips only on anchor changes. Keep the
+  // proof only to the next routine boundary and under unchanged advice; never
+  // cache a blocked or ungrounded candidate as settled.
+  private readonly focusSettled = new Map<string,{since:number;until:number;advice:string}>();
+  /** Diagnostic counters only: admission evidence does not affect the routine. */
+  get residentFocusAdmissionEvidence(){return {noDepartureSkips:this.focusNoDepartureSkips,outOfReachSkips:this.focusOutOfReachSkips,physicalInspections:this.focusPhysicalInspections,settledReuseSkips:this.focusSettledReuseSkips};}
   get residentFocusWalkCount() { return this.focusedRoutineWalks.size; }
   carriesResidentFocusWalk(code: string) { return this.focusedRoutineWalks.has(code); }
   private selectedResidentCode = "";
@@ -3056,7 +3321,7 @@ export class LazySimulation {
           const post = canonicalOffset(place, foundation.workOffset.eastM, foundation.workOffset.northM);
           const source = lonLatToSource(post.lon, post.lat);
           if (sourceDistance(source.x, source.z, x, z) > radius + 3 / CANONICAL_METRES_PER_SOURCE_UNIT) continue;
-          const resident = residentAt(place, residentIndex, this.tick, phases);
+          const resident = this.residentViewAt(place, residentIndex, this.tick, phases);
           earlyGuards.set(`${place.code}/${residentIndex}`, resident);
           query.evaluatedResidents++;
           if (sourceDistance(resident.x, resident.z, x, z) > radius ||
@@ -3085,7 +3350,7 @@ export class LazySimulation {
           if (earlyGuards.has(`${place.code}/${index}`)) continue;
           priorityEvaluated.add(index);
           query.candidateResidents++;
-          const resident = residentAt(place, index, this.tick, phases);
+          const resident = this.residentViewAt(place, index, this.tick, phases);
           query.evaluatedResidents++;
           this.residentEvaluationsSinceAdvance++;
           if (sourceDistance(resident.x, resident.z, x, z) > radius) continue;
@@ -3137,7 +3402,7 @@ export class LazySimulation {
             return true;
           }
           const resident = earlyGuards.get(`${place.code}/${index}`) ??
-            residentAt(place, index, this.tick, phases);
+            this.residentViewAt(place, index, this.tick, phases);
           query.evaluatedResidents++;
           this.residentEvaluationsSinceAdvance++;
           if (sourceDistance(resident.x, resident.z, x, z) <= radius) {
@@ -3185,7 +3450,7 @@ export class LazySimulation {
       const early = new Map<number, Resident>();
       const candidates = this.residentCandidates(place, x, z, radius, shard,
         onFirstValidated && !firstValidated ? index => {
-          const resident = residentAt(place, index, this.tick, phases);
+          const resident = this.residentViewAt(place, index, this.tick, phases);
           early.set(index, resident);
           if (sourceDistance(resident.x, resident.z, x, z) > radius ||
               !residentFirstPreviewVisible(resident, prioritizeActors)) return false;
@@ -3211,7 +3476,7 @@ export class LazySimulation {
           break;
         }
         const resident = early.get(index) ?? earlyGuards.get(`${place.code}/${index}`) ??
-          residentAt(place, index, this.tick, phases);
+          this.residentViewAt(place, index, this.tick, phases);
         query.evaluatedResidents++;
         this.residentEvaluationsSinceAdvance++;
         if (sourceDistance(resident.x, resident.z, x, z) > radius) continue;
@@ -3341,9 +3606,14 @@ export class LazySimulation {
     return { place, index };
   }
 
+  private residentViewAt(place:Place,index:number,tick:number,phases?:ResidentEvaluationPhases):Resident{
+    const code=`${place.code}/RESIDENT/${index}`;
+    return this.focusedRoutineWalks.has(code)||this.siteVisitJournal?.eventFor(code)?
+      residentAt(place,index,tick,phases):scheduledResidentAt(place,index,tick,phases);
+  }
   residentByCode(code: string, tick = this.tick) {
     const actor = this.routineResidentIdentity(code);
-    return actor ? residentAt(actor.place, actor.index, tick) : undefined;
+    return actor ? this.residentViewAt(actor.place, actor.index, tick) : undefined;
   }
 
   /** Consume a monotonic Simulation tick under the previously sampled camera
@@ -3368,31 +3638,75 @@ export class LazySimulation {
       if (this.siteVisitJournal?.eventFor(code)) {
         // Accepted journeys retain their independent journal authority. The
         // draft host must resolve transitions before enabling focus in play.
-        this.focusedRoutineWalks.delete(code);
+        this.removeRoadWalk(code);
         continue;
       }
       const priorFootprint = previousView && area(state.place, previousView);
       if (this.advanceFocusedRoutine(state, tick, priorFootprint))
-        this.focusedRoutineWalks.delete(code);
+        this.removeRoadWalk(code);
     }
     this.residentFocusView = nextView;
     if (!nextView) return;
     footprints.clear();
+    // Elapsed time belonged to the previous view. Once the new view is
+    // installed, inspect only pending carried routes that can now enter it,
+    // before exposing an unverified current leg for even one frame.
+    if(this.roadClosureHost)for(const state of this.focusedRoutineWalks.values())
+      if(state.road?.pending)this.checkRoadWalk(state,area(state.place,nextView));
     // Cap newly admitted inspections per bounded actor query; carried routes
     // are never evicted merely because the worker stopped reporting them.
     for (const code of [...new Set(candidateCodes)].slice(0, RESIDENT_ACTOR_SCAN_BUDGET)) {
       if (this.focusedRoutineWalks.has(code) || this.siteVisitJournal?.eventFor(code)) continue;
       const actor = this.routineResidentIdentity(code);
       if (!actor) continue;
+      const advice=eveningAdviceFor(code)?.destination??"", settled=this.focusSettled.get(code);
+      if(settled&&settled.advice===advice&&tick>=settled.since&&tick<settled.until){
+        this.focusSettledReuseSkips++;
+        continue;
+      }
+      this.focusSettled.delete(code);
+      const seeded=residentFoundationAt(actor.place,actor.index), context=residentRoutineContext(actor.place,seeded,tick),
+        envelope=scheduleTravelEnvelope(context.plan,context.index,FANTASY_DAY_SECONDS,GOOD_ROAD_WALK_SPEED_MPS);
+      // No anchor transition so far: this replay cannot produce an active leg.
+      // A changed anchor may still be overdue in an errand/rest, so the nominal
+      // activity name cannot be used as a negative proof.
+      if(envelope?.possible===false){this.focusNoDepartureSkips++;continue;}
+      if(envelope?.possible){
+        const door=resolvedSettlementHomeDoorFor(actor.place,actor.index);
+        if(door){
+          const homeOffset=offsetForSource(actor.place,door.x,door.z),
+            foundation={...seeded,homeOffset,workOffset:seeded.workOffset===seeded.homeOffset?homeOffset:seeded.workOffset},
+            first=context.plan[0],origin=anchorOffset(actor.place,foundation,first.anchor),
+            ground=!first.indoors&&first.anchor!=="home"&&!(foundation.role==="guard"&&first.anchor==="work")
+              ?settlementAnchors(actor.place).areas.get(coordKey(origin)):undefined;
+          // slotOffset's exact admitted radius is at most four times the
+          // canonical standing ground. All street paths start at their exact
+          // origin, and timedWalkOnPath is bounded by GOOD_ROAD_WALK_SPEED_MPS.
+          // Use a small numeric guard at the physical boundary, never an assumed detour.
+          if(!needsLivingRouteObstacleCheck({active:true,player:area(actor.place,nextView).origin,from:origin,
+            travelReachM:envelope.reachM+(ground?4*ground.radiusM:0)+.01})){this.focusOutOfReachSkips++;continue;}
+        }
+      }
       let leg: ResidentRoutineLeg | undefined;
-      const resident = residentAt(actor.place, actor.index, tick, undefined, value => { leg = value; });
-      if (!leg) continue;
+      this.focusPhysicalInspections++;
+      const resident = residentAt(actor.place, actor.index, tick, undefined, value => { leg = value; },false,context);
+      if (!leg) {
+        if(resident.grounded&&resident.travelProgress===undefined&&!resident.route.startsWith("BLOCKED:")&&context.nextBoundaryTick>tick){
+          this.focusSettled.set(code,{since:tick,until:context.nextBoundaryTick,advice});
+          while(this.focusSettled.size>2*RESIDENT_ACTOR_SCAN_BUDGET)this.focusSettled.delete(this.focusSettled.keys().next().value!);
+        }
+        continue;
+      }
       const footprint = area(actor.place, nextView), position = offsetForSource(actor.place, resident.x, resident.z);
       if (!inFocusAdmissionArea(position, footprint, this.residentFocusAdmissionLeadM)) continue;
-      this.focusedRoutineWalks.set(code, { place: actor.place, foundation: resident,
+      const state:FocusedRoutineWalk={ place: actor.place, foundation: resident,
         walk: trackResidentRoutineWalk(actor.place, leg, tick), projected: resident,
         admission: { tick, routeStamp: residentFocusRouteStamp(leg) }, replans: [],
-        nextBoundaryTick: residentRoutineContext(actor.place, resident, tick).nextBoundaryTick });
+        nextBoundaryTick: residentRoutineContext(actor.place, resident, tick).nextBoundaryTick };
+      // A mutable-road pilot carries the authoritative route projection from
+      // the admission tick itself, exactly as its restored cursor does.
+      if(this.roadClosureHost)state.projected=this.projectFocusedRoutine(state,state.walk.read());
+      this.focusedRoutineWalks.set(code,state);this.registerRoadWalk(state,footprint);
     }
   }
 
@@ -3403,16 +3717,49 @@ export class LazySimulation {
     if (!focusCheckpointCampaign(campaign) || !Number.isSafeInteger(this.tick) || this.tick < 0 ||
         this.restoringSiteVisits || this.focusedRoutineWalks.size > RESIDENT_ACTOR_SCAN_BUDGET) return null;
     const walks: ResidentFocusReceipt[] = [];
-    let replanCount = 0;
+    let replanCount = 0,roadCount=0,hasRoadHistory=false;
     for (const [code, state] of this.focusedRoutineWalks) {
       const current = state.walk.read();
       replanCount += state.replans.length;
-      if (state.unsupportedHistory || current.blocked || state.blockedGoal || current.tick !== this.tick ||
+      if (state.unsupportedHistory || current.blocked || state.blockedGoal&&!state.road?.held || current.tick !== this.tick ||
           replanCount > MAX_CHECKPOINT_FOCUS_REPLANS || this.siteVisitJournal?.eventFor(code)) return null;
+      let roadHistory:readonly ResidentRoadHistoryEvent[]|undefined,pendingRoadEdges:readonly string[]|undefined;
+      if(state.road&&(state.road.affected||state.road.history.some(e=>e.edges.length>0))){
+        // Only actors with a real mutable-edge observation need a timeline.
+        // A checked unchanged route may still have an applied native filter.
+        // The unified per-actor timeline includes ordinary route changes
+        // and actual routine boundaries, so v3 needs no duplicate v2 replans.
+        if(!this.roadClosureHost||state.road.historyOverflow)return null;
+        const currentOwner=this.roadClosureHost.events.ownerState(state.place.code);
+        if(currentOwner.state==="invalid")return null;
+        const currentEdges=currentOwner.edges.map(e=>e.entity).sort(),
+          appliedEdges=state.road.ownerState?.edges.map(e=>e.entity).sort()??[];
+        // A real owner event may be deferred because this carried actor is
+        // currently outside the player's potential. Do not route-search or
+        // rewrite past motion to force the old snapshot to match the new one.
+        if(JSON.stringify(currentEdges)!==JSON.stringify(appliedEdges)){
+          if(!state.road.pending)return null;
+          pendingRoadEdges=currentEdges;
+        }
+        roadHistory=decodeResidentRoadHistory(state.road.history,state.place.code,state.road.base?.tick??state.admission.tick,this.tick);
+        if(!roadHistory||(roadCount+=roadHistory.length)>MAX_CHECKPOINT_FOCUS_REPLANS)return null;
+        hasRoadHistory=true;
+      }else if(state.road?.pending&&this.roadClosureHost){
+        // A carried, previously ordinary route can receive an owner change
+        // while remote. Save only the sparse current snapshot, not a guessed
+        // intervention in its old cursor or a route/obstacle history.
+        const owner=this.roadClosureHost.events.ownerState(state.place.code);
+        if(owner.state==="invalid")return null;
+        if(owner.edges.length){
+          pendingRoadEdges=owner.edges.map(e=>e.entity).sort();
+          hasRoadHistory=true;
+        }
+      }
       walks.push({ code, ...state.admission, cursor: residentFocusCursorReceipt(current.cursor),
-        replans: state.replans.map(replan => ({ ...replan, from: { ...replan.from } })) });
+        replans: roadHistory?[]:state.replans.map(replan => ({ ...replan, from: { ...replan.from } })),
+        ...(roadHistory?{roadHistory,...(state.road?.base?{roadBase:state.road.base}:{})}:{}) ,...(pendingRoadEdges?{pendingRoadEdges}:{}) });
     }
-    return { version: "resident-focus-checkpoint-v2", campaignId: campaign.id,
+    return { version: hasRoadHistory?"resident-focus-checkpoint-v3":"resident-focus-checkpoint-v2", campaignId: campaign.id,
       seed: campaign.seed, foundation: WORLD_FOUNDATION_VERSION, tick: this.tick, walks };
   }
 
@@ -3426,13 +3773,14 @@ export class LazySimulation {
         this.focusedRoutineWalks.size || this.restoringSiteVisits) return false;
     const receipt = value as Partial<ResidentFocusCheckpoint>;
     const savedTick = receipt.tick;
-    if (receipt.version !== "resident-focus-checkpoint-v2" || receipt.campaignId !== campaign.id ||
+    if ((receipt.version!=="resident-focus-checkpoint-v2"&&receipt.version!=="resident-focus-checkpoint-v3") ||
+        receipt.version==="resident-focus-checkpoint-v3"&&!this.roadClosureHost || receipt.campaignId !== campaign.id ||
         receipt.seed !== campaign.seed || receipt.foundation !== WORLD_FOUNDATION_VERSION || typeof savedTick !== "number" || !Number.isSafeInteger(savedTick) ||
         savedTick < 0 || savedTick > resumeTick || !Array.isArray(receipt.walks) ||
         receipt.walks.length > RESIDENT_ACTOR_SCAN_BUDGET) return false;
     const restored = new Map<string, FocusedRoutineWalk>();
     const seen = new Set<string>();
-    let replanCount = 0;
+    let replanCount = 0,roadCount=0,hasRoadHistory=false;
     for (const row of receipt.walks) {
       if (!row || typeof row !== "object" || typeof row.code !== "string" || row.code.length > 256 ||
           !Number.isSafeInteger(row.tick) || row.tick < 0 || row.tick > savedTick ||
@@ -3452,6 +3800,34 @@ export class LazySimulation {
       }
       const actor = this.routineResidentIdentity(row.code);
       if (!actor) return false;
+      // v2 lacks mutable-route history. The opt-in pilot must fail closed
+      // instead of replaying a historical cursor through a present closure.
+      // Affected-only v3 replay remains a release blocker, not silently bypassed.
+      if(row.pendingRoadEdges!==undefined){
+        if(receipt.version!=="resident-focus-checkpoint-v3"||!this.roadClosureHost||!Array.isArray(row.pendingRoadEdges))return false;
+        hasRoadHistory=true;
+      }
+      if(row.roadHistory!==undefined){
+        if(receipt.version!=="resident-focus-checkpoint-v3"||!Array.isArray(row.roadHistory)||!row.roadHistory.length||
+           (roadCount+=row.roadHistory.length)>MAX_CHECKPOINT_FOCUS_REPLANS)return false;
+        hasRoadHistory=true;
+      }
+      if(row.roadBase!==undefined){
+        const b=row.roadBase;
+        if(!row.roadHistory||!b||typeof b!=="object"||Object.keys(b).length!==3||
+           !Number.isSafeInteger(b.tick)||b.tick<=row.tick||b.tick>savedTick||
+           !Array.isArray(b.replans)||b.replans.length>MAX_RESIDENT_FOCUS_REPLANS||
+           (replanCount+=b.replans.length)>MAX_CHECKPOINT_FOCUS_REPLANS)return false;
+      }
+      if(!row.roadHistory&&this.roadClosureHost){
+        const actual=this.roadClosureHost.events.ownerState(actor.place.code);
+        if(row.pendingRoadEdges!==undefined){
+          const pending=historicalOwnerClosures(WORLD_SEED,actor.place.code,row.pendingRoadEdges,
+            owner=>owner===actor.place.code?{owner,streets:settlementExteriorFor(actor.place).streets}:undefined);
+          if(actual.state!=="blocked"||!pending||pending.state!=="blocked"||
+             JSON.stringify(pending.edges.map(e=>e.entity).sort())!==JSON.stringify(actual.edges.map(e=>e.entity).sort()))return false;
+        }else if(actual.state!=="open")return false;
+      }
       let leg: ResidentRoutineLeg | undefined;
       const foundation = residentAt(actor.place, actor.index, row.tick, undefined, value => { leg = value; });
       if (!leg || foundation.code !== row.code || !foundation.grounded || residentFocusRouteStamp(leg) !== row.routeStamp)
@@ -3459,35 +3835,108 @@ export class LazySimulation {
       try {
         const state: FocusedRoutineWalk = { place: actor.place, foundation,
           admission: { tick: row.tick, routeStamp: row.routeStamp }, replans: [], projected: foundation,
-          nextBoundaryTick: savedTick, walk: trackResidentRoutineWalk(actor.place, leg, row.tick) };
-        for (const [index, replan] of row.replans.entries()) {
-          if (!replan || !Number.isSafeInteger(replan.tick) || replan.tick <= state.walk.read().tick ||
-              replan.tick > savedTick || !Number.isSafeInteger(replan.routeStamp) ||
-              !state.walk.replayTo(replan.tick, replan.from)) return false;
-          state.projected = this.projectFocusedRoutine(state, state.walk.read());
-          const recorded = state.replans[index];
-          // Replan only when the real routine at that tick authorizes it,
-          // from the certified physical point on the preceding route.
-          if (!recorded || recorded.routeStamp !== replan.routeStamp || state.unsupportedHistory ||
-              state.blockedGoal || !state.projected.grounded) return false;
+          nextBoundaryTick: row.roadHistory?residentRoutineContext(actor.place,foundation,row.tick).nextBoundaryTick:savedTick,
+          walk: trackResidentRoutineWalk(actor.place, leg, row.tick) };
+        if(row.roadHistory){
+          if(row.replans.length)return false;
+          // A pre-closure v2 restore may have ordinary nonchanging boundaries
+          // absent from its history. Prove that exact saved cursor first,
+          // then replay only real later closure/boundary observations.
+          if(row.roadBase){
+            state.nextBoundaryTick=row.roadBase.tick;
+            if(!this.replayOrdinaryFocusPrefix(state,row.roadBase.replans,row.roadBase.tick,row.roadBase.cursor))return false;
+          }
+          if(!this.replayResidentRoadHistory(state,row.roadHistory,savedTick,row.cursor,row.pendingRoadEdges,row.roadBase))return false;
+          restored.set(row.code,state);continue;
         }
-        if (!state.walk.replayTo(savedTick, row.cursor)) return false;
-        state.projected = this.projectFocusedRoutine(state, state.walk.read());
-        // Reject a receipt that omitted the route the saved position needs.
-        if (state.replans.length !== row.replans.length || state.unsupportedHistory ||
-            state.blockedGoal || state.walk.read().blocked || !state.projected.grounded) return false;
+        if(!this.replayOrdinaryFocusPrefix(state,row.replans,savedTick,row.cursor))return false;
+        if(this.roadClosureHost){
+          const base=savedTick>row.tick?{tick:savedTick,cursor:residentFocusCursorReceipt(state.walk.read().cursor),
+            replans:state.replans.map(r=>({...r,from:{...r.from}}))}:undefined;
+          state.road={pending:true,held:false,history:[],historyBytes:0,affected:false,...(base?{base}:{})};
+        }
         restored.set(row.code, state);
       } catch (error) {
         if (error instanceof RangeError) return false;
         throw error;
       }
     }
+    if(receipt.version==="resident-focus-checkpoint-v3"&&!hasRoadHistory)return false;
     for (const [code, state] of restored) {
       if (this.advanceFocusedRoutine(state, resumeTick)) restored.delete(code);
     }
     this.focusedRoutineWalks = restored;
+    if(this.roadClosureHost)for(const state of restored.values())this.registerRoadWalk(state);
     this.tick = resumeTick;
     return true;
+  }
+
+  /** Existing v2 proof, also usable as an exact prefix to v3. It does not
+   * admit road effects, replay guessed boundary cursors, or trust positions. */
+  private replayOrdinaryFocusPrefix(state:FocusedRoutineWalk,replans:readonly ResidentFocusReplan[],tick:number,cursor:ResidentFocusCursorReceipt){
+    for(const [index,replan] of replans.entries()){
+      if(!replan||!Number.isSafeInteger(replan.tick)||replan.tick<=state.walk.read().tick||
+         replan.tick>tick||!Number.isSafeInteger(replan.routeStamp)||!state.walk.replayTo(replan.tick,replan.from))return false;
+      state.projected=this.projectFocusedRoutine(state,state.walk.read());
+      const recorded=state.replans[index];
+      if(!recorded||recorded.routeStamp!==replan.routeStamp||state.unsupportedHistory||state.blockedGoal||!state.projected.grounded)return false;
+    }
+    if(!state.walk.replayTo(tick,cursor))return false;
+    state.projected=this.projectFocusedRoutine(state,state.walk.read());
+    return state.replans.length===replans.length&&!state.unsupportedHistory&&!state.blockedGoal&&!state.walk.read().blocked&&state.projected.grounded;
+  }
+
+  private replayResidentRoadHistory(state:FocusedRoutineWalk,raw:unknown,savedTick:number,cursor:ResidentFocusCursorReceipt,pendingEdges?:unknown,base?:ResidentRoadReplayBase){
+    const host=this.roadClosureHost;if(!host)return false;
+    const history=decodeResidentRoadHistory(raw,state.place.code,base?.tick??state.admission.tick,savedTick);if(!history)return false;
+    // Actual boundary cursors and closure decisions are replayed in order.
+    // A missing boundary or divergent route is rejected, never guessed.
+    state.road={pending:true,held:false,history:[],historyBytes:0,affected:false,...(base?{base}:{})};
+    const road=state.road,resolve=(owner:string)=>owner===state.place.code?{owner,streets:settlementExteriorFor(state.place).streets}:undefined;
+    const advance=(tick:number,from:ResidentFocusCursorReceipt,boundary=false)=>
+      (tick<state.nextBoundaryTick||boundary&&tick===state.nextBoundaryTick)&&
+      (road.held?state.walk.replayHeldTo(tick,from):state.walk.replayTo(tick,from));
+    for(let i=0;i<history.length;){
+      const event=history[i],boundary=event.tick===state.nextBoundaryTick;
+      if(!advance(event.tick,event.from,event.operation==="routine"))return false;
+      const snapshot=historicalOwnerClosures(WORLD_SEED,state.place.code,event.edges,resolve);if(!snapshot)return false;
+      const n=road.history.length;
+      if(event.operation==="filter"){
+        if(road.held)return false;
+        this.updateRoadFilter(state,snapshot);road.pending=false;
+        const path=state.walk.remainingPath();
+        if(road.filter&&!path.slice(1).every((p,i)=>road.filter!(path[i],p)))return false;
+        this.recordRoadHistory(state,state.walk.read(),"filter","unchanged");
+      }else if(event.operation==="check"){
+        this.applyRoadWalkCheck(state,snapshot,false,true);
+      }else{
+        if(JSON.stringify(snapshot.edges.map(e=>e.entity).sort())!==
+          JSON.stringify(road.ownerState?.edges.map(e=>e.entity).sort()??[]))return false;
+        const current=state.walk.read();
+        state.projected=this.projectFocusedRoutine(state,current);
+        if(road.history.length===n&&boundary)this.recordRoadHistory(state,current,"routine","unchanged");
+      }
+      // A native decision can also trigger a routine at this exact tick.
+      // Independently regenerated events must match the entire saved order.
+      const emitted=road.history.slice(n);
+      if(state.unsupportedHistory||!emitted.length||i+emitted.length>history.length||
+        emitted.some((e,j)=>JSON.stringify(e)!==JSON.stringify(history[i+j])))return false;
+      i+=emitted.length;
+    }
+    const actual=host.events.ownerState(state.place.code),
+      actualEdges=actual.edges.map(e=>e.entity).sort(),appliedEdges=road.ownerState?.edges.map(e=>e.entity).sort()??[];
+    if(actual.state==="invalid")return false;
+    if(pendingEdges!==undefined){
+      const pending=historicalOwnerClosures(WORLD_SEED,state.place.code,pendingEdges,resolve);
+      if(!pending||JSON.stringify(pending.edges.map(e=>e.entity).sort())!==JSON.stringify(actualEdges)||
+         JSON.stringify(actualEdges)===JSON.stringify(appliedEdges))return false;
+    }else if(JSON.stringify(actualEdges)!==JSON.stringify(appliedEdges))return false;
+    if(!advance(savedTick,cursor))return false;
+    state.projected=this.projectFocusedRoutine(state,state.walk.read());
+    // The owner snapshot has been verified, not retrospectively applied to
+    // a remote route. Only a real relevant view may authorize its new check.
+    if(pendingEdges!==undefined){road.pending=true;road.retryAfterTick=undefined;road.knownCrossing=false;}
+    return !state.unsupportedHistory&&state.projected.grounded&&(road.affected||history.some(e=>e.edges.length>0))&&road.history.length===history.length;
   }
 
   /** Split a suspended tab/long step at routine boundaries. Otherwise an
@@ -3496,10 +3945,16 @@ export class LazySimulation {
   private advanceFocusedRoutine(state: FocusedRoutineWalk, tick: number, previous?: FocusFootprint): boolean {
     for (;;) {
       const at = Math.min(tick, state.nextBoundaryTick);
-      const current = state.walk.advanceTo(at, previous, state.projected.activity !== "commute");
+      this.checkRoadWalk(state,previous);
+      const boundary=at===state.nextBoundaryTick,historyCount=state.road?.history.length;
+      const current = state.walk.advanceTo(at, previous, state.projected.activity !== "commute"||state.road?.held);
       state.projected = this.projectFocusedRoutine(state, current);
+      if(boundary&&state.road&&state.road.history.length===historyCount)
+        this.recordRoadHistory(state,current,"routine","unchanged");
+      // A same-tick road replacement becomes legal after a held positive tick.
+      if(state.road?.held&&state.road.pending&&current.tick>current.legStartTick)this.checkRoadWalk(state,previous);
       const p = state.projected;
-      if (p.activity !== "commute" && !state.blockedGoal) {
+      if (p.activity !== "commute" && !state.blockedGoal && !state.road?.held) {
         // Merge back only when the analytic schedule and actual feet agree.
         // From that exact boundary the normal off-focus representation can
         // advance freely, but a still-observed walk must preserve its pace.
@@ -3521,10 +3976,10 @@ export class LazySimulation {
     const targetReached = Math.hypot(current.position.eastM - target.eastM, current.position.northM - target.northM) <= 1e-6;
     // Finish the physical leg if the latest routine still wants the same
     // anchor. For new intentions, start only from verified current feet.
-    if (!targetReached && (destination !== current.destination || current.position.arrived ||
+    if (!targetReached && !(state.road?.held&&state.road.goal===goal) && (destination !== current.destination || current.position.arrived ||
         state.projected.activity !== "commute") && state.blockedGoal !== goal) {
       const origin = current.position.arrived ? fieldEntry(place, foundation, current.destination) : undefined;
-      const path = routinePath(place, current.position, target, origin, fieldEntry(place, foundation, destination));
+      const path = routinePath(place, current.position, target, origin, fieldEntry(place, foundation, destination),state.road?.filter);
       const lengthM = path ? pathLength(path) : 0;
       const nextLeg = path && lengthM > 1e-6 ? {
         residentCode: foundation.code, startTick: current.tick, destination, path, lengthM,
@@ -3533,8 +3988,14 @@ export class LazySimulation {
       const adopted = nextLeg && state.walk.replaceLeg(nextLeg);
       // An offered plan at the exact admission tick can be tried again after a
       // positive advance. A failed legal search remains blocked for this goal.
-      if (state.blockedGoal || current.blocked) state.unsupportedHistory = true;
+      if (state.blockedGoal&&!state.road?.held || current.blocked) state.unsupportedHistory = true;
       state.blockedGoal = adopted || current.tick === current.legStartTick ? undefined : goal;
+      if(state.road){
+        if(adopted){state.road.held=false;state.road.goal=undefined;state.road.pending=true;state.road.retryAfterTick=undefined;
+          this.recordRoadHistory(state,current,"routine","replan",residentFocusRouteStamp(nextLeg!));}
+        else if(state.road.filter){state.road.held=true;state.road.goal=goal;state.road.pending=false;state.road.retryAfterTick=undefined;
+          this.recordRoadHistory(state,current,"routine","hold");}
+      }
       if (adopted) {
         if (state.replans.length >= MAX_RESIDENT_FOCUS_REPLANS) state.unsupportedHistory = true;
         if (!state.unsupportedHistory) state.replans.push({
@@ -3547,7 +4008,7 @@ export class LazySimulation {
     } else if (state.blockedGoal !== goal) state.blockedGoal = undefined;
     const { x, z, grounded, position, distanceM } = current.position,
       reached = grounded && targetReached,
-      blocked = !reached && (current.blocked || !!state.blockedGoal),
+      blocked = !reached && (current.blocked || !!state.blockedGoal || !!state.road?.held),
       walking = !reached && !blocked && !current.position.arrived;
     if (!targetReached && !walking && !blocked && current.tick === current.legStartTick)
       return { ...state.projected, ...timing };
@@ -3580,13 +4041,14 @@ export class LazySimulation {
    * not acquire a synthetic arrival from the analytic schedule. */
   homeIndoorArrivalByCode(code:string,tick=this.tick){
     if(tick!==this.tick||this.focusedRoutineWalks.has(code)||this.siteVisitJournal?.eventFor(code))return;
-    const resident=this.projectedResidentByCode(code,tick),timing=resident?.homeIndoorTiming;
+    const identity=this.routineResidentIdentity(code);if(!identity)return;
+    const resident=residentAt(identity.place,identity.index,tick),timing=resident.homeIndoorTiming;
     if(!resident||!timing||!resident.grounded||!resident.indoors||resident.route!==resident.homeEntrance)return;
     if(timing.arrivedTick!==undefined&&timing.arrivedTick<=tick)return certifyHomeIndoorArrival(resident,tick);
     // The daily initial anchor is not proof. A real prior-day completed
     // home leg at this exact door, still indoors through midnight, can carry.
     if(timing.dayStartTick<=0)return;
-    const before=this.projectedResidentByCode(code,timing.dayStartTick-1),prior=before?.homeIndoorTiming;
+    const before=residentAt(identity.place,identity.index,timing.dayStartTick-1),prior=before.homeIndoorTiming;
     if(!before||!prior||prior.arrivedTick===undefined||prior.arrivedTick>timing.dayStartTick-1||
       !before.indoors||!before.grounded||before.route!==before.homeEntrance||
       before.homeBuilding!==resident.homeBuilding||before.x!==resident.x||before.z!==resident.z)return;
@@ -3731,7 +4193,7 @@ export class LazySimulation {
       index.adjacency, siteTransportNetwork.bridges,
       (resident, gate) => residentLocalTransportApproach(place, resident, gate),
       (from, to) => residentLocalTransportSegmentLegal(place, from, to));
-    if (event && !this.restoringSiteVisits) this.focusedRoutineWalks.delete(residentCode);
+    if (event && !this.restoringSiteVisits) this.removeRoadWalk(residentCode);
     return event;
   }
 

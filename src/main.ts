@@ -6540,7 +6540,18 @@ async function start() {
   let actorSnapshotTick = -Infinity;
   let focusPreviewReady = residentFocusPreview && !residentFocusSavePreview;
   let focusSaveStatus = residentFocusSavePreview ? "waiting" : "disabled";
-  let writeFocusSave: (() => void) | undefined;
+  let writeFocusSave: (() => "saved"|"unchanged"|"refused"|"blocked") | undefined;
+  type LocalRoadState=import("./native-local-road-action.ts").LocalRoadControlState;
+  let localRoadControl:{inspect:()=>LocalRoadState;change:(id:string,blocked:boolean)=>LocalRoadState}|undefined;
+  let localRoadMarker:{a:{x:number;z:number;y:number};b:{x:number;z:number;y:number};centre:CanonicalPosition}|undefined;
+  const markLocalRoad=(state:LocalRoadState)=>{
+    if(state.state!=="ready"||!state.blocked){localRoadMarker=undefined;return;}
+    const {from,to}=state.edge,centre={...sourceToLonLat(from.x,from.z),elevation:0};
+    // Sample the known native edge once per explicit inspection/event, not a
+    // terrain/road query on every display frame.
+    localRoadMarker={a:{...from,y:localVisibleSurfaceHeight(from.x,from.z)+.35},
+      b:{...to,y:localVisibleSurfaceHeight(to.x,to.z)+.35},centre};
+  };
   let nextFocusSaveMs = 0;
   let hadCarriedFocus = false;
   const focusSaveUnavailable = (reason: string) => {
@@ -6558,14 +6569,23 @@ async function start() {
       focusSaveUnavailable("Movement preview saves require a readable campaign and exclusive browser storage.");
       return;
     }
-    const { focusCheckpointStore, residentFocusStorageKey } = await import("./resident-focus-storage.ts");
+    const [{focusCheckpointStore,residentFocusStorageKey},{createRoadFocusTransaction},{nativeRoadAtMapFocus}]=await Promise.all([
+      import("./resident-focus-storage.ts"),import("./road-focus-transaction.ts"),import("./native-local-road-action.ts")]);
     if (!evidenceAllowsSave(evidenceClock)) return;
-    const storage = focusCheckpointStore(journalStorage, campaign, WORLD_FOUNDATION_VERSION);
     // Keep the same campaign writer for this document's lifetime. A second tab
     // can still display the game, but cannot load or recreate a divergent walk.
     await navigator.locks.request(residentFocusStorageKey(campaign, WORLD_FOUNDATION_VERSION), { ifAvailable: true }, async lock => {
       if (!evidenceAllowsSave(evidenceClock)) return;
       if (!lock) { focusSaveUnavailable("Another tab owns this campaign's movement preview save."); return; }
+      // The exact same exclusive campaign lock owns the sparse world change
+      // and carried route receipt. Recover a durable interrupted pair first.
+      const roadTx=createRoadFocusTransaction(journalStorage,campaign,WORLD_FOUNDATION_VERSION);
+      const recovery=roadTx.recover();
+      if(recovery!=="empty"&&recovery!=="saved"){focusSaveUnavailable("Local street change needs storage recovery. Previous records were preserved.");return;}
+      const storage=focusCheckpointStore(roadTx.port,campaign,WORLD_FOUNDATION_VERSION);
+      if(!simulation.configureResidentRoadClosures(campaign,roadTx.port)){
+        focusSaveUnavailable("Local street authority could not be opened.");return;
+      }
       const loaded = storage.load();
       if (loaded.kind === "invalid") { focusSaveUnavailable(loaded.reason); return; }
       if (loaded.kind === "found" && !simulation.restoreResidentFocusCheckpoint(campaign,
@@ -6580,13 +6600,53 @@ async function start() {
         const receipt = simulation.residentFocusCheckpoint(campaign);
         const write = runEvidenceSafeSave(evidenceClock, () => receipt ? storage.save(receipt) : "refused");
         evidenceClock = write.state;
-        if (write.result === "blocked") return;
+        if (write.result === "blocked") return "blocked";
         if (!receipt || write.result === "refused") {
           focusSaveUnavailable("Current movement could not be saved. The previous movement save was kept.");
-          return;
+          return "refused";
         }
         hadCarriedFocus = receipt.walks.length > 0;
         nextFocusSaveMs = Date.now() + 2_000;
+        return write.result;
+      };
+      const canInspect=()=>campaignIdentity===campaign&&focusPreviewReady&&Boolean(writeFocusSave)&&
+        evidenceAllowsSave(evidenceClock)&&ready&&!inspection&&!globeShown&&projectionTransition<=.001&&
+        !document.hidden&&view.halfHeight*CANONICAL_METRES_PER_SOURCE_UNIT<=80;
+      const inspect=():LocalRoadState=>{
+        if(!canInspect())return {state:"read-only"};
+        const selected=nativeRoadAtMapFocus({x:view.x,z:view.z});
+        if(selected.state!=="selected")return selected;
+        const info=simulation.readResidentRoadClosure(selected.edge);
+        return info.state==="invalid"?{state:"invalid"}:{state:"ready",edge:selected.edge,blocked:info.state==="blocked"};
+      };
+      localRoadControl={
+        inspect(){const result=inspect();markLocalRoad(result);return result;},
+        change(id,blocked){
+          const selected=inspect();
+          // Recompute the exact current owner/segment on the deliberate click
+          // so a stale selection or incorrect world can never mutate a road.
+          if(selected.state!=="ready"||selected.edge.entity!==id)return {state:"invalid"};
+          if(selected.blocked===blocked)return selected;
+          const writer=writeFocusSave;
+          if(!writer||!roadTx.begin(selected.edge.owner))return {state:"read-only"};
+          // Only elapsed time through the real current view is advanced.
+          simulation.stepResidentFocus(Math.max(simulation.tick,effectiveTick(Date.now())),
+            isHeroScale(view.halfHeight)?{...view,...movementFocusBuffer}:undefined);
+          const changed=simulation.setResidentRoadClosure(selected.edge,blocked,true);
+          if(changed.status!=="saved"){roadTx.abort();return {state:"invalid"};}
+          const saved=writer();
+          if(saved!=="saved"&&saved!=="unchanged"){
+            roadTx.abort();focusSaveUnavailable("Local street change was not saved. Reload to restore the durable campaign.");return {state:"read-only"};
+          }
+          let committed=roadTx.commit();
+          if(committed==="pending"&&roadTx.recover()==="saved")committed="saved";
+          if(committed!=="saved"){
+            focusSaveUnavailable("Local street change could not be confirmed. Reload for storage recovery.");return {state:"read-only"};
+          }
+          // A durable owner change is a real write even with no carried NPC.
+          evidenceClock=runEvidenceSafeSave(evidenceClock,()=>"saved").state;
+          const result:LocalRoadState={...selected,blocked};markLocalRoad(result);return result;
+        }
       };
       // If elapsed closed time completed every stored walk, write an empty
       // checkpoint now so a future session cannot revive the old position.
@@ -8300,6 +8360,11 @@ async function start() {
     updateThemedWorld();
     updatePublicSigns();
     syncHomeResident();
+    if(localRoadMarker&&!globeShown&&projectionTransition<=.001&&
+       greatCircleDistance(sourceToLonLat(view.x,view.z),localRoadMarker.centre)<150){
+      const {a,b}=localRoadMarker;
+      app.drawLine(flatWorldPoint(a.x,a.z,a.y),flatWorldPoint(b.x,b.z,b.y),new pc.Color(1,.18,.1),true);
+    }
     if (layers.grid && !globeShown)
       for (const key of activeKeys) {
         const t = tileCache.get(key)!.tile;
@@ -8627,6 +8692,10 @@ async function start() {
        * exact Fantasy tick, plus the tick used. Lets a card be compared with the
        * authority instead of trusting the rendered text.
        */
+      localStreetAtFocus:():LocalRoadState=>localRoadControl?.inspect()??{state:"read-only"},
+      acceptLocalStreetClosure:(id:string,blocked:boolean):LocalRoadState=>
+        typeof id==="string"&&typeof blocked==="boolean"?localRoadControl?.change(id,blocked)??{state:"read-only"}:{state:"invalid"},
+      residentRoadClosureEvidence:()=>simulation.residentRoadClosureEvidence,
       residentFocusPreview: residentFocusPreview ? (code?: string) => ({
         saveStatus: focusSaveStatus,
         tracked: simulation.residentFocusWalkCount,
