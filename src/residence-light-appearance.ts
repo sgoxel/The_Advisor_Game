@@ -30,9 +30,9 @@ export function certifyReadOnlyResidenceLight(source:ResidenceInteriorSource,ins
 /** Consume the SAME actual current occupancy decision used by the facade.
  * If the facade layer is hidden, query at most this one active known owner.
  * A missing/failing resident projection is never an occupied positive. */
-export function readOnlyResidencePower(appearance:ReadOnlyResidenceLightAppearance,night:boolean,
+export function readOnlyResidencePower(appearance:ReadOnlyResidenceLightAppearance,lightingPeriod:boolean,
  occupied:ReadonlySet<string>,includedInFacadeQuery:boolean,resolve:(id:string)=>LitResident|undefined){
- if(!night)return false;
+ if(!lightingPeriod)return false;
  if(includedInFacadeQuery)return occupied.has(appearance.interiorId);
  const resident=resolve(appearance.ownerId);
  return !!resident&&residentLightsBuilding(resident,{code:appearance.interiorId,kind:"residence",x:appearance.x,z:appearance.z});

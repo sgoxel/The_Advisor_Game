@@ -137,7 +137,7 @@ import { debugLog } from "./debug-log.ts";
 import { debugMode, inspectDoorMode, holdTemporaryDoor } from "./debug-mode.ts";
 import { emptyInventory, itemsHeldBy, parseInventory, seededItems, serializeInventory, type InventoryState } from "./inventory.ts";
 import { performItemTransfer } from "./item-transfer.ts";
-import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, occupiedWindowGeometry, occupiedWindowCircuitGate, occupiedWindowTileKey } from "./night-lighting.ts";
+import { isNightSecond, litBuildingCodes, litSetKey, mergeGlowGeometry, occupiedWindowGeometry, occupiedWindowCircuitGate, occupiedWindowTileKey, residenceLightingPeriod, GLOW_VISIBILITY_EPSILON } from "./night-lighting.ts";
 import {interiorWindowViewOwner} from "./residence-window-view.ts";
 import { ResidentQueryQueue, mergeResidentQueries, currentResidentSnapshot, residentDispatchAllowed, residentMayTakeIdleWorker, residentColdQueryCanStart, residentActorSnapshotMayMarkPresented, residentWorkerShardPlan, terrainWorkerIndexAvoidingWarmResident, residentActorPickDistance, residentActorPaintedTapFraction, residentActorPickPrefersFront, residentActorInFront, nearestPickableKeyboardResident, residentMotionFraction, residentWalkingPolyline, residentWalkingHeadingDelta, residentStationaryWithinActivity, residentStationaryPartialCarryover, selectedResidentVisibleInView, selectedResidentCurrentCarryover, inspectedResidentSource, residentLabelRightOfActor, ownedDoorLabelClearOfResident, residentQueryLimitForView, residentViewSearchWindow, residentFpsViewport, residentGateWatchFocus, residentSnapshotDisplayTick, RESIDENT_SNAPSHOT_MAX_LAG_TICKS, RESIDENT_ACTOR_SCAN_BUDGET, RESIDENT_ACTOR_FIRST_LOOK_BUDGET, activeResidentWorkers, type ResidentQuery, type ResidentQueryJob, type ResidentQueryResult } from "./resident-query.ts";
 import { TIME_SCALE } from "./clock.ts";
@@ -433,7 +433,6 @@ let leafSwayPhaseOverride: number | null = null;
 const foliageUploadStats = { foliageMeshes: 0, swayVertices: 0, swayPeak: 0 };
 let nightGlowMaterial: pc.StandardMaterial | undefined, lampPoolMaterial: pc.StandardMaterial | undefined;
 let residenceGlassMaterial:pc.StandardMaterial|undefined;
-const GLOW_VISIBILITY_EPSILON = 1e-4;
 let eveningGlow = 0;
 let displayedDaylight:Daylight|undefined, targetDaylight:Daylight|undefined;
 const daylightTintUniform = new Float32Array([1,1,1]);
@@ -699,6 +698,7 @@ function refreshBuildingGlow(tick: number, uploadStarted: number) {
   const focusLon = flatToLonLat(view.x, view.z).lon,
     second = localSecondOfDay(tick, focusLon),
     night = isNightSecond(second),
+    lightingPeriod = residenceLightingPeriod(second, eveningGlow),
     visible = tileLayerVisible("nightGlow"),
     residents = visible ? (residentQueries.current?.residents ?? []) : [],
     all: import("./geometry-core.ts").NightGlowBuilding[] = [],
@@ -716,11 +716,13 @@ function refreshBuildingGlow(tick: number, uploadStarted: number) {
   const occupied=litBuildingCodes(residents,all,visible,code=>simulation.projectedResidentForHomeLight(code,tick));
   const appearance=draw?.roomLightAppearance;
   if(appearance)appearance.powered=Boolean(activeOpen&&opened.debugOnly&&appearance.interiorId===activeInterior&&debugMode.enabled&&
-    readOnlyResidencePower(appearance,night,occupied,all.some(b=>b.code===appearance.interiorId&&b.ownerId===appearance.ownerId),
+    readOnlyResidencePower(appearance,lightingPeriod,occupied,all.some(b=>b.code===appearance.interiorId&&b.ownerId===appearance.ownerId),
       code=>simulation.projectedResidentForHomeLight(code,tick)));
   const stream=activeOpen&&(draw?.roomLightAccess||appearance)?draw?.dressingStream:undefined;
-  const lit=occupiedWindowCircuitGate(occupied,activeInterior,stream?.hasEnabledLight()??null,night),
-    key = `${night ? "n" : "d"}/${visible ? "v" : "h"}/${buildingGlowTiles.size}/${visibleTileKeys.join(",")}/${litSetKey(lit)}/${activeInterior ?? ""}/${interiorViewKey}`;
+  // Use the real circuit intent, not whether a streamed lamp has arrived yet.
+  const switches=stream?.lightSwitches();
+  const lit=occupiedWindowCircuitGate(occupied,activeInterior,switches?.length?switches.some(s=>s.enabled):null,lightingPeriod),
+    key = `${lightingPeriod ? "l" : "d"}/${night ? "n" : "d"}/${visible ? "v" : "h"}/${buildingGlowTiles.size}/${visibleTileKeys.join(",")}/${litSetKey(lit)}/${activeInterior ?? ""}/${interiorViewKey}`;
   if (key === buildingGlowKey) return;
   let rendered = 0, pendingUpload = false;
   let memory: ReturnType<typeof terrainAdmissionEstimate> | undefined;
@@ -7034,9 +7036,9 @@ async function start() {
     if(!nativeSource||(!(open.debugOnly&&debugMode.enabled)&&!residenceCameraAccess(nativeSource).ok))return;
     const feet=inspectionViewPoint(view.frame,view.pose),local=draw.placement.fromWorld({...feet,y:view.pose.feet.y});
     if(local.inwardM<=.12||local.inwardM>=draw.room[3]||local.acrossM<draw.room[0]||local.acrossM>draw.room[2])return;
-    const night=isNightSecond(localSecondOfDay(simulation.tick,flatToLonLat(feet.x,feet.z).lon));
-    const props=draw.dressingStream.update(local,performance.now(),uploadsThisFrame<streamingBudget.maxUploadsPerFrame,night);
-    const room=draw.dressingStream.activeRoom(local,night);
+    const lightingPeriod=residenceLightingPeriod(localSecondOfDay(simulation.tick,flatToLonLat(feet.x,feet.z).lon),eveningGlow);
+    const props=draw.dressingStream.update(local,performance.now(),uploadsThisFrame<streamingBudget.maxUploadsPerFrame,lightingPeriod);
+    const room=draw.dressingStream.activeRoom(local,lightingPeriod);
     if(!props.length)draw.themed=undefined;
     else if(draw.themed?.props!==props||draw.themed.residenceLightRoom!==room)
       draw.themed={id:"residence/"+draw.id,serial:draw.serial,props,residenceLightRoom:room};
