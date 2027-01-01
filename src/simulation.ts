@@ -1,9 +1,9 @@
-import {untouchedRoutineDecision,currentUntouchedWalkReach} from "./resident-untouched-routine.ts";
+import {untouchedRoutineDecision,currentUntouchedWalkReach,workerDefersToCarriedResident,mayMergeCarriedCurrentSchedule} from "./resident-untouched-routine.ts";
 import type {ResidentProvenance} from "./resident-provenance-packet.ts";
 import { setText } from "./idle-write-guard.ts";
 import { isHeroScale } from "./handoff.ts";
 import { compareText } from "./compare-text.ts";
-import { residentActorSearchContinues, residentActorScanContinues, residentFirstPreviewVisible, residentViewportDistance, type ResidentViewport, type ResidentActorBudget, RESIDENT_ACTOR_SCAN_BUDGET,RESIDENT_SNAPSHOT_MAX_LAG_TICKS } from "./resident-query.ts";
+import { trimCarriedResidentProjection,residentActorSearchContinues, residentActorScanContinues, residentFirstPreviewVisible, residentViewportDistance, type ResidentViewport, type ResidentActorBudget, RESIDENT_ACTOR_SCAN_BUDGET,RESIDENT_SNAPSHOT_MAX_LAG_TICKS } from "./resident-query.ts";
 import { climateSampleAt } from "./climate.ts";
 import { countries, places, type Place } from "./geography.ts";
 import { characterForRole, type CharacterAge, type CharacterSex } from "./characters.ts";
@@ -2644,7 +2644,10 @@ export type ResidentEvaluationPhases = {
   overnightRoutesMs?: number;
   historicalRouteChecks?: number;
   currentRouteChecks?: number;
+  unavailableNativeDoor?:number;unavailableNativeClosure?:number;
+  unavailableCurrentSamples?:{code:string;reason:CurrentNativeUnavailableReason}[];
   directStationary?:number;deferredWalks?:number;protectedEvaluations?:number;legacyEvaluations?:number;
+  protectedMainMovement?:number;protectedMainMovementSamples?:string[];
   groundingMs: number;
   evaluated: number;
 };
@@ -2705,6 +2708,17 @@ export function residentAt(place: Place, index: number, tick: number, phases?: R
 export function scheduledResidentAt(place:Place,index:number,tick:number,phases?:ResidentEvaluationPhases):Resident{
  return residentAt(place,index,tick,phases,undefined,true);
 }
+export type CurrentNativeUnavailableReason="missing-native-door"|"missing-native-closure";
+function unavailableCurrentResident(code:string,reason:CurrentNativeUnavailableReason,phases?:ResidentEvaluationPhases){
+  if(phases){
+    if(reason==="missing-native-door")phases.unavailableNativeDoor=(phases.unavailableNativeDoor??0)+1;
+    else phases.unavailableNativeClosure=(phases.unavailableNativeClosure??0)+1;
+    // Diagnostic only, bounded by query; no new resident history or pose.
+    const samples=phases.unavailableCurrentSamples??=[];
+    if(samples.length<16&&!samples.some(row=>row.code===code&&row.reason===reason))samples.push({code,reason});
+  }
+  return {kind:"unavailable",reason} as const;
+}
 /** Bounded actual source implementation for an independently verified
  * untouched actor. Explicitly unknown/recorded results are NOT regenerated
  * here: caller retains original protected projection/legacy authority.
@@ -2713,7 +2727,7 @@ export function evaluateVerifiedUntouchedResident(place:Place,index:number,tick:
  player:Readonly<{x:number;z:number}>,phases?:ResidentEvaluationPhases,
  currentClosure?:()=>Readonly<{owner:string;state:OwnerClosures}>|undefined,
  inspectRoutineLeg?:(leg:ResidentRoutineLeg)=>void):
- {kind:"resolved";resident:Resident}|{kind:"deferred"}|{kind:"protected-main"}|{kind:"legacy-authority"}{
+ {kind:"resolved";resident:Resident}|{kind:"deferred"}|{kind:"protected-main"}|{kind:"legacy-authority"}|{kind:"unavailable";reason:CurrentNativeUnavailableReason}{
   if(provenance.kind==="protected")return {kind:"protected-main"};
   if(provenance.kind!=="known-untouched")return {kind:"legacy-authority"};
   const seeded=residentFoundationAt(place,index),context=residentRoutineContext(place,seeded,tick),
@@ -2722,8 +2736,10 @@ export function evaluateVerifiedUntouchedResident(place:Place,index:number,tick:
   let closure:StreetClosureFilter|undefined;
   if(decision==="current-walk"){
     const door=resolvedSettlementHomeDoorFor(place,index);
-    // No invented origin when the house has no physically resolved door.
-    if(!door)return {kind:"legacy-authority"};
+    // A valid ordinary sparse record cannot invent an origin when its real
+    // house has no resolved native door. Legacy residentAt would mark it
+    // ungrounded anyway, after replaying unrelated earlier trips. No pose.
+    if(!door)return unavailableCurrentResident(seeded.code,"missing-native-door",phases);
     const homeOffset=offsetForSource(place,door.x,door.z),foundation={...seeded,homeOffset,workOffset:seeded.workOffset===seeded.homeOffset?homeOffset:seeded.workOffset},
       previous=context.plan[context.index-1],origin=anchorOffset(place,foundation,previous.anchor),
       ground=!previous.indoors&&previous.anchor!=="home"&&!(foundation.role==="guard"&&previous.anchor==="work")
@@ -2738,7 +2754,7 @@ export function evaluateVerifiedUntouchedResident(place:Place,index:number,tick:
     const current=currentClosure?.();
     if(!current||current.owner!==place.code||current.state.state==="invalid"||
       current.state.edges.some(edge=>edge.owner!==place.code)||
-      (current.state.state==="open")!==(current.state.edges.length===0))return {kind:"legacy-authority"};
+      (current.state.state==="open")!==(current.state.edges.length===0))return unavailableCurrentResident(seeded.code,"missing-native-closure",phases);
     const filters=current.state.edges.map(edge=>nativeStreetClosureAllows(edge,p=>offsetForSource(place,p.x,p.z)));
     if(filters.length)closure=(a,b)=>filters.every(allow=>allow(a,b));
   }
@@ -3456,12 +3472,25 @@ export class LazySimulation {
     const evaluate=(place:Place,index:number)=>{
       if(authority){
         const code=`${place.code}/RESIDENT/${index}`,provenance=authority.classify(place.code,code),priorCurrent=phases?.currentRouteChecks??0;
+        // The packet carries positive verified movement authority from main;
+        // the worker must not recreate even a fallback pose for this actor.
+        // Main's actual local carried overlay is independent of batch membership.
+        if(workerDefersToCarriedResident(provenance)){
+          if(phases){
+            phases.protectedEvaluations=(phases.protectedEvaluations??0)+1;
+            phases.protectedMainMovement=(phases.protectedMainMovement??0)+1;
+            const samples=phases.protectedMainMovementSamples??=[];
+            if(samples.length<16&&!samples.includes(code))samples.push(code);
+          }
+          return undefined;
+        }
         const evaluated=evaluateVerifiedUntouchedResident(place,index,this.tick,provenance,viewport?{x:viewport.x,z:viewport.z}:{x,z},phases,()=>resolveClosure(place));
         if(evaluated.kind==="resolved"){
           if(phases&&(phases.currentRouteChecks??0)===priorCurrent)phases.directStationary=(phases.directStationary??0)+1;
           return evaluated.resident;
         }
         if(evaluated.kind==="deferred"){if(phases)phases.deferredWalks=(phases.deferredWalks??0)+1;return undefined;}
+        if(evaluated.kind==="unavailable")return undefined;
         if(phases){if(provenance.kind==="protected")phases.protectedEvaluations=(phases.protectedEvaluations??0)+1;
           else phases.legacyEvaluations=(phases.legacyEvaluations??0)+1;}
         // Actual carried/accepted state remains projected by main. Preserve
@@ -3854,6 +3883,7 @@ export class LazySimulation {
           ()=>{const owner=this.localResidentClosure(actor.place);if(owner)initialClosureEdges=owner.state.edges.map(edge=>edge.entity).sort();return owner;},
           value=>{leg=value;});
         if(current.kind==="deferred"){this.focusOutOfReachSkips++;continue;}
+        if(current.kind==="unavailable")continue;
         if(current.kind==="resolved"){resident=current.resident;currentSchedule=true;this.focusPhysicalInspections++;}
       }
       if(!resident){
@@ -4159,8 +4189,17 @@ export class LazySimulation {
         // Merge back only when the analytic schedule and actual feet agree.
         // From that exact boundary the normal off-focus representation can
         // advance freely, but a still-observed walk must preserve its pace.
-        const baseline = residentAt(state.place, state.foundation.index, at);
-        if (baseline.grounded && baseline.indoors === p.indoors && baseline.activity === p.activity &&
+        const currentSchedule=state.admission.currentSchedule===true;
+        const context=currentSchedule?residentRoutineContext(state.place,state.foundation,at):undefined;
+        // A proven current-schedule carry never reconstructs prior-day or
+        // earlier hypothetical legs solely to decide whether it can retire.
+        // For an active nominal commute keep its actual verified cursor.
+        const baseline = currentSchedule
+          ? context&&mayMergeCarriedCurrentSchedule(true,context.activity.kind)
+            ? residentAt(state.place,state.foundation.index,at,undefined,undefined,false,context,{token:VERIFIED_UNTOUCHED})
+            : undefined
+          : residentAt(state.place, state.foundation.index, at); // explicit old admission compatibility
+        if (baseline?.grounded && baseline.indoors === p.indoors && baseline.activity === p.activity &&
             baseline.route === p.route && sourceDistance(p.x, p.z, baseline.x, baseline.z) * CANONICAL_METRES_PER_SOURCE_UNIT < 1e-5 &&
             (at === tick || !previous)) return true;
       }
@@ -4238,7 +4277,7 @@ export class LazySimulation {
         const result=evaluateVerifiedUntouchedResident(identity.place,identity.index,tick,policy.classify(identity.place.code,code),
           policy.player,undefined,()=>this.localResidentClosure(identity.place));
         if(result.kind==="resolved")return result.resident;
-        if(result.kind==="deferred")return undefined;
+        if(result.kind==="deferred"||result.kind==="unavailable")return undefined;
       }
     }
     const resident = this.residentByCode(code, tick);
@@ -4298,7 +4337,7 @@ export class LazySimulation {
    * out of a new worker scan centred on the analytic schedule's destination. */
   projectResidentView(
     residents: Resident[], tick: number,
-    view: Readonly<{ x: number; z: number; radius: number; limit: number }>,
+    view: Readonly<{ x: number; z: number; radius: number; limit: number; actors?:boolean }>,
   ) {
     const projected = this.siteVisitJournal?.visible(residents, tick, view) ?? residents;
     if (!this.focusedRoutineWalks.size) return projected;
@@ -4317,11 +4356,17 @@ export class LazySimulation {
       (actual ? carried : ordinary).push(actual ?? original);
       included.add(original.code);
     }
+    const carriedIndoor:Resident[]=[];
     for (const { projected: actual } of this.focusedRoutineWalks.values()) {
-      if (!included.has(actual.code) && contains(actual) && actual.grounded && !actual.indoors &&
-          !this.siteVisitJournal?.eventFor(actual.code)) carried.push(actual);
+      if (!included.has(actual.code) && contains(actual) && actual.grounded &&
+          !this.siteVisitJournal?.eventFor(actual.code)) {
+        // Grounded actual indoor state remains available for inspection if
+        // room exists; never displace an ordinary outdoor actor to fill it.
+        (actual.indoors?carriedIndoor:carried).push(actual);
+        included.add(actual.code);
+      }
     }
-    return [...carried, ...ordinary].slice(0, limit);
+    return trimCarriedResidentProjection([...carried,...ordinary,...carriedIndoor],limit,view.actors===true);
   }
 
   /**

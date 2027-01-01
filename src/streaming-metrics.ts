@@ -92,7 +92,8 @@ export class ResidentQueryPhaseSamples {
   // kept separately from the first cold query for reproduction.
   private firstColdRouteProbes: import("./simulation.ts").ResidentRouteProbeCounts | null = null;
   private lastRouteProbes: import("./simulation.ts").ResidentRouteProbeCounts | null = null;
-  private lastAcceptedResidentPolicy: {authorityUsed:boolean;historicalRouteChecks:number;currentRouteChecks:number;directStationary:number;deferredWalks:number;protectedEvaluations:number;legacyEvaluations:number}|null=null;
+  private lastAcceptedResidentPolicy: {authorityUsed:boolean;historicalRouteChecks:number;currentRouteChecks:number;directStationary:number;deferredWalks:number;protectedEvaluations:number;legacyEvaluations:number;protectedMainMovement:number;protectedMainMovementSamples:string[];
+    unavailableNativeDoor:number;unavailableNativeClosure:number;unavailableCurrentSamples:{code:string;reason:import("./simulation.ts").CurrentNativeUnavailableReason}[]}|null=null;
   readonly offerToDispatchMs = new BoundedTimingSamples();
   readonly dispatchToResponseMs = new BoundedTimingSamples();
   readonly acceptedResponseMs = new BoundedTimingSamples();
@@ -192,7 +193,8 @@ export class ResidentQueryPhaseSamples {
     workerPhases?: { preparationMs?: number; queryMs?: number; indexBuildMs?: number;
       candidateLookupMs?: number; foundationMs?: number; doorMs?: number; scheduleMs?: number; overnightRiskMs?: number; overnightStopsMs?: number; overnightRoutesMs?: number; groundingMs?: number;
       routeProbes?: import("./simulation.ts").ResidentRouteProbeCounts;authorityUsed?:boolean;
-      historicalRouteChecks?:number;currentRouteChecks?:number;directStationary?:number;deferredWalks?:number;protectedEvaluations?:number;legacyEvaluations?:number },
+      historicalRouteChecks?:number;currentRouteChecks?:number;directStationary?:number;deferredWalks?:number;protectedEvaluations?:number;legacyEvaluations?:number;protectedMainMovement?:number;protectedMainMovementSamples?:string[];
+      unavailableNativeDoor?:number;unavailableNativeClosure?:number;unavailableCurrentSamples?:{code:string;reason:import("./simulation.ts").CurrentNativeUnavailableReason}[] },
     wasWarm = false,
   ): void {
     const active = this.active.get(id);
@@ -226,7 +228,10 @@ export class ResidentQueryPhaseSamples {
       if(workerPhases)this.lastAcceptedResidentPolicy={authorityUsed:workerPhases.authorityUsed===true,
         historicalRouteChecks:workerPhases.historicalRouteChecks??0,currentRouteChecks:workerPhases.currentRouteChecks??0,
         directStationary:workerPhases.directStationary??0,deferredWalks:workerPhases.deferredWalks??0,
-        protectedEvaluations:workerPhases.protectedEvaluations??0,legacyEvaluations:workerPhases.legacyEvaluations??0};
+        protectedEvaluations:workerPhases.protectedEvaluations??0,legacyEvaluations:workerPhases.legacyEvaluations??0,
+        protectedMainMovement:workerPhases.protectedMainMovement??0,protectedMainMovementSamples:workerPhases.protectedMainMovementSamples?.slice(0,16)??[],
+        unavailableNativeDoor:workerPhases.unavailableNativeDoor??0,unavailableNativeClosure:workerPhases.unavailableNativeClosure??0,
+        unavailableCurrentSamples:workerPhases.unavailableCurrentSamples?.slice(0,16).map(row=>({...row}))??[]};
       this.acceptedResponseMs.record(elapsed);
       this.accepted++;
       if (this.firstAcceptedViewMs === null && active.offeredAt !== undefined)
