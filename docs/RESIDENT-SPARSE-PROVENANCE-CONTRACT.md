@@ -80,3 +80,59 @@ profile/blocked/held and closure records are unchanged. Explicitly document
 intentional changed legacy hypothetical overdue behavior for a **proven**
 untouched actor; never change already materialized history. No readiness
 timeout or synthetic arrival, no duplicate actor or profile loss.
+
+## Main source adapter candidate (#1478)
+
+The next staged change adds `src/resident-main-provenance.ts` and dormant
+`stagedMainResidentProvenance` in `main.ts`; there are **no calls from
+dispatch, progress, preview or result handlers**. No worker policy use or
+physical behavior changes. The main caller must provide independently
+issued restored epoch and current monotonic revision; this candidate
+does not invent those from packet echoes. Capture and accept verify exact
+campaign, seed, foundation, job ID/key/tick/shard and actual local scope,
+with current Simulation tick, current nearest place and country. Cached
+movement/closure/journey sources are read only for the exact scoped
+settlement codes. Local owner derivation reuses existing resident bucket
+and country filters and refuses broad/unmatched scope; no roster scan.
+
+Actual source readers:
+- `cachedResidentProfileEvidence` enumerates at most 1,024 existing cache
+  keys (these are only previously loaded/saved states, not NPC identities
+  from the world generator), then re-reads matching local keys through
+  the current campaign's existing validated store. The old cache is not
+  campaign-tagged; its values alone are NOT scope authority. It cannot
+  distinguish missing/corrupt/unavailable persistent keys or missed
+  cold-reload profiles, so profile completeness is always false. Unsaved
+  session-only profiles are also not promoted to authority on this pass.
+- `LazySimulation.residentSparseMovementEvidence` reads the actual
+  focused walk, local closure and still-current settled-proof maps;
+  held/blocked/pending/affected events are not recomputed. The source
+  witness contains only bounded local actor stamps (not routes). Existing
+  checkpoint restores active walks, not all prior observations; evicted
+  settled proofs or a cold reload remain unknown. Movement and closure
+  completeness always false, including when the road host is disabled.
+  Unsupported/overflow history refuses the whole capture.
+- Actual accepted journeys use existing `savedVisits()` (16 max), including
+  accepted home-return timestamp. Affirmative journey completeness requires
+  successful real `restoreSiteVisitHistory` replay followed by trusted
+  journal status and current campaign; even an empty/unreadable legacy
+  record is conservatively incomplete on this pass.
+
+No full profile, route samples or local geometry is transferred. Only
+sparse merged authority rows go in the packet. Acceptance reconstructs
+the same bounded snapshot, compares the exact packet and private
+main-only route/journey stamp witness under the freshly supplied job
+binding, rejecting stale/changed evidence; no late untouched result
+can pass. Explicit source caps (1,024 inspected positive/cache entries,
+512 transmitted rows, 64KiB packet, 128KiB main witness) fail closed
+without truncation. They are not entity limits. An actual worker receipt
+still needs the independent owner scope and epoch/revision authority.
+There is currently no complete provenance proof that can promote
+absence into known untouched.
+
+Contract + host merge/currentness tests: 12/12 CPU-only Node tests;
+no native world/renderer import, build or browser run. Need TypeScript
+check on EVPC and actual root diagnostic verifying source reads and
+restore/event lifecycle; then stage actual source completeness before
+any worker policy activation. This candidate intentionally leaves
+cold-reload and non-persisted observations unknown.

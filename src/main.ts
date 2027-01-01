@@ -233,7 +233,9 @@ import {createLocalEncounterProvider,type EncounterProvider,type EncounterReques
 import {createCampaignPlayerInvitationAuthority,type InvitationVerifiedFrame} from "./campaign-player-invitation.ts";
 import {INVITATION_OBSERVED_MS,INVITATION_REACH_M,type InvitationObservation,type InvitationConsequence} from "./resident-invitation.ts";
 import { getProtagonistCode, restoreProtagonist, setProtagonistCode, subscribeProtagonist } from "./protagonist.ts";
-import { adviceVerdict, eveningAdviceFor, loadCharacter, saveCharacter } from "./character-state.ts";
+import { adviceVerdict, eveningAdviceFor, loadCharacter, saveCharacter, cachedResidentProfileEvidence } from "./character-state.ts";
+import {captureMainResidentProvenance,mainResidentProvenanceStillCurrent,MAIN_SPARSE_READ_LIMIT} from "./resident-main-provenance.ts";
+import type {ResidentProvenanceContext} from "./resident-provenance-packet.ts";
 import { dailyPlan } from "./routines.ts";
 import { resolveCampaign,readCampaign, type CampaignRecord } from "./campaign.ts";
 import { WORLD_FOUNDATION_VERSION, workerNameForSeed } from "./config.ts";
@@ -5935,6 +5937,7 @@ async function start() {
   // rejected or unreadable save never looks like a saved campaign.
   if (journalStatus.problem) showCampaignNotice(journalStatus.problem);
   let pendingSiteVisitHistory: unknown;
+  let residentJourneyProvenanceRestored=false;
   if (loadedVisits.length) {
     pendingSiteVisitHistory = {
       version: 1, seed: WORLD_SEED, foundation: WORLD_FOUNDATION_VERSION, visits: loadedVisits,
@@ -6682,6 +6685,42 @@ async function start() {
     localRoadMarker={a:{...from,y:localVisibleSurfaceHeight(from.x,from.z)+.35},
       b:{...to,y:localVisibleSurfaceHeight(to.x,to.z)+.35},centre};
   };
+  /** Staged host adapter only; deliberately not installed on resident
+   * dispatch or result handling until actual native provenance is verified.
+   * Caller owns restored epoch/revision and MUST supply current exact binding
+   * for each preview/progress/final acceptance, never the echoed old packet.
+   * Main source revalidation is bounded local positive evidence, not a new
+   * persistent or frame-loop subsystem. */
+  const readMainResidentProvenance=(job:ResidentQueryJob,context:ResidentProvenanceContext)=>{
+    const campaign=campaignIdentity;
+    if(!campaign||campaign.id!==context.campaignId||campaign.seed!==WORLD_SEED||context.seed!==WORLD_SEED||
+      context.foundation!==WORLD_FOUNDATION_VERSION||simulation.tick!==context.tick||job.tick!==context.tick||
+      job.id!==context.jobId||job.key!==context.viewKey||!job.shard||
+      job.shard.index!==context.shard.index||job.shard.count!==context.shard.count||!job.actors)return null;
+    // Re-use the already indexed nearest place from the existing local query
+    // purpose; do not add a global scan. A different nearest job or country
+    // is conservatively refused (a moved/scrolled worker query is stale).
+    const place=nearestPlace(job.x,job.z);
+    if(!place||place.code!==job.placeCode)return null;
+    const country=countries.find(entry=>entry.continent===place.continent&&entry.id===place.country);
+    if(!country)return null;
+    const owners=simulation.residentProvenanceOwners(job.x,job.z,job.radius,country.code);
+    if(!owners||owners.length!==context.owners.length||owners.some((owner,index)=>owner!==context.owners[index]))return null;
+    const scope=new Set(owners),profiles=cachedResidentProfileEvidence(campaign.id+"/",scope,MAIN_SPARSE_READ_LIMIT),
+      actual=simulation.residentSparseMovementEvidence(scope,MAIN_SPARSE_READ_LIMIT);
+    if(!profiles||!actual)return null;
+    // Existing journal trust+write gate is true only after validated restore;
+    // malformed legacy blobs can still be missing, so require actual
+    // successful durable save state and no migration awaiting promotion.
+    const journeysRestored=journalCampaign===campaign&&journalWritable&&journalStorageTrusted&&journalStatus.saved&&
+      residentJourneyProvenanceRestored;
+    return {profiles,...actual,journeysRestored};
+  };
+  const stagedMainResidentProvenance={
+    capture:(job:ResidentQueryJob,context:ResidentProvenanceContext)=>captureMainResidentProvenance(context,readMainResidentProvenance(job,context)),
+    accept:(captured:ReturnType<typeof captureMainResidentProvenance>,job:ResidentQueryJob,current:ResidentProvenanceContext)=>
+      mainResidentProvenanceStillCurrent(captured,current,readMainResidentProvenance(job,current)),
+  };
   let nextFocusSaveMs = 0;
   let hadCarriedFocus = false;
   const focusSaveUnavailable = (reason: string) => {
@@ -6837,6 +6876,7 @@ async function start() {
           }
         }
         journalWritable=journalStorageTrusted;
+        residentJourneyProvenanceRestored=journalStorageTrusted&&journalStatus.saved;
       } else if (campaignJournal.events.length > 0) {
         // Stored history exists but the world refuses it. Do not apply it, do not
         // pretend it was saved, and never repair it into something plausible.

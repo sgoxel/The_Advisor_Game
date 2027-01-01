@@ -483,6 +483,25 @@ export function characterAdviceChangesSince(revision: number): { revision: numbe
 }
 
 
+/** Positive campaign-scoped state already validated/read or written by the
+ * main store. No storage/roster enumeration; lack of a cache hit is UNKNOWN.
+ * This staged source cannot prove profile completeness after cold restore. */
+export function cachedResidentProfileEvidence(scope:string,owners:ReadonlySet<string>,limit:number){
+  if(!scope||characterScope()!==scope||!Number.isSafeInteger(limit)||limit<0||stateCache.size>limit)return null;
+  const rows:{code:string;advice?:EveningDestination}[]=[];
+  for(const code of stateCache.keys()){
+    const owner=code.slice(0,code.lastIndexOf("/RESIDENT/"));
+    if(!owners.has(owner))continue;
+    // The old cache is not itself campaign-tagged. Re-read only these sparse
+    // local keys through the current validated store; no cold roster scan.
+    const state=characterStore().read(code);
+    if(!state)continue;
+    if(!validateCharacterState(state,code))return null;
+    rows.push({code,...(state.evening?{advice:state.evening.destination}:{})});
+  }
+  return rows;
+}
+
 /** Shorthand the Simulation uses: the saved destination, or undefined. */
 export function eveningAdviceFor(code: string): { destination: EveningDestination } | undefined {
   let cached = stateCache.get(code);

@@ -2983,6 +2983,44 @@ export class LazySimulation {
   get residentFocusAdmissionEvidence(){return {noDepartureSkips:this.focusNoDepartureSkips,outOfReachSkips:this.focusOutOfReachSkips,physicalInspections:this.focusPhysicalInspections,settledReuseSkips:this.focusSettledReuseSkips};}
   get residentFocusWalkCount() { return this.focusedRoutineWalks.size; }
   carriesResidentFocusWalk(code: string) { return this.focusedRoutineWalks.has(code); }
+  /** Read only existing local positive state. No schedule, route or terrain
+   * recomputation, no checkpoint synthesis, no global population traversal.
+   * Even a restored carried-walk checkpoint is NOT complete observation
+   * history; evicted/never-restored records must remain UNKNOWN. */
+  residentSparseMovementEvidence(owners:ReadonlySet<string>,limit:number){
+    if(!Number.isSafeInteger(limit)||limit<0||this.focusedRoutineWalks.size+this.focusSettled.size>limit||this.restoringSiteVisits)return null;
+    const movement:import("./resident-main-provenance.ts").MainMovementEvidence[]=[];
+    for(const [code,state] of this.focusedRoutineWalks){
+      if(!owners.has(state.place.code))continue;
+      const road=state.road,projected=state.projected;
+      if(state.unsupportedHistory||road?.historyOverflow)return null;
+      movement.push({code,movement:road?.held?"held":state.blockedGoal?"blocked":"carried",
+        closure:road?.held?"held":road?.pending?"pending":road?.affected?"affected":"none",
+        stamp:JSON.stringify([state.admission.tick,state.admission.routeStamp,state.replans.length,
+          state.nextBoundaryTick,projected.x,projected.z,projected.activity,projected.route,
+          state.blockedGoal??null,road?.history.length??0,road?.pending??false,road?.held??false])});
+    }
+    for(const [code,settled] of this.focusSettled){
+      if(!owners.has(code.slice(0,code.lastIndexOf("/RESIDENT/")))||this.focusedRoutineWalks.has(code)||
+        this.tick<settled.since||this.tick>=settled.until)continue;
+      movement.push({code,movement:"observed-settled",closure:"none",
+        stamp:JSON.stringify([settled.since,settled.until,settled.advice])});
+    }
+    // Journal is bounded to 16 accepted trips by its existing authority.
+    const journeys=(this.siteVisitJournal?.savedVisits()??[]).filter(row=>owners.has(row.residentCode.slice(0,row.residentCode.lastIndexOf("/RESIDENT/"))))
+      .map(({residentCode,decidedTick,homeReturnTick})=>({code:residentCode,decidedTick,...(homeReturnTick===undefined?{}:{homeReturnTick})}));
+    return {movement,journeys,roadRevision:this.roadChanges};
+  }
+  /** Same existing local bucket and country predicate as focusedResidents.
+   * Refuse very broad/invalid diagnostic requests instead of scanning a world.
+   * expectedCountry comes from the actual job's selected Place. */
+  residentProvenanceOwners(x:number,z:number,radius:number,expectedCountry:string){
+    if(![x,z,radius].every(Number.isFinite)||radius<0||this.activeCountry!==expectedCountry||
+      Math.ceil((radius+MAX_RESIDENT_ROAM_SOURCE/Math.max(.05,Math.cos(sourceToLonLat(x,z).lat)))/PLACE_BUCKET_SOURCE)>16)return null;
+    const owners=nearbyPlaces(x,z,radius).filter(place=>countries.find(entry=>entry.continent===place.continent&&entry.id===place.country)?.code===expectedCountry).map(place=>place.code);
+    return owners.length<=64?owners:null;
+  }
+
   private selectedResidentCode = "";
   private siteVisitJournal?: ResidentSiteVisitJournal;
   /** Validating a saved ledger must never publish partially restored actors. */
