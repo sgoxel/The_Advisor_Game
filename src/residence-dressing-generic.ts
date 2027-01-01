@@ -13,7 +13,7 @@ import type {ResidenceEntryWorldPoint} from "./residence-entry-placement.ts";
 import type {ResidenceInteriorSource} from "./residence-interior-source.ts";
 import type {buildResidenceTileShell} from "./residence-tile-shell.ts";
 import {planResidenceThemedDressing,type DressingExclusion,type DressingRoom,type DressingSlot,
- type DressingSupport,type DressingVolume,type ResidenceDressingPlacement} from "./residence-themed-dressing.ts";
+ type DressingSupport,type DressingVolume,type ResidenceDressingPlacement,type ResidenceDressingInput} from "./residence-themed-dressing.ts";
 import type {Tile} from "./world.ts";
 
 type Packet=NonNullable<ReturnType<typeof buildResidenceTileShell>>;
@@ -139,7 +139,23 @@ function exclusionsAroundCuts(
 /** Ground-contact furnishings for other admitted, genuinely surveyed homes.
  * Millwell still goes through its original bespoke pilot. Nothing is granted
  * by proximity or debug alone, and no new physics body is installed. */
-export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly GenericHomeDressingReceipt[]{
+type PreparedGenericDressingRecord=Readonly<{
+ input:ResidenceDressingInput;
+ project:(rows:readonly ResidenceDressingPlacement[])=>readonly GenericHomeDressingReceipt[];
+}>;
+/** First native admission slice: the exact shared one-room floor-contact
+ * recipe. Other existing layout paths remain synchronous and untouched. */
+export function prepareGenericHomeDressingRecord(input:GenericHomeDressingInput):PreparedGenericDressingRecord|undefined{
+ const {source,packet}=input,shell=packet.shell,outer=shell.floors[0]?.panels[0];
+ if(source.layoutHints?.houseType!=="shack"||source.authoredStoreys!==1||source.authoredRoomCount!==1||
+    source.authoredWallHeightM!==2.4||source.halfWidthM!==1.2||source.halfDepthM!==1.7||source.openingWidthM!==.95||
+    shell.storeys!==1||shell.roomPlan||shell.stairs.length||!outer||!close(outer[2]-outer[0],1.8)||!close(outer[3]-outer[1],3.1)||
+    packet.livedIn||packet.physicsProps?.length||input.relocation)return;
+ let prepared:PreparedGenericDressingRecord|undefined;
+ planGenericHomeDressing(input,p=>{prepared=p;return [];});
+ return prepared;
+}
+export function planGenericHomeDressing(input:GenericHomeDressingInput,deferOneRoom?:(prepared:PreparedGenericDressingRecord)=>readonly GenericHomeDressingReceipt[]):readonly GenericHomeDressingReceipt[]{
  const {tile,packet:p,source,installed,opened,inventory,access}=input;
  const upperPlan=p.shell.upperRoomPlan,requested=input.roomKeys,upperPrivate=upperPlan?.layout==="upper-private"?upperPlan.rooms.find(r=>r.purpose==="sleeping"):undefined;
  if(upperPrivate&&requested){
@@ -220,11 +236,13 @@ export function planGenericHomeDressing(input:GenericHomeDressingInput):readonly
   const anchors:DressingSlot[]=[{...tokens,key:"rear-storage",supportKey:panel.key,x:0,y:0,z:2.5,direction:2,priority:1,zone:"living",allowed:["travel-trunk"]}];
   const exclusions:DressingExclusion[]=[{kind:"passage",bounds:physicalVolume([l,-.2,r,1.8],0,shell.clearHeightM)},
    ...inventory.fixtures.map(bounds=>({kind:"fixture" as const,bounds}))];
-  return planResidenceThemedDressing({seed:owner.seed,interiorId:owner.interiorId,room,supports,anchors,limit:1,exclusions}).flatMap(row=>{
+  const descriptorInput:ResidenceDressingInput={seed:owner.seed,interiorId:owner.interiorId,room,supports,anchors,limit:1,exclusions};
+  const project=(rows:readonly ResidenceDressingPlacement[])=>rows.flatMap(row=>{
    const [x,y,z]=row.centerM,sceneCenterM=[x,y+panel.lift,z] as const;
    const worldCenter=p.placement.toWorld(x,z,sceneCenterM[1]),worldFront=p.placement.toWorld(x+Math.sin(row.yawRad),z+Math.cos(row.yawRad),sceneCenterM[1]);
    return [worldCenter,worldFront].every(v=>finite(v.x,v.y,v.z))?[{...row,owner,sceneCenterM,worldCenter,worldFront}]:[];
   });
+  return deferOneRoom?deferOneRoom({input:descriptorInput,project}):project(planResidenceThemedDressing(descriptorInput));
  }
  const programme=shell.roomPlan;
  if(programme?.layout==="ironley-compact"){

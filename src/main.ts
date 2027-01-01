@@ -98,7 +98,9 @@ import {createResidenceRoomLightDeltas} from "./residence-room-light-delta.ts";
 import {residenceDressingRuntime,type ResidenceDressingRuntimeReceipt} from "./residence-dressing-runtime.ts";
 import {createHomeResidentPresentation,homeResidentCameraRoom} from "./resident-home-presentation.ts";
 import type {DressingVolume} from "./residence-themed-dressing.ts";
-import {planGenericHomeDressing,debugHomeDressingView} from "./residence-dressing-generic.ts";
+import {planGenericHomeDressing,debugHomeDressingView,prepareGenericHomeDressingRecord,type GenericHomeDressingInput} from "./residence-dressing-generic.ts";
+import {foundationCache} from "./foundation-cache.ts";
+import {readResidenceDressingFoundation,RESIDENCE_DRESSING_FOUNDATION_VERSION} from "./residence-dressing-foundation.ts";
 import {visibleForestVerge} from "./forest-verge-presentation.ts";
 import {sourceUnitsPerMetreAt} from "./physical-scale.ts";
 import {medievalWorldPropRenderCenterY} from "./forest-fern-presentation-art.ts";
@@ -3001,23 +3003,46 @@ function tryResidenceOpen(){
     // The stock generic renderer emits floor, roof, partitions, windows
     // and stairs only; its known Millwell furnished pack uses its own audit.
     // A new furniture/fixture emitter must supply its real occupancy first.
-    const generate=(roomKeys?:ReadonlySet<string>)=>{
+    const currentDressingAuthority=()=>{
       const open=residenceOpenDraw,current=tileCache.get(shell.key);
       if(residenceDraw!==shell||!shell.entity.enabled||current!==owner||!owner.entity.enabled||
          owner.workerSeed!==WORLD_SEED||owner.serial!==shell.serial||open?.frame!==inspection?.frame||
-         open?.key!==shell.key||open.serial!==shell.serial||open.id!==shell.id)return [];
+         open?.key!==shell.key||open.serial!==shell.serial||open.id!==shell.id)return;
       const currentAccess=residenceCameraAccess(source);
       const ordinary=currentAccess.ok&&currentAccess.scope==="camera-only"?currentAccess:undefined;
       // The already-open native Debug view is a distinct read-only renderer
       // receipt; never substitute its canonical owner for the actual viewer.
       const debugReadOnly=debugHomeDressingView(installed,opened,open.debugOnly,debugMode.enabled,canonicalHomeOwner);
-      if(!ordinary&&!debugReadOnly)return [];
+      if(!ordinary&&!debugReadOnly)return;
+      return {open,ordinary,debugReadOnly};
+    };
+    const genericDressingInput=(authority:NonNullable<ReturnType<typeof currentDressingAuthority>>,roomKeys?:ReadonlySet<string>):GenericHomeDressingInput=>({
+      tile:owner.tile,packet,source,installed,opened,access:authority.ordinary,debugReadOnly:authority.debugReadOnly,roomKeys,
+      layoutFacts:packet.shell.storeys===2&&source.ownerId?{identity:simulation.residentIdentityByCode(source.ownerId)}:undefined,
+      inventory:{stamp:installed,complete:true,fixtures:[]}});
+    const generate=(roomKeys?:ReadonlySet<string>)=>{
+      const authority=currentDressingAuthority();
+      if(!authority)return [];
       if(packet.livedIn)return residenceDressingRuntime(packet,installed,opened,roomKeys);
       if(source.watchhouseInteriorPilot||source.forgeInteriorPilot||source.butcherInteriorPilot||packet.physicsProps?.length)return [];
-      return planGenericHomeDressing({tile:owner.tile,packet,source,installed,opened,access:ordinary,debugReadOnly,roomKeys,
-        layoutFacts:packet.shell.storeys===2&&source.ownerId?{identity:simulation.residentIdentityByCode(source.ownerId)}:undefined,
-        inventory:{stamp:installed,complete:true,fixtures:[]}});
+      return planGenericHomeDressing(genericDressingInput(authority,roomKeys));
     };
+    // First bounded native descriptor family. Only the selected admitted
+    // room is read; current lease and measured shell are rechecked each time.
+    const dressingProvider=source.layoutHints?.houseType==="shack"&&packet.shell.storeys===1&&!packet.livedIn&&!packet.physicsProps?.length&&
+      !source.watchhouseInteriorPilot&&!source.forgeInteriorPilot&&!source.butcherInteriorPilot?{
+      lease:()=>currentDressingAuthority()?.open,
+      load:async(room:ReturnType<typeof residenceDressingRooms>[number])=>{
+        const authority=currentDressingAuthority();
+        if(!authority)return;
+        const prepared=prepareGenericHomeDressingRecord(genericDressingInput(authority,new Set([room.key])));
+        if(!prepared||prepared.input.room.key!==room.key)return;
+        const result=await readResidenceDressingFoundation(foundationCache(),prepared.input,{version:RESIDENCE_DRESSING_FOUNDATION_VERSION+"/"+source.recipeVersion});
+        if(currentDressingAuthority()?.open!==authority.open)return;
+        console.info("World cache: residence dressing "+result.source+" "+room.key);
+        return prepared.project(result.rows);
+      }
+    }:undefined;
     shell.roomLightAccess=access.ok&&access.scope==="camera-only"||Boolean((source.chateauInteriorPilot||source.watchhouseInteriorPilot||source.forgeInteriorPilot||source.butcherInteriorPilot)&&residenceOpenDraw.debugOnly);
     const appearance=!shell.roomLightAccess&&residenceOpenDraw.debugOnly&&source.ownerId?
       certifyReadOnlyResidenceLight(source,installed,opened,true,false,simulation.residenceCameraAccess(source.ownerId,source)):undefined;
@@ -3058,7 +3083,7 @@ function tryResidenceOpen(){
       return {id:d.id,art,x:c.x,z:c.z,y:c.y,yaw:Math.atan2(wrapX(q.x-c.x)/u.x,(q.z-c.z)/u.z)};
     },room=>shell.roomLightAccess||appearance?residenceRoomPendant(packet,owner.tile,room,shell.id):undefined,false,
       lightCirculation,shell.roomLightAccess||appearance?residenceRoomLightSession.bind(shell.id,appearance?()=>false:lightCurrent,
-        lightDeltas?keys=>lightDeltas.initialOff(keys):undefined):undefined,appearance?()=>appearance.powered:undefined);
+        lightDeltas?keys=>lightDeltas.initialOff(keys):undefined):undefined,appearance?()=>appearance.powered:undefined,dressingProvider);
     // Only native room-side plates with an actual supported lamp circuit;
     // planning does not admit furniture or manufacture lamp state.
     if(access.ok&&access.scope==="camera-only"&&!residenceOpenDraw.debugOnly&&!shell.doorSwitchDraw)

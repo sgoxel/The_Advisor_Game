@@ -103,15 +103,15 @@ function onSupport(slot:DressingSlot,recipe:ResidenceDressingRecipe,s:DressingSu
   near(slot.y,s.y)&&withinRect(box,s.contact);
 }
 
-/** Select only supported room furniture. Unrecognized, floating, duplicate or
- * wrong-owner proposals never acquire an object ID or geometry. Sort by
- * authored priority then canonical slot key rather than loader order. */
-export function planResidenceThemedDressing(input:ResidenceDressingInput):readonly ResidenceDressingPlacement[]{
+/** Only the exact selected slot and art kind are durable. Native placement
+ * receipts are reconstructed from the current validated room inputs. */
+export type ResidenceDressingDescriptor=Readonly<{slotKey:string;kind:ResidenceDressingKind}>;
+function prepareDressing(input:ResidenceDressingInput){
  const {seed,interiorId,room,exclusions,supports,anchors}=input,limit=input.limit??DEFAULT_LIMIT;
  if(!keyOK(seed)||!keyOK(interiorId)||!keyOK(room.key)||!Number.isInteger(room.storey)||room.storey<0||room.storey>2||
    !boundsOK(room.bounds)||!Number.isInteger(limit)||limit<1||limit>MAX_LIMIT||
    supports.length>64||anchors.length>64||exclusions.length>128||
-   exclusions.some(x=>!["door","passage","stair","window","fixture"].includes(x.kind)||!boundsOK(x.bounds)))return [];
+   exclusions.some(x=>!["door","passage","stair","window","fixture"].includes(x.kind)||!boundsOK(x.bounds)))return;
  const owned=(a:Ownership)=>a.roomKey===room.key&&a.storey===room.storey;
  const counts=<T extends {key:string}>(xs:readonly T[])=>{
   const count=new Map<string,number>();for(const x of xs)count.set(x.key,(count.get(x.key)??0)+1);return count;
@@ -123,24 +123,58 @@ export function planResidenceThemedDressing(input:ResidenceDressingInput):readon
  candidates.sort((a,b)=>(b.priority??0)-(a.priority??0)||cmp(a.key,b.key));
  const owner=JSON.stringify([interiorId,room.key,room.storey]);
  const condition=room.condition??seededResidenceDressing("simple-shelf",seed,owner,0).condition;
- if(condition!=="maintained"&&condition!=="worn")return [];
+ if(condition!=="maintained"&&condition!=="worn")return;
+ return {seed,interiorId,room,exclusions,limit,known,candidates,owner,condition};
+}
+type PreparedDressing=NonNullable<ReturnType<typeof prepareDressing>>;
+function placementFor(prepared:PreparedDressing,slot:DressingSlot,kind:ResidenceDressingKind,placed:readonly ResidenceDressingPlacement[]):ResidenceDressingPlacement|undefined{
+ const {seed,interiorId,room,exclusions,known,condition}=prepared,support=known.get(slot.supportKey);
+ if(!support||!RESIDENCE_DRESSING_KINDS.includes(kind)||!slot.allowed.includes(kind))return;
+ const recipe=residenceDressingRecipe(kind,condition);
+ if(!recipe.zones.includes(slot.zone))return;
+ const {center,box}=shapeFor(slot,recipe);
+ if(!within(box,room.bounds)||!onSupport(slot,recipe,support,box,room)||
+   exclusions.some(x=>infringes(box,x,recipe.doorClearanceM))||
+   placed.some(x=>overlapXZ(box,x.bounds,OBJECT_GAP)&&overlapY(box,x.bounds)))return;
+ return {id:JSON.stringify(["home-dressing-v1",seed,interiorId,room.key,room.storey,slot.key]),
+  roomKey:room.key,storey:room.storey,slotKey:slot.key,supportKey:support.key,
+  centerM:center,yawRad:slot.direction*Math.PI/2,recipe,bounds:box};
+}
+/** Validate the stored selected rows against the current supports, exclusions,
+ * slot identity and recipe; never repeat selection of the unchosen slots.
+ * The caller must first verify the complete immutable input and content digest.
+ * A malformed row causes the entire record to miss, never partial hydration. */
+export function hydrateResidenceDressingDescriptors(input:ResidenceDressingInput,raw:unknown):readonly ResidenceDressingPlacement[]|undefined{
+ const prepared=prepareDressing(input);
+ if(!prepared||!Array.isArray(raw)||raw.length>prepared.limit)return;
  const placed:ResidenceDressingPlacement[]=[];
+ let previous=-1;
+ for(const value of raw){
+  if(!value||typeof value!=="object"||Object.keys(value).length!==2||
+    typeof value.slotKey!=="string"||!RESIDENCE_DRESSING_KINDS.includes(value.kind))return;
+  const i=prepared.candidates.findIndex(slot=>slot.key===value.slotKey);
+  if(i<=previous)return;
+  const row=placementFor(prepared,prepared.candidates[i],value.kind,placed);
+  if(!row)return;
+  placed.push(row);previous=i;
+ }
+ return placed;
+}
+/** Select only supported room furniture. Unrecognized, floating, duplicate or
+ * wrong-owner proposals never acquire an object ID or geometry. Sort by
+ * authored priority then canonical slot key rather than loader order. */
+export function planResidenceThemedDressing(input:ResidenceDressingInput):readonly ResidenceDressingPlacement[]{
+ const prepared=prepareDressing(input);
+ if(!prepared)return [];
+ const {seed,owner,known,candidates,limit}=prepared,placed:ResidenceDressingPlacement[]=[];
  for(const slot of candidates){
-  const support=known.get(slot.supportKey);
-  if(!support)continue;
+  if(!known.has(slot.supportKey))continue;
   const keyOrder=[...new Set(slot.allowed.filter(key=>RESIDENCE_DRESSING_KINDS.includes(key)))];
   keyOrder.sort((a,b)=>seedOrder([seed,owner,slot.key,a])-seedOrder([seed,owner,slot.key,b])||cmp(a,b));
   for(const kind of keyOrder){
-   const recipe=residenceDressingRecipe(kind,condition);
-   if(!recipe.zones.includes(slot.zone))continue;
-   const {center,box}=shapeFor(slot,recipe);
-   if(!within(box,room.bounds)||!onSupport(slot,recipe,support,box,room)||
-     exclusions.some(x=>infringes(box,x,recipe.doorClearanceM))||
-     placed.some(x=>overlapXZ(box,x.bounds,OBJECT_GAP)&&overlapY(box,x.bounds)))continue;
-   placed.push({id:JSON.stringify(["home-dressing-v1",seed,interiorId,room.key,room.storey,slot.key]),
-    roomKey:room.key,storey:room.storey,slotKey:slot.key,supportKey:support.key,
-    centerM:center,yawRad:slot.direction*Math.PI/2,recipe,bounds:box});
-   break;
+   const row=placementFor(prepared,slot,kind,placed);
+   if(!row)continue;
+   placed.push(row);break;
   }
   if(placed.length>=limit)break;
  }

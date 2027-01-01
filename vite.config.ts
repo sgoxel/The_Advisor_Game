@@ -2,6 +2,7 @@ import { defineConfig } from "vite";
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import {eagleProofInputHash} from "./tools/eagle-proof-inputs.mjs";
+import {naturalSurfaceCacheInputHash} from "./tools/natural-surface-cache-inputs.mjs";
 
 /**
  * The deployed page must state which release it actually is. Version, commit and
@@ -39,6 +40,7 @@ const eagleProofReady = (() => {
 export default defineConfig({
   base: "./",
   define: {
+    __NATURAL_SURFACE_CACHE_INPUT_HASH__: JSON.stringify(naturalSurfaceCacheInputHash()),
     __KERRAN_EAGLE_ENABLED__: JSON.stringify(process.env.ADVISOR_EAGLE_KERRAN_PREVIEW!=="0"),
     __EAGLE_NATIVE_INPUTS_AGREE__: JSON.stringify(eagleProofReady),
     __BUILD_VERSION__: JSON.stringify(version),
