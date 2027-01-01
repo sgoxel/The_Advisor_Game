@@ -14,6 +14,9 @@ import { isGeometryLayer } from "./geometry-core.ts";
 import { convertTileGeometryToEnu } from "./render-frame.ts";
 import { refineTileSurfacePresentation } from "./surface-refinement.ts";
 import { rebuildNaturalSurface, NATURAL_MESH_LIMITS } from "./natural-surface-mesh.ts";
+import { WORLD_SEED } from "./config.ts";
+import { foundationCache } from "./foundation-cache.ts";
+import { naturalSurfacePilotVersion,readNaturalSurfaceFoundation } from "./natural-surface-foundation.ts";
 import { buildVegetationGeometry } from "./vegetation-render.ts";
 import { tileJobKey, type TileJob } from "./streaming-coverage.ts";
 import { continuityTelemetry, registerContinuityPatch } from "./continuity-runtime.ts";
@@ -33,6 +36,7 @@ export async function renderTileJob(job: TileJob, started: number) {
     };
     let baseMs: number;
     let naturalMs: number | undefined, surfaceRefinementMs: number | undefined;
+    let naturalFoundationSource:"generated"|"persisted"|undefined;
     if (job.kind === 'detail') {
       // Adaptive SEED surface work does not use optional mesh models. Compute
       // it while the asset fetches are in flight instead of serially waiting
@@ -40,7 +44,13 @@ export async function renderTileJob(job: TileJob, started: number) {
       registerContinuityPatch(tile.minX+tile.size/2,tile.minZ+tile.size/2);
       const naturalStarted = performance.now();
       const swamp=prepareReleasedNativeSwampPigment(tile); // one bounded canonical fine receipt for both possible ground paths
-      const proposed = rebuildNaturalSurface(tile, emptyTerrain,swamp);
+      const version=naturalSurfacePilotVersion(tile);
+      // A non-replacement is never recorded. Preserve the existing original
+      // geometry branch, side effects, and all post-generation refinements.
+      const generated=()=>rebuildNaturalSurface(tile,emptyTerrain,swamp);
+      const cached=version?await readNaturalSurfaceFoundation(foundationCache(),WORLD_SEED,tile,swamp,generated,version):undefined;
+      const proposed=cached?.receipt??generated();
+      naturalFoundationSource=cached?.source;
       naturalMs = performance.now() - naturalStarted;
       natural = proposed;
       // All actual detail structures still consume the complete exact Blender
@@ -123,7 +133,8 @@ export async function renderTileJob(job: TileJob, started: number) {
       timing:{baseMs,groundRefinementMs:groundDone-started-baseMs,naturalMs,surfaceRefinementMs,
         decorationMs:performance.now()-groundDone,totalMs:performance.now()-started},
       natural:{replaced:natural.replaced,leaves:natural.leaves,samples:natural.samples,
-        surfaceVertices:natural.surfaceVertices,cpuScratchBytesEstimated:natural.cpuScratchBytesEstimated}}, {transfer});
+        surfaceVertices:natural.surfaceVertices,cpuScratchBytesEstimated:naturalFoundationSource==="persisted"?0:natural.cpuScratchBytesEstimated,
+        ...(naturalFoundationSource?{foundationSource:naturalFoundationSource}:{})}}, {transfer});
   } catch(error){self.postMessage({tile,kind:job.kind,jobKey,error:String(error)});}
 }
 

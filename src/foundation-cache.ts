@@ -81,11 +81,19 @@ export type StoredFoundation<T = unknown> = {
   readonly payload: T;
 };
 
+/** Optional immutable binary representation. Existing JSON families keep
+ * their exact canonical digest and accounting contract. */
+export type FoundationCodec<T> = Readonly<{
+ measure:(payload:T)=>Readonly<{digest:string;bytes:number}>;
+}>;
 export type FoundationBackend = {
   read(key: string): Promise<unknown>;
   write(key: string, value: unknown): Promise<void>;
   remove(key: string): Promise<void>;
   list(): Promise<string[]>;
+  /** Native transactional quota capability: no payload scan for a steady write. */
+  putBounded?(key:string,value:unknown,maxBytes:number):Promise<boolean>;
+  measureStats?():Promise<{entries:number;bytes:number}|undefined>;
   readonly durable: boolean;
 };
 
@@ -112,6 +120,40 @@ export function createIndexedDbBackend(
   storeName = "foundations",
   factory: IndexedDbFactory = () => (typeof indexedDB === "undefined" ? undefined : indexedDB),
 ): FoundationBackend {
+  // Same database and same payload store/keys. Version 2 adds only derived
+  // metadata; the shared readwrite scope serializes updates across workers.
+  const metaName=storeName+"-quota-v2",summaryKey="\u0000summary",metaKey=(key:string)=>"\u0001"+key;
+  type Meta={key:string;bytes:number;savedAt:number;check:string};
+  type Summary={bytes:number;entries:number;check:string};
+  const nonnegative=(n:unknown):n is number=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0;
+  const makeMeta=(key:string,value:unknown):Meta=>{
+    const record=(value&&typeof value==="object"?value:{}) as Partial<StoredFoundation>;
+    const bytes=nonnegative(record.bytes)?record.bytes:0,savedAt=Number.isFinite(record.savedAt)?record.savedAt!:0;
+    return {key,bytes,savedAt,check:foundationDigest([key,bytes,savedAt])};
+  };
+  const goodMeta=(v:unknown):v is Meta=>{
+    const m=v as Meta|undefined;
+    return !!m&&typeof m.key==="string"&&nonnegative(m.bytes)&&Number.isFinite(m.savedAt)&&m.check===foundationDigest([m.key,m.bytes,m.savedAt]);
+  };
+  const makeSummary=(bytes:number,entries:number):Summary=>({bytes,entries,check:foundationDigest([bytes,entries])});
+  const goodSummary=(v:unknown):v is Summary=>{
+    const m=v as Summary|undefined;
+    return !!m&&nonnegative(m.bytes)&&nonnegative(m.entries)&&m.check===foundationDigest([m.bytes,m.entries]);
+  };
+  // A v1 migration or rare corruption repair scans the payload store once.
+  // Never rewrite or retire old records during migration; metadata is derived.
+  const rebuildLedger=(payload:IDBObjectStore,meta:IDBObjectStore,done:(s:Summary)=>void)=>{
+    let bytes=0,entries=0;meta.clear();
+    const request=payload.openCursor();
+    request.onsuccess=()=>{
+      const cursor=request.result;
+      if(!cursor){const summary=makeSummary(bytes,entries);meta.put(summary,summaryKey);done(summary);return;}
+      const row=makeMeta(String(cursor.primaryKey),cursor.value);
+      bytes+=row.bytes;entries++;
+      if(!nonnegative(bytes)){payload.transaction.abort();return;}
+      meta.put(row,metaKey(row.key));cursor.continue();
+    };
+  };
   let opening: Promise<IDBDatabase | undefined> | undefined;
   const open = (): Promise<IDBDatabase | undefined> => {
     opening ??= new Promise((resolve) => {
@@ -119,33 +161,110 @@ export function createIndexedDbBackend(
       try { idb = factory(); } catch { resolve(undefined); return; }
       if (!idb) { resolve(undefined); return; }
       let request: IDBOpenDBRequest;
-      try { request = idb.open(databaseName, 1); } catch { resolve(undefined); return; }
+      try { request = idb.open(databaseName, 2); } catch { resolve(undefined); return; }
+      let blocked=false;
       request.onupgradeneeded = () => {
-        const db = request.result;
-        if (!db.objectStoreNames.contains(storeName)) db.createObjectStore(storeName);
+        const db=request.result,tx=request.transaction!;
+        if(blocked){tx.abort();return;}
+        try{
+          if(!db.objectStoreNames.contains(storeName))db.createObjectStore(storeName);
+          if(!db.objectStoreNames.contains(metaName))db.createObjectStore(metaName);
+          rebuildLedger(tx.objectStore(storeName),tx.objectStore(metaName),()=>{});
+        }catch{tx.abort();}
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db=request.result;if(blocked){db.close();return;}
+        db.onversionchange=()=>{db.close();opening=undefined;};
+        db.onclose=()=>{opening=undefined;};resolve(db);
+      };
       request.onerror = () => resolve(undefined);
-      request.onblocked = () => resolve(undefined);
+      request.onblocked = () => {blocked=true;resolve(undefined);};
     });
     return opening;
   };
-  const run = async <R>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<R>): Promise<R | undefined> => {
+  const run = async <R>(work: (store: IDBObjectStore) => IDBRequest<R>): Promise<R | undefined> => {
     const db = await open();
     if (!db) return undefined;
     return new Promise<R | undefined>((resolve) => {
-      let request: IDBRequest<R>;
-      try { request = work(db.transaction(storeName, mode).objectStore(storeName)); } catch { resolve(undefined); return; }
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => resolve(undefined);
+      try{
+        const tx=db.transaction(storeName,"readonly"),request=work(tx.objectStore(storeName));
+        tx.oncomplete=()=>resolve(request.result);tx.onabort=()=>resolve(undefined);
+      }catch{resolve(undefined);}
+    });
+  };
+  type Mutation={key:string;value:unknown;maxBytes:number;remove?:false}|{key:string;remove:true};
+  const mutate=async(op:Mutation):Promise<boolean>=>{
+    const incoming=op.remove?undefined:makeMeta(op.key,op.value);
+    if(!op.remove&&incoming&&(!nonnegative(op.maxBytes)||incoming.bytes>op.maxBytes))return false;
+    const db=await open();if(!db)return false;
+    return new Promise<boolean>(resolve=>{
+      let tx:IDBTransaction;
+      try{tx=db.transaction([storeName,metaName],"readwrite");}catch{resolve(false);return;}
+      tx.oncomplete=()=>resolve(true);tx.onabort=()=>resolve(false);
+      // Do NOT preventDefault on request errors: the whole transaction must
+      // abort, including any eviction queued before a quota/clone failure.
+      const payload=tx.objectStore(storeName),meta=tx.objectStore(metaName);
+      const finish=(summary:Summary,old:Meta|undefined,repaired:boolean)=>{
+        let bytes=summary.bytes-(old?.bytes??0),entries=summary.entries-(old?1:0);
+        if(!nonnegative(bytes)||!nonnegative(entries)){tx.abort();return;}
+        if(op.remove){payload.delete(op.key);meta.delete(metaKey(op.key));meta.put(makeSummary(bytes,entries),summaryKey);return;}
+        const row=incoming!;
+        const put=()=>{
+          // A synchronous DataCloneError can be raised inside this IDB callback.
+          // Abort explicitly so queued evictions roll back without a page error.
+          try{payload.put(op.value,op.key);meta.put(row,metaKey(op.key));meta.put(makeSummary(bytes+row.bytes,entries+1),summaryKey);}
+          catch{tx.abort();}
+        };
+        if(bytes+row.bytes<=op.maxBytes){put();return;}
+        // Overflow only: small metadata scan, with the original eviction
+        // comparison. No payload-body reads on a normal save or eviction.
+        const all=meta.getAll();all.onsuccess=()=>{
+          const candidates=all.result.filter(goodMeta).filter(m=>m.key!==op.key);
+          if(candidates.length!==entries||candidates.reduce((n,m)=>n+m.bytes,0)!==bytes){
+            if(repaired){tx.abort();return;}
+            rebuildLedger(payload,meta,()=>read(true));return;
+          }
+          candidates.sort((a,b)=>a.savedAt-b.savedAt||a.key.localeCompare(b.key));
+          for(const m of candidates){if(bytes+row.bytes<=op.maxBytes)break;
+            payload.delete(m.key);meta.delete(metaKey(m.key));bytes-=m.bytes;entries--;}
+          if(bytes+row.bytes>op.maxBytes){tx.abort();return;}put();
+        };
+      };
+      const read=(repaired=false)=>{
+        const l=meta.get(summaryKey),m=meta.get(metaKey(op.key)),pk=payload.getKey(op.key),pc=payload.count(),mc=meta.count();
+        // Requests share this transaction and are queued synchronously.
+        mc.onsuccess=()=>{
+          const summary=l.result,old=m.result,hasPayload=pk.result!==undefined;
+          if(!goodSummary(summary)||summary.entries!==pc.result||mc.result!==pc.result+1||
+           (old!==undefined&&(!goodMeta(old)||old.key!==op.key))||hasPayload!==(old!==undefined)||
+           (old!==undefined&&summary.bytes<old.bytes)){
+            if(repaired){tx.abort();return;}
+            rebuildLedger(payload,meta,()=>read(true));return;
+          }
+          finish(summary,old,repaired);
+        };
+      };
+      try{read();}catch{tx.abort();}
+    });
+  };
+  const measureStats=async()=>{
+    const db=await open();if(!db)return;
+    return new Promise<{entries:number;bytes:number}|undefined>(resolve=>{
+      try{
+        const tx=db.transaction([storeName,metaName],"readonly"),s=tx.objectStore(metaName).get(summaryKey),c=tx.objectStore(storeName).count();
+        tx.onabort=()=>resolve(undefined);
+        tx.oncomplete=()=>{const v=s.result;resolve(goodSummary(v)&&v.entries===c.result?{entries:v.entries,bytes:v.bytes}:undefined);};
+      }catch{resolve(undefined);}
     });
   };
   return {
     durable: true,
-    read: (key) => run<unknown>("readonly", (store) => store.get(key)),
-    write: async (key, value) => { await run("readwrite", (store) => store.put(value, key)); },
-    remove: async (key) => { await run("readwrite", (store) => store.delete(key)); },
-    list: async () => (await run<IDBValidKey[]>("readonly", (store) => store.getAllKeys()))?.map(String) ?? [],
+    read: (key) => run<unknown>((store) => store.get(key)),
+    write: async (key, value) => {if(!await mutate({key,value,maxBytes:Number.MAX_SAFE_INTEGER}))throw new Error("IndexedDB write failed");},
+    putBounded:(key,value,maxBytes)=>mutate({key,value,maxBytes}),
+    remove: async (key) => {await mutate({key,remove:true});},
+    list: async () => (await run<IDBValidKey[]>((store) => store.getAllKeys()))?.map(String) ?? [],
+    measureStats,
   };
 }
 
@@ -180,7 +299,7 @@ export class FoundationCache {
   get storageError() { return this.lastError; }
 
   /** Returns a payload only if every key and digest check passes. */
-  async load<T>(key: FoundationKey, validate?: (payload: T) => boolean): Promise<T | undefined> {
+  async load<T>(key: FoundationKey, validate?: (payload: T) => boolean,codec?:FoundationCodec<T>): Promise<T | undefined> {
     const storageKey = foundationStorageKey(key);
     let record: unknown;
     try {
@@ -192,18 +311,23 @@ export class FoundationCache {
     if (!record || typeof record !== "object") return undefined;
     const stored = record as Partial<StoredFoundation<T>>;
     if (stored.key !== storageKey || stored.seed !== key.seed || stored.family !== key.family || stored.version !== key.version) return undefined;
-    if (typeof stored.digest !== "string" || stored.digest !== foundationDigest(stored.payload)) return undefined;
-    if (validate && !validate(stored.payload as T)) return undefined;
-    return stored.payload as T;
+    try {
+      const measured=codec?.measure(stored.payload as T);
+      if (typeof stored.digest !== "string" || stored.digest !== (measured?.digest??foundationDigest(stored.payload))) return undefined;
+      if(measured&&stored.bytes!==measured.bytes)return undefined;
+      if (validate && !validate(stored.payload as T)) return undefined;
+      return stored.payload as T;
+    } catch { return undefined; }
   }
 
   /** Persists a payload; returns false on any quota/backend failure (never throws). */
-  async save<T>(key: FoundationKey, payload: T): Promise<boolean> {
+  async save<T>(key: FoundationKey, payload: T,codec?:FoundationCodec<T>): Promise<boolean> {
     let bytes: number;
     let digest: string;
     try {
-      bytes = foundationBytes(payload);
-      digest = foundationDigest(payload);
+      const measured=codec?.measure(payload);
+      bytes = measured?.bytes??foundationBytes(payload);
+      digest = measured?.digest??foundationDigest(payload);
     } catch (error) {
       this.lastError = `serialize: ${String(error)}`;
       return false;
@@ -214,6 +338,11 @@ export class FoundationCache {
       digest, bytes, savedAt: this.now(), payload,
     };
     try {
+      if(this.backend.putBounded){
+        const saved=await this.backend.putBounded(record.key,record,this.maxBytes);
+        if(!saved)this.lastError="write: durable transaction did not commit";
+        return saved;
+      }
       await this.makeRoom(bytes, record.key);
       await this.backend.write(record.key, record);
       return true;
@@ -231,6 +360,8 @@ export class FoundationCache {
     let entries = 0;
     let bytes = 0;
     try {
+      const summary=await this.backend.measureStats?.();
+      if(summary)return {durable:this.backend.durable,...summary};
       for (const storageKey of await this.backend.list()) {
         const record = await this.backend.read(storageKey);
         if (!record || typeof record !== "object") continue;
