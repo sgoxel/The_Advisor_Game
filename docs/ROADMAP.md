@@ -100,11 +100,17 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 #### [WP-S006-008-002 — Verify and restore visible morning street resident population](https://github.com/sgoxel/The_Advisor_Game/issues/1410)
 
+#### [WP-S006-008-003 — Research local spatial-temporal resident lookup and event-driven routes](https://github.com/sgoxel/The_Advisor_Game/issues/1456)
+- Research, actual cold/warm timing and bounded migration: [Local resident authority research](RESIDENT_LOCAL_AUTHORITY_RESEARCH_1456.md).
+
 #### [WP-S006-008-004 — Query only local scheduled NPCs using a spatial-temporal index](https://github.com/sgoxel/The_Advisor_Game/issues/1457)
 - TOP PRIORITY: generate/cache SEED-derived day/anchor records once per exact SEED/day/revision or bounded chunk, query only currently required region/time. A city of 10,000 does not cause 10,000 per-view schedule/route calculations. Retain persistent individual time/profile changes only for NPCs with accepted player interactions; immutable caches and temporary local state are not such records. Reuse authoritative current identity/anchor, do not invent people. Verify same-SEED repeat, two SEEDs, boundary and legitimate-empty controls; actual EVPC before/after local query and startup, exact WebGL2 release acceptance.
 
 #### [WP-S006-008-005 — Evaluate route obstacles only for active walkers that can enter the 1000 m player view](https://github.com/sgoxel/The_Advisor_Game/issues/1458)
 - TOP PRIORITY: no route-obstacle recomputation for stationary or provably remote NPCs. Use physical wrapped distance and conservative active-leg reach to determine potential intersection with the player's 1000 m area; if uncertainty intersects, evaluate only while actually walking. Keep ongoing local physical movement legal and grounded. Road mutation invalidates affected active routes once; subsequent walks use current graph. Reuse recorded changed state for interacted NPCs. No all-world scan or fabricated arrival. Verify boundary, road mutation, deterministic identity/time, local visual and real EVPC metrics; revert ineffective/regressive candidate.
+
+#### [WP-S006-008-006 — Resolve untouched stationary NPCs from current schedule without replaying unseen routes](https://github.com/sgoxel/The_Advisor_Game/issues/1478)
+- Measured remaining cold schedule/index workload: direct current anchor only with validated untouched provenance; preserve actual interaction/closure/active-walk authority, unknown conservative fallback. No unrelated roster or route scan. Finite A/K local first/reentry, boundary and exact physical readiness tests: [research and acceptance](RESIDENT_LOCAL_AUTHORITY_RESEARCH_1456.md).
 
 ## STAGE S007 — World Visuals, Vegetation & Atmosphere
 
