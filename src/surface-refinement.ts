@@ -3,9 +3,9 @@ import {elevationToRenderY} from "./render-frame.ts";
 import type { OwnedBridgeTopRange, StructureSurfaceRange } from "./geometry-core.ts";
 import type { Geometry, TileGeometry } from "./geometry.ts";
 import { terrainTint } from "./geometry.ts";
-import { roads, type Road } from "./geography.ts";
-import { siteAccessRoads } from "./sites.ts";
-import { roadFragmentsInBounds, clippedStationRange } from "./continuity-corridor.ts";
+import type { Road } from "./geography.ts";
+import { rendererRoadFragmentsInBounds } from "./renderer-road-registry.ts";
+import { clippedStationRange } from "./continuity-corridor.ts";
 import { CANONICAL_METRES_PER_SOURCE_UNIT, SOURCE_PRESENTATION_WIDTH, wrapSourceX } from "./planet.ts";
 import { finalSurfaceAt, finalSurfaceRenderChannelsAt, type Tile } from "./world.ts";
 import {WORLD_SURFACE} from "./world-metal.ts";
@@ -242,12 +242,10 @@ export function stripLegacyBridgeDeck(geometry: Geometry,onRemoved?:(offset:numb
 }
 
 // Refine the same physical road sources as final-surface and coarse tile rendering.
-// Compose once rather than allocating a combined registry on every fine tile.
-const refinementRoads: readonly Road[] = Object.freeze([...roads, ...siteAccessRoads]);
 
 function shiftedRoadsIntersecting(tile: Tile): { road: Road; shiftX: number }[] {
   const matches: { road: Road; shiftX: number }[] = [];
-  for (const road of roadFragmentsInBounds(refinementRoads, tile.minX, tile.minZ, tile.size))
+  for (const road of rendererRoadFragmentsInBounds(tile.minX, tile.minZ, tile.size))
     for (const shiftX of [-SOURCE_PRESENTATION_WIDTH, 0, SOURCE_PRESENTATION_WIDTH]) {
       const margin = 14,
         minX = road.minX + shiftX,

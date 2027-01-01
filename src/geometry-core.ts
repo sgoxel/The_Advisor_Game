@@ -8,11 +8,9 @@ import { metresToSource, sourceUnitsPerMetreAt } from "./physical-scale.ts";
 import { featuresFor, field, type Tile } from "./world.ts";
 import { continuitySurfaceAt as finalSurfaceAt, registerContinuityPatch } from "./continuity-runtime.ts";
 import { finalSurfaceRenderChannelsAt } from "./world-core.ts";
-import { roads as geographyRoads } from "./geography.ts";
-import { siteAccessRoads } from "./sites.ts";
+import { rendererRoadFragmentsInBounds } from "./renderer-road-registry.ts";
 import { forestTextureFor } from "./forest-texture.ts";
-const roads = [...geographyRoads, ...siteAccessRoads];
-import { roadFragmentsInBounds, clippedStationRange } from "./continuity-corridor.ts";
+import { clippedStationRange } from "./continuity-corridor.ts";
 import { naturalElevationAt, naturalSurfaceAt, freshwaterCrossingSpanMAt } from "./hydrology.ts";
 import { macroSampleAt } from "./macro-geography.ts";
 import { sourceToLonLat, SOURCE_PRESENTATION_WIDTH, CANONICAL_METRES_PER_SOURCE_UNIT } from "./planet.ts";
@@ -1008,7 +1006,7 @@ export function buildTile(t: Tile, options: {terrainOnly?:boolean;skipBaseTerrai
   // Bridge deck geometry is driven by the final deck channel. Ground/water stay
   // untouched, so a crossing cannot be accidentally rendered as a filled river.
   if (t.size <= 512 && !options.terrainOnly)
-    for (const road of roadFragmentsInBounds(roads,t.minX,t.minZ,t.size)) {
+    for (const road of rendererRoadFragmentsInBounds(t.minX,t.minZ,t.size)) {
       const vx = road.toX - road.fromX,
         vz = road.toZ - road.fromZ,
         length = Math.hypot(vx, vz);
