@@ -257,6 +257,9 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 - WP-S009-006-001 — Persist verified SEED/version-keyed terrain/geography foundations; measure real browser-restart reuse ([#681](https://github.com/sgoxel/The_Advisor_Game/issues/681))
 
+#### [WP-S009-006-003 — Reuse validated generated local scene records without redundant regeneration](https://github.com/sgoxel/The_Advisor_Game/issues/1461)
+- TOP PRIORITY owner 31 December: one generation per valid immutable SEED, generator/recipe version, canonical owner/cell/LOD and required input revision. Index and reuse existing terrain/geometry/room/prop recipes, retain exact cache validity and bounded memory/storage. Start with two concrete native families (terrain patch and on-demand room/prop descriptor) after inventory; verify same-revision revisit makes zero duplicate generation calls while cache valid, one changed owner invalidates only its dependent record, misses/corrupt/evicted/different SEED safely rebuild. Distinct from #1132 base macro-road cache, historic #681 and #1457 daily interval data. No mutable interacted state or unauthorized private data in immutable caches. Actual EVPC cold/warm/revisit measurable before-after with native visual/geometry parity; optimize or revert bad candidates.
+
 #### [WP-S009-006-004 — Reuse immutable transport extensions across SEED worker realms](https://github.com/sgoxel/The_Advisor_Game/issues/1469)
 - Reuse exact immutable SEED/build road and transport foundations across browser worker realms, with bounded validated reads and existing authoritative generation fallback. Preserve NPC and mutable route state, bridge and protected native geometry authority. Verify actual cold and repeated launches and publish only the scoped cache change.
 - WP-S010-006-001 — Measure close-up game performance on a real Galaxy A55 ([#362](https://github.com/sgoxel/The_Advisor_Game/issues/362))
