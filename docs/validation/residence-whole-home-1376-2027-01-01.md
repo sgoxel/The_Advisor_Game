@@ -16,3 +16,9 @@ Status: EVPC WebGL2 and WebGPU candidate passed; publication still pending.
 - Tests are local EVPC checks, not GitHub Actions visual tests.
 
 Release gate: strict current native-proof build, normal required source checks, then actual public verification.
+
+## Durable exterior circuit follow-up
+
+A room switch persisted its true ON/OFF delta, but the previous exterior renderer had no retained aperture mapping before reopening the home. Cache the exact derived pane/circuit relation only after an accepted real switch, in a compact per-owner, per-campaign, per-SEED record. The existing room delta remains authoritative. Reading a visible building performs at most one lookup per emitted geometry lifetime; no shell, geometry, routes or unseen world computation is triggered. Stale signatures and foreign owners do not resolve a circuit.
+
+EVPC: 7 focused tests and strict build passed; unchanged eagle/crow proof scopes. Two separate ordinary mobile browser sessions used the same saved campaign: first switched rear room OFF (4 to 3 lamps, 8 to 5 panes), then closed browser. On restart, **before opening the home**, the exterior had exactly 5 enabled panes. Entering retained 3 lamps and 5 panes. The actual aimed wall-mounted switch restored 4 lamps and 8 panes; rear room walls lit at the reported view, zero errors. No test-only persistence path or fixed home-specific runtime logic.

@@ -1,0 +1,27 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {retainSwitchedPaneCircuits,readSwitchedPaneCircuits} from "../src/residence-pane-circuit-delta.ts";
+import {createResidenceRoomLightDeltas} from "../src/residence-room-light-delta.ts";
+import type {Geometry,NightGlowBuilding} from "../src/geometry-core.ts";
+const seed="ADVISOR-0126-ALDERWICK",scope={campaign:"test-campaign",seed,owner:seed+"/CASE/1"},g:Geometry={positions:new Float32Array(),normals:new Float32Array(),colors:new Uint8Array(),indices:new Uint32Array()};
+const building:NightGlowBuilding={code:scope.owner,kind:"residence",x:0,z:0,widthM:5,depthM:5,yawRad:0,geometry:g,panes:[{id:"window/0/1",side:0,left:-1,right:0,bottom:1,top:2,solid:[0,6]},{id:"window/1/2",side:1,left:0,right:1,bottom:1,top:2,solid:[6,12]}]};
+const a=scope.owner+"/FLOOR/0/ROOM/0",b=scope.owner+"/FLOOR/0/ROOM/1",mapping=new Map([["window/0/1",a],["window/1/2",b]]),signature="actual-emitted-panes";
+test("closed home reload keeps the exact room delta and sibling panes without generating a shell",()=>{
+ const records=new Map<string,string>(),storage={getItem:(k:string)=>records.get(k)??null,setItem:(k:string,v:string)=>{records.set(k,v);},removeItem:(k:string)=>{records.delete(k);}};
+ const delta=createResidenceRoomLightDeltas(storage,scope);
+ assert.equal(readSwitchedPaneCircuits(storage,scope,building,signature),undefined);
+ const manual=delta.initialChoices([a,b]);assert.equal(records.size,0);
+ assert.equal(retainSwitchedPaneCircuits(storage,scope,building,{signature,mapping,manual},false),"refused");assert.equal(records.size,0);
+ assert.equal(delta.setChoice(a,false,true),"saved");
+ assert.equal(retainSwitchedPaneCircuits(storage,scope,building,{signature,mapping,manual},true),"saved");assert.equal(records.size,2);
+ const read=readSwitchedPaneCircuits(storage,scope,building,signature)!;
+ assert.deepEqual([...read.mapping], [...mapping]);assert.equal(read.manual.get(a),false);assert.equal(read.manual.has(b),false);
+ assert.equal(readSwitchedPaneCircuits(storage,{...scope,campaign:"other"},building,signature),undefined);
+ assert.equal(readSwitchedPaneCircuits(storage,scope,{...building,code:scope.owner+"/other"},signature),undefined);
+ assert.equal(readSwitchedPaneCircuits(storage,scope,building,"stale"),undefined);
+ assert.equal(readSwitchedPaneCircuits(storage,scope,{...building,panes:building.panes!.slice().reverse()},signature),undefined);
+ assert.equal(records.size,2,"reading must not write");
+ assert.equal(delta.setChoice(a,true,true),"saved");
+ assert.equal(readSwitchedPaneCircuits(storage,scope,building,signature)!.manual.get(a),true);
+ assert.equal(records.size,2,"one manual record and derived pane record only");
+});
