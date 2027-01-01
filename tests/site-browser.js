@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
+import { assessSiteIdle } from "./site-idle-receipt.js";
 
 for (const viewport of [
   { name: "desktop", width: 1440, height: 900 },
@@ -110,30 +111,47 @@ for (const viewport of [
     expect(discovery.overlapsPoliticalLabel, JSON.stringify(discovery.overlapDetail)).toBe(false);
     expect(discovery.accessLines).toBeGreaterThan(0);
     expect(discovery.offscreenAccessJunctions).toBe(0);
-    await page.waitForTimeout(150);
-    const idleBefore = await page.evaluate(() => ({
-      placement: window.advisorSites.state.placementPassCount,
-      measured: window.advisorSites.state.obstacleMeasureCount,
-      nearbyQueries: window.advisorSites.state.nearbyQueryCount,
-      view: [window.advisorWorld.state.view.x, window.advisorWorld.state.view.z,
-        window.advisorWorld.state.view.halfHeight, window.advisorWorld.state.view.aspect],
-      revision: window.politicalAtlas.state.labelLayoutRevision,
+    // We already required a fully settled view before reading discovery. Later
+    // background streaming is recorded, but it only breaks UI idle when it
+    // causes an actual geometry/placement input change.
+    const idleFrames = await page.evaluate(() => new Promise((resolve) => {
+      const frames = [];
+      let raf = 0;
+      const finish = () => {
+        clearTimeout(deadline);
+        cancelAnimationFrame(raf);
+        resolve(frames);
+      };
+      const deadline = setTimeout(finish, 10000);
+      const capture = (at) => {
+        const site = window.advisorSites.state;
+        const world = window.advisorWorld.state;
+        const view = world.view;
+        frames.push({
+          at,
+          ready: world.ready && document.fonts.status === "loaded",
+          terrain: { settled: world.settled, pending: world.pending },
+          input: JSON.stringify([
+            view.x, view.z, view.halfHeight, view.yaw, view.aspect,
+            innerWidth, innerHeight, document.fonts.status,
+            window.politicalAtlas.state.labelLayoutRevision, site.uiLayoutRevision,
+            site.selectedCode, site.visibleCodes,
+          ]),
+          counters: [site.placementPassCount, site.obstacleMeasureCount, site.nearbyQueryCount],
+        });
+        if (frames.length >= 360) finish();
+        else raf = requestAnimationFrame(capture);
+      };
+      raf = requestAnimationFrame(capture);
     }));
-    await page.waitForTimeout(160);
-    const idleAfter = await page.evaluate(() => ({
-      placement: window.advisorSites.state.placementPassCount,
-      measured: window.advisorSites.state.obstacleMeasureCount,
-      nearbyQueries: window.advisorSites.state.nearbyQueryCount,
-      view: [window.advisorWorld.state.view.x, window.advisorWorld.state.view.z,
-        window.advisorWorld.state.view.halfHeight, window.advisorWorld.state.view.aspect],
-      revision: window.politicalAtlas.state.labelLayoutRevision,
-    }));
-    if (idleBefore.revision === idleAfter.revision &&
-        JSON.stringify(idleBefore.view) === JSON.stringify(idleAfter.view)) {
-      expect(idleAfter.placement).toBe(idleBefore.placement);
-      expect(idleAfter.measured).toBe(idleBefore.measured);
-      expect(idleAfter.nearbyQueries).toBe(idleBefore.nearbyQueries);
-    }
+    const idleReceipt = assessSiteIdle(idleFrames);
+    // Playwright removes passing-test output and inline attachments are not part
+    // of the existing artifact. Keep a durable receipt per profile outside it.
+    await mkdir("test-results", { recursive: true });
+    const receiptPath = `test-results/site-idle-${viewport.name}.json`;
+    await writeFile(receiptPath, JSON.stringify({ idleReceipt, idleFrames }, null, 2));
+    await testInfo.attach("site-idle-layout", { path: receiptPath, contentType: "application/json" });
+    expect(idleReceipt.ok, JSON.stringify(idleReceipt)).toBe(true);
 
     await page.selectOption("#map-scale", "100");
     await page.waitForFunction(
