@@ -123,7 +123,11 @@ self.onmessage = async (event: MessageEvent<TileJob | ResidentQueryJob | WolfAut
       error:String(error) });
   }
 };
-// `seed` proves the worker builds the same world as the page (main.ts checks it).
-self.postMessage({ready:true});
-// The seed check loads config lazily so this bootstrap keeps no eager runtime imports.
-void import("./config.ts").then(({ WORLD_SEED }) => self.postMessage({kind:"worker-seed", seed:WORLD_SEED}));
+// Report the actual clock module's fixed epoch before offering this worker to
+// the pool. This is a cheap import, with no terrain or renderer dependency.
+void Promise.all([import("./config.ts"),import("./clock.ts")]).then(([config,clock])=>{
+  const identity=config.workerIdentityFromName(config.workerScopeName());
+  self.postMessage({kind:"worker-seed",seed:config.WORLD_SEED,epochMs:clock.ACTIVE_EPOCH_MS,
+    explicitEpoch:identity?.epochMs!==undefined});
+  self.postMessage({ready:true});
+});

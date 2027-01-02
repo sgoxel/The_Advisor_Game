@@ -1,5 +1,6 @@
+import {workerNameForActiveCampaign} from "./clock.ts";
 import type * as pc from "playcanvas";
-import {WORLD_SEED,workerNameForSeed} from "./config.ts";
+import {WORLD_SEED} from "./config.ts";
 import {pigeonFlockInView,pigeonSettlementNear} from "./pigeon-focus.ts";
 import {createPigeonPreview,type PigeonGazeResolver} from "./pigeon-preview.ts";
 import type {PigeonLookup,PigeonLookupResult} from "./pigeon-worker.ts";
@@ -45,7 +46,7 @@ export function createPigeonScene(app:pc.AppBase,parent:pc.Entity,frame:LocalRen
     if(unavailable||pending!==null||cache.has(code))return;
     if(!worker){
       try{
-        worker=new Worker(new URL("./pigeon-worker-bootstrap.ts",import.meta.url),{type:"module",name:workerNameForSeed(WORLD_SEED)});
+        worker=new Worker(new URL("./pigeon-worker-bootstrap.ts",import.meta.url),{type:"module",name:workerNameForActiveCampaign()});
         worker.onmessage=(event:MessageEvent<PigeonLookupResult>)=>{
           const message=event.data;
           if(message.code!==pending)return;
