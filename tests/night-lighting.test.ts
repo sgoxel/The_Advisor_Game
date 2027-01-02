@@ -274,6 +274,13 @@ test("WP-S010-005-068 exact Edaston owner home-light parity at real daily bounda
       assert.deepEqual(optimized,full,c.label+" exact authority");
     }
     if(expected)positives++;
+    if(c.index===2){
+      // The old blocked witness was the blacksmith's absent home door. Its
+      // repair restores the lawful service occupancy, not an own-home light.
+      assert.equal(full.grounded,true);assert.equal(full.indoors,true);
+      assert.equal(full.route,`${place.code}/SERVICE/BLACKSMITH`);
+      assert.equal(expected,false);
+    }
     if(full.route.startsWith("BLOCKED:"))blocked++;
     const hour=c.second/H;
     assert.deepEqual(litBuildingCodes([], [building], localLightsVisible(hour),()=>optimized),
@@ -282,7 +289,9 @@ test("WP-S010-005-068 exact Edaston owner home-light parity at real daily bounda
   }
   assert.equal(negatives,5);
   assert.ok(positives>0,"must preserve an actual occupied home");
-  assert.ok(blocked>0,"must include an actually blocked native route");
+  assert.equal(blocked,0,"the repaired Alderwick daily fixtures now have lawful native routes");
+  // The actual unresolved Kerran /4 blocked/dark projection is checked in
+  // fps-resident-focus-1410.test.ts, reusing that existing SEED worker.
   console.log("native 1392 parity:",{cases:cases.length,negatives,positives,blocked});
 });
 
