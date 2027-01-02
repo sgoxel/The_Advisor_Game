@@ -57,6 +57,14 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S004-001-005 — Close visible gaps between doors and their wall frames ([#991](https://github.com/sgoxel/The_Advisor_Game/issues/991))
 - WP-S004-001-006 — Join settlement walls to open double gates ([#996](https://github.com/sgoxel/The_Advisor_Game/issues/996))
 - WP-S004-001-014 — Validate road-aligned residential parcels before assigning SEED households ([#1482](https://github.com/sgoxel/The_Advisor_Game/issues/1482))
+- WP-S004-001-015 — Admit city street branches and keep sites against actual SEED topography ([#1486](https://github.com/sgoxel/The_Advisor_Game/issues/1486))
+- WP-S004-001-016 — Resolve public venues from admitted native plots before assigning activities ([#1484](https://github.com/sgoxel/The_Advisor_Game/issues/1484))
+
+#### [WP-S004-001-017 — Scale verified public facilities and occupations to bounded settlement demand](https://github.com/sgoxel/The_Advisor_Game/issues/1485)
+- Owner 2 January: size and count of commercial and public venues scale from actual admitted household population, role and timed demand. Reuse actual admitted capacity and exact role assignments; distribute market, water and civic functions by useful walking access. No fake capacity or continuous economy simulation.
+
+#### [WP-S004-001-018 — Give neighborhoods deterministic civic/trade/residential character within certified parcels](https://github.com/sgoxel/The_Advisor_Game/issues/1487)
+- Owner 2 January: organic terrain/SEED street hierarchy, connected neighborhoods, varied homes and mixed civic/trade/work/residential function. Production fields, vegetable gardens and pasture between built-up core and actual outer wall, internally accessible without an outside gate crossing. Preserve existing legal geometry and saves; actual source/native proof and finite tests.
 - WP-S004-002-001 — Critical-site UX: readable 3D access, collision-safe labels & dual-backend parity ([#24](https://github.com/sgoxel/The_Advisor_Game/issues/24))
 
 #### [WP-S004-002-002 — Keep a focused critical-site marker visible at 360 × 800](https://github.com/sgoxel/The_Advisor_Game/issues/1058)
@@ -112,6 +120,12 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 #### [WP-S006-008-006 — Resolve untouched stationary NPCs from current schedule without replaying unseen routes](https://github.com/sgoxel/The_Advisor_Game/issues/1478)
 - Measured remaining cold schedule/index workload: direct current anchor only with validated untouched provenance; preserve actual interaction/closure/active-walk authority, unknown conservative fallback. No unrelated roster or route scan. Finite A/K local first/reentry, boundary and exact physical readiness tests: [research and acceptance](RESIDENT_LOCAL_AUTHORITY_RESEARCH_1456.md). SG candidate real A/K browser and native closure/checkpoint tests passed; [validation evidence](validation/resident-current-schedule-1478-2027-01-02.md). Mandatory release and public verification remain.
+
+#### [WP-S006-008-007 — Derive deterministic household membership from admitted habitable homes](https://github.com/sgoxel/The_Advisor_Game/issues/1483)
+- Owner 2 January supersedes the old flat 1,000 logical-NPC cap: first admit physically habitable homes, then form deterministic household/member identities. For new capitals target at most 1,000 households, proportional population bound based on actual H (reference 1.5–2.5H, max floor(2.5H) and verified capacity). Preserve old homes, member identity, protected saved references and honest shortages. Active actors are a separate local budget.
+
+#### [WP-S006-008-008 — Activate household members only in the player-local scheduled area](https://github.com/sgoxel/The_Advisor_Game/issues/1496)
+- Reuse current player-local spatial/time index and active-walker route gating. Logical household population does not mean simultaneously simulated actors. No full-roster per-frame scan, historical route replay or remote obstacle evaluation; persist only actual interacted/changed state. Verify current home/work/leisure and actual local scenes on two SEEDs.
 
 ## STAGE S007 — World Visuals, Vegetation & Atmosphere
 
@@ -269,6 +283,9 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S009-006-004 — Reuse immutable transport extensions across SEED worker realms](https://github.com/sgoxel/The_Advisor_Game/issues/1469)
 - Reuse exact immutable SEED/build road and transport foundations across browser worker realms, with bounded validated reads and existing authoritative generation fallback. Preserve NPC and mutable route state, bridge and protected native geometry authority. Verify actual cold and repeated launches and publish only the scoped cache change.
+
+#### [WP-S009-006-005 — Cache immutable household-based city layout and facility plan once per SEED revision](https://github.com/sgoxel/The_Advisor_Game/issues/1497)
+- Generate and reuse one valid immutable household/road/wall/parcel/facility plan for exact SEED, settlement, generator and authoritative input revision. Reuse existing storage/worker caches, deduplicate physical tiles/verification once, invalidate only changed dependents. Measure cold/reentry and valid zero duplicate generation, memory budget and geometric identity; no city-wide per-tick generation.
 - WP-S010-006-001 — Measure close-up game performance on a real Galaxy A55 ([#362](https://github.com/sgoxel/The_Advisor_Game/issues/362))
 
 #### [WP-S009-001-003 — Make startup progress reflect measured work](https://github.com/sgoxel/The_Advisor_Game/issues/1131)
