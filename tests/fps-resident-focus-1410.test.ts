@@ -46,21 +46,48 @@ if(isMainThread){
   import("../src/planet.ts"),import("../src/geography.ts"),import("../src/simulation.ts"),import("../src/clock.ts"),import("../src/resident-query.ts"),import("../src/physical-scale.ts"),import("../src/inspection-view.ts"),import("../src/world-core.ts"),import("../src/handoff.ts")]);
  const clock=new FantasyClock();
  const samples=seed.endsWith("ALDERWICK")?[
-  {p:lonLatToSource(-67.217198*Math.PI/180,-15.946951*Math.PI/180),yaw:294*Math.PI/180,h:8,m:45,wanted:[1,64],oldWanted:[64],outdoors:50},
-  {p:lonLatToSource(-67.221189*Math.PI/180,-15.944213*Math.PI/180),yaw:237*Math.PI/180,h:9,m:11,wanted:[1,64,20],oldWanted:[64],outdoors:52},
+  {p:lonLatToSource(-67.217198*Math.PI/180,-15.946951*Math.PI/180),yaw:294*Math.PI/180,h:8,m:45,wanted:[1,64],oldWanted:[64],outdoors:52},
+  {p:lonLatToSource(-67.221189*Math.PI/180,-15.944213*Math.PI/180),yaw:237*Math.PI/180,h:9,m:11,wanted:[1,64,20],oldWanted:[64],outdoors:54},
  ]:[{p:{x:-30829.36883311386,z:14955.55971015629},yaw:0.8630351007797359,h:9,m:11,wanted:[] as number[],oldWanted:[] as number[],outdoors:0}];
  const evidence=[];
  for(const sample of samples){
   const {p,h,m}=sample,lon=sourceToLonLat(p.x,p.z).lon,place=nearestPlace(p.x,p.z)!;assert(place&&populationOf(place)===80);
   const date=new Date(0);date.setUTCFullYear(129,10,1);date.setUTCHours(h,m,0,0);const tick=(date.getTime()-clock.origin)/1000-timeZoneOffsetHours(lon)*3600;
   const residents=Array.from({length:80},(_,i)=>residentAt(place,i,tick)),outdoor=residents.filter(r=>r.grounded&&!r.indoors);const units=sourceUnitsPerMetreAt(p.z);
-  if(seed.endsWith("ALDERWICK"))assert.equal(outdoor.length,sample.outdoors);else assert.equal(outdoor.length,48);
+  if(seed.endsWith("ALDERWICK")){
+   assert.equal(outdoor.length,sample.outdoors);
+   // #1482 repaired four real native door refusals without changing the
+   // population, other 76 homes, or this view's original priority witness.
+   // Two are lawfully outdoors; the other two work indoors, not extra actors.
+   const repaired=[2,32,33,75],doors=await import("../src/world.ts");
+   assert(repaired.every(index=>doors.resolvedSettlementHomeDoorFor(place,index)&&residents[index].grounded&&residents[index].activity==="work"&&!residents[index].route.startsWith("BLOCKED:")));
+   assert.deepEqual(repaired.filter(index=>!residents[index].indoors),[32,75]);
+   assert.deepEqual(repaired.filter(index=>residents[index].indoors),[2,33]);
+   assert(residents[2].route.endsWith("/SERVICE/BLACKSMITH")&&residents[33].route.endsWith("/RESIDENCE/33/WORKSHOP"));
+  }else assert.equal(outdoor.length,48);
   // Kerran real native Mossford doorstep outside stance; fixed bearing toward actual Elda #62.
   const yaw=sample.yaw;
   const b=viewBounds({...p,halfHeight:MIN_HALF_HEIGHT,aspect,pixels:1572,yaw}),scale=Math.max(.02,Math.abs(Math.cos(sourceToLonLat(p.x,p.z).lat))),
     radius=Math.hypot(b.rx/scale,b.rz)*1.1,view=residentFpsViewport(p,yaw,radius,inspectionVerticalFov(true,aspect),aspect)!;
   const cone=(r:typeof residents[number])=>{const e=wrapSourceX(r.x-p.x)/units.x,n=(r.z-p.z)/units.z;return Math.atan2(Math.abs(e*Math.cos(yaw)+n*Math.sin(yaw)),e*Math.sin(yaw)-n*Math.cos(yaw))<=Math.PI/6&&Math.hypot(wrapSourceX(r.x-p.x),r.z-p.z)<=radius;};
   const sim=new LazySimulation();sim.setFocus(place);sim.advance(tick);
+  if(seed.endsWith("KERRAN")){
+   // The former Alderwick no-door light negative became a lawful repair.
+   // Use the actual unrepairable Kerran owner while this SEED is already loaded.
+   // No invented route or rendered house: only the owner's light-gate input.
+   const {resolvedSettlementHomeDoorFor}=await import("../src/world.ts"),
+    {residentLightsBuilding,litBuildingCodes}=await import("../src/night-lighting.ts"),
+    blocked=residents[4],building={code:`WORLD/PLOT/${blocked.homeBuilding}`,ownerId:blocked.code,kind:"residence",x:place.x,z:place.z};
+   assert.equal(resolvedSettlementHomeDoorFor(place,4),undefined);
+   assert.equal(blocked.grounded,false);assert.equal(blocked.indoors,false);
+   assert.equal(blocked.route,"BLOCKED: assigned house has no legally resolved doorway");
+   assert.equal(residentLightsBuilding(blocked,building),false);
+   const optimized=sim.projectedResidentForHomeLight(blocked.code,tick);
+   assert.equal(optimized?residentLightsBuilding(optimized,building):false,false);
+   const expected=litBuildingCodes([], [building],true,()=>blocked);
+   assert.equal(expected.size,0);
+   assert.deepEqual(litBuildingCodes([], [building],true,()=>optimized),expected);
+  }
   const run=(evaluations:number,withPriority:boolean)=>{
    const batch:typeof residents=[],rows=sim.focusedResidents(p.x,p.z,radius,8,undefined,true,undefined,()=>{},r=>batch.push(...r),withPriority?{evaluations,viewport:view}:evaluations);
    assert(sim.stats.query.evaluatedResidents<=evaluations);const merged=[...new Map([...batch,...rows].map(r=>[r.code,r])).values()];

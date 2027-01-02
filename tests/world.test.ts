@@ -752,19 +752,41 @@ test("S009 only omits base terrain when canonical natural replacement actually e
 
 test("Alderwick retains legal S004 morphology across tile ownership", async () => {
   const { villages } = await import("../src/geography.ts");
-  const { canonicalSettlementPopulation } = await import("../src/settlement-exterior.ts");
-  const { finalSurfaceAt, tileForPosition } = await import("../src/world.ts");
-  const place = villages[0], tiles = new Map<string, ReturnType<typeof tileForPosition>>();
+  const { canonicalSettlementPopulation, settlementExteriorFor } = await import("../src/settlement-exterior.ts");
+  const { finalSurfaceAt, tileForPosition, resolvedSettlementHomeDoorFor } = await import("../src/world.ts");
+  const place = villages[0], tiles = new Map<string, ReturnType<typeof tileForPosition>>(),
+    coarseTiles = new Map<string, ReturnType<typeof tileForPosition>>();
   for (let dz = -192; dz <= 192; dz += 32) for (let dx = -192; dx <= 192; dx += 32) {
-    const tile = tileForPosition(place.x + dx, place.z + dz, 13);
-    tiles.set(tile.key, tile);
+    const tile = tileForPosition(place.x + dx, place.z + dz, 13), coarse = tileForPosition(place.x + dx, place.z + dz, 11);
+    tiles.set(tile.key, tile); coarseTiles.set(coarse.key, coarse);
   }
-  const marker = `/F/${place.id}/`,
-    features = [...tiles.values()].flatMap(featuresFor).filter((feature) => feature.code.includes(marker)),
+  const marker = `/F/${place.id}/`, population = canonicalSettlementPopulation(place),
+    // flatMap(featuresFor) would pass the array index as includeFpsHomes.
+    features = [...tiles.values()].flatMap(tile=>featuresFor(tile,false)).filter((feature) => feature.code.includes(marker)),
     residences = features.filter((feature) => feature.kind === "residence");
   assert.equal(new Set(features.map((feature) => feature.code)).size, features.length);
   assert.ok(residences.length > 0, "starting village must materialize visible canonical residences");
-  assert.ok(residences.length < canonicalSettlementPopulation(place), "visible residence meshes must remain bounded below canonical population");
+  // The whole fine L13 envelope contains every lawful Alderwick household
+  // after #1482. Preserve the actual owner, resolved doorway and no duplicates.
+  const indexOfHome=(home:typeof residences[number])=>Number(home.ownerId?.split("/").at(-1));
+  assert.equal(residences.length,population,"complete fine footprint must cover all lawful canonical households");
+  assert.deepEqual(residences.map(r=>r.ownerId).sort(),Array.from({length:population},(_,index)=>`${place.code}/RESIDENT/${index}`).sort());
+  for(const r of residences){
+    const door=resolvedSettlementHomeDoorFor(place,indexOfHome(r));assert.ok(door,r.code);
+    assert.deepEqual({x:r.entranceX,z:r.entranceZ},door,r.code+" exact native owner doorway");
+  }
+  // Retain the bounded below-population invariant on a real coarse map L11
+  // covering the same settlement; ordinary stride2 excludes odd homes, while
+  // existing actual guard reservations are deliberately kept at this LOD.
+  const coarseFeatures=[...coarseTiles.values()].flatMap(tile=>featuresFor(tile,false)).filter(f=>f.code.includes(marker)),
+    coarseHomes=coarseFeatures.filter(f=>f.kind==="residence"),
+    guardEnd=6+settlementExteriorFor(place).gates.reduce((sum,gate)=>sum+gate.guardPosts.length*2,0),
+    expected=residences.filter(r=>{const index=indexOfHome(r);return index%2===0||(index>=6&&index<guardEnd);});
+  assert.equal(new Set(coarseFeatures.map(f=>f.code)).size,coarseFeatures.length);
+  assert.ok(coarseHomes.length>0&&coarseHomes.length<population,"coarse map homes must remain bounded below canonical population");
+  const identity=(r:typeof residences[number])=>({code:r.code,owner:r.ownerId,x:r.x,z:r.z,entranceX:r.entranceX,entranceZ:r.entranceZ});
+  assert.ok(coarseHomes.every(r=>!r.fpsSupplement));
+  assert.deepEqual(coarseHomes.map(identity).sort((a,b)=>a.code.localeCompare(b.code)),expected.map(identity).sort((a,b)=>a.code.localeCompare(b.code)));
   for (const kind of ["keep", "field", "service", "street", "gate"])
     assert.ok(features.some((feature) => feature.kind === kind), `missing ${kind}`);
   for (const feature of features.filter((item) => ["residence", "service", "keep", "field"].includes(item.kind))) {

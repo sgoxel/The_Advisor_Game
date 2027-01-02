@@ -10,10 +10,10 @@ import { countries, places, type Place } from "./geography.ts";
 import { characterForRole, type CharacterAge, type CharacterSex } from "./characters.ts";
 import { politicalSettlementSiteById } from "./political-settlement-access.ts";
 import {residenceInteriorSource} from "./residence-interior-source.ts";
-import { digest, finalSurfaceAt, GENERATOR_VERSION, resolvedSettlementHomeDoorFor,featuresFor,tileForPosition } from "./world.ts";
+import { digest, finalSurfaceAt, GENERATOR_VERSION, resolvedSettlementHomeDoorFor,effectiveSettlementHomeAnchorFor,featuresFor,tileForPosition } from "./world.ts";
 import { drainageSegmentsInBounds, RIVER_BANK_HALF_WIDTH_SOURCE } from "./hydrology.ts";
 import type { FinalSurface } from "./final-surface.ts";
-import { settlementExteriorFor, settlementHomeAnchorFor, GUARD_POST_BUILDING_WIDTH_M } from "./settlement-exterior.ts";
+import { settlementExteriorFor, GUARD_POST_BUILDING_WIDTH_M } from "./settlement-exterior.ts";
 import { characterAdviceChangesSince, characterScope, eveningAdviceFor } from "./character-state.ts";
 import { createStandingAreaSchedule, createStandingRosterCache, type ResidentTimeRow } from "./resident-local-time-index.ts";
 import { activityAt, cachedDailyPlan, dailyStandingActivities, moodAt, personalityFor, scheduledActivitySpanEnd, traitsFor, type ActivityKind, type Mood, type ResidentTraits, type RoutineAnchor } from "./routines.ts";
@@ -699,7 +699,7 @@ function uncachedResidentSpatialFactsAt(
     waterContext = politicalSettlementSiteById.get(place.id)?.waterContext,
     character = characterForRole(role, digest(`${code}/CHARACTER`),
       waterContext === "coast" || waterContext === "freshwater-lake"),
-    homeLot = settlementHomeAnchorFor(place, index, exteriorPlan),
+    homeLot = effectiveSettlementHomeAnchorFor(place, index, exteriorPlan),
     homeOffset = offsetForSource(place, homeLot.x, homeLot.z),
     workOffset = workOffsetFor(place, index, role, assignment, homeOffset, character.key);
   return { code, role, index, assignment, character, homeOffset, workOffset };
