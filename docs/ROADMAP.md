@@ -313,6 +313,8 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S009-004-006 — Remove named-location runtime eligibility from seeded systems](https://github.com/sgoxel/The_Advisor_Game/issues/1393)
 
+#### [WP-S009-004-007 — Audit and streamline test coverage without losing verified behavior](https://github.com/sgoxel/The_Advisor_Game/issues/1481)
+
 ## STAGE S010 — Advisor Gameplay, Interiors & Campaign Persistence
 
 ### Advisor interaction & inventory

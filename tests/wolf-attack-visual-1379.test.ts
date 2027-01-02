@@ -6,13 +6,9 @@ import {wildWolfModel} from "../src/wild-wolf-model.ts";
 import {createWildlifePlayerProximity,WOLF_ATTACK_WINDOW_TICKS,WOLF_ATTACK_COOLDOWN_TICKS,type WildlifeReactionContext} from "../src/wildlife-player-proximity.ts";
 import {enuToPosition,greatCircleDistance,type CanonicalPosition} from "../src/planet.ts";
 const digest=(m:ReturnType<typeof wildWolfModel>)=>createHash("sha256").update(Buffer.from(m.positions.buffer)).update(Buffer.from(m.colors.buffer)).digest("hex");
-const old={
- hero:["0acd1a3ca3d69379af87180dd25305c0e73e26563980258a55f33dcfc59b1987","78e7e0b3c5c60bf73525c04b11195c526c06f14d9122f7d078291160473441ca","86435dd781aa4076ee5563bb429eb39f69b70eb281186645575ea11b956829e5","42ff123bf87dc37b7d600c10b49cf24ba35f9aa531e7a72343ab1bd154a8794a","31f627330078f04afdaac5fb32bba450f233f2fb6a3d776221cb11f3995271d0","5605dde775f9de58a20a9ee02e3f50bb48755c400c69c6f14a0415cbd9c9cc86"],
- close:["99ce6ff59759f0d224e78a7f0353d59f8dcede5a38a712804d57115880dd2b3d","574c11d35d045931d83fcce57072f1a14385ade0948f72de8777b4167ac63885","ab3701155308d555909909496f54bb71079937c2e4d6f8c2aeef7a4cc75b10d9","8f9cd58301feae1c1f0809a9a9826c67dc89af2288fc6087f49822c44abaf450","201aee44ef3eb2cafa40f3b616c107213d3574a066e5a69fe106aa799f0d562b","3c4e03aed1bf83b846412efaafdf8fd4c2b5d79b0fb1a93c9ef1cebcc450f22e"]
-};
-test("explicit actual attack gate, repeats only while authorized and preserves legacy models",()=>{
-  for(const tier of ["hero","close"] as const)for(const [i,pose] of (["stand","watch","walk-a","walk-b","run-a","run-b"] as const).entries())
-    assert.equal(digest(wildWolfModel(tier,pose)),old[tier][i]);
+// Stock hero/close pose bytes are checked once in wolf-idle-pose-1374.test.ts.
+// This case owns only the attack-admission and cycle gate.
+test("explicit actual attack gate repeats only while authorized",()=>{
   const seq=Array.from({length:WOLF_ATTACK_CYCLE_TICKS},(_,t)=>wolfAttackPoseForState("hero","attack",true,t));
   assert.deepEqual([...new Set(seq)],WOLF_ATTACK_POSES);
   for(let t=0;t<100;t++){
