@@ -1,3 +1,4 @@
+import {matchFailedResidentialFrontages,roadFrontageSearchWindows,type FrontageEvidence} from "./residential-frontage-repair.ts";
 import {frontDoorReservedAcross,frontBenchAcrossCandidates,FRONT_BENCH_WIDTH_M,FRONT_BENCH_DEPTH_M} from "./front-yard-door-clearance.ts";
 import { gateToLocal, SETTLEMENT_GATE_WIDTH_M, settlementGateWallLayout, type GateWallTerminal } from "./settlement-gate-geometry.ts";
 import { mainStreetLampAnchors } from "./street-lighting.ts";
@@ -20,8 +21,8 @@ import {
   type Tile,
 } from "./world-core.ts";
 import { nearbyPlaces, roadDistanceAt, roads, type Place } from "./geography.ts";
-import { settlementHomeIndicesNear, settlementLotCount, SETTLEMENT_POPULATION } from "./settlement-exterior-core.ts";
-import { settlementExteriorFor, settlementHomeFor, settlementSpareHomeFor, settlementShopFor, visibleSettlementStreetSegments, GUARD_POST_BUILDING_WIDTH_M, type SettlementExteriorPlan, type SettlementPlotPlan } from "./settlement-exterior.ts";
+import { settlementHomeIndicesNear, settlementLotCount, settlementLotFor, SETTLEMENT_POPULATION } from "./settlement-exterior-core.ts";
+import { settlementExteriorFor, settlementHomeFor, settlementHomeAnchorFor, settlementSpareHomeFor, settlementShopFor, visibleSettlementStreetSegments, GUARD_POST_BUILDING_WIDTH_M, type SettlementExteriorPlan, type SettlementPlotPlan } from "./settlement-exterior.ts";
 import { naturalSurfaceAt } from "./hydrology.ts";
 import { wrapSourceX } from "./planet.ts";
 import { canonicalRoadBucketCells, canonicalRoadBucketX } from "./road-spatial-index.ts";
@@ -68,7 +69,7 @@ type MorphologyFeature = {
 type StreetHit = { id: string; width: number; distance: number; x: number; z: number };
 type Resolved = { x: number; z: number } | null;
 type Occupant = { x: number; z: number; radius: number };
-type ResolvedSettlement = { staticAnchors: Map<string, Resolved>; staticOccupants: Occupant[]; homes: Map<string, Resolved>; homePlots?: Map<number, SettlementPlotPlan>; guardsReady?: boolean };
+type ResolvedSettlement = { staticAnchors: Map<string, Resolved>; staticOccupants: Occupant[]; homes: Map<string, Resolved>; homePlots?: Map<number, SettlementPlotPlan>; guardsReady?: boolean; frontageRepair?: NativeFrontageRepair };
 
 export const SETTLEMENT_PRESENTATION_CACHE_LIMIT = 12;
 const MAX_CACHED_HOME_ANCHORS = 2560;
@@ -158,12 +159,16 @@ function settlementStreetAtFull(plan: SettlementExteriorPlan, x: number, z: numb
   }
   return best;
 }
-function externalRoadClear(x: number, z: number, radius: number, includeCarriageway=false) {
+function externalRoadCandidates(x:number,z:number,radius:number){
   const wrappedX = wrapSourceX(x), bx = Math.floor(wrappedX / ROAD_BUCKET_SIZE), bz = Math.floor(z / ROAD_BUCKET_SIZE),
     reach = Math.max(0, Math.ceil(radius / ROAD_BUCKET_SIZE)), candidates = new Set<(typeof roads)[number]>();
   for (let dz = -reach; dz <= reach; dz++) for (let dx = -reach; dx <= reach; dx++)
     for (const road of externalRoadBuckets.get(roadBucketKey(canonicalRoadBucketX(bx + dx, ROAD_BUCKET_SIZE, WORLD_SIZE), bz + dz)) || []) candidates.add(road);
-  return [...candidates].every((road) => roadDistanceAt(wrappedX, z, road) > radius+(includeCarriageway?metresToSource(roadWidthM(road)/2):0));
+  return [...candidates];
+}
+function externalRoadClear(x:number,z:number,radius:number,includeCarriageway=false){
+  const wrappedX=wrapSourceX(x);
+  return externalRoadCandidates(x,z,radius).every(road=>roadDistanceAt(wrappedX,z,road)>radius+(includeCarriageway?metresToSource(roadWidthM(road)/2):0));
 }
 function roadsideClear(plan:SettlementExteriorPlan,x:number,z:number,radiusM:number){
   const radius=metresToSource(radiusM),street=settlementStreetAt(plan,x,z);
@@ -271,7 +276,7 @@ function insideYawedRect(x: number, z: number, cx: number, cz: number, yawRad: n
 /** True when a point lies within `marginM` of a resident house footprint. Only homes near the point are resolved. */
 function homeFootprintHit(place: Place, plan: SettlementExteriorPlan, resolution: ResolvedSettlement, x: number, z: number, marginM: number) {
   const metric = sourceUnitsPerMetreAt(z), reachX = 16 * metric.x, reachZ = 16 * metric.z;
-  for (const index of settlementHomeIndicesNear(place, x - reachX, x + reachX, z - reachZ, z + reachZ)) {
+  for (const index of effectiveHomeIndicesNear(place,plan,resolution,x - reachX, x + reachX, z - reachZ, z + reachZ)) {
     const plot = resolveHome(place, plan, resolution, index), home = resolution.homes.get(plot.id);
     if (home && plot.widthM !== undefined && plot.depthM !== undefined && insideYawedRect(x, z, home.x, home.z, plot.yawRad, plot.widthM, plot.depthM, marginM)) return true;
   }
@@ -352,7 +357,7 @@ function resolveGuardHomes(place: Place, plan: SettlementExteriorPlan, resolutio
 }
 /** Resolve a unique owned frontage lazily while protecting required guard
  * reservations and exact street/water/wall/building placement constraints. */
-function resolveHome(place: Place, plan: SettlementExteriorPlan, resolution: ResolvedSettlement, index: number) {
+function resolveLegacyHome(place: Place, plan: SettlementExteriorPlan, resolution: ResolvedSettlement, index: number) {
   const plots = resolution.homePlots || (resolution.homePlots = new Map<number, SettlementPlotPlan>());
   if (index >= 6 && index < 6 + guardHomeCount(plan)) resolveGuardHomes(place, plan, resolution);
   let plot = plots.get(index);
@@ -465,7 +470,7 @@ function lampEntranceReservations(place:Place,plan:SettlementExteriorPlan,resolu
  const origin=candidates[0];if(!origin)return result;
  const metric=sourceUnitsPerMetreAt(origin.z),reach=64,
    dx=candidates.map(p=>wrapSourceX(p.x-origin.x)),zs=candidates.map(p=>p.z),
-   indices=new Set(settlementHomeIndicesNear(place,origin.x+Math.min(...dx)-reach*metric.x,
+   indices=new Set(effectiveHomeIndicesNear(place,plan,resolution,origin.x+Math.min(...dx)-reach*metric.x,
      origin.x+Math.max(...dx)+reach*metric.x,Math.min(...zs)-reach*metric.z,Math.max(...zs)+reach*metric.z));
  for(let i=6;i<6+guardHomeCount(plan);i++)indices.add(i);
  for(const index of indices){
@@ -485,6 +490,175 @@ function lampEntranceBlocked(point:{x:number;z:number},entry:LampEntranceReserva
  return false;
 }
 
+type NativeFrontageRepair={
+  centres:Map<number,{x:number;z:number}>;
+  grid:Map<string,number[]>;
+  candidates:number;
+  unresolved:number;
+  roadCandidates:number;
+  roadUnresolved:number;
+  roadPassEvaluated:boolean;
+};
+const REPAIR_CELL=metresToSource(64);
+/** Stage A only: discover existing ordinary addresses whose nominal candidate
+ * intersects actual resolved public reservations, then preserve all homes
+ * accepted by the old native resolver. No population-wide pass, no rebuild
+ * of SEED lot permutation. One cached sparse result per current settlement
+ * resolution; if capacity is exhausted, no fabricated house or door. */
+type RetainedFrontage=Readonly<{ordinal:number;plot:SettlementPlotPlan;point:{x:number;z:number}}>;
+/** Bounded actual road segment windows in the same local wrapped frame as
+ * native parcel buckets. Max house depth10m, nominal shift<=3.3m, existing
+ * fallback <=6m and clearance+2m<=7.35m. A conservative 20m metric halo
+ * covers the nominal lot of any candidate with this reserve hit. */
+function externalRoadFrontageHomeIndices(place:Place,plan:SettlementExteriorPlan):number[]{
+ const xs=plan.border.map(p=>wrapSourceX(p.x-place.x)),zs=plan.border.map(p=>p.z-place.z);
+ const metre=metresToSource(1),metric=sourceUnitsPerMetreAt(place.z),
+  pad=20*Math.max(metre,metric.x,metric.z),
+  bounds={minX:Math.min(...xs)-pad,maxX:Math.max(...xs)+pad,minZ:Math.min(...zs)-pad,maxZ:Math.max(...zs)+pad};
+ const reach=Math.max(Math.abs(bounds.minX),Math.abs(bounds.maxX),Math.abs(bounds.minZ),Math.abs(bounds.maxZ));
+ const found=new Set<number>(),queriedCells=new Set<string>();
+ for(const road of externalRoadCandidates(place.x,place.z,reach)){
+   const points=road.centerline&&road.centerline.length>1?road.centerline:[{x:road.fromX,z:road.fromZ},{x:road.toX,z:road.toZ}];
+   for(let j=1;j<points.length;j++){
+     const a=points[j-1],b=points[j],am=sourceUnitsPerMetreAt(a.z),bm=sourceUnitsPerMetreAt(b.z),
+       halo=20*Math.max(metre,metric.x,metric.z,am.x,am.z,bm.x,bm.z);
+     const ax=wrapSourceX(a.x-place.x),bx=ax+wrapSourceX(b.x-a.x),az=a.z-place.z,bz=b.z-place.z;
+     // Shortest source seam; local envelope never spans a whole planet.
+     for(const shift of [-WORLD_SIZE,0,WORLD_SIZE]){
+       for(const w of roadFrontageSearchWindows({x:ax+shift,z:az},{x:bx+shift,z:bz},bounds,halo,REPAIR_CELL)){
+         // Query each native-size local cell once even where adjacent
+         // segments/halo windows overlap. No repeated whole-area scan.
+         for(let cx=Math.floor(w.minX/REPAIR_CELL);cx<=Math.floor(w.maxX/REPAIR_CELL);cx++)
+           for(let cz=Math.floor(w.minZ/REPAIR_CELL);cz<=Math.floor(w.maxZ/REPAIR_CELL);cz++){
+             const key=cx+"/"+cz;if(queriedCells.has(key))continue;queriedCells.add(key);
+             const x0=Math.max(bounds.minX,cx*REPAIR_CELL),x1=Math.min(bounds.maxX,(cx+1)*REPAIR_CELL),
+                   z0=Math.max(bounds.minZ,cz*REPAIR_CELL),z1=Math.min(bounds.maxZ,(cz+1)*REPAIR_CELL);
+             if(x0>=x1||z0>=z1)continue;
+             for(const index of settlementHomeIndicesNear(place,place.x+x0,place.x+x1,place.z+z0,place.z+z1))found.add(index);
+           }
+       }
+     }
+   }
+ }
+ return [...found].sort((a,b)=>a-b);
+}
+function nativeFrontageRepair(place:Place,plan:SettlementExteriorPlan,resolution:ResolvedSettlement):NativeFrontageRepair{
+ const cached=resolution.frontageRepair;if(cached)return cached;
+ const empty:NativeFrontageRepair={centres:new Map(),grid:new Map(),candidates:0,unresolved:0,roadCandidates:0,roadUnresolved:0,roadPassEvaluated:false};
+ // Existing guard reservations are resolved before any spare matching,
+ // only if a failed owner actually asks for a spare.
+ const publicOccupants=plan.plots.flatMap(plot=>{
+   if(plot.kind!=="service"&&plot.kind!=="park"&&plot.kind!=="keep"&&plot.kind!=="well")return [];
+   const point=resolution.staticAnchors.get(plot.id);
+   return point?[{...point,radius:plot.clearanceRadius}]:[];
+ });
+ const population=SETTLEMENT_POPULATION[place.kind],guardEnd=6+guardHomeCount(plan);
+ const possible=new Set<number>();
+ for(const p of publicOccupants){
+   const metric=sourceUnitsPerMetreAt(p.z);
+   // All native house depths <=10m, nominal depth offset <=3.3m,
+   // clearance max <=5.35m; a conservative 16m halo covers candidate0.
+   const reach=p.radius+16*Math.max(metric.x,metric.z,metresToSource(1));
+   for(const index of settlementHomeIndicesNear(place,p.x-reach,p.x+reach,p.z-reach,p.z+reach))
+     if(!(index>=6&&index<guardEnd))possible.add(index);
+ }
+ const failed:number[]=[];
+ for(const index of [...possible].sort((a,b)=>a-b)){
+   const plot=settlementHomeFor(place,index,plan),point=plot.candidates[0];
+   if(!overlaps(publicOccupants,point.x,point.z,plot.clearanceRadius))continue;
+   const baseline=resolveLegacyHome(place,plan,resolution,index);
+   if(!resolution.homes.get(baseline.id))failed.push(index);
+ }
+ empty.candidates=possible.size;
+ const retained:RetainedFrontage[]=[];
+ function apply(proposed:ReturnType<typeof proposeNativeSpareFrontageRepairs>,pass:"public"|"road"){
+   for(const entry of proposed.results){
+     if(entry.kind!=="admitted"){if(pass==="public")empty.unresolved++;else empty.roadUnresolved++;continue;}
+     const p=proposed.proposals.get(entry.owner.ownerId);
+     if(!p||resolution.homes.get(entry.owner.homeId))throw new Error("frontage baseline changed during reservation");
+     resolution.homePlots!.set(entry.owner.index,p.plot);
+     resolution.homes.set(p.plot.id,p.point);
+     retained.push({ordinal:entry.parcel.ordinal,plot:p.plot,point:p.point});
+     empty.centres.set(entry.owner.index,p.point);
+     const key=Math.floor(wrapSourceX(p.point.x-place.x)/REPAIR_CELL)+"/"+Math.floor((p.point.z-place.z)/REPAIR_CELL);
+     const bucket=empty.grid.get(key)??[];bucket.push(entry.owner.index);empty.grid.set(key,bucket);
+   }
+ }
+ const spareCount=Math.max(0,settlementLotCount(place)-population);
+ if(failed.length&&spareCount){
+   // Canonical generation cannot depend on mutable player save/profile state.
+   // Protected save/history compatibility remains an explicit release gate.
+   apply(proposeNativeSpareFrontageRepairs(place,failed,new Set()),"public");
+ }else empty.unresolved=failed.length;
+ // Separate second pass, preserving the already accepted public allocations.
+ // Local macro segments query existing parcel buckets; only genuine absent
+ // owners with at least one actual external-road first refusal are eligible.
+ // No new street, extra placement offsets, or lowered road reserve.
+ if(retained.length<spareCount){
+   empty.roadPassEvaluated=true;
+   const excluded=new Set(failed),roadPossible=externalRoadFrontageHomeIndices(place,plan);
+   const roadFailed:number[]=[];
+   for(const index of roadPossible){
+     if(index>=6&&index<guardEnd||excluded.has(index)||empty.centres.has(index))continue;
+     const plot=settlementHomeFor(place,index,plan);
+     // The road distance (each segment's scaled metric, min over segments)
+     // cannot decrease by more than the source displacement. One conservative
+     // reserve query excludes the whole original candidate envelope cheaply;
+     // exact legacy resolver and exact first-refusal prefix still decide.
+     const first=plot.candidates[0],travel=Math.max(...plot.candidates.map(p=>Math.hypot(wrapSourceX(p.x-first.x),p.z-first.z)));
+     if(externalRoadClear(first.x,first.z,plot.clearanceRadius+metresToSource(2)+travel))continue;
+     const baseline=resolveLegacyHome(place,plan,resolution,index);
+     if(resolution.homes.get(baseline.id))continue;
+     if(!plot.candidates.some(p=>{
+       if(overlaps(resolution.staticOccupants,p.x,p.z,plot.clearanceRadius))return false;
+       const surface=finalSurfaceAt(p.x,p.z);
+       return surface.groundHeight>=.2&&surface.water.kind==="none"&&surface.walkable&&
+          !externalRoadClear(p.x,p.z,plot.clearanceRadius+metresToSource(2));
+     }))continue;
+     roadFailed.push(index);
+   }
+   empty.roadCandidates=roadPossible.length;
+   if(roadFailed.length)apply(proposeNativeSpareFrontageRepairs(place,roadFailed,new Set(),retained),"road");
+ }
+ resolution.frontageRepair=empty;return empty;
+}
+function resolveHome(place:Place,plan:SettlementExteriorPlan,resolution:ResolvedSettlement,index:number){
+ nativeFrontageRepair(place,plan,resolution);
+ return resolveLegacyHome(place,plan,resolution,index);
+}
+/** Effective index includes only sparse relocated centres in this rectangle;
+ * old nominal lots for repaired owners are not returned. The unchanged
+ * baseline index remains authoritative for unaffected houses. */
+function effectiveHomeIndicesNear(place:Place,plan:SettlementExteriorPlan,resolution:ResolvedSettlement,minX:number,maxX:number,minZ:number,maxZ:number){
+ const repair=nativeFrontageRepair(place,plan,resolution);
+ const baseline=settlementHomeIndicesNear(place,minX,maxX,minZ,maxZ);
+ if(!repair.centres.size)return baseline;
+ const indices=new Set(baseline.filter(i=>!repair.centres.has(i)));
+ const rx0=wrapSourceX(minX-place.x),rx1=rx0+(maxX-minX),rz0=minZ-place.z,rz1=maxZ-place.z;
+ for(let cx=Math.floor(rx0/REPAIR_CELL);cx<=Math.floor(rx1/REPAIR_CELL);cx++)for(let cz=Math.floor(rz0/REPAIR_CELL);cz<=Math.floor(rz1/REPAIR_CELL);cz++)
+   for(const index of repair.grid.get(cx+"/"+cz)??[]){
+     const p=repair.centres.get(index)!;
+     const dx=wrapSourceX(p.x-minX);
+     if(dx>=0&&dx<maxX-minX&&p.z>=minZ&&p.z<maxZ)indices.add(index);
+   }
+ return [...indices].sort((a,b)=>a-b);
+}
+/** Preserve all existing nominal spatial facts; repaired owners alone use
+ * their one actual native centre for home and derived work/schedule facts. */
+export function effectiveSettlementHomeAnchorFor(place:Place,index:number,plan=settlementExteriorFor(place)){
+ const resolution=resolveStaticPlan(place,plan);
+ return nativeFrontageRepair(place,plan,resolution).centres.get(index)??settlementHomeAnchorFor(place,index,plan);
+}
+/** Read-only acceptance evidence, not a new mutable ownership store. */
+export function settlementFrontageRepairEvidence(place:Place){
+ const plan=settlementExteriorFor(place),resolution=resolveStaticPlan(place,plan),r=nativeFrontageRepair(place,plan,resolution);
+ return {candidateOwners:r.candidates,unresolved:r.unresolved,roadCandidateOwners:r.roadCandidates,roadUnresolved:r.roadUnresolved,roadPassEvaluated:r.roadPassEvaluated,centres:[...r.centres].map(([index,centre])=>({index,centre}))};
+}
+export function effectiveSettlementHomeIndicesNear(place:Place,minX:number,maxX:number,minZ:number,maxZ:number){
+ const plan=settlementExteriorFor(place),resolution=resolveStaticPlan(place,plan);
+ return effectiveHomeIndicesNear(place,plan,resolution,minX,maxX,minZ,maxZ);
+}
+
 /** Resolve one canonical home against the same legal lot and street frontage as
  * the rendered building. Unlike candidate[0], this may be absent or shifted. */
 export function resolvedSettlementHomeDoorFor(place: Place, index: number): { x: number; z: number } | undefined {
@@ -494,6 +668,109 @@ export function resolvedSettlementHomeDoorFor(place: Place, index: number): { x:
     point = resolution.homes.get(plot.id);
   if (!point) return undefined;
   return settlementFrontWallDoor(point, plot);
+}
+
+/** Exact Stage A matcher; read existing legacy resolution only. The one-time
+ * candidate allocator invokes this before committing its sparse result. No
+ * mutable player/save input, no automatic save compatibility claim. */
+export function proposeNativeSpareFrontageRepairs(place:Place,failedIndices:readonly number[],
+    protectedIndices:ReadonlySet<number>,retained:readonly RetainedFrontage[]=[]){
+ const plan=settlementExteriorFor(place),resolution=resolveStaticPlan(place,plan),
+   population=SETTLEMENT_POPULATION[place.kind],guardEnd=6+guardHomeCount(plan);
+ resolveGuardHomes(place,plan,resolution);
+ const owners=failedIndices.map(index=>{
+   if(index<0||index>=population||index>=6&&index<guardEnd)throw new Error("ordinary native owner required");
+   const home=resolveLegacyHome(place,plan,resolution,index),chosen=resolution.homes.get(home.id);
+   return {index,homeId:home.id,ownerId:home.ownerId!,status:chosen?"lawful":"native-refused",
+      protected:protectedIndices.has(index),gardenResolved:!!resolution.staticAnchors.get(place.code+"/GARDEN/"+index)} as const;
+ });
+ const spareCount=Math.max(0,settlementLotCount(place)-population);
+ const guardRows=Array.from({length:guardEnd-6},(_,offset)=>{
+   const index=6+offset,plot=resolveLegacyHome(place,plan,resolution,index),point=resolution.homes.get(plot.id);
+   return {index,plot,point};
+ });
+ const retainedOrdinals=new Set(retained.map(p=>p.ordinal));
+ const parcels=Array.from({length:spareCount},(_,ordinal)=>{
+   const reserved=retainedOrdinals.has(ordinal)||guardRows.some(g=>{
+     const candidate=settlementSpareHomeFor(place,g.index,ordinal,plan)?.candidates[0];
+     const actual=g.plot.candidates[0];
+     return !!g.point&&!!candidate&&candidate.x===actual.x&&candidate.z===actual.z;
+   });
+   return {ordinal,id:place.code+"/SPARE-FRONTAGE/"+ordinal,reserved};
+ });
+ const proposals=new Map<string,{plot:SettlementPlotPlan;point:{x:number;z:number}}>();
+ const refusals:{ownerIndex:number;ordinal:number;reason:string}[]=[];
+ const results=matchFailedResidentialFrontages(owners,parcels,(owner,parcel,prior)=>{
+   const reject=(reason:string)=>{refusals.push({ownerIndex:owner.index,ordinal:parcel.ordinal,reason});return undefined;};
+   const original=settlementSpareHomeFor(place,owner.index,parcel.ordinal,plan);
+   if(!original||!original.widthM||!original.depthM)return reject("missing-dimensions");
+   const point=original.candidates[0],lot=settlementLotFor(place,population+parcel.ordinal),metric=sourceUnitsPerMetreAt(point.z);
+   const expectedStreet=plan.streets[lot.street],nearest=settlementStreetAt(plan,point.x,point.z);
+   if(!expectedStreet||!nearest||nearest.id!==expectedStreet.id)return reject("wrong-frontage");
+   // Re-derive road tangent from final aligned native street, never an
+   // arbitrary bearing or historical nominal straight lot.
+   let best:{distance:number;dx:number;dz:number}|undefined;
+   for(let j=1;j<expectedStreet.points.length;j++){
+     const a=expectedStreet.points[j-1],b=expectedStreet.points[j],
+        hit=closestPointOnSegment(point.x,point.z,a.x,a.z,b.x,b.z);
+     if(!best||hit.distance<best.distance)best={distance:hit.distance,dx:wrapSourceX(b.x-a.x)/metric.x,dz:(b.z-a.z)/metric.z};
+   }
+   if(!best||Math.hypot(best.dx,best.dz)<1e-9)return reject("invalid-tangent");
+   const length=Math.hypot(best.dx,best.dz);
+   let east=-best.dz/length,north=best.dx/length;
+   if(east*wrapSourceX(nearest.x-point.x)/metric.x+north*(nearest.z-point.z)/metric.z<0){east=-east;north=-north;}
+   const yawRad=Math.atan2(east,north),plot={...original,yawRad,candidates:[point]};
+   if(overlaps(resolution.staticOccupants,point.x,point.z,plot.clearanceRadius))return reject("actual-static-overlap");
+   if(!candidateLegal(place,plan,plot,point))return reject("native-candidate-illegal");
+   if(conflictsWithAssignedHome(place,plan,owner.index,point,plot.clearanceRadius))return reject("nominal-home-conflict");
+   const door=settlementFrontWallDoor(point,plot),doorStreet=settlementStreetAt(plan,door.x,door.z);
+   if(!doorStreet||doorStreet.id!==expectedStreet.id)return reject("wrong-door-street");
+   const approach=settlementFrontDoorWalkway(door,yawRad,doorStreet);
+   if(!approach)return reject("invalid-approach");
+   // Actual already-selected baseline centers (not only nominal lots):
+   // conservative spatial halo covers the existing fallback displacement
+   // and both physical footprints, along the full proposed approach.
+   const endpoint={x:wrapSourceX(door.x+2*wrapSourceX(approach.x-door.x)),z:door.z+2*(approach.z-door.z)};
+   const reach=24*Math.max(metric.x,metric.z,metresToSource(1)),ex=wrapSourceX(endpoint.x-point.x);
+   const indices=new Set(settlementHomeIndicesNear(place,point.x+Math.min(0,ex)-reach,point.x+Math.max(0,ex)+reach,
+      Math.min(point.z,endpoint.z)-reach,Math.max(point.z,endpoint.z)+reach));
+   for(const g of guardRows)indices.add(g.index);
+   const occupied=[...resolution.staticOccupants,...retained.map(r=>({...r.point,radius:r.plot.clearanceRadius}))];
+   for(const index of indices){
+     if(index===owner.index)continue;
+     const peer=resolveLegacyHome(place,plan,resolution,index),p=resolution.homes.get(peer.id);
+     if(p)occupied.push({...p,radius:peer.clearanceRadius});
+   }
+   for(const earlier of prior){
+     const p=proposals.get(earlier.ownerId);
+     if(!p)return reject("missing-prior-proof");
+     occupied.push({...p.point,radius:p.plot.clearanceRadius});
+   }
+   if(overlaps(occupied,point.x,point.z,plot.clearanceRadius))return reject("actual-building-overlap");
+   // Exact source ground samples at centre, edges and corners, plus the
+   // real outward approach corridor, not a claim of installed native mesh.
+   const ground=finalSurfaceAt(point.x,point.z),check=(x:number,z:number)=>{
+     const g=finalSurfaceAt(x,z);
+     return g.walkable&&g.water.kind==="none"&&g.groundHeight>=.2&&Math.abs(g.groundHeight-ground.groundHeight)<=.28;
+   };
+   const c=Math.cos(yawRad),s=Math.sin(yawRad);
+   for(const u of [-original.widthM/2,0,original.widthM/2])for(const v of [-original.depthM/2,0,original.depthM/2]){
+     if(!check(wrapSourceX(point.x+(u*c+v*s)*metric.x),point.z+(-u*s+v*c)*metric.z))return reject("footprint-surface");
+   }
+   const dx=2*wrapSourceX(approach.x-door.x),dz=2*(approach.z-door.z),meters=Math.hypot(dx/metric.x,dz/metric.z);
+   if(meters<1.2)return reject("short-approach");
+   const steps=Math.ceil(meters/.6),acrossX=(dz/metric.z)/meters*metric.x*.6,acrossZ=-(dx/metric.x)/meters*metric.z*.6;
+   for(let k=0;k<=steps;k++)for(const side of [-1,0,1]){
+     const x=wrapSourceX(door.x+dx*k/steps+acrossX*side),z=door.z+dz*k/steps+acrossZ*side;
+     if(!check(x,z))return reject("approach-surface");
+     if(overlaps(occupied,x,z,metresToSource(.1)))return reject("approach-occupied");
+   }
+   const proof:FrontageEvidence={ownerId:owner.ownerId,homeId:owner.homeId,parcelId:parcel.id,centre:point,yaw:yawRad,door,
+      publicClear:true,guardClear:true,baselineClear:true,footprintClear:true,groundClear:true,localTangent:true,approachClear:true};
+   proposals.set(owner.ownerId,{plot,point});
+   return proof;
+ });
+ return {seed:WORLD_SEED,place:place.code,spareCount,parcels,results,refusals,proposals};
 }
 
 /** Camera-only house inspection faces the exact rendered front-wall yaw.
@@ -633,7 +910,7 @@ export function featuresFor(tile: Tile, includeFpsHomes = false): MorphologyFeat
             const centre=candidate.corners[0],anchor=finalSurfaceAt(centre.x,centre.z);
             if(!anchor.walkable||anchor.water.kind!=="none"||candidate.corners.some(p=>{const v=finalSurfaceAt(p.x,p.z);return !v.walkable||v.water.kind!=="none"||Math.abs(v.groundHeight-anchor.groundHeight)>.12;}))continue;
             // A nearby canonical home's own door corridor must remain free.
-            const scale=sourceUnitsPerMetreAt(centre.z),rx=16*scale.x,rz=16*scale.z,indices=settlementHomeIndicesNear(yardPlace,centre.x-rx,centre.x+rx,centre.z-rz,centre.z+rz);
+            const scale=sourceUnitsPerMetreAt(centre.z),rx=16*scale.x,rz=16*scale.z,indices=effectiveHomeIndicesNear(yardPlace,yardPlan,resolution,centre.x-rx,centre.x+rx,centre.z-rz,centre.z+rz);
             let foreign=false;
             for(const index of indices){const peer=resolveHome(yardPlace,yardPlan,resolution,index),at=resolution.homes.get(peer.id);
               if(!at||peer.id===plot.id||peer.widthM===undefined||peer.depthM===undefined)continue;
@@ -733,7 +1010,7 @@ export function featuresFor(tile: Tile, includeFpsHomes = false): MorphologyFeat
       if (point) emitPlot(place, plan, plot, point);
     }
     const stride = homeStride(place, tile.size), pad = metresToSource(20),
-      nearbyHomes = new Set(settlementHomeIndicesNear(place, tile.minX - pad, tile.minX + tile.size + pad,
+      nearbyHomes = new Set(effectiveHomeIndicesNear(place,plan,resolution,tile.minX - pad, tile.minX + tile.size + pad,
         tile.minZ - pad, tile.minZ + tile.size + pad)),
       guardEnd = 6 + guardHomeCount(plan);
     // A watchman's vacant replacement lot can be away from their former slot.
@@ -784,7 +1061,7 @@ export function featuresFor(tile: Tile, includeFpsHomes = false): MorphologyFeat
         if(!roadsideClear(plan,p.x,p.z,.65))return false;
         if(overlaps(resolution.staticOccupants,p.x,p.z,metresToSource(.3)))return false;
         const metric=sourceUnitsPerMetreAt(p.z),range=metresToSource(16);
-        for(const index of settlementHomeIndicesNear(place,p.x-range*metric.x/metric.z,p.x+range*metric.x/metric.z,p.z-range,p.z+range)){
+        for(const index of effectiveHomeIndicesNear(place,plan,resolution,p.x-range*metric.x/metric.z,p.x+range*metric.x/metric.z,p.z-range,p.z+range)){
           const plot=resolveHome(place,plan,resolution,index),home=resolution.homes.get(plot.id);if(!home)continue;
           const dx=wrapSourceX(p.x-home.x)/metric.x,dz=(p.z-home.z)/metric.z,c=Math.cos(plot.yawRad),s=Math.sin(plot.yawRad);
           if(Math.abs(dx*c-dz*s)<plot.widthM!/2+.6&&Math.abs(dx*s+dz*c)<plot.depthM!/2+.6)return false;
