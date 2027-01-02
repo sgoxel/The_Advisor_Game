@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {Conversation,peerDialogueParticipant,type AdvisorFacts} from "../src/advisor-dialogue.ts";
-import {matchesWhen,createLocalEncounterProvider,type EncounterProvider,type EncounterQuestion,type EncounterRequest} from "../src/dialogue-topics.ts";
+import {matchesWhen,createLocalEncounterProvider,LocalReactionCooldown,type LocalGateReactionFacts,type EncounterProvider,type EncounterQuestion,type EncounterRequest} from "../src/dialogue-topics.ts";
 import {acceptedInvitationRelation,campaignPlayerActor,invitationRelationScope,type InvitationObservation} from "../src/resident-invitation.ts";
 import {chatterPlanFor,createAmbientChatter,chatterReadMs,CHATTER_REPLY_BEAT_MS,projectChatterListener,chatterListenerNear,CHATTER_MAX_LISTENER_DISTANCE_M} from "../src/ambient-chatter.ts";
 import {traitsFor} from "../src/routines.ts";
+import {residentApproachAdmitted,sameResidentApproach,residentApproachChanged,type ResidentApproachObservation} from "../src/resident-direct-talk.ts";
+import {residentGpuHitAllows} from "../src/resident-gpu-pick.ts";
 import type {Resident} from "../src/simulation.ts";
 import {LocalRenderFrame} from "../src/render-frame.ts";
 import {CANONICAL_METRES_PER_SOURCE_UNIT as M,sourceToLonLat} from "../src/planet.ts";
@@ -231,4 +233,77 @@ test("a modal can remain open during continuous current evidence without timed i
   assert(!reader.observeNpcQuestion({...observation,presentedKey:q.promptKey,tick:t,snapshotTick:t,nowMs:n,sampleAtMs:n},false));}
  const reply=reader.answerNpcQuestion({...observation,presentedKey:q.promptKey,tick:observation.tick+96,snapshotTick:observation.tick+96,nowMs:5100,sampleAtMs:5100},q.key,"cost");
  assert(reply?.state==="followup","ordinary multi-second modal reading must not expire the exact question");
+});
+
+
+test("1494 shared observed gate greeting works for actual player and resident pair, no fabricated familiarity",()=>{
+ const guard=maker(7,"Guard","guard","guard"),speaker=peerDialogueParticipant(guard,factsFor(guard))!,other=participants[1];
+ const player={kind:"campaign-player" as const,code:campaignPlayerActor(seed,"greeting-test")};
+ let facts:LocalGateReactionFacts|undefined={speakerCode:speaker.code,listenerCode:player.code,channel:"player",actualDuty:true,observed:true,relationship:undefined};
+ const p=createLocalEncounterProvider([],{contextual:()=>facts});
+ const direct={speaker,actorPrincipal:player,seed:1};
+ assert.equal(p.contextual?.(direct)?.question,"Greetings. Keep safe.");
+ assert.equal(p.questions(direct)[0]?.contextualEvent,"nearby-gate-duty");
+ facts={...facts,relationship:20};
+ assert.equal(p.contextual?.(direct)?.question,"Good to see you. Take care.");
+ facts={...facts,listenerCode:other.code,channel:"resident",relationship:undefined};
+ const plan=Conversation.planAmbient(speaker,other,p,2);
+ assert.equal(plan?.questionText,"Greetings. Keep safe.");
+ assert.ok(plan?.answerText);
+ assert.equal(p.contextual?.(direct),undefined);
+ const npc={speaker,listener:other,seed:2};
+ for(const invalid of [{...facts,actualDuty:false},{...facts,observed:false},{...facts,speakerCode:other.code},{...facts,listenerCode:player.code}]){
+   facts=invalid as LocalGateReactionFacts;assert.equal(p.contextual?.(npc),undefined);
+ }
+ facts={speakerCode:speaker.code,listenerCode:other.code,channel:"resident",actualDuty:true,observed:true,relationship:undefined};
+ assert.equal(p.contextual?.({...npc,speaker:{...speaker,context:{...speaker.context,indoors:true}}}),undefined);
+ assert.equal(p.contextual?.({...npc,speaker:{...speaker,profile:{...speaker.profile,activity:"rest"}}}),undefined);
+ assert.equal(p.contextual?.({...npc,speaker:{...speaker,context:{...speaker.context,travelling:true}}}),undefined);
+});
+test("1494 observed reaction cache is bounded, per pair and expires without unseen writes",()=>{
+ const cooldown=new LocalReactionCooldown();
+ assert.equal(cooldown.available("guard","player",10),true);
+ assert.equal(cooldown.available("guard","player",10),true); // checking is not admission
+ assert.equal(cooldown.mark("guard","player",10),true);
+ assert.equal(cooldown.available("guard","player",3609),false);
+ assert.equal(cooldown.mark("guard","other",10),true);
+ for(let i=0;i<30;i++)assert.equal(cooldown.mark("guard","npc-"+i,10),true);
+ assert.equal(cooldown.available("guard","new",10),false);
+ assert.equal(cooldown.available("guard","player",3610),true);
+ assert.equal(cooldown.available("guard","guard",3610),false);
+});
+
+
+test("1494 off-center current approach needs actual near body, duty and native sight",()=>{
+ const guard=maker(7,"Guard","guard","guard"),actor={},session={},p={x:2.5,y:0,z:0},camera={x:0,y:0,z:0};
+ const o:ResidentApproachObservation={current:guard,code:guard.code,actor,session,tick:10,atMs:100,rendered:p,authority:p,camera,
+  yaw:0,pitch:0,pixel:{x:220,y:310},rendererRevision:1,duty:true,drawable:true,grounded:true,bodyVisible:true,nativeClear:true,structuralClear:true};
+ // Actor body appears off-center, not at the 1280x720 crosshair.
+ assert(residentApproachAdmitted(o));
+ const after={...o,tick:12,atMs:200};assert(sameResidentApproach(o,after));
+ for(const invalid of [{...o,bodyVisible:false},{...o,nativeClear:false},{...o,structuralClear:false},{...o,duty:false},
+   {...o,grounded:false},{...o,drawable:false},{...o,current:{...guard,indoors:true}},
+   {...o,current:{...guard,activity:"rest" as const}},{...o,current:{...guard,role:"farmer" as const}},
+   {...o,rendered:{x:3.51,y:0,z:0},authority:{x:3.51,y:0,z:0}},
+   {...o,authority:{x:3.3,y:0,z:0}},{...o,selfCode:guard.code}]){
+  assert(!residentApproachAdmitted(invalid));
+ }
+ for(const invalid of [{...after,actor:{}},{...after,session:{}},{...after,rendererRevision:2},{...after,atMs:601},
+   {...after,tick:9},{...after,code:actor.toString()},{...after,pixel:{x:240,y:310}},
+   {...after,camera:{x:.11,y:0,z:0}},{...after,nativeClear:false}]){
+  assert(!sameResidentApproach(o,invalid));
+ }
+ assert(!residentApproachChanged(o,o));assert(residentApproachChanged(o,{...o,camera:{x:.11,y:0,z:0}}));
+ assert(residentApproachChanged(o,{...o,actor:{}}));assert(residentApproachChanged(o,{...o,rendererRevision:2}));
+});
+test("1494 automatic approach requires exact actor pixel; padding or foreground cannot pass",()=>{
+ const own={},foreign={},d=-3;
+ // Ordinary accessible click fallback is untouched; an automatic reaction
+ // has no user tap and cannot claim its 44px padded actor.
+ assert(residentGpuHitAllows(d,d,[own],[own],[]));
+ assert(!residentGpuHitAllows(d,d,[own],[own],[],null,false,true));
+ assert(!residentGpuHitAllows(d,d,[own],[own],[foreign],null,false,true));
+ assert(!residentGpuHitAllows(d,d,[own],[own],[own],-2,false,true));
+ assert(!residentGpuHitAllows(d,d,[own],[own],[own],null,true,true));
+ assert(residentGpuHitAllows(d,d,[own],[own],[own],-6,false,true));
 });

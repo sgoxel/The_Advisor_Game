@@ -835,6 +835,18 @@ export function dutyGuardCodesNearView(
 
 /** Scheduled assignment and physical gate coverage are different facts.
  * A guard with an unresolved house or illegal commute cannot fill a post. */
+/** Single currently projected guard only. No roster evaluation or route replay. */
+export function residentAtAssignedGatePost(resident:Resident,place:Place,tick:number):boolean{
+ if(resident.settlement!==place.id||!resident.grounded||resident.indoors||
+    resident.activity!=="guard"||resident.travelProgress!==undefined||!resident.gatePost||
+    resident.gatePost!==resident.workplace||resident.route!==resident.gatePost||
+    !isGuardOnDuty(resident,tick,place))return false;
+ const destination=canonicalOffset(place,resident.workOffset.eastM,resident.workOffset.northM),
+   east=normalizeLongitude(resident.position.lon-destination.lon)*CANONICAL_PLANET_RADIUS*Math.cos(destination.lat),
+   north=(resident.position.lat-destination.lat)*CANONICAL_PLANET_RADIUS;
+ return Number.isFinite(east)&&Number.isFinite(north)&&Math.hypot(east,north)<=2;
+}
+
 export function guardCoverageAt(place: Place, tick: number) {
   const coverage = Array.from({ length: gateCountFor(place) }, (_, gateIndex) => ({
     gateIndex, required: guardsPerGateFor(place, gateIndex),
