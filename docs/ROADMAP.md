@@ -51,6 +51,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 ## STAGE S004 — Settlement Layout, Buildings & World Sites
 
+**Owner-approved city generator plan (2 January 2027):** [Hane bazlı, SEED ile çeşitlenen şehir üretimi](SETTLEMENT_HOUSEHOLD_CITY_GENERATOR_PLAN.md). One generator: six settlement scales, three morphology and three independent theme parameters, provisional demand first / actual native households and worker assignments afterward. All settlement levels have functional appropriate perimeter walls/gates (log, timber, timber-stone, stone/towers where authored); agriculture/gardens/pasture inside the outer boundary. Five finite work packages below and their S006/S009 integrations.
+
 - WP-S004-001-001 — Deterministic settlement distribution & morphology: viable-area density, readable functional villages/cities, legal access and bounded mobile rendering ([#19](https://github.com/sgoxel/The_Advisor_Game/issues/19))
 - WP-S004-001-002 — Check where inland settlements are built and how they connect ([#91](https://github.com/sgoxel/The_Advisor_Game/issues/91))
 - WP-S004-001-004 — Align visible building doors with their approach paths ([#990](https://github.com/sgoxel/The_Advisor_Game/issues/990))
