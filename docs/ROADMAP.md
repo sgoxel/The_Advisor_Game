@@ -49,6 +49,15 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S003-004-002 — Keep one hillside visibly three-dimensional at close zoom ([#866](https://github.com/sgoxel/The_Advisor_Game/issues/866))
 - WP-S003-004-003 — Block walking through a steep cliff face ([#865](https://github.com/sgoxel/The_Advisor_Game/issues/865))
 
+
+**2 January 2027 — Owner-approved measurable terrain improvements.** [Quantitative terrain plan](WORLD_TERRAIN_IMPROVEMENT_PLAN.md). Shared canonical SEED elevation / water / slope / renderer / collision authority; no second terrain engine.
+- [WP-S003-004-004 — Real terrain comparison and finite final grounded FPS acceptance](https://github.com/sgoxel/The_Advisor_Game/issues/1163): 12 locked witnesses, 3 SEEDs, 50/250/1000m terrain metrics and each actual matched view >8/10.
+- [WP-S003-004-005 — Terrain-shaped dry valleys](https://github.com/sgoxel/The_Advisor_Game/issues/1498): 4 locked transects, ≥50% p95 artificial excess dry-grade reduction, 3 real scenes.
+- [WP-S003-004-006 — Connected ridges, peak, hills and cliffs](https://github.com/sgoxel/The_Advisor_Game/issues/1499): 9 locked mountain/hill/plain windows, terrain-class metrics, six >8/10 actual views, native cliff proof.
+- [WP-S003-004-007 — Variable genuine coastal profiles](https://github.com/sgoxel/The_Advisor_Game/issues/1501): 6 transects; ≥25% compatible-profile median transition-width difference; two real coastline scenes.
+- [WP-S003-003-002 — Prospective terrain-derived drainage](https://github.com/sgoxel/The_Advisor_Game/issues/1500): 9 basin networks, zero cycles/uphill unresolved breaks, ≥95% source low-cell conformity, 3 native scenes, deterministic cache.
+- Coordinate existing city terrain/road WPs #1486/#1487; no duplicate city or water-pigment tasks, #550 untouched. No high-fidelity erosion, no global dense live simulation, no existing saves overwritten. Each issue finite fixed evidence set, no speculative scope creep.
+
 ## STAGE S004 — Settlement Layout, Buildings & World Sites
 
 **Owner-approved city generator plan (2 January 2027):** [Hane bazlı, SEED ile çeşitlenen şehir üretimi](SETTLEMENT_HOUSEHOLD_CITY_GENERATOR_PLAN.md). One generator: six settlement scales, three morphology and three independent theme parameters, provisional demand first / actual native households and worker assignments afterward. All settlement levels have functional appropriate perimeter walls/gates (log, timber, timber-stone, stone/towers where authored); agriculture/gardens/pasture inside the outer boundary. Five finite work packages below and their S006/S009 integrations.
