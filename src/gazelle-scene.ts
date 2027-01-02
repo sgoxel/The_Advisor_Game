@@ -1,6 +1,7 @@
+import {workerNameForActiveCampaign} from "./clock.ts";
 import type {WildlifeReactionResolver,WildlifeReactionState} from "./wildlife-player-proximity.ts";
 import * as pc from "playcanvas";
-import { WORLD_SEED, workerNameForSeed } from "./config.ts";
+import { WORLD_SEED } from "./config.ts";
 import { createGazelleSceneQuery, gazelleCellAt, GAZELLE_VISIBLE_LIMIT } from "./gazelle-scene-query.ts";
 import { createGazelleContact } from "./gazelle-contact.ts";
 import { gazelleModel, gazelleWalkPose, type GazellePose, type GazelleTier } from "./gazelle-model.ts";
@@ -109,7 +110,7 @@ export function createGazelleScene(app: pc.AppBase, parent: pc.Entity, frame: Lo
     const [id,point]=next;
     try {
       if (!worker) {
-        worker = new Worker(new URL("./gazelle-worker-bootstrap.ts",import.meta.url),{type:"module",name:workerNameForSeed(WORLD_SEED)});
+        worker = new Worker(new URL("./gazelle-worker-bootstrap.ts",import.meta.url),{type:"module",name:workerNameForActiveCampaign()});
         worker.onerror = stop;
         worker.onmessage = ({data}: MessageEvent<GazelleLookupResult>) => {
           if (data.id !== pending) return;

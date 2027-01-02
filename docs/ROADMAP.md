@@ -363,6 +363,7 @@ Reopened daylight regression: actual Kerran Valebrook House room 2 at 07:45 face
 
 #### [WP-S010-008-005 — Persist player-caused world state changes per SEED campaign](https://github.com/sgoxel/The_Advisor_Game/issues/1396)
 
+#### [WP-S010-008-006 — Share the immutable campaign clock across page and workers](https://github.com/sgoxel/The_Advisor_Game/issues/1489)
 #### [WP-S010-005-015 — Distinguish the worked face of the Alderwick mine without adding geometry](https://github.com/sgoxel/The_Advisor_Game/issues/1204)
 
 #### [WP-S010-005-016 ΓÇö Suspend surface dynamics only in deep underground interiors](https://github.com/sgoxel/The_Advisor_Game/issues/1205)

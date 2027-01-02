@@ -27,16 +27,28 @@ export function isValidSeedCode(value: unknown): value is string {
 
 const WORKER_NAME_PREFIX = "advisor-seed:";
 
-/** The `name` option the page gives every Worker it creates, so the worker builds the page's world. */
-export function workerNameForSeed(seed: string): string {
-  return `${WORKER_NAME_PREFIX}${seed}`;
+/** Worker identity is set before module evaluation; never derive a second campaign epoch. */
+export function workerNameForSeed(seed: string, epochMs?: number): string {
+  if (epochMs === undefined) return `${WORKER_NAME_PREFIX}${seed}`; // reference/legacy fixtures
+  if (!isValidSeedCode(seed) || !validWorkerEpoch(epochMs)) throw Error("Invalid worker campaign identity");
+  return `${WORKER_NAME_PREFIX}${seed}:${epochMs}`;
+}
+function validWorkerEpoch(epoch: number): boolean {
+  return Number.isFinite(epoch) && epoch >= 0 && epoch <= 8_640_000_000_000_000;
 }
 
-/** The seed carried by a worker `name`, or undefined when the name carries none. */
-export function seedFromWorkerName(name: unknown): string | undefined {
+/** Legacy seed-only names remain available for reference harnesses, not runtime callers. */
+export function workerIdentityFromName(name: unknown): {seed:string;epochMs?:number}|undefined {
   if (typeof name !== "string" || !name.startsWith(WORKER_NAME_PREFIX)) return undefined;
-  const seed = name.slice(WORKER_NAME_PREFIX.length);
-  return isValidSeedCode(seed) ? seed : undefined;
+  const [seed, rawEpoch, ...extra] = name.slice(WORKER_NAME_PREFIX.length).split(":");
+  if (!isValidSeedCode(seed) || extra.length !== 0) return undefined;
+  if (rawEpoch === undefined) return {seed};
+  const epochMs = Number(rawEpoch);
+  if (!validWorkerEpoch(epochMs) || String(epochMs) !== rawEpoch) return undefined;
+  return {seed,epochMs};
+}
+export function seedFromWorkerName(name: unknown): string|undefined {
+  return workerIdentityFromName(name)?.seed;
 }
 
 /** Pure seed resolution (see the module comment for precedence). */
@@ -64,7 +76,7 @@ function readStoredRaw(): string | null {
 }
 
 /** `self.name` when running inside a dedicated worker; undefined on the page and in Node. */
-function workerScopeName(): unknown {
+export function workerScopeName(): unknown {
   const scope = globalThis as { WorkerGlobalScope?: new () => unknown; name?: unknown };
   return typeof scope.WorkerGlobalScope === "function" && globalThis instanceof scope.WorkerGlobalScope
     ? scope.name

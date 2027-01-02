@@ -1,7 +1,8 @@
+import {workerNameForActiveCampaign} from "./clock.ts";
 /** Bounded and non-blocking decorative preparation. The physical world
  * pipeline never awaits this render-only data. */
 import type * as pc from "playcanvas";
-import {workerNameForSeed,WORLD_SEED} from "./config.ts";
+import {WORLD_SEED} from "./config.ts";
 import type {Tile} from "./world.ts";
 import type {LocalRenderFrame} from "./render-frame.ts";
 import {createGroundBillboards} from "./ground-billboard-scene.ts";
@@ -15,7 +16,7 @@ export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,fram
  let desired:readonly BillboardInput[]=[],current:readonly BillboardInput[]=[];
  function start(){
    if(worker||fault)return;
-   worker=new Worker(new URL("./ground-billboard-worker-bootstrap.ts",import.meta.url),{type:"module",name:workerNameForSeed(WORLD_SEED)});
+   worker=new Worker(new URL("./ground-billboard-worker-bootstrap.ts",import.meta.url),{type:"module",name:workerNameForActiveCampaign()});
    worker.onmessage=({data:r}:MessageEvent<GroundBillboardReply>)=>{
      if(!pending||r.id!==pending.id||r.serial!==pending.serial||r.key!==pending.tile.key||r.seed!==WORLD_SEED)return;
      const q=pending;pending=undefined;

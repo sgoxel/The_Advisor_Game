@@ -1,8 +1,9 @@
+import {workerNameForActiveCampaign} from "./clock.ts";
 /** Bounded and non-blocking decorative preparation. The physical world
  * pipeline never awaits this render-only data. */
 import type * as pc from "playcanvas";
 import {PROJECTION_PERSPECTIVE} from "playcanvas";
-import {workerNameForSeed,WORLD_SEED} from "./config.ts";
+import {WORLD_SEED} from "./config.ts";
 import type {LocalRenderFrame} from "./render-frame.ts";
 import {createGroundBillboards} from "./grass-preview-scene.ts";
 import {createGroundBillboards as createMapGrass} from "./ground-billboard-scene.ts";
@@ -26,7 +27,7 @@ export function createGroundBillboardDriver(app:pc.AppBase,parent:pc.Entity,fram
  let desiredKey="";
  function start(){
    if(worker||fault)return;
-   worker=new Worker(new URL("./ground-billboard-worker-bootstrap.ts",import.meta.url),{type:"module",name:workerNameForSeed(WORLD_SEED)});
+   worker=new Worker(new URL("./ground-billboard-worker-bootstrap.ts",import.meta.url),{type:"module",name:workerNameForActiveCampaign()});
    worker.onmessage=({data:r}:MessageEvent<GroundBillboardReply|ForestBillboardReply>)=>{
      if(!pending||r.id!==pending.id)return;
      if("kind" in pending){

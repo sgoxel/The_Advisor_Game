@@ -1,3 +1,4 @@
+import {workerNameForActiveCampaign,ACTIVE_EPOCH_MS} from "./clock.ts";
 import {wolfSpareViewAllowed} from "./wolf-spare-admission.ts";
 import {requiredDogSceneTiles} from "./dog-scene-occupancy.ts";
 import {createInstalledRaisedDogSupport,raisedDogClearanceTiles,installedDogPatrolClear} from "./dog-installed-support.ts";
@@ -239,7 +240,7 @@ import type {ResidentProvenanceContext} from "./resident-provenance-packet.ts";
 import {readLocalResidentExceptionScope} from "./resident-local-exception-scope.ts";
 import { dailyPlan } from "./routines.ts";
 import { resolveCampaign,readCampaign, type CampaignRecord } from "./campaign.ts";
-import { WORLD_FOUNDATION_VERSION, workerNameForSeed } from "./config.ts";
+import { WORLD_FOUNDATION_VERSION } from "./config.ts";
 import { WORLD_FAILURE_EVENT } from "./seed-recovery.ts";
 import { finishStaleChunkRecovery } from "./stale-chunk-recovery.ts";
 import {
@@ -1080,6 +1081,7 @@ const workers: Worker[] = [], idleWorkers: Worker[] = [], continuityBytesByWorke
 let readyWorkers = 0;
 /** The seed each worker reported building, by worker; diagnostic proof that workers share the page's world. */
 const workerSeeds = new Map<string, unknown>();
+const workerClockOrigins = new Map<string, number>();
 /** Shared device-class admission for tile generation + meshes awaiting upload. */
 const generationLimit = () => streamingBudget.generationReady;
 const layers = { structures: true, nature: true, grid: false };
@@ -1732,7 +1734,7 @@ function prepareGlobe() {
   if (globeWorker || globePass >= GLOBE_PASSES.length || !globe) return;
   globeWorker = new Worker(new URL("./globe-worker-bootstrap.ts", import.meta.url), {
     type: "module",
-    name: workerNameForSeed(WORLD_SEED),
+    name: workerNameForActiveCampaign(),
   });
   const request = () => {
     const { width, samples } = GLOBE_PASSES[globePass];
@@ -5725,16 +5727,22 @@ async function start() {
   workerStartedAt=performance.now();
   // The first worker starts alone so the first screen loads as fast as with a single worker; the
   // rest of the pool starts once it is ready, instead of all competing for the CPU at start-up.
+  const verifiedClockWorkers = new Set<Worker>();
   const startWorker = () => {
-    const worker = new Worker(new URL("./tile-worker.ts", import.meta.url), { type: "module", name: workerNameForSeed(WORLD_SEED) });
+    const worker = new Worker(new URL("./tile-worker.ts", import.meta.url), { type: "module", name: workerNameForActiveCampaign() });
     workers.push(worker);
     worker.onmessage = (event) => {
       if (event.data.kind === "worker-seed") {
         workerSeeds.set(`tile-${workers.indexOf(worker)}`, event.data.seed);
-        if (event.data.seed !== WORLD_SEED) fail(`World worker built seed ${event.data.seed}, but this page uses ${WORLD_SEED}`);
+        if (event.data.seed !== WORLD_SEED || event.data.epochMs !== ACTIVE_EPOCH_MS || event.data.explicitEpoch !== true) {
+          fail("World worker campaign seed or clock origin differs from this page");worker.terminate();return;
+        }
+        workerClockOrigins.set(`tile-${workers.indexOf(worker)}`,event.data.epochMs);
+        verifiedClockWorkers.add(worker);
         return;
       }
       if(event.data.ready){
+        if(!verifiedClockWorkers.has(worker)){fail("World worker advertised readiness without matching campaign origin");worker.terminate();return;}
         if(++readyWorkers===1){
           workerStartupMs=performance.now()-workerStartedAt;
           for (let index = 1; index < generationWorkers; index++) startWorker();
@@ -8868,6 +8876,7 @@ async function start() {
       windPhaseAt:(seconds:number)=>windPhase(seconds),
       fieldCrops:()=>fieldCrops?.evidence()??null,
       workerSeeds: () => Object.fromEntries(workerSeeds),
+      workerClockOrigins: () => ({pageEpochMs:ACTIVE_EPOCH_MS,workers:Object.fromEntries(workerClockOrigins)}),
       chimneySmoke:()=>({visible:!!smokeScene&&smokeMouths.length>0,mouths:smokeMouths,...smokeScene?.evidence()}),
       wildlifeReaction:()=>wildlifeReaction.evidence(),
       wolfScene: () => wolfGame ? {...wolfGame.evidence(),foregroundReused:wolfForegroundReused,preparedBytes:wolfPreparedBytes}:null,

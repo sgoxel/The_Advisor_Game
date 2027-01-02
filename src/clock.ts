@@ -1,5 +1,6 @@
 /** The only wall-clock boundary. All gameplay consumes the resulting fantasy tick. */
 import { campaignEpochMs } from "./campaign.ts";
+import { workerIdentityFromName,workerScopeName,workerNameForSeed,WORLD_SEED } from "./config.ts";
 
 /**
  * Documented demonstration epoch. Used only when no campaign can be resolved, so
@@ -13,7 +14,11 @@ export const REAL_EPOCH_MS = Date.parse("2026-10-07T08:48:29Z");
  * keeps its own creation instant, so fantasy time continues between sessions
  * instead of restarting.
  */
-export const ACTIVE_EPOCH_MS = campaignEpochMs() ?? REAL_EPOCH_MS;
+export const ACTIVE_EPOCH_MS = workerIdentityFromName(workerScopeName())?.epochMs ?? campaignEpochMs() ?? REAL_EPOCH_MS;
+/** Pass the exact effective page origin to every worker before it imports clock.ts. */
+export function workerNameForActiveCampaign(): string {
+  return workerNameForSeed(WORLD_SEED, ACTIVE_EPOCH_MS);
+}
 export const TIME_SCALE = 24;
 export const YEAR_OFFSET = 1900;
 export const WORLD_TIMEZONE = "Europe/Istanbul";
@@ -70,7 +75,7 @@ export class FantasyClock {
 /**
  * Fantasy calendar shared by the HUD and the simulation. Tick 0 is the fantasy
  * origin (not midnight), so routines must use these helpers to agree with the
- * displayed Fantasy Time. Deterministic: derived from the fixed REAL_EPOCH_MS.
+ * displayed Fantasy Time. Deterministic: derived from the active campaign epoch.
  */
 export const FANTASY_DAY_SECONDS = 86_400;
 const ORIGIN_SECONDS = Math.floor(fantasyOrigin(ACTIVE_EPOCH_MS) / 1000),
