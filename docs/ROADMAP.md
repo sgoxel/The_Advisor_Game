@@ -50,7 +50,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S003-004-003 — Block walking through a steep cliff face ([#865](https://github.com/sgoxel/The_Advisor_Game/issues/865))
 
 
-**2 January 2027 — Owner-approved measurable terrain improvements.** [Quantitative terrain plan](WORLD_TERRAIN_IMPROVEMENT_PLAN.md). Shared canonical SEED elevation / water / slope / renderer / collision authority; no second terrain engine.
+**2 January 2027 — Owner-approved measurable terrain improvements.** [Quantitative terrain plan](WORLD_TERRAIN_IMPROVEMENT_PLAN.md). Shared canonical SEED elevation / water / slope / renderer / collision authority; no second terrain engine. Owner 17:54: continuous terrain profile derives from SEED and canonical position everywhere; regional profile parameters yield natural landform transitions, not fixed special areas or per-location patches. Test locks are evidence only.
 - [WP-S003-004-004 — Real terrain comparison and finite final grounded FPS acceptance](https://github.com/sgoxel/The_Advisor_Game/issues/1163): 12 locked witnesses, 3 SEEDs, 50/250/1000m terrain metrics and each actual matched view >8/10.
 - [WP-S003-004-005 — Terrain-shaped dry valleys](https://github.com/sgoxel/The_Advisor_Game/issues/1498): 4 locked transects, ≥50% p95 artificial excess dry-grade reduction, 3 real scenes.
 - [WP-S003-004-006 — Connected ridges, peak, hills and cliffs](https://github.com/sgoxel/The_Advisor_Game/issues/1499): 9 locked mountain/hill/plain windows, terrain-class metrics, six >8/10 actual views, native cliff proof.
