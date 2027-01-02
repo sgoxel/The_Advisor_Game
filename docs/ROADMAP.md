@@ -60,6 +60,7 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 - WP-S004-001-006 — Join settlement walls to open double gates ([#996](https://github.com/sgoxel/The_Advisor_Game/issues/996))
 - WP-S004-001-014 — Validate road-aligned residential parcels before assigning SEED households ([#1482](https://github.com/sgoxel/The_Advisor_Game/issues/1482))
 - WP-S004-001-015 — Admit city street branches and keep sites against actual SEED topography ([#1486](https://github.com/sgoxel/The_Advisor_Game/issues/1486))
+  - Actual intercity approaches continue as width/grade-compatible main streets, not paths; no forced antipodal gates. Terrain-first connected developable land, natural slopes, cliffs and local level house pads; no blanket leveling. Existing saved geometry unchanged. Shared source/render/collision relief diagnosis [#1163](https://github.com/sgoxel/The_Advisor_Game/issues/1163).
 - WP-S004-001-016 — Resolve public venues from admitted native plots before assigning activities ([#1484](https://github.com/sgoxel/The_Advisor_Game/issues/1484))
 
 #### [WP-S004-001-017 — Scale verified public facilities and occupations to bounded settlement demand](https://github.com/sgoxel/The_Advisor_Game/issues/1485)
