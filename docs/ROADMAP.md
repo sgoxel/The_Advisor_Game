@@ -135,6 +135,8 @@ Apart from the Fundamental Planning Rules above, keep only Stage headings and WP
 
 #### [WP-S006-008-007 — Derive deterministic household membership from admitted habitable homes](https://github.com/sgoxel/The_Advisor_Game/issues/1483)
 - Owner 2 January supersedes the old flat 1,000 logical-NPC cap: first admit physically habitable homes, then form deterministic household/member identities. Owner-approved target household bands: hamlet5–19, village20–79, small town80–199, town200–399, city400–699, capital700–1000. For new capitals target at most 1,000 households, proportional population bound based on actual H (reference 1.5–2.5H, max floor(2.5H) and verified capacity). Forecast exact one-/two-/three-member household type mix and match genuinely compatible realistic room programs, never overcrowd or silently downgrade. Preserve old homes, member identity, protected saved references and honest shortages. Active actors are a separate local budget. Preserve existing lazy interiors: static exterior/SEED/minimum volume/door and supported class recipe only; individual room/furniture detail generated and cached using existing residence path only on player approach, never whole-city interior prebuild.
+- Owner 2 January 22:23 TRT: active H is occupied household count, not all built homes. Additional genuinely admitted habitable vacant homes may remain; no invented household/member/NPC/work record or automatic night light. Distinguish empty built homes from unused provisional parcels and occupied households temporarily away. See #1503.
+
 
 #### [WP-S006-008-008 — Activate household members only in the player-local scheduled area](https://github.com/sgoxel/The_Advisor_Game/issues/1496)
 - Reuse current player-local spatial/time index and active-walker route gating. Logical household population does not mean simultaneously simulated actors. No full-roster per-frame scan, historical route replay or remote obstacle evaluation; persist only actual interacted/changed state. Verify current home/work/leisure and actual local scenes on two SEEDs.
@@ -581,6 +583,9 @@ First slice: native public wall name plates; street-junction directions and open
 - Native illumination: subdued deep underground ambient without outdoor sun, warmer existing actual fixtures, no extra realtime shadow-casting lights. Reuse actual windows and lamp on/off authority; bounded cheap contact cues in later integration. Actual visual/performance acceptance remains pending.
 - Generic native three-storey keeps: bounded diffuse daylight using two actual side/rear glazing panes with exact projected entry, native room and tile serial; no direct-sun caster authority while turret/stair occlusion is uncertified. Existing shader/material/draw budget unchanged; native tests and actual WebGL2 visual acceptance pending.
 - Directional hybrid reflection: reuse the one actually selected dynamic native lantern and up to three other currently presented enabled native mounts with bounded max-combined warm room-local pools; near floor/props brighten, distant corners and particularly ceiling receive less. No new realtime lights, shadow maps, texture or draw; native and WebGL2 visual acceptance pending.
+
+#### [WP-S010-005-079 — Keep valid vacant homes unoccupied and unlit](https://github.com/sgoxel/The_Advisor_Game/issues/1503)
+- Use exact admitted home occupancy for existing local window/lamp lighting: genuine vacancy has no automatic lamp or window glow and no NPC, occupied homes retain existing schedule/manual state; no global scan or fake vacancy from provisional parcels. Actual paired occupied/vacant visual and normal live verification required.
 
 ## STAGE S011 — Living Fauna
 
