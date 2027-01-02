@@ -122,7 +122,7 @@ test("rabbit habitat fails closed on water, housing, poor terrain, steep slopes 
   ]) assert.equal(isRabbitHabitat(invalid), false);
 });
 
-test("a rabbit warren is keyed to its SEED territory and cannot invent a third valid animal", async () => {
+test("a rabbit warren is keyed to its SEED territory and refuses fewer than three valid sites", async () => {
   const { resolveRabbitWarren } = await import("../src/rabbit-warren.ts");
   const point = { lon: .001, lat: .001 }, sample = () => ({ ...goodRabbitSite }),
     warren = resolveRabbitWarren(point, "first-seed", "v1", sample);
