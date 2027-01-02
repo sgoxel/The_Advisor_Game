@@ -81,7 +81,7 @@ test("native exact home entry arrival, room floor path and absent/blocked/closed
  const rows=stream.groundFixtureRows(room.key);assert(rows&&rows.every(r=>r.owner.serial===stamp.serial));
  const dynamic=(packet.physicsProps??[]).map(p=>{const [x,y,z]=p.centreM,[w,,d]=PROP_PHYSICS_PROFILES[p.profile].sizeM,r=Math.hypot(Math.hypot(w,d)*.5,.44);return {x0:x-r,x1:x+r,y0:y-r,y1:y+r,z0:z-r,z1:z+r};});
  const presentation=createHomeResidentPresentation(),input={stamp,opened:stamp,source,packet,tile,current:true,cameraOnly:true,actorCode:owner,tick:after.tick,
-  camera:{acrossM:0,inwardM:2.1,aboveFloorM:0},receipt:after,rows,dynamic,streetCodes:[],actorLimit:8};
+  camera:{acrossM:0,inwardM:2.1,aboveFloorM:0},receipt:after,rows,dynamic,streetCodes:[]};
  const visual=presentation.resolve(input);assert(visual&&visual.resident.code===owner&&visual.pose.roomKey===room.key,"actual current entered home has supported same resident world feet");
  assert.deepEqual(visual.world,packet.placement.toWorld(pose.acrossM,pose.inwardM,0));
  assert.equal(presentation.resolve({...input,current:false}),undefined);
@@ -89,7 +89,7 @@ test("native exact home entry arrival, room floor path and absent/blocked/closed
  assert.equal(presentation.resolve({...input,bodyActor:owner}),undefined);
  assert.equal(presentation.resolve({...input,cameraOnly:false}),undefined);
  assert.equal(presentation.resolve({...input,streetCodes:[owner]}),undefined);
- assert.equal(presentation.resolve({...input,streetCodes:Array.from({length:8},(_,i)=>"other/"+i)}),undefined);
+ assert.deepEqual(presentation.resolve({...input,streetCodes:Array.from({length:9},(_,i)=>"other/"+i)})?.world,visual.world,"progressive exterior batch size is not the one independent indoor owner budget");
  assert.equal(presentation.resolve({...input,rows:undefined}),undefined);
  assert.equal(presentation.resolve({...input,dynamic:undefined}),undefined);
  assert.equal(presentation.resolve({...input,camera:{...input.camera,inwardM:-1}}),undefined);

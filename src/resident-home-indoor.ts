@@ -1,4 +1,5 @@
-import {isHomeIndoorArrivalReceipt,type HomeIndoorArrivalReceipt} from "./simulation.ts";
+import {isHomeIndoorArrivalReceipt,isHomeIndoorCurrentOccupancyReceipt,type HomeIndoorArrivalReceipt,type HomeIndoorCurrentOccupancyReceipt,type Resident} from "./simulation.ts";
+import {hasCurrentHomeSleepFact} from "./resident-home-current-policy.ts";
 import type {ResidenceInteriorSource} from "./residence-interior-source.ts";
 import type {ResidenceTileShellPacket} from "./residence-tile-shell.ts";
 import type {DressingVolume} from "./residence-themed-dressing.ts";
@@ -25,15 +26,13 @@ const body=INSPECTION_BODY;
 const boxes=(v:readonly DressingVolume[]):InspectionSolid[]=>v.map(q=>({minX:q.x0,maxX:q.x1,minY:q.y0,maxY:q.y1,minZ:q.z0,maxZ:q.z1}));
 function validInventory(v:DressingVolume){return finite(v.x0,v.x1,v.y0,v.y1,v.z0,v.z1)&&v.x1>v.x0&&v.y1>v.y0&&v.z1>v.z0;}
 
-/** Native ground-floor topology only: no stair/closed internal leaf bypass.
- * A real exterior-owner home arrival authorizes the existing doorway route;
- * this pure query never toggles a live leaf or grants camera/guest access.
- * The caller must supply the full current admitted native fixture inventory
- * (including dynamic bodies), or there is no location receipt. */
-function nativeHomeContext(seed:string,receipt:HomeIndoorArrivalReceipt,source:ResidenceInteriorSource,packet:ResidenceTileShellPacket,tile:Pick<Tile,"key"|"minX"|"minZ"|"size">,inventory:IndoorHomeInventory){
- if(!isHomeIndoorArrivalReceipt(receipt))return;const {resident}=receipt;
+/** Native ground-floor room/owner/entrance proof only: no stair or closed
+ * interior-leaf bypass, no camera/guest access grant. The two callers maintain
+ * independent timing/brand authority. Caller supplies current complete admitted
+ * fixture inventory (including dynamic bodies). Never turn current sleep into arrival. */
+function nativeHomePhysicalContext(seed:string,resident:Resident,source:ResidenceInteriorSource,packet:ResidenceTileShellPacket,tile:Pick<Tile,"key"|"minX"|"minZ"|"size">,inventory:IndoorHomeInventory){
  const timing=resident.homeIndoorTiming,shell=packet.shell,outer=shell.floors[0]?.panels[0];
- if(!timing||timing.arrivedTick===undefined||!timing.entryActivity||!finite(timing.arrivedTick,timing.dayStartTick)||!resident.grounded||!resident.indoors||
+ if(!timing||!finite(timing.dayStartTick)||!resident.grounded||!resident.indoors||
   resident.route!==resident.homeEntrance||resident.homeOwner!==resident.code||source.ownerId!==resident.code||
   !source.interiorId.startsWith(seed+"/")||!source.interiorId.endsWith("/"+resident.homeBuilding)||
   resident.homeEntrance!==resident.homeBuilding+"/ENTRANCE"||Math.abs(wrapSourceX(resident.x-source.entranceX))>1e-6||!same(resident.z,source.entranceZ)||
@@ -49,7 +48,14 @@ function nativeHomeContext(seed:string,receipt:HomeIndoorArrivalReceipt,source:R
  const [l,n,r,f]=outer;
  if(!finite(...outer)||n!==0||r-l<2*radius||f<1.2||!shell.roomPlan||shell.roomPlan.rooms.length>12)return;
  const rooms:Room[]=shell.roomPlan.rooms.map(q=>({id:q.id,purpose:q.purpose,rect:[q.lateral?.[0]??l,q.near,q.lateral?.[1]??r,q.far]}));
- return {resident,timing,shell,rooms,arrivalTick:timing.arrivedTick};
+ return {resident,timing,shell,rooms};
+}
+function nativeHomeContext(seed:string,receipt:HomeIndoorArrivalReceipt,source:ResidenceInteriorSource,packet:ResidenceTileShellPacket,tile:Pick<Tile,"key"|"minX"|"minZ"|"size">,inventory:IndoorHomeInventory){
+ if(!isHomeIndoorArrivalReceipt(receipt))return;
+ const timing=receipt.resident.homeIndoorTiming;
+ if(!timing||timing.arrivedTick===undefined||!timing.entryActivity||!finite(timing.arrivedTick,timing.dayStartTick))return;
+ const context=nativeHomePhysicalContext(seed,receipt.resident,source,packet,tile,inventory);
+ return context?{...context,arrivalTick:timing.arrivedTick}:undefined;
 }
 function nativeHomeCollision(packet:ResidenceTileShellPacket,tile:Pick<Tile,"key"|"minX"|"minZ"|"size">,inventory:IndoorHomeInventory){
  const shell=packet.shell;
@@ -119,6 +125,20 @@ export function nativeHomeSleepingPose(seed:string,receipt:HomeIndoorArrivalRece
  const {resident,timing,rooms,shell}=context;
  if(shell.storeys!==1||resident.activity!=="sleep"||timing.arrivedTick===undefined||receipt.tick<timing.arrivedTick||
     timing.departureTick!==undefined&&receipt.tick>=timing.departureTick)return;
+ return nativeSleepingRoomPoint(rooms,source,packet,tile,inventory,roomKey,"arrived");
+}
+
+/** New schedule-only receipt can prove a stationary 2D bedroom anchor, never
+ * historical arrival, entering/departing motion or access into another room.
+ * No runtime caller until actual native bedroom/absence acceptance. */
+export function nativeHomeCurrentSleepingPose(seed:string,receipt:HomeIndoorCurrentOccupancyReceipt,source:ResidenceInteriorSource,packet:ResidenceTileShellPacket,tile:Pick<Tile,"key"|"minX"|"minZ"|"size">,inventory:IndoorHomeInventory,roomKey:string){
+ if(!isHomeIndoorCurrentOccupancyReceipt(receipt)||!hasCurrentHomeSleepFact(receipt.resident,receipt.tick))return;
+ const context=nativeHomePhysicalContext(seed,receipt.resident,source,packet,tile,inventory);
+ if(!context||context.shell.storeys!==1)return;
+ return nativeSleepingRoomPoint(context.rooms,source,packet,tile,inventory,roomKey,"scheduled");
+}
+
+function nativeSleepingRoomPoint<Phase extends "arrived"|"scheduled">(rooms:readonly Room[],source:ResidenceInteriorSource,packet:ResidenceTileShellPacket,tile:Pick<Tile,"key"|"minX"|"minZ"|"size">,inventory:IndoorHomeInventory,roomKey:string,phase:Phase){
  const room=rooms.filter(r=>r.purpose==="sleeping").sort((a,b)=>a.id.localeCompare(b.id))[0];
  if(!room||room.id!==roomKey||!room.id.startsWith(source.interiorId+"/"))return;
  const [l,n,r,f]=room.rect,margin=radius+.12;
@@ -131,7 +151,7 @@ export function nativeHomeSleepingPose(seed:string,receipt:HomeIndoorArrivalRece
  for(const v of fractions)for(const u of fractions){
    const x=l+margin+(r-l-2*margin)*u,z=n+margin+(f-n-2*margin)*v,q:Point=[x,z];
    if(!support(x,z)||world.clear(point(q),point(q),body)!==true)continue;
-   return Object.freeze({acrossM:x,inwardM:z,aboveFloorM:0,floor:0 as const,phase:"arrived" as const,roomKey:room.id,indoorFloorOwned:true});
+   return Object.freeze({acrossM:x,inwardM:z,aboveFloorM:0,floor:0 as const,phase,roomKey:room.id,indoorFloorOwned:true});
  }
 }
 

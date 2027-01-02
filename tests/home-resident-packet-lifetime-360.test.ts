@@ -21,7 +21,7 @@ test("opened native room retains the actual dressing packet until owner disposal
  // certified home arrival and duplicate checks remain independent gates.
  assert.match(update,/residentFocusPreview&&simulation\.carriesResidentFocusWalk\(actorCode\)/);
  assert.doesNotMatch(update,/\|\|residentFocusPreview\|\|/);
- assert.match(update,/receipt:simulation\.homeIndoorArrivalByCode\(actorCode\)/);
+ assert.match(update,/receipt:simulation\.homeIndoorPresentationByCode\(actorCode\).receipt/);
  assert.doesNotMatch(update,/worldToScreen\(/,"actual nearby room actor uses shared renderer culling, not a second estimated admission projection");
  const clear=source.slice(source.indexOf("function clearResidenceDraw()"),source.indexOf("function holdOpenResidence("));
  assert.match(clear,/draw\.homeResidentPacket=undefined;\s*residenceDraw=undefined;[\s\S]*?owner\?\.serial!==draw\.serial/);

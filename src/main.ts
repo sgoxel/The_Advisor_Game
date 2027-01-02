@@ -6145,8 +6145,8 @@ async function start() {
     const active=actors.filter(a=>a.enabled),stamp={tileKey:d.key,serial:d.serial,seed:WORLD_SEED,interiorId:d.id};
     const result=homeResidentPresentation.resolve({stamp,opened:{tileKey:o.key,serial:o.serial,seed:owner.workerSeed,interiorId:o.id},
       source,packet,tile:owner.tile,current:true,cameraOnly:true,actorCode,tick:simulation.tick,camera:local,roomKey:room.key,
-      receipt:simulation.homeIndoorArrivalByCode(actorCode),rows,dynamic,
-      streetCodes:active.map(a=>actorResidents.get(a)?.code??""),actorLimit:residentQueryLimitForView(true)});
+      receipt:simulation.homeIndoorPresentationByCode(actorCode).receipt,rows,dynamic,
+      streetCodes:active.map(a=>actorResidents.get(a)?.code??"")});
     if(!result||!camera.camera)return;
     const {resident,world}=result,height=characterHeightM(CHARACTER_TYPES[resident.character]||CHARACTER_TYPES.default,resident.appearance.silhouette);
     const p=renderFrame.sourceToRender(world.x,world.z,world.y);
@@ -6164,7 +6164,7 @@ async function start() {
       characterVisuals.palette(entity,resident.variant);
       void characterVisuals.character(entity,resident.character,resident.code);
     }
-    characterVisuals.move(entity,result.pose.phase==="arrived"?0:.55,0,result.pose.phase==="departing"?1:-1);
+    characterVisuals.move(entity,result.pose.phase==="arrived"||result.pose.phase==="scheduled"?0:.55,0,result.pose.phase==="departing"?1:-1);
     entity.setLocalPosition(homeFootRender);entity.enabled=true;characterVisuals.face(entity,camera,true);
     homeResidentEvidence=result;
   }
