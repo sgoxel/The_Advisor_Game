@@ -1,3 +1,4 @@
+import {mayCertifyCurrentHomeSleep,hasCurrentHomeSleepFact} from "./resident-home-current-policy.ts";
 import {untouchedRoutineDecision,currentUntouchedWalkReach,workerDefersToCarriedResident,mayMergeCarriedCurrentSchedule} from "./resident-untouched-routine.ts";
 import type {ResidentProvenance} from "./resident-provenance-packet.ts";
 import { setText } from "./idle-write-guard.ts";
@@ -126,6 +127,19 @@ function certifyHomeIndoorArrival(resident:Resident,tick:number):HomeIndoorArriv
   const value=Object.freeze({resident:Object.freeze({...resident,homeIndoorTiming:Object.freeze({...resident.homeIndoorTiming!})}),tick});homeIndoorArrivals.add(value);return value;
 }
 export function isHomeIndoorArrivalReceipt(receipt:HomeIndoorArrivalReceipt){return homeIndoorArrivals.has(receipt);}
+
+/** A current scheduled-home fact is NOT an observed entry or arrival. A
+ * different brand prevents it from authorizing any indoor walking path. */
+export type HomeIndoorCurrentOccupancyReceipt=Readonly<{kind:"scheduled-home-current";resident:Resident;tick:number}>;
+const homeIndoorCurrentOccupancy=new WeakSet<object>();
+function certifyHomeIndoorCurrentOccupancy(resident:Resident,tick:number):HomeIndoorCurrentOccupancyReceipt|undefined{
+ if(!hasCurrentHomeSleepFact(resident,tick))return;
+ const value=Object.freeze({kind:"scheduled-home-current" as const,
+   resident:Object.freeze({...resident,homeIndoorTiming:Object.freeze({...resident.homeIndoorTiming!})}),tick});
+ homeIndoorCurrentOccupancy.add(value);return value;
+}
+export function isHomeIndoorCurrentOccupancyReceipt(receipt:HomeIndoorCurrentOccupancyReceipt){return homeIndoorCurrentOccupancy.has(receipt);}
+
 
 export type CountryState = {
   code: string;
@@ -3117,6 +3131,9 @@ export class LazySimulation {
   // One accepted local worker scope, not a global authority cache. Explicit
   // historical inspection/restore still uses residentAt unchanged.
   private localResidentAuthority?:ResidentLocalPolicy;
+  // Only the single bounded opened-home candidate, never a per-NPC world cache.
+  // Exact tick and accepted scope object; actual carry/advice rechecked first.
+  private lastHomeSleepFact?:{code:string;tick:number;policy:ResidentLocalPolicy;receipt:HomeIndoorCurrentOccupancyReceipt|undefined};
   private localResidentClosureOwners=new Map<string,OwnerClosures|undefined>();
   setLocalResidentAuthority(value:ResidentLocalPolicy){
     if(this.localResidentAuthority?.key!==value.key||this.localResidentAuthority.tick!==value.tick)this.localResidentClosureOwners.clear();
@@ -4282,6 +4299,45 @@ export class LazySimulation {
     }
     const resident = this.residentByCode(code, tick);
     return resident && this.siteVisitJournal ? this.siteVisitJournal.project(resident, tick) : resident;
+  }
+
+  /** Staged sleeping-only native current occupancy source. Scope must prove
+   * untouched; a scheduled sleep at the exact owned grounded home is not
+   * evidence of a prior door crossing. No observed/profile/unknown replay. */
+  homeIndoorCurrentOccupancyByCode(code:string,tick=this.tick):HomeIndoorCurrentOccupancyReceipt|undefined{
+    if(tick!==this.tick||!Number.isSafeInteger(tick)||tick<0||this.restoringSiteVisits||
+      this.focusedRoutineWalks.has(code)||this.siteVisitJournal?.eventFor(code))return;
+    const identity=this.routineResidentIdentity(code);if(!identity)return;
+    const policy=this.localResidentPolicy(identity.place,code,tick);if(!policy)return;
+    const provenance=policy.classify(identity.place.code,code),foundation=residentFoundationAt(identity.place,identity.index),
+      context=residentRoutineContext(identity.place,foundation,tick);
+    if(!mayCertifyCurrentHomeSleep(provenance,context.activity))return;
+    const cached=this.lastHomeSleepFact;
+    if(cached?.code===code&&cached.tick===tick&&cached.policy===policy)return cached.receipt;
+    const result=evaluateVerifiedUntouchedResident(identity.place,identity.index,tick,provenance,policy.player);
+    const receipt=result.kind==="resolved"?certifyHomeIndoorCurrentOccupancy(result.resident,tick):undefined;
+    this.lastHomeSleepFact={code,tick,policy,receipt};return receipt;
+  }
+
+  /** Runtime selection is based on the current authored activity before any
+   * analytic arrival lookup. A sleep with missing native/current authority
+   * is explicitly unavailable, never a reason to reconstruct past journeys.
+   * Awake compatibility keeps its existing route until observed-entry records
+   * have their own migration; actual carried/journal state always wins. */
+  homeIndoorPresentationByCode(code:string,tick=this.tick):
+    {kind:"current-sleep";receipt:HomeIndoorCurrentOccupancyReceipt}|
+    {kind:"legacy-other";receipt:HomeIndoorArrivalReceipt}|
+    {kind:"unavailable";reason:"stale-or-actual"|"identity"|"current-sleep-authority"|"other-no-arrival";receipt:undefined}{
+    if(tick!==this.tick||!Number.isSafeInteger(tick)||tick<0||this.restoringSiteVisits||
+      this.focusedRoutineWalks.has(code)||this.siteVisitJournal?.eventFor(code))return {kind:"unavailable",reason:"stale-or-actual",receipt:undefined};
+    const identity=this.routineResidentIdentity(code);if(!identity)return {kind:"unavailable",reason:"identity",receipt:undefined};
+    const context=residentRoutineContext(identity.place,residentFoundationAt(identity.place,identity.index),tick);
+    if(context.activity.kind==="sleep"&&context.activity.anchor==="home"&&context.activity.indoors){
+      const receipt=this.homeIndoorCurrentOccupancyByCode(code,tick);
+      return receipt?{kind:"current-sleep",receipt}:{kind:"unavailable",reason:"current-sleep-authority",receipt:undefined};
+    }
+    const receipt=this.homeIndoorArrivalByCode(code,tick);
+    return receipt?{kind:"legacy-other",receipt}:{kind:"unavailable",reason:"other-no-arrival",receipt:undefined};
   }
 
   /** Resolve only the requested resident's real completed home-entry time.
