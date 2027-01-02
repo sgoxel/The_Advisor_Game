@@ -330,6 +330,12 @@ See the [surface inventory and budget](SURFACE_TEXTURE_BUDGET.md).
 
 #### [WP-S010-007-005 — Let nearby residents initiate questions with persistent relationship consequences](https://github.com/sgoxel/The_Advisor_Game/issues/1412)
 
+#### [WP-S010-007-006 — React to nearby characters using actual place, relationship and current NPC context](https://github.com/sgoxel/The_Advisor_Game/issues/1494)
+
+- First bounded slice: real current guard at assigned gate, lawful observed local pair, existing dialogue provider and actual relationship (unknown remains neutral); optional greeting/caution, no inferred arrival/departure, no repeated spam, no unseen persistent simulation.
+- Deferred until native authority exists: observed awake homeowner entry and actual public venue access, capacity, stock and lawful offer. Do not invent venue, occupancy, relationship or transaction.
+- Acceptance: same shared evaluator for player and NPC pair; exact identity/current duty/physical visibility, negative controls and ordinary interaction preserved. Actual gameplay verification required before publication.
+
 ### Same-world interiors
 
 #### [WP-S010-005-010 — Open generated room doors with E or a touch button](https://github.com/sgoxel/The_Advisor_Game/issues/994)

@@ -228,11 +228,12 @@ import { climateSampleAt } from "./climate.ts";
 import { drainageRecipes, hydrologyTelemetry, hydrologyTopology, freshwaterAccessAt, naturalSurfaceAt } from "./hydrology.ts";
 import { forestBodiesVisibleAtScale, roadRepresentationAtScale, roadVisibleAtScale, reliefSceneryVisible, LOD_BLEND_SECONDS, SURFACE_PRESENTATION, createTerrainMaterial, installLodCoverage, installLitSurfaceDetail, installFoliageSway, localDetailWeight } from "./surface-presentation.ts";
 import { AdvisorPanel } from "./advisor-panel.ts";
-import {directResidentPhysicalTarget,mountDirectResidentDialog} from "./resident-direct-talk.ts";
+import {directResidentPhysicalTarget,mountDirectResidentDialog,residentApproachAdmitted,sameResidentApproach,residentApproachChanged,type ResidentApproachObservation,type ResidentApproachSignature} from "./resident-direct-talk.ts";
 import {Conversation,peerDialogueParticipant,type AdvisorFacts} from "./advisor-dialogue.ts";
-import {createLocalEncounterProvider,type EncounterProvider,type EncounterRequest,type EncounterBinding} from "./dialogue-topics.ts";
+import {createLocalEncounterProvider,LocalReactionCooldown,type LocalGateReactionFacts,type EncounterProvider,type EncounterRequest,type EncounterBinding} from "./dialogue-topics.ts";
+import {readWorldDelta} from "./world-entity-delta.ts";
 import {createCampaignPlayerInvitationAuthority,type InvitationVerifiedFrame} from "./campaign-player-invitation.ts";
-import {INVITATION_OBSERVED_MS,INVITATION_REACH_M,type InvitationObservation,type InvitationConsequence} from "./resident-invitation.ts";
+import {INVITATION_OBSERVED_MS,INVITATION_REACH_M,invitationRelationScope,invitationRelationCodec,type InvitationObservation,type InvitationConsequence} from "./resident-invitation.ts";
 import { getProtagonistCode, restoreProtagonist, setProtagonistCode, subscribeProtagonist } from "./protagonist.ts";
 import { adviceVerdict, eveningAdviceFor, loadCharacter, saveCharacter, cachedResidentProfileEvidence,restoreResidentProfileExceptionScope,residentProfileExceptionScope,invalidateResidentProfileExceptionScope } from "./character-state.ts";
 import {captureMainResidentProvenance,mainResidentPolicyStillCurrent,MAIN_SPARSE_READ_LIMIT,type CapturedResidentAuthority,type ResidentWorkerAuthority} from "./resident-main-provenance.ts";
@@ -261,7 +262,7 @@ import { buildLedger } from "./memory-ledger.ts";
 import type { TileJob } from "./streaming-coverage.ts";
 import type { createDogGameFeed } from "./dog-game-feed.ts";
 import { describeDeviceLoss, describeRecovery, type PreservedState, type RebuildTarget, type RecoveryReport } from "./renderer-recovery.ts";
-import { LazySimulation, populationOf, guardCoverageAt, dutyGuardCodesNearView, residentOccupiesBuilding, residentInsideRenderedService, residentViewQuery, residentOrderFor, residentWalkableSurface, itemExchangeLegalBetween } from "./simulation.ts";
+import { LazySimulation, populationOf, guardCoverageAt, residentAtAssignedGatePost, dutyGuardCodesNearView, residentOccupiesBuilding, residentInsideRenderedService, residentViewQuery, residentOrderFor, residentWalkableSurface, itemExchangeLegalBetween } from "./simulation.ts";
 import { FantasyClock } from "./clock.ts";
 import { createRenderer, rendererState } from "./renderer.ts";
 import {mountVrInspection} from "./webxr-inspection.ts";
@@ -1431,7 +1432,7 @@ const actorMotion = new Map<pc.Entity, { points: { x: number; z: number }[]; len
 /** Set once the renderer exists: the resident whose sprite is under a screen point, if any. */
 let pickResidentAt: ((clientX: number, clientY: number) => Resident | undefined) | undefined;
 let pickResidentByKeyboard: (() => { resident: Resident; clientX: number; clientY: number } | undefined) | undefined;
-let verifyResidentAtTap: ((resident: Resident, x: number, y: number) => Promise<boolean>) | undefined;
+let verifyResidentAtTap: ((resident: Resident, x: number, y: number, strictBodyPixel?:boolean) => Promise<boolean>) | undefined;
 let residentPickGeneration = 0;
 let residentTalkAction:HTMLButtonElement|undefined,offerDirectResidentTalk:(()=>boolean)|undefined,syncDirectResidentPrompt:(()=>void)|undefined,closeDirectResidentTalk:(()=>void)|undefined;
 let navigationFingerprint = "";
@@ -6285,7 +6286,7 @@ async function start() {
   let residentDepthPicker: pc.Picker | undefined;
   let pickerLossRevision = -1, pickerWidth = 0, pickerHeight = 0;
   let pendingResidentPick: Promise<void> = Promise.resolve();
-  verifyResidentAtTap = (resident, clientX, clientY) => {
+  verifyResidentAtTap = (resident, clientX, clientY, strictBodyPixel=false) => {
     const generation = residentPickGeneration;
     const lens = camera.camera!, rect = canvas.getBoundingClientRect();
     const actor = actors.find(candidate => candidate.enabled &&
@@ -6347,7 +6348,7 @@ async function start() {
         // *clicked pixel* belongs to a solid foreground roof. Check its own
         // ID before considering the padded actor search rectangle.
         const exactPixel = await residentDepthPicker.getSelectionAsync(px, py, 1, 1);
-        const painted = await residentDepthPicker.getSelectionAsync(
+        const painted = strictBodyPixel?exactPixel:await residentDepthPicker.getSelectionAsync(
           Math.max(0, px - halfTarget), Math.max(0, py - halfTarget),
           2 * halfTarget + 1, 2 * halfTarget + 1);
         // A real hit must contain this resident's own drawn mesh ID. If it
@@ -6404,7 +6405,7 @@ async function start() {
         const worldDepth = worldOnly
           ? lens.viewMatrix.transformPoint(worldOnly, eyePoint).z : null;
         return residentGpuHitAllows(actorDepth, foregroundDepth,
-          drawableResidentMeshes(actor), painted, exactPixel, worldDepth, opaqueWorldAtPixel);
+          drawableResidentMeshes(actor), painted, exactPixel, worldDepth, opaqueWorldAtPixel,strictBodyPixel);
       } catch {
         // A lost/unsupported picker never makes a hidden character selectable;
         // the live renderer can recover and recreate these disposable buffers.
@@ -6430,7 +6431,11 @@ async function start() {
     invitationFrame:InvitationVerifiedFrame|undefined,invitationCurrent:{resident:Resident;tick:number}|undefined,
     displayedInviteKey="",nextNpcOfferAt=0,npcOfferInFlight=false,npcIgnoreInFlight=false,
     chatterPlayer:ChatterListener|undefined;
-  const sharedEncounterProvider:EncounterProvider={questions:request=>localCatalog?.questions(request)??[]};
+  const localReactionCooldown=new LocalReactionCooldown();
+  let approachPending=false,nextApproachScan=0,lastApproachSignature:ResidentApproachSignature|undefined,
+    verifiedApproach:{observation:ResidentApproachObservation;principalCode:string}|undefined,
+    approachNotice:{observation:ResidentApproachObservation;place:Place;text:string;priorText:string;priorHidden:boolean;until:number}|undefined;
+  const sharedEncounterProvider:EncounterProvider={questions:request=>localCatalog?.questions(request)??[],contextual:request=>localCatalog?.contextual?.(request)};
   function liveResidentFor(code:string,tick:number){
     if(invitationCurrent?.tick===tick&&invitationCurrent.resident.code===code)return invitationCurrent.resident;
     return tick===simulation.tick?simulation.projectedResidentByCode(code,tick):undefined;
@@ -6474,10 +6479,45 @@ async function start() {
     if(id==="actual-campaign-player-not-recognized")return state.state==="missing";
     return state.state==="present"&&state.value.score>0;
   }
+  function catalogContextual(request:EncounterRequest):LocalGateReactionFacts|undefined{
+    if(!gameplayCanUse()||document.hidden||evidenceTickPinned!==undefined||residenceOpenDraw||caveDraw?.open)return;
+    const r=exactSpeaker(request),tick=simulation.tick,principal=campaignInvitation.principal();
+    if(!r||!principal||r.role!=="guard")return;
+    const place=actualCurrentPlace(r);if(!place||!residentAtAssignedGatePost(r,place,tick))return;
+    const listenerCode=request.actorPrincipal?.code??request.listener?.code;
+    if(!listenerCode||!localReactionCooldown.available(r.code,listenerCode,tick))return;
+    if(request.actorPrincipal){
+      const pair=campaignInvitation.pairFor(r.code),o=verifiedApproach?.observation;
+      // Presentation-only receipt, never an invitation terminal approval.
+      if(request.listener||!pair||listenerCode!==pair.actor||!o||verifiedApproach?.principalCode!==pair.actor||
+         o.code!==r.code||o.tick!==tick||!residentApproachAdmitted(o)||!approachPlayable())return;
+      const relation=campaignInvitation.authority.relation(pair);
+      return {speakerCode:r.code,listenerCode,channel:"player",actualDuty:true,observed:true,relationship:relation.state==="present"?relation.value.score:undefined};
+    }
+    const other=liveResidentFor(listenerCode,tick),v=inspection;
+    if(!other?.grounded||other.indoors||!v||!chatterPlayer||
+       chatterPairMemo?.key!==[r.code,other.code].sort().join("|")||!chatterPairMemo.clear)return;
+    const m=CANONICAL_METRES_PER_SOURCE_UNIT;
+    // Reuse the already verified rendered pair; only its two actual actors
+    // may pass current player reach and native chest-level sight.
+    const observed=(resident:Resident)=>{
+      const actor=actors.find(a=>a.enabled&&actorResidents.get(a)?.code===resident.code&&actorSources.has(a)&&hasResidentMesh(a));
+      if(!actor||!residentInFrontOfCamera(actor))return false;
+      const p=actor.getPosition(),point={x:p.x*m,y:p.y*m,z:p.z*m};
+      if(!chatterListenerNear(point,chatterPlayer))return false;
+      const source=renderFrame.renderToSource(p.x,p.z),inFrame=v.frame.sourceToRender(source.x,source.z);
+      return v.native.clear({...v.pose.feet,y:v.pose.feet.y+1.2},{x:inFrame.x*m,y:point.y+1.2,z:inFrame.z*m},{radiusM:.035,heightM:.08})===true;
+    };
+    if(!observed(r)||!observed(other))return;
+    const scope=invitationRelationScope({campaign:principal.campaign,seed:principal.seed,actor:other.code,resident:r.code,actorKind:"resident"});
+    let relationship:number|undefined;
+    if(scope)try{const relation=readWorldDelta(globalThis.localStorage,scope,invitationRelationCodec);if(relation.state==="present")relationship=relation.value.score;}catch{}
+    return {speakerCode:r.code,listenerCode,channel:"resident",actualDuty:true,observed:true,relationship};
+  }
   function ensureEncounterCatalog(){
     if(catalogLoading)return;catalogLoading=true;
     void import("./resident-dialogue-catalog.generated.ts").then(({residentDialoguePacks})=>{
-      localCatalog=createLocalEncounterProvider(residentDialoguePacks,{bindings:catalogBindings,hasAuthority:catalogAuthority});
+      localCatalog=createLocalEncounterProvider(residentDialoguePacks,{bindings:catalogBindings,hasAuthority:catalogAuthority,contextual:catalogContextual});
     }).catch(error=>console.warn("Resident local conversation catalog unavailable",error));
   }
   const peerConversation=new Conversation({provider:sharedEncounterProvider,factsFor:peerFacts,
@@ -6657,15 +6697,132 @@ async function start() {
     displayedInviteKey="";const text="Talk to "+target.resident.name+(inspection.touch?"":" (E)");
     if(button.textContent!==text)button.textContent=text;
     ensureEncounterCatalog();
-    if(!localCatalog||directPending||npcOfferInFlight||npcIgnoreInFlight||now<nextNpcOfferAt||residenceOpenDraw||caveDraw?.open||
+    if(!localCatalog||directPending||approachPending||approachNotice||npcOfferInFlight||npcIgnoreInFlight||now<nextNpcOfferAt||residenceOpenDraw||caveDraw?.open||
       Math.hypot(target.pose.feet.x-target.rendered.x,target.pose.feet.y-target.rendered.y,target.pose.feet.z-target.rendered.z)>INVITATION_REACH_M||!campaignInvitation.principal())return;
+    // A real nearby gate guard gets the approach presentation admission
+    // before an optional generic question. Explicit E remains independent.
+    const principal=campaignInvitation.principal(),place=target.resident.role==="guard"?actualCurrentPlace(target.resident):undefined;
+    if(approachPlayable()&&principal&&place&&residentAtAssignedGatePost(target.resident,place,simulation.tick)&&
+      localReactionCooldown.available(target.resident.code,principal.code,simulation.tick)&&lastApproachSignature?.code!==target.resident.code)return;
     // At most one bounded GPU-initial admission, never a whole-population
     // scan and never an every-frame player-visible promise.
     npcOfferInFlight=true;nextNpcOfferAt=now+45_000;const code=target.resident.code;
     void verifyNpcObservation(code,undefined).then(o=>{
-      if(o&&!directPending&&!directDialog?.open&&displayedDirectCode===code)peerConversation.offerNpcQuestion(o);
+      if(o&&!directPending&&!directDialog?.open&&displayedDirectCode===code&&!approachPending&&!approachNotice)peerConversation.offerNpcQuestion(o);
     }).catch(()=>{}).finally(()=>{npcOfferInFlight=false;});
   };
+  function approachPlayable(){
+    return !!(gameplayCanUse()&&inspection?.pose.grounded&&(inspection.touch||inspectionLock?.phase==="immersive")&&
+      !document.hidden&&evidenceTickPinned===undefined&&!residenceOpenDraw&&!caveDraw?.open&&!vrInspection?.busy&&
+      !deepSurfacePaused&&!touchInspectionBlocked()&&projectionTransition<=.001&&coverageComplete&&!lodTransition&&
+      !directDialog?.open&&!directPending);
+  }
+  function approachSignature(actor:pc.Entity):ResidentApproachSignature|undefined{
+    const v=inspection,r=actorResidents.get(actor);if(!v||!r||!actor.enabled||!actorSources.has(actor)||!hasResidentMesh(actor))return;
+    const m=CANONICAL_METRES_PER_SOURCE_UNIT,p=actor.getPosition(),source=renderFrame.renderToSource(p.x,p.z),
+      at=v.frame.sourceToRender(source.x,source.z);
+    return {code:r.code,actor,session:v,camera:{...v.pose.feet},rendered:{x:at.x*m,y:p.y*m,z:at.z*m},
+      yaw:v.pose.yaw,pitch:v.pose.pitch,rendererRevision:rendererLossCount};
+  }
+  function approachObservation(actor:pc.Entity,now:number):ResidentApproachObservation|undefined{
+    const v=inspection,signature=approachSignature(actor),lens=camera.camera;
+    if(!v||!signature||!lens||!approachPlayable()||directDoorPriority()||!residentInFrontOfCamera(actor))return;
+    const tick=simulation.tick,current=simulation.projectedResidentByCode(signature.code,tick),
+      place=current&&actualCurrentPlace(current);
+    if(!current||!place||!residentAtAssignedGatePost(current,place,tick))return;
+    const m=CANONICAL_METRES_PER_SOURCE_UNIT,a=v.frame.sourceToRender(current.x,current.z),
+      authority={x:a.x*m,y:finalSurfaceAt(current.x,current.z).surfaceHeight,z:a.z*m};
+    const rect=canvas.getBoundingClientRect(),head=new pc.Vec3(),middle=new pc.Vec3(),screen=new pc.Vec3(),headScreen=new pc.Vec3(),eye=new pc.Vec3(),
+      feet=actor.getPosition();
+    characterVisuals.headPoint(actor,head);middle.lerp(feet,head,.5);
+    lens.worldToScreen(middle,screen);lens.worldToScreen(head,headScreen);
+    const pixel={x:rect.left+screen.x,y:rect.top+screen.y};
+    // Same real painted body projection used by the existing keyboard picker.
+    // Head-only visibility is insufficient, as in the existing ambient pair.
+    const onCanvas=(p:pc.Vec3)=>p.x>=12&&p.y>=12&&p.x<=rect.width-12&&p.y<=rect.height-12&&
+      document.elementFromPoint(rect.left+p.x,rect.top+p.y)===canvas;
+    const bodyVisible=onCanvas(screen)&&onCanvas(headScreen)&&pickResidentAt?.(pixel.x,pixel.y)?.code===current.code;
+    if(!bodyVisible)return;
+    const footDepth=lens.viewMatrix.transformPoint(feet,eye).z;
+    const structuralClear=!solidWorldBlocksTap(screen.x,screen.y,
+      residentOcclusionReachDepth(lens.viewMatrix.transformPoint(middle,eye).z,footDepth),lens,true)&&
+      !solidWorldBlocksTap(headScreen.x,headScreen.y,lens.viewMatrix.transformPoint(head,eye).z,lens,true);
+    const nativeClear=structuralClear&&v.native.clear({...v.pose.feet,y:v.pose.feet.y+(v.pose.crouched?1.06:1.25)},
+      {...signature.rendered,y:signature.rendered.y+1.25},{radiusM:.035,heightM:.08})===true;
+    const observation:ResidentApproachObservation={...signature,current,tick,atMs:now,pixel,authority,duty:true,drawable:true,
+      grounded:v.pose.grounded,bodyVisible,structuralClear,nativeClear,selfCode:residentFocusPreview?getProtagonistCode():undefined};
+    return residentApproachAdmitted(observation)?observation:undefined;
+  }
+  function finishApproachNotice(){
+    const notice=approachNotice;approachNotice=undefined;
+    if(notice&&inspectionHint?.textContent===notice.text){
+      inspectionHint.textContent=notice.priorText;inspectionHint.hidden=notice.priorHidden;
+    }
+  }
+  function syncApproachReaction(now:number,visibleActors:readonly (readonly [pc.Entity,unknown])[]){
+    if(!approachNotice&&!approachPending&&now<nextApproachScan)return;
+    if(!approachPlayable()){
+      finishApproachNotice();lastApproachSignature=undefined;return;
+    }
+    if(approachNotice){
+      const o=approachNotice.observation,actor=o.actor as pc.Entity,signature=approachSignature(actor);
+      const current=signature&&simulation.projectedResidentByCode(signature.code,simulation.tick);
+      // A changed view/actor is no longer the verified line's presentation.
+      // Remove immediately rather than leaving a floating offscreen message.
+      if(now>=approachNotice.until||!signature||!current||!residentAtAssignedGatePost(current,approachNotice.place,simulation.tick)||
+        signature.code!==o.code||signature.actor!==o.actor||signature.session!==o.session||signature.rendererRevision!==o.rendererRevision||
+        Math.hypot(signature.camera.x-signature.rendered.x,signature.camera.y-signature.rendered.y,signature.camera.z-signature.rendered.z)>3.5||
+        Math.abs(signature.camera.y-signature.rendered.y)>1.25||!residentInFrontOfCamera(actor)||
+        !!(residenceDoorAction&&!residenceDoorAction.hidden))finishApproachNotice();
+      else if(residentApproachChanged(o,signature)&&now>=nextApproachScan){
+        // Continue the already witnessed line only if its same body and native
+        // sight survive the bounded current scan; no additional GPU readback.
+        nextApproachScan=now+400;const currentObservation=approachObservation(actor,now);
+        if(!currentObservation)finishApproachNotice();
+        else{approachNotice.observation=currentObservation;return;}
+      }else return;
+    }
+    if(approachPending||npcOfferInFlight||npcIgnoreInFlight||peerConversation.pendingNpcQuestion||now<nextApproachScan)return;
+    nextApproachScan=now+400;
+    const listener=chatterPlayer,principal=campaignInvitation.principal();if(!listener||!principal||directDoorPriority())return;
+    // Only the already admitted actor pool; choose one cheap nearby visible
+    // guard before current Simulation, structural or GPU checks. Never scan a roster.
+    const m=CANONICAL_METRES_PER_SOURCE_UNIT,tick=simulation.tick;
+    let chosen:pc.Entity|undefined,nearest=Infinity,chosenCode="";
+    for(const [actor] of visibleActors){
+      const r=actorResidents.get(actor);if(r?.role!=="guard"||r.activity!=="guard"||!r.grounded||r.indoors||
+        !actor.enabled||!hasResidentMesh(actor)||!residentInFrontOfCamera(actor)||
+        !localReactionCooldown.available(r.code,principal.code,tick))continue;
+      const p=actor.getPosition(),distance=Math.hypot(p.x*m-listener.x,p.y*m-listener.y,p.z*m-listener.z);
+      if(distance>INVITATION_REACH_M||Math.abs(p.y*m-listener.y)>1.25)continue;
+      if(distance<nearest||distance===nearest&&r.code<chosenCode){chosen=actor;nearest=distance;chosenCode=r.code;}
+    }
+    if(!chosen){lastApproachSignature=undefined;return;}
+    ensureEncounterCatalog();if(!localCatalog||!verifyResidentAtTap)return;
+    const signature=approachSignature(chosen);if(!signature||!residentApproachChanged(lastApproachSignature,signature))return;
+    lastApproachSignature=signature;
+    const before=approachObservation(chosen,now);if(!before)return;
+    approachPending=true;const gen=residentPickGeneration,actor=chosen;
+    void verifyResidentAtTap(before.current,before.pixel.x,before.pixel.y,true).then(visible=>{
+      if(!visible||gen!==residentPickGeneration||!approachPlayable())return;
+      const after=approachObservation(actor,performance.now()),actualPrincipal=campaignInvitation.principal();
+      if(!after||!actualPrincipal||actualPrincipal.code!==principal.code||!sameResidentApproach(before,after))return;
+      const speaker=peerDialogueParticipant(after.current,peerFacts(after.current)),place=actualCurrentPlace(after.current);if(!speaker||!inspectionHint||!place)return;
+      verifiedApproach={observation:after,principalCode:principal.code};
+      try{
+        const reaction=sharedEncounterProvider.contextual?.({speaker,actorPrincipal:{kind:"campaign-player",code:principal.code},seed:0});
+        if(!reaction)return;
+        const text=after.current.name+": "+reaction.question,priorText=inspectionHint.textContent??"",priorHidden=inspectionHint.hidden;
+        // Existing readable gameplay hint, never the crosshair-bound E button.
+        // Ordinary talk remains separately available for its true current target.
+        showInspectionHint(text);
+        if(inspectionHint.hidden||!inspectionHint.getClientRects().length||!localReactionCooldown.mark(after.code,principal.code,after.tick)){
+          inspectionHint.textContent=priorText;inspectionHint.hidden=priorHidden;return;
+        }
+        approachNotice={observation:after,place,text,priorText,priorHidden,until:performance.now()+4000};
+      }finally{verifiedApproach=undefined;}
+    }).catch(()=>{}).finally(()=>{approachPending=false;});
+  }
   pickResidentByKeyboard = () => {
     // Enter inspects only an actually rendered, canvas-visible SEED resident;
     // the same hit test accepts both pointer and touch taps on its illustration.
@@ -7051,6 +7208,7 @@ async function start() {
   const chatter = createAmbientChatter($("ambient-chatter"), {
     readClock: () => performance.now(),
     encounterProvider:sharedEncounterProvider,listener:()=>chatterPlayer,
+    onContextualAdmitted:(_plan,speaker,listener,tick)=>{localReactionCooldown.mark(speaker,listener,tick);},
     pairVisible:(a,b)=>{
       const key=[a.code,b.code].sort().join("|");
       if(chatterPairMemo?.key===key)return chatterPairMemo.clear;
@@ -8193,6 +8351,7 @@ async function start() {
     const chatterNow = performance.now();
     chatterPlayer=gameplayCanUse()&&proximity&&!vrInspection?.busy&&!touchInspectionBlocked()&&
       (inspection?.touch||inspectionLock?.phase==="immersive")?projectChatterListener(renderFrame,proximity.player):undefined;
+    syncApproachReaction(chatterNow,visibleActors);
     if (projectionTransition <= 0.001 && camera.camera && visibleActors.length > 1) {
       chatterScanDue=chatterNow-lastChatterScan>400;
       if(chatterScanDue){lastChatterScan=chatterNow;chatterOcclusion.clear();chatterBodyOcclusion.clear();chatterPairMemo=undefined;}

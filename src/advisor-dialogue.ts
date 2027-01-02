@@ -720,7 +720,7 @@ export class Conversation {
     return exact.length===1&&JSON.stringify(freezeEncounterQuestion(exact[0]))===JSON.stringify(p.question);
   }
   offerNpcQuestion(o:InvitationObservation):PendingInvitation|undefined{
-    return this.questions?.offer(o,r=>{const request=this.encounterRequest(r,o);return request?this.peer!.provider.questions(request):[];});
+    return this.questions?.offer(o,r=>{const request=this.encounterRequest(r,o);return request?this.peer!.provider.questions(request).filter(q=>!q.contextualEvent):[];});
   }
   answerNpcQuestion(o:InvitationObservation,key:string,answerId:string):PeerConversationAnswer|undefined{
     const pending=this.questions?.pending;if(!pending||pending.key!==key)return;

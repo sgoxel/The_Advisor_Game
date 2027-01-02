@@ -8,11 +8,14 @@ export function residentGpuHitAllows(
   actorMeshes: readonly object[], renderedSelection: readonly object[],
   exactPixelSelection: readonly object[] = [],
   worldWithoutResidentsDepth: number | null = null,
-  opaqueWorldAtPixel = false,
+  opaqueWorldAtPixel = false, requireExactActorPixel = false,
 ): boolean {
   if (!Number.isFinite(actorViewDepth) || actorViewDepth >= 0 ||
       !actorMeshes.length || !renderedSelection.some(mesh => actorMeshes.includes(mesh)))
     return false;
+  // An automatic approach has no user accessibility tap: require the exact
+  // projected body pixel to be owned by this actual actor.
+  if(requireExactActorPixel&&!exactPixelSelection.some(mesh=>actorMeshes.includes(mesh)))return false;
   // Resident quads can win the ordinary pick pass where their lower body
   // is visually covered by a solid roof. The second real GPU pass excludes
   // only resident IDs: a nearer opaque world surface always rejects the tap.

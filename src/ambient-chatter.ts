@@ -249,6 +249,7 @@ export type AmbientChatterOptions = {
   readonly pairVisible?: (a: ChatterActor,b: ChatterActor)=>boolean;
   /** Same shared catalog provider the existing Conversation uses. */
   readonly encounterProvider?:EncounterProvider;
+  readonly onContextualAdmitted?:(plan:AmbientEncounterPlan,speakerCode:string,listenerCode:string,tick:number)=>void;
   /** Optional actual FPS audience. This gates subtitle presentation only,
    * not the existing canonical NPC pair's conversation clock or identity.
    * Undefined from an installed reader means no current listener. */
@@ -500,6 +501,7 @@ export function createAmbientChatter(
       const mountedPair=currentPair(live);
       if(!mountedPair||!visiblePair(...mountedPair,true)){cancel(now);return;}
       paint(live);live.deadline = afterPaintWork(now) + chatterReadMs(live.plan.line.text);
+      if(!live.element.hidden&&live.plan.encounter?.question.contextualEvent)options.onContextualAdmitted?.(live.plan.encounter,live.plan.line.speakerCode,live.plan.reply.speakerCode,tick);
     },
     destroy() {
       live?.element.remove();

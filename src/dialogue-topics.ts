@@ -1030,7 +1030,7 @@ export type EncounterReaction="warm"|"neutral"|"displeased";
 export type EncounterAnswer=Readonly<{id:string;text:string;values:readonly EncounterValue[];tone:EncounterTone;
  nextId?:string;reactions?:Readonly<Partial<Record<EncounterReaction,string>>>}>;
 export type EncounterQuestion=Readonly<{id:string;question:string;answers:readonly EncounterAnswer[];
- themes?:readonly EncounterValue[];chainId?:string;topic?:TopicId;ignored?:Readonly<Partial<Record<EncounterReaction,string>>>}>;
+ contextualEvent?:"nearby-gate-duty";themes?:readonly EncounterValue[];chainId?:string;topic?:TopicId;ignored?:Readonly<Partial<Record<EncounterReaction,string>>>}>;
 export type EncounterParticipant=Readonly<{
  code:string;name:string;context:DialogueContextFacts;
  profile:Pick<import("./simulation.ts").Resident,"traits"|"mood"|"activity">;
@@ -1043,7 +1043,7 @@ export type EncounterRequest=Readonly<{
 }>;
 /** Implementations use actual contextFromFacts/matchesWhen and whitelisted
  * bindings only. Missing native commodity/price has no positive fallback. */
-export type EncounterProvider=Readonly<{questions(request:EncounterRequest):readonly EncounterQuestion[]}>;
+export type EncounterProvider=Readonly<{questions(request:EncounterRequest):readonly EncounterQuestion[];contextual?(request:EncounterRequest):EncounterQuestion|undefined}>;
 const encounterId=(x:unknown):x is string=>typeof x==="string"&&/^[a-z0-9][a-z0-9_-]{0,63}$/.test(x);
 const encounterText=(x:unknown):x is string=>typeof x==="string"&&x.trim().length>0&&x.length<=400&&!/\{[^{}]*\}/.test(x);
 const encounterTags=(x:readonly EncounterValue[])=>Array.isArray(x)&&x.length>0&&x.length<=4&&new Set(x).size===x.length&&x.every(e=>encounterValues.includes(e));
@@ -1056,7 +1056,7 @@ export function validEncounterQuestion(q:EncounterQuestion):boolean{
   new Set(q.answers.map(a=>a?.id)).size===q.answers.length&&new Set(q.answers.map(a=>typeof a?.text==="string"?a.text.trim():undefined)).size===q.answers.length&&q.answers.every(a=>!!a&&encounterId(a.id)&&encounterText(a.text)&&encounterTags(a.values)&&["respectful","neutral","dismissive"].includes(a.tone)&&
    (a.nextId===undefined||encounterId(a.nextId)&&encounterId(q.chainId)&&a.nextId!==q.id)&&validReactions(a.reactions))&&
   (q.chainId===undefined||encounterId(q.chainId))&&(q.topic===undefined||TOPIC_IDS.includes(q.topic))&&
-  (q.themes===undefined||encounterTags(q.themes))&&validReactions(q.ignored);
+  (q.themes===undefined||encounterTags(q.themes))&&(q.contextualEvent===undefined||q.contextualEvent==="nearby-gate-duty"&&!q.chainId&&!q.answers.some(a=>a.nextId))&&validReactions(q.ignored);
 }
 export function freezeEncounterQuestion(q:EncounterQuestion):EncounterQuestion{
  return Object.freeze({...q,themes:q.themes&&Object.freeze([...q.themes]),ignored:q.ignored&&Object.freeze({...q.ignored}),
@@ -1072,7 +1072,7 @@ export function chooseEncounterQuestion(questions:readonly EncounterQuestion[],a
   if(!validEncounterQuestion(q)||seen.has(q.id))continue;
   seen.add(q.id);
   const themes=q.themes??[],match=themes.length?themes.reduce((sum,v)=>sum+affinity[v],0)/themes.length:.5;
-  const rank=match+.28*encounterHash(key+"/"+q.id)/4294967296+(onDuty&&themes.includes("duty")?.15:0);
+  const rank=(q.contextualEvent?2:0)+match+.28*encounterHash(key+"/"+q.id)/4294967296+(onDuty&&themes.includes("duty")?.15:0);
   if(rank>bestRank||(rank===bestRank&&best&&q.id<best.id)){best=q;bestRank=rank;}
  }
  return best&&freezeEncounterQuestion(best);
@@ -1100,7 +1100,46 @@ export type EncounterBinding="name"|"residentName"|"speakerName"|"playerName"|"s
 export type EncounterCatalogHost=Readonly<{
  bindings?:(request:EncounterRequest)=>Readonly<Partial<Record<EncounterBinding,string>>>;
  hasAuthority?:(request:EncounterRequest,id:string)=>boolean;
+ /** Current host-verified contextual facts only; no inference from a role. */
+ contextual?:(request:EncounterRequest)=>LocalGateReactionFacts|undefined;
 }>;
+/** A small shared, presentation-only contextual reaction on the existing catalog.
+ * Physical duty, exact participants and observation are supplied by the native host.
+ * Neither a character role nor generated text can establish those facts. */
+export type LocalGateReactionFacts=Readonly<{speakerCode:string;listenerCode:string;channel:"player"|"resident";actualDuty:boolean;observed:boolean;relationship:number|undefined}>;
+export function localGateReaction(request:EncounterRequest,facts:LocalGateReactionFacts|undefined):EncounterQuestion|undefined{
+ const listener=request.actorPrincipal?.code??request.listener?.code;
+ if(!facts||request.previous||!listener||listener===request.speaker.code||
+    !!request.actorPrincipal===!!request.listener||facts.speakerCode!==request.speaker.code||facts.listenerCode!==listener||
+    facts.channel!==(request.actorPrincipal?"player":"resident")||!facts.actualDuty||!facts.observed||
+    request.speaker.context.role!=="guard"||request.speaker.context.indoors||request.speaker.context.travelling||request.speaker.profile.activity!=="guard")return;
+ const score=facts.relationship;
+ // Unknown is neutral. Only a real relation may imply familiarity.
+ const line=score!==undefined&&Number.isFinite(score)&&score>0&&request.speaker.profile.mood.value>=0?"Good to see you. Take care.":
+   score!==undefined&&Number.isFinite(score)&&score<0?"Mind your step.":"Greetings. Keep safe.";
+ const q:EncounterQuestion={id:"nearby-gate-duty",contextualEvent:"nearby-gate-duty",question:line,themes:["duty","prudence"],answers:[
+  {id:"thanks",text:"Thank you. Keep well.",values:["sociability","prudence"],tone:"respectful"},
+  {id:"same",text:"Greetings to you too.",values:["sociability"],tone:"neutral"},
+  {id:"short",text:"I will.",values:["pragmatism"],tone:"neutral"}
+ ]};
+ return freezeEncounterQuestion(q);
+}
+/** Bounded transient observation cooldown, shared by both channels. No persistent
+ * relationship or population scan. Full active cache suppresses new reactions
+ * rather than evicting a still-live pair and repeating it. */
+export class LocalReactionCooldown{
+ private readonly seen=new Map<string,number>();
+ private key(speaker:string,listener:string){return JSON.stringify([speaker,listener,"nearby-gate-duty"]);}
+ available(speaker:string,listener:string,tick:number){
+  if(!speaker||!listener||speaker===listener||!Number.isSafeInteger(tick)||tick<0)return false;
+  for(const [key,until] of this.seen)if(tick>=until)this.seen.delete(key);
+  return !this.seen.has(this.key(speaker,listener))&&this.seen.size<32;
+ }
+ mark(speaker:string,listener:string,tick:number){
+  if(!this.available(speaker,listener,tick))return false;
+  this.seen.set(this.key(speaker,listener),tick+3600);return true;
+ }
+}
 type RawRecord=Record<string,unknown>;
 const record=(x:unknown):RawRecord|undefined=>x&&typeof x==="object"&&!Array.isArray(x)?x as RawRecord:undefined;
 const stringList=(x:unknown,max=16):readonly string[]|undefined=>Array.isArray(x)&&x.length<=max&&x.every(v=>typeof v==="string"&&v.length>0&&v.length<=96)&&new Set(x).size===x.length?x:undefined;
@@ -1188,7 +1227,8 @@ export function createLocalEncounterProvider(packs:readonly unknown[],host:Encou
   }
  }
  for(const id of duplicates)chains.delete(id);
- return {questions(request){
+ const contextual=(request:EncounterRequest)=>{try{return localGateReaction(request,host.contextual?.(request));}catch{return undefined;}};
+ return {contextual,questions(request){
   const memo=new Map<string,boolean>(),authority=(id:string)=>{let got=memo.get(id);if(got!==undefined)return got;
    try{got=host.hasAuthority?.(request,id)===true;}catch{got=false;}memo.set(id,got);return got;};
   let supplied:ReturnType<NonNullable<EncounterCatalogHost["bindings"]>>={};
@@ -1211,6 +1251,7 @@ export function createLocalEncounterProvider(packs:readonly unknown[],host:Encou
    const next=resolveAuthoredNode(chain,previous.nextId,bindings,true,selected.id);return next?[next]:[];
   }
   const out:EncounterQuestion[]=[];
+  const reaction=contextual(request);if(reaction)out.push(reaction);
   for(const chain of chains.values()){
    if(!matchesAuthoredWhen(chain.when,request.speaker.context))continue;
    const main=chain.required.every(authority)?resolveAuthoredNode(chain,chain.entry,bindings,false):undefined;

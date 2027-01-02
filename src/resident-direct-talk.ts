@@ -15,6 +15,42 @@ export function directResidentPhysicalTarget(q:{current:Resident|undefined;code:
  return Math.abs(camera.y-rendered.y)<=1.25&&Math.hypot(camera.x-rendered.x,camera.y-rendered.y,camera.z-rendered.z)<=DIRECT_RESIDENT_RANGE_M&&
    Math.hypot(authority.x-rendered.x,authority.y-rendered.y,authority.z-rendered.z)<=.75;
 }
+/** A presentation-only nearby approach sample; not an invitation or consent.
+ * The host projects the actual body midpoint rather than the player's crosshair. */
+export type ResidentApproachObservation=Readonly<{
+ current:Resident;code:string;actor:object;session:object;tick:number;atMs:number;
+ rendered:Point;authority:Point;camera:Point;yaw:number;pitch:number;pixel:{x:number;y:number};rendererRevision:number;
+ duty:boolean;drawable:boolean;grounded:boolean;bodyVisible:boolean;nativeClear:boolean;structuralClear:boolean;
+ selfCode?:string;
+}>;
+export function residentApproachAdmitted(o:ResidentApproachObservation):boolean{
+ return o.current.role==="guard"&&o.current.activity==="guard"&&o.duty&&o.bodyVisible&&
+  Number.isSafeInteger(o.tick)&&o.tick>=0&&Number.isFinite(o.atMs)&&
+  [o.yaw,o.pitch,o.pixel.x,o.pixel.y].every(Number.isFinite)&&
+  directResidentPhysicalTarget({...o,faced:o.bodyVisible})&&
+  Math.hypot(o.camera.x-o.rendered.x,o.camera.y-o.rendered.y,o.camera.z-o.rendered.z)<=3.5;
+}
+/** Both observations must be current, and the actual actor/session and sampled
+ * body must survive asynchronous depth verification, not a recycled pool slot. */
+export function sameResidentApproach(before:ResidentApproachObservation,after:ResidentApproachObservation):boolean{
+ return residentApproachAdmitted(before)&&residentApproachAdmitted(after)&&before.code===after.code&&
+  before.actor===after.actor&&before.session===after.session&&before.rendererRevision===after.rendererRevision&&after.tick>=before.tick&&
+  after.atMs>=before.atMs&&after.atMs-before.atMs<=500&&
+  Math.hypot(after.camera.x-before.camera.x,after.camera.y-before.camera.y,after.camera.z-before.camera.z)<=.10&&
+  Math.hypot(after.rendered.x-before.rendered.x,after.rendered.y-before.rendered.y,after.rendered.z-before.rendered.z)<=.35&&
+  Math.hypot(after.pixel.x-before.pixel.x,after.pixel.y-before.pixel.y)<=12&&
+  Math.abs(Math.atan2(Math.sin(after.yaw-before.yaw),Math.cos(after.yaw-before.yaw)))<=.035&&Math.abs(after.pitch-before.pitch)<=.035;
+}
+export type ResidentApproachSignature=Readonly<{code:string;actor:object;session:object;camera:Point;rendered:Point;yaw:number;pitch:number;rendererRevision:number}>;
+/** Rejected or sampled unchanged local approaches never spend GPU/ray work each
+ * frame. Genuine physical/view change permits another bounded observation. */
+export function residentApproachChanged(previous:ResidentApproachSignature|undefined,current:ResidentApproachSignature):boolean{
+ return !previous||previous.code!==current.code||previous.actor!==current.actor||previous.session!==current.session||
+  previous.rendererRevision!==current.rendererRevision||
+  Math.hypot(previous.camera.x-current.camera.x,previous.camera.y-current.camera.y,previous.camera.z-current.camera.z)>.10||
+  Math.hypot(previous.rendered.x-current.rendered.x,previous.rendered.y-current.rendered.y,previous.rendered.z-current.rendered.z)>.10||
+  Math.abs(Math.atan2(Math.sin(previous.yaw-current.yaw),Math.cos(previous.yaw-current.yaw)))>.035||Math.abs(previous.pitch-current.pitch)>.035;
+}
 /** This is a direct conversation, not the protagonist's Advisor or a new
  * relationship/advice executor. The same pure dialogue can answer facts. */
 export function directResidentReply(conversation:Conversation,message:string,facts:AdvisorFacts,seed:number){
